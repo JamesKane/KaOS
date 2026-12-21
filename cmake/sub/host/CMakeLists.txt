@@ -77,3 +77,63 @@ add_test(NAME check.determinism
 set_tests_properties(check.determinism PROPERTIES LABELS check-unit)
 kaos_add_model(model_s2 SOURCES ${S}/tests/model/object/s2.cpp LIBS kaos_object
   FULL s2.counted s2.two-deaths s2.counted.flaw.free-ignoring-pins)
+
+# ---- M1.dt: the devicetree reader, boot facts and the platform report (LLD-01.6) ----
+include(${S}/cmake/KaosKtest.cmake)
+
+add_library(kaos_fdt STATIC ${S}/lib/fdt/src/fdt.cpp)
+target_include_directories(kaos_fdt PUBLIC ${S}/lib/fdt/include)
+target_link_libraries(kaos_fdt PUBLIC kaos_abi)
+
+set(KAOS_FACTS_SOURCES
+  ${S}/kernel/crucible/rv64/facts/isa.cpp ${S}/kernel/crucible/rv64/facts/parse.cpp
+  ${S}/kernel/crucible/rv64/facts/report.cpp)
+add_library(kaos_boot_facts STATIC ${KAOS_FACTS_SOURCES})
+target_include_directories(kaos_boot_facts PUBLIC ${S}/kernel/crucible/rv64)
+target_link_libraries(kaos_boot_facts PUBLIC kaos_fdt)
+
+kaos_add_ktest(boot_test
+  SOURCES ${S}/tests/host/boot/boot_test.cpp ${S}/tests/host/boot/facts_dump.cpp
+  LIBS kaos_boot_facts
+  LABELS h1)
+target_compile_definitions(boot_test PRIVATE
+  KAOS_TEST_DTB_DIR="${S}/tests/data/dtb" KAOS_GOLDEN_DIR_DEFAULT="${S}/tests/host/boot/golden")
+# The golden control (LLD-01.6 §8): a golden file edited to expect the vendor K3's A100 harts
+# usable must make the comparison fail, and say which line.
+add_test(NAME boot_test.fdt_reader.control COMMAND $<TARGET_FILE:boot_test> --suite fdt_reader --case k3_vendor)
+set_tests_properties(boot_test.fdt_reader.control PROPERTIES LABELS "ktest;h1"
+  ENVIRONMENT "KAOS_GOLDEN_DIR=${S}/tests/host/boot/control"
+  PASS_REGULAR_EXPRESSION "FAIL .*k3-vendor-pico-itx.dtb line [0-9]+: want 'hart 8 .*usable=1")
+
+# fdt_fuzz: libFuzzer with ASan and UBSan, not under ThreadSanitizer.
+if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
+  set(fuzz_flags -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  foreach(variant fdt_fuzz fdt_fuzz_flaw)
+    add_executable(${variant} ${S}/tests/host/boot/fdt_fuzz.cpp ${S}/lib/fdt/src/fdt.cpp ${KAOS_FACTS_SOURCES})
+    target_include_directories(${variant} PRIVATE ${S}/lib/fdt/include ${S}/kernel/crucible/rv64)
+    target_link_libraries(${variant} PRIVATE kaos_abi)
+    target_compile_options(${variant} PRIVATE ${fuzz_flags})
+    target_link_options(${variant} PRIVATE ${fuzz_flags})
+  endforeach()
+  target_compile_definitions(fdt_fuzz_flaw PRIVATE KAOS_FDT_FLAW_NO_STRUCT_BOUND=1)
+  kaos_model_launcher(fuzz_launch "${KAOS_MODEL_MEMORY_MAX}")
+  set(fuzz_args -max_len=40000 -timeout=1 -rss_limit_mb=2048 -print_final_stats=1)
+  foreach(t smoke full control)
+    set(corpus ${CMAKE_BINARY_DIR}/fuzz/${t})
+    file(MAKE_DIRECTORY ${corpus})
+    set(exe fdt_fuzz)
+    set(runs 200000)
+    if(t STREQUAL "full")
+      set(runs 10000000)
+    elseif(t STREQUAL "control")
+      set(exe fdt_fuzz_flaw)
+    endif()
+    add_test(NAME fdt_fuzz.${t}
+      COMMAND ${fuzz_launch} $<TARGET_FILE:${exe}> ${fuzz_args} -runs=${runs} -seed=1
+              -artifact_prefix=${corpus}/ ${corpus} ${S}/tests/data/dtb ${S}/tests/data/fuzz/fdt)
+  endforeach()
+  set_tests_properties(fdt_fuzz.smoke PROPERTIES LABELS "fuzz;h1")
+  set_tests_properties(fdt_fuzz.full PROPERTIES LABELS "fuzz-full" RESOURCE_LOCK kaos_model_full)
+  set_tests_properties(fdt_fuzz.control PROPERTIES LABELS "fuzz;h1"
+    PASS_REGULAR_EXPRESSION "ERROR: AddressSanitizer")
+endif()

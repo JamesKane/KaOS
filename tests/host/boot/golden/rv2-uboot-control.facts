@@ -1,0 +1,33 @@
+result BOOT_HART_UNUSABLE BelowFloor
+boot_hart 0
+dtb_size 3233
+timebase_hz 0
+ram_dropped 0
+reserved_ignored 0
+panic_record 0
+initrd 0 0
+cmdline ""
+rng_seed_len 0
+opt console=0 vm=0 maxcpus=0 intc=0 cbom=0 watchdog=0 panic_reset=255 isa_add=- isa_unknown=0
+harts 8 over_limit 0 duplicates 0 boot_index 0 cores 0
+hart 0 status=0 mmu=39 usable=0 reason=BelowFloor core=-1 cbo=0/0/0 intc_ph=0x1 plic_s=-1 imsic=0
+  ext_dt i,m,a,f,d,c,v
+hart 1 status=0 mmu=39 usable=0 reason=None core=-1 cbo=0/0/0 intc_ph=0x2 plic_s=-1 imsic=0
+  ext_dt i,m,a,f,d,c,v
+hart 2 status=0 mmu=39 usable=0 reason=None core=-1 cbo=0/0/0 intc_ph=0x3 plic_s=-1 imsic=0
+  ext_dt i,m,a,f,d,c,v
+hart 3 status=0 mmu=39 usable=0 reason=None core=-1 cbo=0/0/0 intc_ph=0x4 plic_s=-1 imsic=0
+  ext_dt i,m,a,f,d,c,v
+hart 4 status=0 mmu=39 usable=0 reason=None core=-1 cbo=0/0/0 intc_ph=0x5 plic_s=-1 imsic=0
+  ext_dt i,m,a,f,d,c,v
+hart 5 status=0 mmu=39 usable=0 reason=None core=-1 cbo=0/0/0 intc_ph=0x6 plic_s=-1 imsic=0
+  ext_dt i,m,a,f,d,c,v
+hart 6 status=0 mmu=39 usable=0 reason=None core=-1 cbo=0/0/0 intc_ph=0x7 plic_s=-1 imsic=0
+  ext_dt i,m,a,f,d,c,v
+hart 7 status=0 mmu=39 usable=0 reason=None core=-1 cbo=0/0/0 intc_ph=0x8 plic_s=-1 imsic=0
+  ext_dt i,m,a,f,d,c,v
+unknown_ext_names 0 bad_block_sizes 0 ignored_props 0
+intc None rejected=0 plic_present=0 aia_present=0
+console none 0 0 shift=0 width=0 clock=0 baud=0
+irq_specs 0 dropped=0 conflicts=0
+has_pcie 0

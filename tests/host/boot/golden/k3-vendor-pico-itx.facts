@@ -1,0 +1,74 @@
+result Ok
+boot_hart 0
+dtb_size 146470
+timebase_hz 24000000
+ram 0x100000000 0x400000000
+ram_dropped 0
+reserved 0x100200000 0x200000 no-map
+reserved 0x100400000 0x200000 no-map
+reserved 0xc0876000 0x3000 no-map
+reserved 0xc0879000 0x3000 no-map
+reserved 0xc087c000 0x4000 no-map
+reserved 0x100600000 0xfc000 no-map
+reserved 0x1006fc000 0x4000 no-map
+reserved 0x100800000 0x200000 no-map
+reserved 0x100a00000 0x200000 no-map
+reserved 0xc086c000 0x3000 no-map
+reserved 0xc086f000 0x3000 no-map
+reserved 0xc0872000 0x4000 no-map
+reserved 0xc0868000 0x4000 no-map
+reserved 0x100c00000 0xfc000 no-map
+reserved 0x100cfc000 0x4000 no-map
+reserved 0x100e00000 0x4000 no-map
+reserved 0x100d00000 0x100000 no-map
+reserved 0x100700000 0x85400 no-map
+reserved 0x100f00000 0xc00000 no-map
+reserved 0x101b00000 0x280000 no-map
+reserved 0x101d80000 0x280000 no-map
+reserved_ignored 1
+panic_record 0
+initrd 0 0
+cmdline "earlycon=sbi console=ttyS0,115200 loglevel=8 random.trust_bootloader=1 unaligned_scalar_speed=fast unaligned_vector_speed=fast"
+rng_seed_len 32
+opt console=0 vm=0 maxcpus=0 intc=0 cbom=0 watchdog=0 panic_reset=255 isa_add=- isa_unknown=0
+harts 16 over_limit 0 duplicates 0 boot_index 0 cores 8
+hart 0 status=0 mmu=39 usable=1 reason=None core=0 cbo=64/64/64 intc_ph=0x6a plic_s=-1 imsic=0xe0400000
+  ext_dt i,m,a,f,d,c,v,h,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 1 status=0 mmu=39 usable=1 reason=None core=1 cbo=64/64/64 intc_ph=0x6b plic_s=-1 imsic=0xe0440000
+  ext_dt i,m,a,f,d,c,v,h,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 2 status=0 mmu=39 usable=1 reason=None core=2 cbo=64/64/64 intc_ph=0x6c plic_s=-1 imsic=0xe0480000
+  ext_dt i,m,a,f,d,c,v,h,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 3 status=0 mmu=39 usable=1 reason=None core=3 cbo=64/64/64 intc_ph=0x6d plic_s=-1 imsic=0xe04c0000
+  ext_dt i,m,a,f,d,c,v,h,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 4 status=0 mmu=39 usable=1 reason=None core=4 cbo=64/64/64 intc_ph=0x6e plic_s=-1 imsic=0xe0500000
+  ext_dt i,m,a,f,d,c,v,h,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 5 status=0 mmu=39 usable=1 reason=None core=5 cbo=64/64/64 intc_ph=0x6f plic_s=-1 imsic=0xe0540000
+  ext_dt i,m,a,f,d,c,v,h,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 6 status=0 mmu=39 usable=1 reason=None core=6 cbo=64/64/64 intc_ph=0x70 plic_s=-1 imsic=0xe0580000
+  ext_dt i,m,a,f,d,c,v,h,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 7 status=0 mmu=39 usable=1 reason=None core=7 cbo=64/64/64 intc_ph=0x71 plic_s=-1 imsic=0xe05c0000
+  ext_dt i,m,a,f,d,c,v,h,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 8 status=0 mmu=39 usable=0 reason=ClassMismatch core=-1 cbo=64/64/64 intc_ph=0x72 plic_s=-1 imsic=0xe0600000
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 9 status=0 mmu=39 usable=0 reason=ClassMismatch core=-1 cbo=64/64/64 intc_ph=0x73 plic_s=-1 imsic=0xe0640000
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 10 status=0 mmu=39 usable=0 reason=ClassMismatch core=-1 cbo=64/64/64 intc_ph=0x74 plic_s=-1 imsic=0xe0680000
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 11 status=0 mmu=39 usable=0 reason=ClassMismatch core=-1 cbo=64/64/64 intc_ph=0x75 plic_s=-1 imsic=0xe06c0000
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 12 status=0 mmu=39 usable=0 reason=ClassMismatch core=-1 cbo=64/64/64 intc_ph=0x76 plic_s=-1 imsic=0xe0700000
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 13 status=0 mmu=39 usable=0 reason=ClassMismatch core=-1 cbo=64/64/64 intc_ph=0x77 plic_s=-1 imsic=0xe0740000
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 14 status=0 mmu=39 usable=0 reason=ClassMismatch core=-1 cbo=64/64/64 intc_ph=0x78 plic_s=-1 imsic=0xe0780000
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+hart 15 status=0 mmu=39 usable=0 reason=ClassMismatch core=-1 cbo=64/64/64 intc_ph=0x79 plic_s=-1 imsic=0xe07c0000
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zawrs,zfh,zfhmin,zfa,zkt,zvkt,sstc,svpbmt,svinval,svnapot,svade,sscofpmf,ssaia,smaia
+unknown_ext_names 680 bad_block_sizes 0 ignored_props 0
+intc AiaMsi rejected=0 plic_present=0 aia_present=1
+aplic 0xe0804000 0x4000 sources=512
+imsic 0xe0400000 0x400000
+imsic ids=511 guest=6 hart=4 group=0 shift=24
+console ns16550 0xd4017000 0x100 shift=2 width=4 clock=0 baud=115200
+irq_specs 71 dropped=0 conflicts=0 58:4 60:4 72:4 42:4 281:4 37:4 38:4 39:4 19:4 283:4 117:4 86:4 210:4 212:4 214:4 216:4 217:4 226:4 227:4 163:4 64:4 61:4 26:4 21:4 22:4 105:4 155:4 118:4 156:4 125:4 157:4 148:4 158:4 149:4 159:4 75:4 131:4 276:4 7:4 8:4 9:4 10:4 11:4 12:4 13:4 14:4 141:4 219:4 142:4 220:4 143:4 221:4 146:4 223:4 135:4 74:4 35:4 251:4 241:4 245:4 247:4 249:4 273:4 266:4 267:4 90:4 89:4 132:4 139:4 138:4 140:4
+has_pcie 1

@@ -32,6 +32,23 @@ kaos_add_check(check-header-probe
           --flags ${CMAKE_BINARY_DIR}/kernel-cxx-flags.txt --work ${CMAKE_BINARY_DIR}/header-probe --control
   CONTROL_REASON "<vector>|undefined symbol")
 
+# The devicetree reader and boot facts (LLD-01.6), built with the kernel's flags: the same
+# sources the host tests run. Until M1.entry links a kernel, a test checks that the archive
+# needs nothing the kernel will not define.
+add_library(kaos_boot_facts STATIC
+  ${KAOS_SRC}/lib/fdt/src/fdt.cpp
+  ${KAOS_SRC}/kernel/crucible/rv64/facts/isa.cpp
+  ${KAOS_SRC}/kernel/crucible/rv64/facts/parse.cpp
+  ${KAOS_SRC}/kernel/crucible/rv64/facts/report.cpp)
+target_include_directories(kaos_boot_facts PRIVATE
+  ${KAOS_SRC}/lib/fdt/include ${KAOS_SRC}/kernel/include ${KAOS_SRC}/kernel/crucible/rv64)
+target_compile_options(kaos_boot_facts PRIVATE -O1)
+target_compile_definitions(kaos_boot_facts PRIVATE KAOS_DEBUG=1)
+add_test(NAME kernel.facts-undefined
+  COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DLIB=$<TARGET_FILE:kaos_boot_facts>
+          -P ${KAOS_SRC}/cmake/check-undefined.cmake)
+set_tests_properties(kernel.facts-undefined PROPERTIES LABELS check)
+
 if(EXISTS ${KAOS_SRC}/kernel/CMakeLists.txt)
   add_subdirectory(${KAOS_SRC}/kernel ${CMAKE_BINARY_DIR}/kernel)
 endif()

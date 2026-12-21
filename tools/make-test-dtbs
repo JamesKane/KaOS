@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Rebuilds the devicetree blobs under tests/data/dtb (LLD-01.6 §8). Run by hand when a source
+# or QEMU changes; the blobs are committed test data, and the tests never run this.
+#
+#   make-test-dtbs --dtc <dtc> --linux <mainline tree> --vendor <SpacemiT k3-br tree> [--qemu <exe>]
+#
+# Board blobs: the tree's .dts run through cpp as the kernel's build does, with
+# src/<name>.fixup.dtsi appended (what the bootloader adds at boot: memory, bootargs), then
+# dtc. QEMU blobs: `-machine ...,dumpdtb=`. dtc and cpp are host tools only (C-6); every
+# devicetree source used is GPL-2.0 OR MIT, taken under MIT.
+
+import argparse
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "tests" / "data" / "dtb"
+
+BOARDS = [  # (tree, dts under arch/riscv/boot/dts/spacemit, blob)
+    ("linux", "k1-orangepi-rv2.dts", "k1-orangepi-rv2.dtb"),
+    ("linux", "k3-com260-ifx.dts", "k3-com260-ifx.dtb"),
+    ("vendor", "k3-pico-itx.dts", "k3-vendor-pico-itx.dtb"),
+]
+
+QEMU = [  # (blob, machine options, extra arguments)
+    ("qemu-virt-plic-4.dtb", "virt", ["-smp", "4"]),
+    ("qemu-virt-aia-4.dtb", "virt,aia=aplic-imsic", ["-smp", "4"]),
+    ("qemu-virt-rva22s64.dtb", "virt", ["-cpu", "rva22s64", "-smp", "2"]),
+    ("qemu-virt-plic-4-args.dtb", "virt", ["-smp", "4", "-append",
+        "console=ttyS0 kaos.maxcpus=3 kaos.isa=+zkr,+bogus kaos.cbom=64 kaos.intc=plic kaos.vm=sv48",
+        "-kernel", "@KERNEL@", "-initrd", "@INITRD@"]),
+]
+
+
+def run(cmd, **kw):
+    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if r.returncode != 0:
+        sys.exit(f"make-test-dtbs: {' '.join(map(str, cmd))} failed:\n{r.stderr}")
+    return r
+
+
+def fuzz_seeds():
+    """tests/data/fuzz/fdt: hand-made inputs the fuzzer starts from (LLD-01.6 §8, fdt_fuzz).
+
+    struct-last-open.dtb: the strings block before the struct block, which is last in the blob
+    and ends inside a node (no END_NODE, no FDT_END). With the struct-block bound the reader
+    refuses it (Truncated); without it, the walk reads past the input, so the fuzz control
+    faults on its first input rather than waiting for a mutation to find this layout.
+    """
+    import struct
+    out = ROOT / "tests" / "data" / "fuzz" / "fdt"
+    out.mkdir(parents=True, exist_ok=True)
+    strings = b"a\0\0\0"
+    body = struct.pack(">I", 1) + b"\0\0\0\0"            # BEGIN_NODE ""
+    body += struct.pack(">III", 3, 0, 0)                  # PROP "a", empty
+    body += struct.pack(">I", 1) + b"x\0\0\0"             # BEGIN_NODE "x", never closed
+    off_rsv, off_strings = 40, 56
+    off_struct = off_strings + len(strings)
+    total = off_struct + len(body)
+    hdr = struct.pack(">10I", 0xd00dfeed, total, off_struct, off_strings, off_rsv, 17, 16, 0,
+                      len(strings), len(body))
+    blob = hdr + b"\0" * 16 + strings + body
+    assert len(blob) == total
+    (out / "struct-last-open.dtb").write_bytes(blob)
+    print("fuzz/fdt/struct-last-open.dtb")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dtc", required=True)
+    ap.add_argument("--linux", required=True, type=Path)
+    ap.add_argument("--vendor", required=True, type=Path)
+    ap.add_argument("--qemu", default=shutil.which("qemu-system-riscv64"))
+    a = ap.parse_args()
+    fuzz_seeds()
+    trees = {"linux": a.linux, "vendor": a.vendor}
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        for tree, dts, blob in BOARDS:
+            t = trees[tree]
+            pre = tmp / (blob + ".dts")
+            run(["cpp", "-nostdinc", "-I", t / "include", "-I", t / "arch/riscv/boot/dts",
+                 "-I", t / "scripts/dtc/include-prefixes", "-undef", "-D__DTS__",
+                 "-x", "assembler-with-cpp", "-P", "-o", pre, t / "arch/riscv/boot/dts/spacemit" / dts])
+            fix = OUT / "src" / blob.replace(".dtb", ".fixup.dtsi")
+            pre.write_text(pre.read_text() + "\n" + fix.read_text())
+            run([a.dtc, "-q", "-I", "dts", "-O", "dtb", "-o", OUT / blob, pre])
+            print(f"{blob}: {(OUT / blob).stat().st_size} bytes")
+        run([a.dtc, "-q", "-I", "dts", "-O", "dtb", "-o", OUT / "rv2-uboot-control.dtb",
+             OUT / "src" / "rv2-uboot-control.dts"])
+        print("rv2-uboot-control.dtb")
+        initrd = tmp / "initrd"
+        initrd.write_bytes(b"KaOS test initrd\n" * 256)
+        kernel = tmp / "kernel"   # -append needs -kernel; dumpdtb never runs it
+        kernel.write_bytes(b"\0" * 4096)
+        subst = {"@INITRD@": str(initrd), "@KERNEL@": str(kernel)}
+        for blob, machine, extra in QEMU:
+            extra = [subst.get(x, x) for x in extra]
+            run([a.qemu, "-machine", f"{machine},dumpdtb={OUT / blob}", "-m", "512M",
+                 "-nographic", *extra])
+            print(f"{blob}: {(OUT / blob).stat().st_size} bytes")
+
+
+if __name__ == "__main__":
+    main()

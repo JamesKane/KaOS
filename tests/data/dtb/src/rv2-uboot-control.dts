@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// A stand-in for the devicetree the Orange Pi RV2's shipped U-Boot passes (its control tree,
+// fdtcontroladdr), written from the facts VectraOS-2's board notes recorded on the board
+// (docs/boards/orangepi-rv2/README.md): root "ky,x1"; each hart riscv,isa = "rv64imafdcv" with
+// no multi-letter extensions and no block sizes; the PLIC "riscv,plic0", 64 MiB at 0xe0000000,
+// 159 sources, an unwired M context and an S context per hart; UART0 "ns16550", reg-shift 2,
+// io-width 4, 14 MHz; stdout-path serial0. Only those facts and what parse() needs around them
+// are here. LLD-01.6 §8 asks for a captured tree; until one is captured from the board, this
+// one stands in (boot hart BelowFloor).
+/dts-v1/;
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	compatible = "ky,x1", "riscv";
+	model = "Orange Pi RV2 (U-Boot control tree, reconstructed)";
+
+	aliases {
+		serial0 = "/soc/serial@d4017000";
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "earlycon=sbi console=ttyS0,115200";
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x0 0x0 0x80000000>, <0x1 0x0 0x1 0x80000000>;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <24000000>;
+		cpu@0 { device_type = "cpu"; reg = <0>; status = "okay"; compatible = "riscv";
+			riscv,isa = "rv64imafdcv"; mmu-type = "riscv,sv39";
+			cpu0_intc: interrupt-controller { #interrupt-cells = <1>; compatible = "riscv,cpu-intc"; interrupt-controller; }; };
+		cpu@1 { device_type = "cpu"; reg = <1>; status = "okay"; compatible = "riscv";
+			riscv,isa = "rv64imafdcv"; mmu-type = "riscv,sv39";
+			cpu1_intc: interrupt-controller { #interrupt-cells = <1>; compatible = "riscv,cpu-intc"; interrupt-controller; }; };
+		cpu@2 { device_type = "cpu"; reg = <2>; status = "okay"; compatible = "riscv";
+			riscv,isa = "rv64imafdcv"; mmu-type = "riscv,sv39";
+			cpu2_intc: interrupt-controller { #interrupt-cells = <1>; compatible = "riscv,cpu-intc"; interrupt-controller; }; };
+		cpu@3 { device_type = "cpu"; reg = <3>; status = "okay"; compatible = "riscv";
+			riscv,isa = "rv64imafdcv"; mmu-type = "riscv,sv39";
+			cpu3_intc: interrupt-controller { #interrupt-cells = <1>; compatible = "riscv,cpu-intc"; interrupt-controller; }; };
+		cpu@4 { device_type = "cpu"; reg = <4>; status = "okay"; compatible = "riscv";
+			riscv,isa = "rv64imafdcv"; mmu-type = "riscv,sv39";
+			cpu4_intc: interrupt-controller { #interrupt-cells = <1>; compatible = "riscv,cpu-intc"; interrupt-controller; }; };
+		cpu@5 { device_type = "cpu"; reg = <5>; status = "okay"; compatible = "riscv";
+			riscv,isa = "rv64imafdcv"; mmu-type = "riscv,sv39";
+			cpu5_intc: interrupt-controller { #interrupt-cells = <1>; compatible = "riscv,cpu-intc"; interrupt-controller; }; };
+		cpu@6 { device_type = "cpu"; reg = <6>; status = "okay"; compatible = "riscv";
+			riscv,isa = "rv64imafdcv"; mmu-type = "riscv,sv39";
+			cpu6_intc: interrupt-controller { #interrupt-cells = <1>; compatible = "riscv,cpu-intc"; interrupt-controller; }; };
+		cpu@7 { device_type = "cpu"; reg = <7>; status = "okay"; compatible = "riscv";
+			riscv,isa = "rv64imafdcv"; mmu-type = "riscv,sv39";
+			cpu7_intc: interrupt-controller { #interrupt-cells = <1>; compatible = "riscv,cpu-intc"; interrupt-controller; }; };
+	};
+
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		compatible = "simple-bus";
+		ranges;
+
+		plic: interrupt-controller@e0000000 {
+			compatible = "riscv,plic0";
+			reg = <0x0 0xe0000000 0x0 0x4000000>;
+			#address-cells = <0>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			riscv,ndev = <159>;
+			interrupts-extended = <0xffffffff 11 &cpu0_intc 9 0xffffffff 11 &cpu1_intc 9
+					       0xffffffff 11 &cpu2_intc 9 0xffffffff 11 &cpu3_intc 9
+					       0xffffffff 11 &cpu4_intc 9 0xffffffff 11 &cpu5_intc 9
+					       0xffffffff 11 &cpu6_intc 9 0xffffffff 11 &cpu7_intc 9>;
+		};
+
+		serial@d4017000 {
+			compatible = "ns16550";
+			reg = <0x0 0xd4017000 0x0 0x100>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clock-frequency = <14000000>;
+			interrupt-parent = <&plic>;
+			interrupts = <42>;
+		};
+	};
+};

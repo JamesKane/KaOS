@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// What U-Boot adds to the mainline k1-orangepi-rv2 tree at boot: the 8 GiB board's memory
+// (2 GiB at 0, 6 GiB at 4 GiB, as the K1 maps it).
+/ {
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x0 0x0 0x80000000>, <0x1 0x0 0x1 0x80000000>;
+	};
+};

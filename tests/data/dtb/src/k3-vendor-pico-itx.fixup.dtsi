@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// What the bootloader adds to the vendor (SpacemiT k3-br-v1.0.10) k3-pico-itx tree: 16 GiB of
+// memory from 4 GiB. The tree lists all sixteen harts; 8-15 are the A100s (KD-19).
+/ {
+	memory@100000000 {
+		device_type = "memory";
+		reg = <0x1 0x0 0x4 0x0>;
+	};
+};

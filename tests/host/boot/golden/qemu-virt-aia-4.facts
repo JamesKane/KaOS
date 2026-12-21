@@ -1,0 +1,29 @@
+result Ok
+boot_hart 0
+dtb_size 9051
+timebase_hz 10000000
+ram 0x80000000 0x20000000
+ram_dropped 0
+reserved_ignored 0
+panic_record 0
+initrd 0 0
+cmdline ""
+rng_seed_len 32
+opt console=0 vm=0 maxcpus=0 intc=0 cbom=0 watchdog=0 panic_reset=255 isa_add=- isa_unknown=0
+harts 4 over_limit 0 duplicates 0 boot_index 0 cores 4
+hart 0 status=0 mmu=57 usable=1 reason=None core=0 cbo=64/64/64 intc_ph=0x8 plic_s=-1 imsic=0x28000000
+  ext_dt i,m,a,f,d,c,h,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zihintpause,zawrs,zfa,sstc,svadu,ssaia,smaia,zic64b,zaamo,zalrsc
+hart 1 status=0 mmu=57 usable=1 reason=None core=1 cbo=64/64/64 intc_ph=0x6 plic_s=-1 imsic=0x28001000
+  ext_dt i,m,a,f,d,c,h,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zihintpause,zawrs,zfa,sstc,svadu,ssaia,smaia,zic64b,zaamo,zalrsc
+hart 2 status=0 mmu=57 usable=1 reason=None core=2 cbo=64/64/64 intc_ph=0x4 plic_s=-1 imsic=0x28002000
+  ext_dt i,m,a,f,d,c,h,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zihintpause,zawrs,zfa,sstc,svadu,ssaia,smaia,zic64b,zaamo,zalrsc
+hart 3 status=0 mmu=57 usable=1 reason=None core=3 cbo=64/64/64 intc_ph=0x2 plic_s=-1 imsic=0x28003000
+  ext_dt i,m,a,f,d,c,h,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zihintpause,zawrs,zfa,sstc,svadu,ssaia,smaia,zic64b,zaamo,zalrsc
+unknown_ext_names 92 bad_block_sizes 0 ignored_props 0
+intc AiaMsi rejected=0 plic_present=0 aia_present=1
+aplic 0xd000000 0x8000 sources=96
+imsic 0x28000000 0x4000
+imsic ids=255 guest=0 hart=2 group=0 shift=24
+console ns16550 0x10000000 0x100 shift=0 width=1 clock=3686400 baud=0
+irq_specs 10 dropped=0 conflicts=0 11:4 10:4 8:4 7:4 6:4 5:4 4:4 3:4 2:4 1:4
+has_pcie 1

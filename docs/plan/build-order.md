@@ -54,7 +54,7 @@ unique, `Needs` a comma-separated list of ids or `—`.
 |---|---|---|---|---|---|
 | [ ] | M1.entry | Entry assembly, linker script, early tables, the upper half | L | B.super | LLD-01.1 |
 | [ ] | M1.console | Early console and boot lines | S | M1.entry | LLD-01.1 |
-| [ ] | M1.dt | Devicetree reader, boot facts, the platform report | M | B.super | LLD-01.6 |
+| [x] | M1.dt | Devicetree reader, boot facts, the platform report | M | B.super | LLD-01.6 |
 | [ ] | M1.frames | Frame table | M | M1.dt | LLD-02.4 |
 | [ ] | M1.ktables | Permanent kernel page tables and the direct map | M | M1.entry, M1.frames | LLD-01.5 |
 | [ ] | M1.bootfs | `bootfs` format and its builder (`mkimage bootfs`) | M | B.super | LLD-01.7 |

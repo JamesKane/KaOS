@@ -65,7 +65,7 @@
       "name": "host-test",
       "configurePreset": "host-test",
       "output": {"outputOnFailure": true},
-      "filter": {"exclude": {"label": "^model-full$"}},
+      "filter": {"exclude": {"label": "^(model-full|fuzz-full)$"}},
       "execution": {"jobs": 4}
     },
     {"name": "host-asan", "inherits": "host-test", "configurePreset": "host-asan"},
@@ -80,6 +80,14 @@
     },
     {"name": "host-asan-model-full", "inherits": "host-model-full", "configurePreset": "host-asan"},
     {"name": "qemu", "inherits": "host-test", "configurePreset": "qemu"},
+    {
+      "name": "host-fuzz-full",
+      "displayName": "Host: fdt_fuzz for 10^7 runs (LLD-01.6 §8)",
+      "configurePreset": "host-asan",
+      "output": {"outputOnFailure": true},
+      "filter": {"include": {"label": "^fuzz-full$"}},
+      "execution": {"jobs": 1}
+    },
     {"name": "qemu-plic", "inherits": "host-test", "configurePreset": "qemu-plic"},
     {"name": "qemu-aia", "inherits": "host-test", "configurePreset": "qemu-aia"}
   ]

@@ -1,0 +1,36 @@
+result Ok
+boot_hart 0
+dtb_size 34867
+timebase_hz 24000000
+ram 0 0x80000000
+ram 0x100000000 0x180000000
+ram_dropped 0
+reserved_ignored 0
+panic_record 0
+initrd 0 0
+cmdline ""
+rng_seed_len 0
+opt console=0 vm=0 maxcpus=0 intc=0 cbom=0 watchdog=0 panic_reset=255 isa_add=- isa_unknown=0
+harts 8 over_limit 0 duplicates 0 boot_index 0 cores 8
+hart 0 status=0 mmu=39 usable=1 reason=None core=0 cbo=64/64/64 intc_ph=0x1f plic_s=1 imsic=0
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zfh,zkt,zvkt,sstc,svpbmt,svinval,svnapot,sscofpmf,zic64b
+hart 1 status=0 mmu=39 usable=1 reason=None core=1 cbo=64/64/64 intc_ph=0x20 plic_s=3 imsic=0
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zfh,zkt,zvkt,sstc,svpbmt,svinval,svnapot,sscofpmf,zic64b
+hart 2 status=0 mmu=39 usable=1 reason=None core=2 cbo=64/64/64 intc_ph=0x21 plic_s=5 imsic=0
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zfh,zkt,zvkt,sstc,svpbmt,svinval,svnapot,sscofpmf,zic64b
+hart 3 status=0 mmu=39 usable=1 reason=None core=3 cbo=64/64/64 intc_ph=0x22 plic_s=7 imsic=0
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zfh,zkt,zvkt,sstc,svpbmt,svinval,svnapot,sscofpmf,zic64b
+hart 4 status=0 mmu=39 usable=1 reason=None core=4 cbo=64/64/64 intc_ph=0x23 plic_s=9 imsic=0
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zfh,zkt,zvkt,sstc,svpbmt,svinval,svnapot,sscofpmf,zic64b
+hart 5 status=0 mmu=39 usable=1 reason=None core=5 cbo=64/64/64 intc_ph=0x24 plic_s=11 imsic=0
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zfh,zkt,zvkt,sstc,svpbmt,svinval,svnapot,sscofpmf,zic64b
+hart 6 status=0 mmu=39 usable=1 reason=None core=6 cbo=64/64/64 intc_ph=0x25 plic_s=13 imsic=0
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zfh,zkt,zvkt,sstc,svpbmt,svinval,svnapot,sscofpmf,zic64b
+hart 7 status=0 mmu=39 usable=1 reason=None core=7 cbo=64/64/64 intc_ph=0x26 plic_s=15 imsic=0
+  ext_dt i,m,a,f,d,c,v,zicsr,zifencei,zba,zbb,zbc,zbs,zicbom,zicboz,zicbop,zicntr,zihpm,zicond,zihintpause,zfh,zkt,zvkt,sstc,svpbmt,svinval,svnapot,sscofpmf,zic64b
+unknown_ext_names 8 bad_block_sizes 0 ignored_props 0
+intc Plic rejected=0 plic_present=1 aia_present=0
+plic 0xe0000000 0x4000000 ndev=159
+console ns16550 0xd4017000 0x100 shift=2 width=4 clock=0 baud=115200
+irq_specs 15 dropped=0 conflicts=0 38:0 61:0 58:0 19:0 64:0 72:0 42:0 117:0 131:0 133:0 142:0 143:0 125:0 99:0 101:0
+has_pcie 1

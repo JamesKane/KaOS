@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// What the bootloader adds to the mainline k3-com260-ifx tree: 16 GiB of memory from 4 GiB
+// (LLD-01.6 §8 ram_span_test: the K3's direct map starts at 0x1_0000_0000).
+/ {
+	memory@100000000 {
+		device_type = "memory";
+		reg = <0x1 0x0 0x4 0x0>;
+	};
+	chosen {
+		bootargs = "console=ttyS0,115200 kaos.vm=sv39";
+	};
+};
