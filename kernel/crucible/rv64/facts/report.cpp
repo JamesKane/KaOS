@@ -43,6 +43,10 @@ u32 vformat(char* out, u32 cap, const char* fmt, __builtin_va_list ap)
             continue;
         }
         ++f;
+        u32 width = 0;   // %0Nx / %0Nu: zero-padded to N digits
+        if (*f == '0')
+            while (*f >= '0' && *f <= '9')
+                width = width * 10 + u32(*f++ - '0');
         u32 longs = 0;
         while (*f == 'l') {
             ++longs;
@@ -73,7 +77,13 @@ u32 vformat(char* out, u32 cap, const char* fmt, __builtin_va_list ap)
                 const u64 v = longs == 0 ? __builtin_va_arg(ap, unsigned)
                               : longs == 1 ? __builtin_va_arg(ap, unsigned long)
                                            : __builtin_va_arg(ap, unsigned long long);
-                put_unsigned(o, v, *f == 'x' ? 16 : 10);
+                const u32 base = *f == 'x' ? 16 : 10;
+                u32 digits = 1;
+                for (u64 t = v / base; t != 0; t /= base)
+                    ++digits;
+                for (; digits < width; ++digits)
+                    o.put('0');
+                put_unsigned(o, v, base);
                 break;
             }
             case '%': o.put('%'); break;

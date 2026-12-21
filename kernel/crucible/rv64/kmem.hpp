@@ -6,6 +6,8 @@
 // the frame table, and the frame allocator's per-core magazines.
 #pragma once
 
+namespace kaos::boot { class Report; }
+
 #include <cstdint>
 
 #include "layout.hpp"
@@ -54,7 +56,7 @@ struct BootMemory {
 // line into f.opt (step 3): the mode (and the switch to Sv48), the span, the boot allocator, the
 // direct map, the blob copy, the early window's removal, the upper half's fixed tables and the
 // frame table. Panics on any failure. Per-core areas are M3.harts' (LLD-01.1 §3.3).
-BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size);
+BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Report* report);
 
 // LLD-02.4 §5.2. boot_alloc panics if it cannot give the frames, or after the frame table closed
 // it. frame_alloc and frame_free are order-0 frames through this core's magazine.
@@ -64,6 +66,10 @@ void frame_free(u32 pfn);
 
 // One page at KVA_BOOT_WINDOW's last slot with the leaf bits `perm` (the boot probes' scratch
 // translation, LLD-01.3 §4.8), and its removal. One at a time.
+// Step 10 and the kernel's own devices (LLD-01.1 §4.8): [pa, pa + len) mapped at the next free
+// KVA_DEVICE address with `perm` (PTE_KERN_RW, PBMT IO where the hart has Svpbmt); 0 when a
+// table cannot be had. Before the seal only: the tables below the fixed device entries.
+uptr kmap_device(u64 pa, u64 len, u64 perm);
 uptr scratch_map(u64 pa, u64 perm);
 void scratch_unmap();
 

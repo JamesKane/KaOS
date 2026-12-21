@@ -44,10 +44,8 @@ target_include_directories(kaos_boot_facts PRIVATE
   ${KAOS_SRC}/lib/fdt/include ${KAOS_SRC}/kernel/include ${KAOS_SRC}/kernel/crucible/rv64)
 target_compile_options(kaos_boot_facts PRIVATE -O1)
 target_compile_definitions(kaos_boot_facts PRIVATE KAOS_DEBUG=1)
-add_test(NAME kernel.facts-undefined
-  COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DLIB=$<TARGET_FILE:kaos_boot_facts>
-          -P ${KAOS_SRC}/cmake/check-undefined.cmake)
-set_tests_properties(kernel.facts-undefined PROPERTIES LABELS check)
+# The facts are linked into the kernel (M1.console): its --no-undefined link and
+# check-kernel-symbols replace the archive's own undefined-symbol check.
 
 if(EXISTS ${KAOS_SRC}/kernel/CMakeLists.txt)
   add_subdirectory(${KAOS_SRC}/kernel ${CMAKE_BINARY_DIR}/kernel)

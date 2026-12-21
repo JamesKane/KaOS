@@ -188,7 +188,7 @@ void frame_free(u32 pfn)
     mem::free0<FW>(g_node, g_mags[c->index], pfn);
 }
 
-BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size)
+BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Report* report)
 {
     BootMemory bm{};
     bm.load_pa = load_pa;
@@ -197,7 +197,7 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size)
     // Step 4 and 5: the mode, the span, the direct map's addresses.
     if (try_sv48(f)) g_vm_mode = VmMode::Sv48;
     const u8 vm = g_vm_mode == VmMode::Sv48 ? 48 : 39;
-    g_dmap_pa_base = boot::apply_span(f, vm);
+    g_dmap_pa_base = boot::apply_span(f, vm, report);
     g_dmap_va_base = vm == 48 ? layout::DMAP_BASE_SV48 : layout::DMAP_BASE_SV39;
     boot::check_initrd_overlap(f, load_pa, image_size);
 
@@ -277,6 +277,30 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size)
     bm.frames_total = g_node.frames_total;
     bm.frames_free = g_node.frames_free;
     return bm;
+}
+
+namespace {
+struct DevicePhys {
+    u64* table(u64 pa) { return static_cast<u64*>(phys_to_virt(pa)); }
+    u64 take_table()
+    {
+        const u32 p = frame_alloc(true);
+        return p ? mem::pa_of(p) : 0;
+    }
+};
+constinit uptr g_device_next = layout::KVA_DEVICE;
+}  // namespace
+
+uptr kmap_device(u64 pa, u64 len, u64 perm)
+{
+    if ((pa | len) & (PAGE_SIZE - 1) || len == 0) kpanic("kmap_device unaligned", pa);
+    const uptr va = g_device_next;
+    if (va + len > layout::KVA_DEVICE + u64(layout::KVA_DEVICE_TABLES) * GIGA) return 0;
+    DevicePhys ph;
+    if (sv::kmap(kernel_root(), ph, va, pa, len, perm, 0) != sv::KStatus::ok) return 0;
+    sfence_all();
+    g_device_next = va + len;
+    return va;
 }
 
 uptr scratch_map(u64 pa, u64 perm)

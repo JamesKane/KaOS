@@ -7,3 +7,4 @@ include(${KAOS_SRC}/cmake/KaosQemu.cmake)
 set(kernels ${KAOS_BUILD_ROOT}/kernel-rv64/kernel)
 
 kaos_add_qemu_test(${CMAKE_CURRENT_SOURCE_DIR}/selftests.qtest KERNEL_DIR ${kernels})
+kaos_add_qemu_test(${CMAKE_CURRENT_SOURCE_DIR}/console.qtest KERNEL_DIR ${kernels})

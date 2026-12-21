@@ -590,11 +590,15 @@ KTEST_CASE(report_format, facts_entries)
 
 KTEST_CASE(report_format, formatter)
 {
-    char b[16];
+    char b[32];
     CHECK(format(b, sizeof b, "%d %u %x", -5, 7u, 255u) == 7 && std::strcmp(b, "-5 7 ff") == 0);
     CHECK(format(b, sizeof b, "%llx", 0x123456789abcdefull) == 15);
     CHECK(format(b, 4, "%s", "abcdef") == 3 && std::strcmp(b, "abc") == 0);
     CHECK(format(b, sizeof b, "100%%") == 4 && std::strcmp(b, "100%") == 0);
+    // Zero-padded width (the boot lines' 16-digit hex), never truncating a longer number.
+    CHECK(format(b, sizeof b, "0x%016llx", 0x80200000ull) == 18 && std::strcmp(b, "0x0000000080200000") == 0);
+    CHECK(format(b, sizeof b, "%04u|%02x", 7u, 0x1234u) == 9 && std::strcmp(b, "0007|1234") == 0);
+    CHECK(format(b, sizeof b, "%016llx", ~0ull) == 16 && std::strcmp(b, "ffffffffffffffff") == 0);
 }
 
 // ---- command line and rng-seed (§4.7, §4.8) --------------------------------------------------

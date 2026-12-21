@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// Core 0's record, the stack protector, and kernel_main. kernel_main proves the entry (it runs
-// in the upper half on the boot stack and says where it was loaded), then runs LLD-01.1 §4.6's
-// steps 2-9: the devicetree and command line, the VM mode, the direct map, the blob copy and the
-// frame table. It checks them and prints one line; then the trap path (M2.trap) and its self-test,
-// which prints its own line and parks. M1.console brings the console and the boot lines of steps
-// 1-3.
+// Core 0's record, the stack protector, and kernel_main: LLD-01.1 §4.6's steps 1-11 as far as
+// they exist. Step 1 is the early console and the banner (with the entry line, which proves the
+// kernel runs in the upper half and says where it was loaded); steps 2-3 the devicetree and the
+// command line; 4-9 the VM mode, the direct map, the blob copy and the frame table, checked and
+// printed in one line; 10 the kernel console on the stdout-path UART; 11 the trap path, the
+// probes and the platform report's console summary. Then the trap self-test (M2.trap), which
+// prints its own lines and parks.
 #include "boot.hpp"
+#include "console.hpp"
+#include "facts/report.hpp"
 #include "facts/facts.hpp"
 #include "kmem.hpp"
 #include "sbi_early.hpp"
@@ -22,11 +25,26 @@ using namespace kaos::crucible;
 namespace {
 
 constinit kaos::boot::BootFacts g_facts{};
+constinit kaos::boot::Report g_report{};   // LLD-01.6 §3.4: frozen when init starts
 
-void line(const char* k, u64 v)
+#ifndef KAOS_VERSION_STR
+#define KAOS_VERSION_STR "dev"
+#endif
+
+using ull = unsigned long long;
+
+// The platform line of the console summary (LLD-01.6 §3.4): mode, RAM, cores, the interrupt
+// controller, the timer, the console.
+void platform_line(const BootMemory& bm, bool sstc)
 {
-    sbi_early::puts(k);
-    sbi_early::puthex(v);
+    using kaos::boot::IntcKind;
+    const char* intc = g_facts.intc.kind == IntcKind::Plic     ? "plic"
+                       : g_facts.intc.kind == IntcKind::AiaMsi ? "aia"
+                                                               : "none";
+    console::printf("platform: %s ram %llu MiB cores %u/%u intc %s timer %s %llu Hz console %s\n",
+                    g_vm_mode == VmMode::Sv48 ? "sv48" : "sv39", ull((bm.frames_total * 4096) >> 20),
+                    g_facts.cores, g_facts.hart_count, intc, sstc ? "sstc" : "sbi", ull(g_facts.timebase_hz),
+                    console::sink_name(console::sink()));
 }
 
 // The memory self-test: the direct map translates and holds, a frame goes round the allocator,
@@ -75,26 +93,21 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
     g_core0.self = reinterpret_cast<uptr>(&g_core0);
     g_core0.index = 0;
     g_core0.hartid = boot_hart;
-    sbi_early::puts("\r\nKaOS entry: upper half pc=");
-    sbi_early::puthex(reinterpret_cast<uptr>(&kernel_main));
-    sbi_early::puts(" hart=");
-    sbi_early::puthex(boot_hart);
-    sbi_early::puts(" load_pa=");
-    sbi_early::puthex(load_pa);
-    sbi_early::puts(" dtb_pa=");
-    sbi_early::puthex(dtb_pa);
-    sbi_early::puts(" dtb_va=");
-    sbi_early::puthex(g_early_result.dtb_va);
-    sbi_early::puts(" dtb_magic=");   // read through the early window
-    sbi_early::puthex(__builtin_bswap32(*reinterpret_cast<const volatile u32*>(g_early_result.dtb_va)));
-    sbi_early::puts(" lottery=");
-    sbi_early::puthex(g_hart_lottery);
-    sbi_early::puts("\r\n");
+    // Step 1: the early console and the banner.
+    console::early_init();
+    console::printf("\nKaOS %s boot hart %llu console %s\n", KAOS_VERSION_STR, ull(boot_hart),
+                    console::sink_name(console::sink()));
+    console::printf("KaOS entry: upper half pc=0x%016llx hart=0x%016llx load_pa=0x%016llx dtb_pa=0x%016llx dtb_va=0x%016llx "
+                    "dtb_magic=0x%016llx lottery=0x%016llx\n",
+                    ull(reinterpret_cast<uptr>(&kernel_main)), ull(boot_hart), ull(load_pa), ull(dtb_pa),
+                    ull(g_early_result.dtb_va),
+                    ull(__builtin_bswap32(*reinterpret_cast<const volatile u32*>(g_early_result.dtb_va))),
+                    ull(g_hart_lottery));
 
     // Steps 2 and 3: the devicetree, through the early window, and the command line.
     const auto* dtb = reinterpret_cast<const u8*>(g_early_result.dtb_va);
     const u32 dtb_size = __builtin_bswap32(*reinterpret_cast<const u32*>(dtb + 4));
-    const auto pr = kaos::boot::parse(std::span<const u8>(dtb, dtb_size), boot_hart, g_facts);
+    const auto pr = kaos::boot::parse(std::span<const u8>(dtb, dtb_size), boot_hart, g_facts, &g_report);
     if (pr.error != kaos::boot::Error::Ok) kpanic(kaos::boot::error_name(pr.error), pr.detail);
     g_facts.dtb_pa = dtb_pa;
     g_facts.dtb_size = dtb_size;
@@ -102,28 +115,23 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 
     // Steps 4 to 9.
     const u64 image_size = u64(__image_end - __image_start);
-    const BootMemory bm = boot_memory(g_facts, load_pa, image_size);
+    const BootMemory bm = boot_memory(g_facts, load_pa, image_size, &g_report);
     const u32 copy_magic =
         __builtin_bswap32(*reinterpret_cast<const volatile u32*>(dmap_va(g_facts.dtb_copy_pa)));
-    sbi_early::puts(g_vm_mode == VmMode::Sv48 ? "KaOS memory: sv48" : "KaOS memory: sv39");
-    line(" dmap=", g_dmap_va_base);
-    line(" dmap_pa=", g_dmap_pa_base);
-    line(" ranges=", bm.dmap_ranges);
-    line(" dmap_bytes=", bm.dmap_bytes);
-    line(" tables=", bm.boot_tables);
-    line(" window=", bm.window_slots);
-    line(" boot_pages=", bm.boot_pages);
-    line(" frames=", bm.frames_total);
-    line(" free=", bm.frames_free);
-    line(" copy_magic=", copy_magic);
-    sbi_early::puts(" selftest=");
-    sbi_early::puts(memory_selftest(bm));
-    sbi_early::puts("\r\n");
+    console::printf("KaOS memory: %s dmap=0x%016llx dmap_pa=0x%016llx ranges=0x%016llx dmap_bytes=0x%016llx tables=0x%016llx "
+                    "window=0x%016llx boot_pages=0x%016llx frames=0x%016llx free=0x%016llx copy_magic=0x%016llx selftest=%s\n",
+                    g_vm_mode == VmMode::Sv48 ? "sv48" : "sv39", ull(g_dmap_va_base), ull(g_dmap_pa_base),
+                    ull(bm.dmap_ranges), ull(bm.dmap_bytes), ull(bm.boot_tables), ull(bm.window_slots),
+                    ull(bm.boot_pages), ull(bm.frames_total), ull(bm.frames_free), ull(copy_magic),
+                    memory_selftest(bm));
+
+    // Step 10: the kernel console.
+    const auto& hart = g_facts.harts[g_facts.boot_index];
+    console::kernel_init(g_facts, hart.ext.has(kaos::boot::Ext::svpbmt));
 
     // M2.trap: the trap path's stack words, the CMO and Svpbmt probes, vlenb, then the trap
     // self-test in U-mode (it prints its line and parks).
     trap_init(g_core0);
-    const auto& hart = g_facts.harts[g_facts.boot_index];
     const CacheFacts cache = cache_probe(g_facts);
     cache::set_facts(cache);
     probe_vlenb(hart.ext.has(kaos::boot::Ext::v));
@@ -132,6 +140,18 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
     // space (LLD-01.5 §4.6, §4.8; boot step 13's place).
     g_svinval = hart.ext.has(kaos::boot::Ext::svinval);
     tlb_init(1);
+
+    // Step 11's report: the facts, the SBI, the probes; the console summary.
+    kaos::boot::report_facts(g_facts, g_report);
+    console::report_boot(g_report, g_hart_lottery);
+    g_report.add(kaos::boot::ReportKind::Vlenb, kaos::boot::Severity::Info, 0, 0, g_vlenb, "vlenb %llu",
+                 ull(g_vlenb));
+    g_report.add(kaos::boot::ReportKind::AsidBits, g_tlb.asid_bits() ? kaos::boot::Severity::Info
+                                                                      : kaos::boot::Severity::Degraded,
+                 0, g_tlb.asid_bits(), 0, "%u ASID bits", g_tlb.asid_bits());
+    platform_line(bm, hart.ext.has(kaos::boot::Ext::sstc));
+    g_report.summary(console::line_sink, nullptr);
+
     seal_upper_half();
     trap_selftest(g_core0, g_facts, cache);
 }

@@ -18,6 +18,7 @@ set(KAOS_KERNEL_SOURCES
   ${R}/usercopy.S
   ${R}/trap.cpp
   ${R}/kspace.cpp
+  ${R}/console.cpp
   ${R}/trap_selftest.cpp
   ${R}/utest.S
   ${KAOS_SRC}/kernel/core/libc/string.cpp)
@@ -54,7 +55,7 @@ function(kaos_kernel_flavour target stem image debug opt flaws)
     ${KAOS_SRC}/lib/memory/include ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/fdt/include)
   target_link_libraries(${target} PRIVATE kaos_boot_facts)
   target_compile_definitions(${target} PRIVATE KAOS_DEBUG=${debug} KAOS_CRUCIBLE_DIR=crucible/rv64
-    KAOS_TRAP_FLAWS=${flaws})
+    KAOS_TRAP_FLAWS=${flaws} KAOS_VERSION_STR="${KAOS_VERSION}")
   target_compile_options(${target} PRIVATE ${opt})
   target_link_options(${target} PRIVATE
     -Wl,-T,${ld} -Wl,--gc-sections -Wl,--no-undefined -Wl,--error-unresolved-symbols

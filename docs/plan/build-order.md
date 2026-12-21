@@ -58,7 +58,7 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | M1.entry | Entry assembly, linker script, early tables, the upper half | L | B.super | LLD-01.1 |
-| [ ] | M1.console | Early console and boot lines; `kernel_main`'s steps 1–3 (banner, devicetree through the early window, command line) | S | M1.entry | LLD-01.1 |
+| [x] | M1.console | Early console and boot lines; `kernel_main`'s steps 1–3 (banner, devicetree through the early window, command line) | S | M1.entry | LLD-01.1 |
 | [x] | M1.dt | Devicetree reader, boot facts, the platform report | M | B.super | LLD-01.6 |
 | [x] | M1.frames | Frame table | M | M1.dt | LLD-02.4 |
 | [x] | M1.ktables | Permanent kernel page tables and the direct map | M | M1.entry, M1.frames | LLD-01.5 |
@@ -262,7 +262,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 |---|---|---|---|---|
 | D-1 | open | M1.entry | `_secondary_start`, the start blocks and the trampoline root (LLD-01.1 §3.5, §4.7), written where they can be tested on several harts | M3.harts |
 | D-2 | closed | M1.entry | The stand-in `kernel_trap_entry` in `entry.S`, which reports like `early_trap`, replaced by LLD-01.2's vector. Done: `entry.S` installs `trap_entry` (trap.S) with `sscratch` = 0 | M2.trap |
-| D-3 | open | M1.entry | `kernel_main` is a stub that prints where it runs and parks; the boot order of LLD-01.1 §4.6 steps 1–3 replaces it, linking the boot facts into the kernel and retiring the `kernel.facts-undefined` test | M1.console |
+| D-3 | closed | M1.entry | `kernel_main` is a stub that prints where it runs and parks; the boot order of LLD-01.1 §4.6 steps 1–3 replaces it, linking the boot facts into the kernel and retiring the `kernel.facts-undefined` test | M1.console |
 | D-4 | open | M1.entry | The QEMU smoke tests `kernel.entry-qemu.*` (a fixed 5 s timeout, the stub's output line) replaced by `boot-qemu-1` through the runner | M1.qtest |
 | D-5 | open | M1.entry | A test of `secondary_main`'s self-stop (`status = 0xBAD`, `HART_CLASS_MISMATCH`). The K3 never exercises it: the vendor tree's A100 harts lack `h` and list the same vector extensions as the X100s, so check 5 of LLD-01.6 §4.5 rejects them before they are started. The test must force a mismatch, such as a debug `kaos.test.*` option faking `vlenb` on one secondary | M3.harts |
 | D-6 | closed | M2.barriers | `cache::probe()` (LLD-01.3 §4.7, §4.8): the CMO and `PBMT` probes under a trap guard, `senvcfg`, and `set_facts` from the boot facts; until then the facts stay at their defaults (no `Zicbom`, coherent). Done: `cache_probe` (trap.cpp) runs each CMO and the `Svpbmt` load under the `.ex_guard` trap guard, writes `senvcfg` and reads it back, and `kernel_main` passes the result to `set_facts`; on the boot hart only (D-39) | M2.trap |
@@ -294,7 +294,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-32 | open | M4.pins | LLD-02.1's call table gives `cap_close` only `a0 h`, but LLD-02.3 §4.9 closes with a `DESTROY` flag: add the flags argument to the ABI | M5.calls |
 | D-33 | closed | M1.ktables | `sv/`'s user-space interface (LLD-01.5 §5.2) beside `ktables.hpp`; `g_upper_sealed` set at boot step 13 and the debug check at every `space_create` that a user root's kernel entries equal the kernel root's (`sv_upper_half`, LLD-01.5 §4.8, §8) | M3.tables |
 | D-34 | open | M1.ktables | Boot step 9's per-core areas for every usable core and core 0's move to its per-core stack (`switch_stack`, LLD-01.1 §3.3, §4.6) | M3.harts |
-| D-35 | open | M1.ktables | `kernel_main` parses the devicetree and applies the span with no `Report`, and prints through the legacy SBI console: the console of steps 1 and 10, the boot lines, and the report entries `parse` and `apply_span` give (RAM_DROPPED, RESERVED_IGNORED...) | M1.console |
+| D-35 | closed | M1.ktables | `kernel_main` parses the devicetree and applies the span with no `Report`, and prints through the legacy SBI console: the console of steps 1 and 10, the boot lines, and the report entries `parse` and `apply_span` give (RAM_DROPPED, RESERVED_IGNORED...) | M1.console |
 | D-36 | open | M1.ktables | `kernel.memory-qemu.*` (the memory line and its self-test) move to `tools/qemu-run` with `boot-qemu-1`, as `kernel.entry-qemu.*` do | M1.qtest |
 | D-37 | open | M1.ktables | `frames_total` and `frames_free` into the support page (LLD-02.4 §4.1 step 4, LLD-02.1 §4.9) | M5.calls |
 | D-38 | open | M2.trap | The core's side of the exits (LLD-01.2 §4.4, §5): `exit_to_user(Core&, Thread&, ExitKind)` over the core's thread, with step 1 (`ctx_enter` for a thread that is not the core's last), step 2 (the `satp` switch) and `cur_frame`; `enter` replaces `set_enter`'s self-test upcall; vector areas past one frame (`vlenb` > 128) taken contiguous at `thread_create` (§3.4); the trap self-test's three threads become real threads | M5.threads |
@@ -313,3 +313,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-51 | open | M3.tables | The remote halves: `Platform::shootdown` and `flush_all_others` (they panic on core 0 now); `tlb_checks` (10⁵ random operations, T1–T5 with one control each), `shoot_no_deadlock`, `tlb_stress_qemu`; decide whether the rollover's eager remote `FLUSH_ALL` stays, since the join fence already keeps T4, and restate the T4 controls of LLD-01.5 §8 and LLD-01.8 §8 accordingly | M3.shoot |
 | D-52 | open | M3.tables | The ASID width probed on each secondary and a disagreeing hart stopped; `ASID_BITS` in LLD-01.6's report (`asid_probe_qemu`) | M3.harts |
 | D-53 | open | M3.tables | `sv::clear_ad` and `sv::dmap_remove_block`/`dmap_restore_block` (LLD-01.5 §5.2), for LLD-02.4's P2 `SCAN` and attribute pool | P2.clone |
+| D-54 | open | M1.console | Entropy at boot: the `seed` CSR probe, `rng-seed`'s bytes, timer jitter, the `ENTROPY` report entry and its place in the `platform:` line, and `__stack_chk_guard` reseeded from it (HLD-01 §4.12, LLD-01.6 §3.4, LLD-12.6 §4.2) | M5.first |
+| D-55 | open | M1.console | The panic path's console: SBI DBCN if present, else the UART's registers directly, ignoring the console lock and leases (HLD-01 §4.11); `kpanic` still writes through the legacy SBI console | M10.panic |
+| D-56 | open | M1.console | The console lease: once the console driver holds the UART, the kernel stops its UART writes and keeps only the log ring (HLD-01 §4.11, R-01.12) | M9.leases |
+| D-57 | open | M1.console | The K1 UART: the unit-enable bit and the 4-byte stride checked on the RV2 (HLD-01 §4.11, K1 spec 11); the console line's `KaOS` banner seen on the board | P2.k1 |

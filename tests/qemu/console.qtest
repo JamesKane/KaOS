@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The console's choices (HLD-01 §4.11, LLD-01.6 §4.7): kaos.console=sbi keeps the SBI console
+# past step 10, under Sv48 on four harts; the summary still prints.
+configs   virt-sv48-4
+kernel    debug
+timeout   30
+cmdline   kaos.console=sbi kaos.vm=sv48
+expect    ^KaOS [0-9a-z.+-]+ boot hart [0-9]+ console sbi-dbcn$   within 10
+expect    ^platform: sv48 .* console sbi-dbcn$
+expect    ^platform unsupported: IOMMU
+expect    ^KaOS trap: .* selftest=ok$
+forbid    ^PANIC
+forbid    console uart

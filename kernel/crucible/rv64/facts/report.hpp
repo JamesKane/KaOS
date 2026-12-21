@@ -42,7 +42,8 @@ static_assert(sizeof(ReportPages) == KAOS_REPORT_PAGES * 4096);
 
 class Report {
 public:
-    // Formats `text` with a bounded printf subset: %s %c %d %u %x %ld %lu %lx %lld %llu %llx %%.
+    // Formats `text` with a bounded printf subset: %s %c %d %u %x %ld %lu %lx %lld %llu %llx %%,
+    // and a zero-padded width on u and x (%016llx).
     [[gnu::format(printf, 7, 8)]]
     void add(ReportKind kind, Severity sev, u32 subject, u64 a, u64 b, const char* fmt, ...);
 
