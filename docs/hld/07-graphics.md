@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-07 — Graphics, Windows and Input
 
-> **Status:** Accepted (2026-12-21). **Implements:** G-1, G-4, KD-7, KD-8, KD-10, KD-14,
-> KD-16, KD-17. **Depends on:** [01-architecture](../01-architecture.md),
+> **Status:** Accepted (2026-12-21); version 2 in Review (HIG-D9 to D13: window memory,
+> the usable area, tile presets, the theme schema and packages, effects, the shortcut
+> layer; HLD-07-D16 to D21). **Implements:** G-1, G-4, KD-7, KD-8, KD-10, KD-14,
+> KD-16, KD-17, KD-22. **Depends on:** [01-architecture](../01-architecture.md),
 > [HLD-02](02-kernel.md) (sealed memory, timelines, doorbells, slices),
 > [HLD-04](04-messaging.md) (loopers, connections), [HLD-05](05-drivers.md) (display,
 > GPU and input drivers), [HLD-03](03-system-services.md) (manifests, policy).
@@ -96,11 +98,12 @@ renders through AGG.
 
 | Component | Domain | Job |
 |---|---|---|
-| `app_server` | own | Window manager, compositor, cursor, screens, font catalogue, focus, workspaces |
+| `app_server` | own | Window manager, compositor, cursor, screens, font catalogue, focus, workspaces, window memory, the theme engine |
 | `input_server` | own | Input devices, keymaps, pointer acceleration, routing to the app_server |
 | Input add-on hosts | one per third-party add-on | Filters and input methods outside the input_server |
 | Display drivers | one per controller ([HLD-05](05-drivers.md)) | Mode setting, planes, page flips, vblank events |
-| `libinterface` (client) | in each application | `BWindow`, `BView`, KRender, text, fonts, the window protocol |
+| `libinterface` (client) | in each application | `BWindow`, `BView`, KRender, text, fonts, the window protocol, the theme engine |
+| Theme importer | own, started per import | Checks a theme package or palette and writes the canonical theme record the app_server reads (HLD-07-D19) |
 | GPU driver | own, later | Contexts, memory, submission, slices (§4.11) |
 
 ### 4.2 Connections
@@ -268,6 +271,40 @@ driver (§4.11).
   tab sliding (shift-drag) and window stacking (Stack & Tile) work with both
   (HLD-07-D14). Controls in the Interface Kit (`BButton`, `BMenuBar`, `BScrollBar` and the rest) draw
   through the same theme data, so P6 changes data and drawing code, not the API.
+- **Theme data is a versioned role schema** (KD-22, HLD-07-D18). Every theme declares
+  the schema version it targets. The schema names every semantic role of the
+  [HIG](../hig/01-hig.md) §15.3, the focused and unfocused window borders, a 16-slot
+  terminal (ANSI) palette and the symbol ink; one role map may carry light, dark and
+  high-contrast flavours. A newer schema loads an older theme and fills the new roles
+  from documented defaults, so a theme never stops working after an update. One theme
+  engine, a library shared by the app_server's decorator and the Interface Kit, resolves
+  roles to colours and metrics: where a theme gives no bevel highlight and shadow, the
+  engine derives them from each surface role, so a flat palette still draws every depth
+  state distinguishably (HIG H-15.18). The theme also supplies a **symbol set**: vector
+  glyphs (window gadgets, Deskbar status, toolbar and alert glyphs) that KRender draws,
+  sized from the system font and coloured from roles. Programs ask for a symbol by name,
+  never by code point (HIG H-15.21).
+- **Theme packages are untrusted documents** (HLD-07-D19). A package may cover chrome,
+  controls, icons, pointers, sounds, the symbol set, the terminal palette, the boot and
+  login screens and the backdrop, and travels as one file. The app_server never parses a
+  package: a **theme importer** running in its own domain, like a translator
+  (HLD-11-D8), checks the package against its schema version, runs the contrast checks
+  (HIG H-15.8, H-15.9) and writes a **canonical theme record**, a bounded binary form
+  that the app_server and the theme engine read with a small, fuzzed reader. Palette
+  import and export (base16, Catppuccin, iTerm2) are features of the same importer and
+  of the Appearance preferences, not of the server. Applying a theme follows Use, Save
+  and Cancel (KD-22): the app_server keeps the previous record until the user saves, and
+  Cancel or Esc swaps it back in one composition.
+- **Effects are separate switches** (HLD-07-D20). Blur, translucency and motion are each
+  a flag in theme data and in Appearance, off unless the user or the theme turns them
+  on, and the compositor drops each one while the user's Reduce transparency or Reduce
+  motion setting is on. Blur and translucency are composition-time effects on the
+  backdrop behind a surface; the importer measures the contrast floor over the worst
+  region of backdrop an effect can show. No effect may delay input or the first frame
+  of feedback: an animation is driven by the compositor's frame events, starts on the
+  frame the change is committed, and is cut short by the next input. On the
+  software-composition path an effect that would miss the composition deadline is
+  dropped for that frame rather than delaying it (R-07.4; Q-07.12).
 - **Menu placement is a user preference** (KD-22, HLD-07-D13). In **per-window** mode a
   `BMenuBar` draws inside its window, as in BeOS. In **global** mode the app_server
   owns one menu-bar surface along the top edge of each screen and shows the menus of
@@ -284,7 +321,39 @@ driver (§4.11).
   scrolling. Sticky menus and menus at the pointer are
   options, and an open menu never stops other programs drawing. Shortcuts, menu search
   and keyboard access to menus (CP-2, CP-14 in the [HIG survey](../hig/00-survey.md))
-  work the same in every mode.
+  work the same in every mode. The always-visible global bar carries the focused
+  program's menus and the system's own items only; third-party status items live on
+  the Deskbar's shelf ([HLD-11](11-api-and-kits.md) §4.1, `BDeskbar`), so status never
+  crowds out a program's menus (HIG H-3.11a).
+- **The usable area** (HLD-07-D17). The app_server keeps, for each screen, a usable
+  area: the screen less the edge strips that system furniture reserves. Only two things
+  may reserve a strip: the global menu bar, drawn by the app_server itself, and the
+  Deskbar, by a capability its manifest grants ([HLD-03](03-system-services.md)); no
+  other program can. The Deskbar reserves the strip of whatever form it is in: a corner
+  form reserves none, a taskbar or dock layout along an edge reserves that edge, and the
+  folded strip reserves its own thickness. Zoom, the tile presets and the placement of
+  new windows use the usable area. A full-screen window covers the screen but not the
+  folded Deskbar strip, so the user can always reach the Deskbar (HIG H-3.8). There is
+  no other dock or panel surface (KD-22).
+- **Window memory** (KD-22, HLD-07-D16). The app_server remembers each window's frame,
+  workspace and stacking group, and restores them when the program opens the same
+  window again, in the same session or a later one; the program does nothing (HIG
+  H-4.14). The record is keyed by the program's signature and a **window key**, which
+  the Interface Kit takes from the window's name unless the program sets one
+  (Q-07.11), and is kept in the user's app_server settings. When a remembered window
+  is created, the remembered frame replaces the frame the program passed. If the
+  remembered frame falls outside every current display, the window is moved onto the
+  nearest display and then scaled to fit its usable area. Modal, floating and
+  borderless looks, menus and alerts are not remembered; a program may opt a window
+  out with a window flag (Tracker does, because it keeps each folder's place in the
+  folder's own attributes, as in BeOS).
+- **Tiling**: Stack & Tile keeps Haiku's drag gestures. The window menu (secondary click
+  on a title bar or tab, drawn by the app_server) adds Tile ▸ with halves, thirds and
+  quarters of the usable area. Dragging a window to a screen edge or corner offers the
+  same presets with a preview drawn by the compositor before release; the edge the
+  Deskbar occupies is excluded, and the user can turn edge-drag tiling off. Overlapping
+  windows stay the default, and a tiled window is an ordinary window with a frame
+  (HIG H-4.20).
 - **Workspaces**: up to 32, each with its own screen mode and desktop colour, as in BeOS.
 - **Focus**: click to focus by default; focus follows mouse and "warp" as options, as in
   BeOS's Mouse preferences. Focus moves only by user action or by the focused program,
@@ -426,7 +495,7 @@ compositor. It is a later optimisation; its power domain is still an open questi
 | Part | Design |
 |---|---|
 | Devices | Built-in drivers for USB HID keyboards, mice and touch (from the USB stack, [HLD-05](05-drivers.md)), virtio-input (QEMU), GPIO keys and the P1 PMIC power key on the boards. Each device is a ring of raw events with timestamps from the driver's interrupt `Line` |
-| Keymaps | BeOS key codes and modifier model kept. A table maps USB HID usages to key codes; the keymap (key codes to UTF-8 by modifier state, dead keys) is the BeOS format extended with Unicode. Per-user setting |
+| Keymaps | BeOS key codes and modifier model kept. A table maps USB HID usages to key codes; the keymap (key codes to UTF-8 by modifier state, dead keys) is the BeOS format extended with Unicode. Per-user setting. Every keymap also has a **shortcut layer** (HLD-07-D21): while Command is held, a key resolves to the Latin letter it carries on that layout, or, on a layout without Latin letters, to the letter of a Latin base layout the keymap names. A shortcut therefore keeps its letter (Command+C is Copy) in every locale and layout (HIG-D9) |
 | Pointer | Acceleration by a speed-dependent curve, per device; scroll wheels and high-resolution scrolling as `B_MOUSE_WHEEL_CHANGED` with fractional deltas |
 | Touch | Multi-touch contacts as new messages (`B_TOUCH_BEGAN`, `B_TOUCH_MOVED`, `B_TOUCH_ENDED`, named in HLD-11); single-finger touch also synthesises mouse events for programs that know nothing of touch |
 | Input methods | `BInputServerMethod` kept; runs in its own domain; sends `B_INPUT_METHOD_EVENT` to the focused window through the input_server |
@@ -517,6 +586,12 @@ too). Hot-plug and EDID come from the HDMI TX's DDC on the K1 and from DP AUX on
 | **HLD-07-D13** | Per-window or global menu bar, by user preference (an on-demand global form is Q-07.10); in global mode the client sends a menu model and the app_server draws the bar | One placement for everyone; the client draws into a shared bar surface | KD-22. A model keeps the bar in the theme and stops a program drawing over another's menus |
 | **HLD-07-D14** | Title bar or tab, by user option, for every look; stacking works with both | Tab only (BeOS); title bar only | KD-22; BeOS shipped alternative decors |
 | **HLD-07-D15** | A per-screen density step (standard or comfort) beside the scale factor; metrics derive from the font size | One fixed density; a touch mode | KD-22; displays now range from HiDPI laptops to large external screens |
+| **HLD-07-D16** | The app_server remembers every ordinary window's frame, workspace and stack across sessions and applies it with no program code; off-display frames are moved onto the nearest display and fitted | Each program saves its own frames (BeOS, the Amiga's save-only rule) | KD-22, HIG-D11. Only a remembered default is consistent; the server already knows the screens to clamp against |
+| **HLD-07-D17** | A per-screen usable area; only the global menu bar and the Deskbar may reserve an edge strip, the Deskbar by a manifest capability; a full-screen window does not cover the folded Deskbar | Any program may reserve struts (X11 `_NET_WM_STRUT`); a separate dock surface | KD-22, HIG-D12. One piece of furniture, which programs cannot push aside or imitate |
+| **HLD-07-D18** | Theme data targets a versioned role schema; one theme engine derives missing depth from surface roles; symbols are vector glyphs requested by name | Unversioned colour lists; icon fonts addressed by code point | HIG-D13 (RS-1, RS-3, RS-6). Old themes keep working; imported flat palettes stay legible; symbols survive a theme change |
+| **HLD-07-D19** | Theme packages are parsed by an importer in its own domain, which writes a canonical record; the app_server reads only that record | The app_server parses packages | Rule 1: a shared package is untrusted, and the app_server has every window's authority |
+| **HLD-07-D20** | Blur, translucency and motion are separate opt-in switches, dropped under Reduce transparency or Reduce motion, and dropped for a frame rather than missing the composition deadline | One "effects" switch; effects on by default | HIG-D13 (RS-5), R-07.4. Effects must never cost legibility or latency |
+| **HLD-07-D21** | Each keymap has a shortcut layer that resolves Command+key to a Latin letter on every layout | Shortcuts follow the layout's letters (localised, as on the Amiga); shortcuts by physical position | HIG-D9. The letters printed in menus and documentation stay true on every layout |
 
 ## 9. LLDs needed
 
@@ -526,8 +601,9 @@ too). Hot-plug and EDID come from the HDMI TX's DDC on the K1 and from DP AUX on
 | LLD-G2 KRender | Interface to the coverage library; drawing-mode equations bit-exact with BeOS; patterns; clipping; the BPicture format; RVV kernels |
 | LLD-G3 Display protocol | Discovery records, atomic commit, plane and format lists, vblank events, hot-plug, EDID handling, power (DPMS) |
 | LLD-G4 Text | Font catalogue, fallback chains, glyph cache, `BFont` metrics at fractional scale, `BTextLayout` API |
-| LLD-G5 Input | Event records, keymap format, HID usage table, acceleration curve, touch messages, filter and method hosting |
-| LLD-G6 Window management | Looks, feels, Z-order rules, workspaces, focus model, decorator theme data in both chrome forms, the global menu-bar model protocol, density steps |
+| LLD-G5 Input | Event records, keymap format and its shortcut layer, HID usage table, acceleration curve, touch messages, filter and method hosting |
+| LLD-G6 Window management | Looks, feels, Z-order rules, workspaces, focus model, decorator theme data in both chrome forms, the global menu-bar model protocol, density steps, the usable area and strip reservation, window memory (key, record, clamping), the window menu and tile presets |
+| LLD-G8 Theme data | The role schema and its versioning, the canonical theme record and its reader, derived depth, the symbol set and its names, effect switches, the package format, the importer and palette mappings, the contrast checks |
 | LLD-G7 GPU (later) | Slice layout, PowerVR firmware interface over the KaOS driver model, Mesa window-system layer |
 | Driver LLDs | virtio-gpu, K1 DPU + HDMI TX, K3 DPU + DP (owned with [HLD-05](05-drivers.md)) |
 
@@ -545,6 +621,8 @@ too). Hot-plug and EDID come from the HDMI TX's DDC on the K1 and from DP AUX on
 | Q-07.8 | Font data licences (SIL OFL, Bitstream Vera) are not in KD-17's list; KD-17 should name permitted font and data licences | Owner |
 | Q-07.9 | Defaults on a fresh install for menu placement and chrome form: fixed defaults, or a first-run choice? | P6 |
 | Q-07.10 | Does the on-demand global menu bar (the Amiga's, summoned by a held key) earn a place beside the always-visible Mac-style bar, which may work better? | P6 prototypes |
+| Q-07.11 | The window key for window memory: is the window's name enough, or do programs with several windows of one kind (documents, inspectors) need the Kit to add a per-document key? Leaning: the name, plus the document's entry_ref when the window has one | LLD-G6 |
+| Q-07.12 | Can the software compositor afford blur on the RV2 at 1080p, or is blur GPU-only, with translucency alone on the software path? | SG-2 |
 
 ## 11. References
 

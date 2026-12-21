@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-11 — API, ABI and the Kits
 
-> **Status:** Accepted (2026-12-21). **Implements:** G-1, C-2, C-4, KD-3, KD-7, KD-11,
-> KD-13, KD-14, KD-15. **Depends on:** [00-charter](../00-charter.md),
+> **Status:** Accepted (2026-12-21); version 2 in Review (HIG-D9 to D13: standard
+> commands, window memory, the Deskbar API, theme roles and symbols; HLD-11-D10 to D12).
+> **Implements:** G-1, C-2, C-4, KD-3, KD-7, KD-11, KD-13, KD-14, KD-15, KD-22. **Depends on:** [00-charter](../00-charter.md),
 > [01-architecture](../01-architecture.md); every kit's own HLD (03–10).
 
 ## 1. Scope
@@ -106,19 +107,20 @@ Verdicts: **K** kept (same class and meaning, modernised signatures), **C** chan
 
 | Class | Verdict | Note |
 |---|---|---|
-| `BWindow`, `BView` | C | Same hooks; drawing runs client-side into a surface (KD-10); coordinates are `float` device-independent points with a scale factor for HiDPI |
+| `BWindow`, `BView` | C | Same hooks; drawing runs client-side into a surface (KD-10); coordinates are `float` device-independent points with a scale factor for HiDPI. A window's frame, workspace and stack are remembered by the app_server and restored with no program code (HIG-D11, HLD-07-D16): the window key defaults to the window's name and may be set by the program; a new window flag (**N**) opts a window out. `MoveTo`, `ResizeTo` and the constructor's frame still work; a remembered frame takes precedence only when the window is created |
 | `BRect`, `BPoint`, `BSize`, `BRegion`, `BPolygon`, `BShape`, `BGradient` | K | `BGradient` from Haiku |
 | `BBitmap` | C | Shared `Memory` surface; colour spaces gain sRGB-tagged and wide-gamut formats |
 | `BPicture` | K | Recorded on the client |
 | `BFont`, `be_plain_font` etc. | C | OpenType through FreeType and HarfBuzz (KD-14); `font_family` fixed-size arrays replaced by `BString` |
 | `BScreen` | C | Multiple screens, scale factor, refresh rate |
 | Controls: `BControl`, `BButton`, `BCheckBox`, `BRadioButton`, `BTextControl`, `BSlider`, `BColorControl`, `BStatusBar`, `BStringView`, `BBox`, `BTabView`, `BScrollBar`, `BScrollView`, `BListView`, `BOutlineListView`, `BTextView`, `BSeparatorView` | K | Restyled; accessibility roles added to each (**N**) |
-| Menus: `BMenu`, `BMenuBar`, `BMenuItem`, `BPopUpMenu`, `BMenuField`, `BSeparatorItem` | K | `BMenuBar` draws in its window or hands its model to the app_server's global bar, by user preference; no program change (KD-22, HLD-07 §4.6) |
+| Menus: `BMenu`, `BMenuBar`, `BMenuItem`, `BPopUpMenu`, `BMenuField`, `BSeparatorItem` | K | `BMenuBar` draws in its window or hands its model to the app_server's global bar, by user preference; no program change (KD-22, HLD-07 §4.6). **Standard commands** (**N**, HLD-11-D10): the Kit supplies the standard menus and items (File, Edit and the rest of the HIG's §5.2 set, in its order, with Undo and Redo first in Edit) from a command table. A program asks for a standard item by its command; the Kit sets its label from the Kit's own catalogue and its shortcut from the table, the same letter in every locale and layout (HIG-D9, D10). A program cannot change a standard item's shortcut, and a program shortcut that collides with a standard letter is refused, reported in debug builds |
 | `BAlert` | K | Lays out buttons in the Amiga order whatever order the program passes them in: the positive choice leftmost, Cancel rightmost. Return activates no button; the system modifier gives the outer buttons their keys; an alert the program raised on its own takes no keystrokes until the user acts (KD-22) |
 | Layout: `BLayout`, `BGroupLayout`, `BGridLayout`, `BLayoutBuilder` | N | From Haiku; BeOS had only frame-based layout, which fails with fonts and scale factors |
 | Replicants: `BDragger`, `BShelf` | K | A replicant runs in its **own** team and draws into a sub-surface; loading foreign code into another team's address space is rule 1 |
 | `BPrintJob` | K | Later phase |
-| `BDeskbar` | K | |
+| `BDeskbar` | C | The Deskbar is the only system furniture; there is no dock API (KD-22, HIG-D12). Programs may read the Deskbar's location and form, which gain the edge taskbar and the dock layout on the bottom, left and right edges; only the Deskbar's own preferences change them, so `SetLocation()` and `Expand()` from another team return `B_NOT_ALLOWED`. `AddItem()` puts a status item on the shelf as a replicant in its own team (HLD-11-D8); the user sets the shelf's capacity, order and hidden items, items beyond it go to a visible overflow control, and a program cannot query or force where its item sits (HLD-11-D12). A status item that shows a value (volume, brightness) receives `B_MOUSE_WHEEL_CHANGED` with the modifiers held, so the wheel adjusts it (HIG H-7.6). Pinning, launching and dropping files on entries belong to the Deskbar, not to this API |
+| Theme roles and symbols: `ui_color()`, `color_which`, symbols (**N**) | C | `color_which` grows to the theme's versioned role schema (HLD-07-D18); a role that a program's SDK did not know still resolves through the schema's defaults. Symbols are requested by name and drawn from the theme's vector set, sized from the system font and coloured from roles (HLD-11-D12, HIG H-15.21); the drawing call and the name list are set by LLD-G8 |
 | `BDirectWindow`, `BWindowScreen` | C | One "direct surface" API for games and video: a surface the app_server scans out without composing where it can |
 | `BInputDevice`, `BInputServerDevice`, `BInputServerFilter`, `BInputServerMethod` | K | input_server add-ons (HLD-07) |
 
@@ -156,7 +158,7 @@ Verdicts: **K** kept (same class and meaning, modernised signatures), **C** chan
 | Network Kit (Haiku): `BUrl`, `BHttpSession`, `BNetworkAddress`, `BNetworkInterface` | N | |
 | Mail Kit: `BMailMessage`, `BEmailMessage`, mail daemon API | C | Later phase |
 | OpenGL Kit: `BGLView` | C | Replaced by a Vulkan surface on a `BView` (`BVulkanView`, **N**) when a GPU driver exists; OpenGL through a Mesa-based library on top |
-| Locale Kit (Haiku): `BLocale`, `BLocaleRoster`, `BCatalog`, `BDateFormat`, `BNumberFormat`, `BCollator`, `BFormattingConventions` | N | On ICU4C (KD-14) |
+| Locale Kit (Haiku): `BLocale`, `BLocaleRoster`, `BCatalog`, `BDateFormat`, `BNumberFormat`, `BCollator`, `BFormattingConventions` | N | On ICU4C (KD-14). A catalogue translates menu labels, never shortcut letters (HIG-D9) |
 | Tracker add-on API (`process_refs`), Deskbar replicants | K | Tracker add-ons run in their own team, given the selected refs as capabilities |
 
 ### 4.2 Language: C++23, kit code
@@ -325,6 +327,9 @@ state (KD-19) never appears in an API type.
 | HLD-11-D7 | **Layout API from Haiku** is part of the Interface Kit | Frames only | Scale factors and font fallback break fixed frames |
 | HLD-11-D8 | **Replicants, translators and Tracker add-ons run in their own teams** | Load into the host, as BeOS | Charter §5.3 rule 1; decoders and third-party UI are untrusted |
 | HLD-11-D9 | **No theme opt-out.** Kit controls, menus, alerts and window chrome always draw with the user's theme. Programs choose colours for their own content through semantic roles (`ui_color` and new roles), never by restyling standard controls; there is no per-application theme override | A per-application theme or "don't theme me" flag | KD-22: the user owns the presentation. The theme cannot break metrics, signifiers or contrast, so applications have nothing to protect |
+| HLD-11-D10 | **Standard commands come from the Kit.** The Kit owns the standard menus' names, order and shortcut letters; programs ask for a standard item by command and cannot rebind its letter | Each program builds its own File and Edit menus, as in BeOS; localised letters (the Amiga) | KD-22, HIG-D9, D10. One table keeps every program's menus and shortcuts the same in every locale |
+| HLD-11-D11 | **Window memory needs no program code.** The app_server restores a window's frame; the program may only name the window key or opt out | A `BWindow` save/restore API each program must call | KD-22, HIG-D11. An opt-in rule is followed by some programs, so the desktop would not be consistent |
+| HLD-11-D12 | **Status items are replicants on a shelf the user bounds; there is no dock API; symbols are named** | A tray where programs choose order and visibility; a separate dock API; icon fonts addressed by code point | KD-22, HIG-D12, D13 (RS-4, RS-6). Programs cannot crowd the shelf or hide from the overflow; named symbols survive a theme change |
 
 ## 9. LLDs needed
 
@@ -334,6 +339,7 @@ state (KD-19) never appears in an API type.
 | LLD-11.2 Error and type code tables | The full `status_t` and type-code lists, their `errno` correspondence |
 | LLD-11.3 Add-on ABI record | `kaos_addon_abi` layout, per-kind entry points and versions |
 | LLD-11.4 KaOS Book tooling | Comment syntax, extractor, output format, example tests |
+| LLD-11.5 Standard commands | The command table (commands, menus, order, shortcut letters), the standard-item API, collision rules, how the table reaches the global menu bar's model |
 
 ## 10. Open questions
 

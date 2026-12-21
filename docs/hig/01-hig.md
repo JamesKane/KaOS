@@ -855,6 +855,15 @@ No candidate principle is rejected. CP-25 is adopted as process, not as a rule. 
 | KD-22 The user owns the presentation | HP-1; §4.2, §5.1, §9.2, §10, §11.2, §15.2 |
 | HLD-07-D7 Decorators are data, not add-ons | H-4.5, H-15.2 |
 | HLD-07-D13, D14, D15 | H-5.3, H-4.6, H-9.7 |
+| HLD-07-D16 Window memory in the app_server | H-4.14 |
+| HLD-07-D17 The usable area; only the Deskbar and the global bar reserve an edge | H-3.8, H-4.20 |
+| HLD-07-D18 Versioned role schema, derived depth, named symbols | H-15.16, H-15.18, H-15.21 |
+| HLD-07-D19 Theme packages through a confined importer | H-15.2, H-15.17, H-15.20 |
+| HLD-07-D20 Effects as separate opt-in switches | H-15.19, H-17.5 |
+| HLD-07-D21 The keymap's shortcut layer | H-6.6 |
 | HLD-11-D7 Haiku's layout API | H-9.1 |
 | HLD-11-D8 Replicants in their own teams | H-3.18 |
 | HLD-11-D9 No theme opt-out | H-8.4, H-15.3, H-15.5 |
+| HLD-11-D10 Standard commands from the Kit | H-5.6, H-5.7, H-6.6, §6.2 |
+| HLD-11-D11 Window memory needs no program code | H-4.14 |
+| HLD-11-D12 Status items on a bounded shelf; no dock API; named symbols | H-3.8, H-3.11a, H-7.6, H-15.21 |
