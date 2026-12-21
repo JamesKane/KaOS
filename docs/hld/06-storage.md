@@ -145,7 +145,7 @@ range, so a partition is a session, not a separate server (§4.3).
   client never needs to know the reach, the bus offset or the coherence of the device.
 - **Non-coherent DMA.** Slots are whole cache lines (64 bytes on the X60 and X100) and
   whole logical blocks. The driver library cleans before a device read of memory and
-  invalidates after a device write (`Zicbom`, HLD-05); the client touches a slot only
+  flushes before and after a device write (`Zicbom`, never `cbo.inval`; HLD-05, LLD-01.3); the client touches a slot only
   between submission and completion as the protocol allows.
 - **Errors.** Completions carry `Ok`, `IoError(lba)`, `Medium`, `Gone` (the device was
   removed: the lease ended as `GONE`), `Invalid`, `NoSpace` (thin devices).
@@ -523,7 +523,7 @@ a type computed by the registrar from the name and contents, not stored.
 | **FAT32** | SD cards, the boards' boot partitions, USB sticks | Read-write | None; `BEOS:TYPE` is computed (§4.11) |
 | **exFAT** | Large SD cards and sticks | Read-write (Microsoft published the specification in 2019) | None |
 | **ISO 9660** with Joliet and Rock Ridge | Install media, QEMU | Read-only | Rock Ridge's POSIX attributes only |
-| **bootfs** | The boot image the kernel hands `init` (Athanor 08 §1) | Read-only, `[New]` (LLD-06.7) | Yes: application signatures and types are needed before KFS mounts |
+| **bootfs** | The boot image the kernel hands `init` (Athanor 08 §1) | Read-only, `[New]` ([LLD-01.7](../lld/01.7-bootfs.md)) | Yes: application signatures and types are needed before KFS mounts |
 
 **No attribute emulation** on FAT or exFAT (HLD-06-D10). Sidecar files would litter cards
 that other systems read, and BeOS did not do it. A write of an attribute there fails
@@ -687,7 +687,7 @@ measured there and set §9 of the architecture's budget.
 | **LLD-06.4 KFS transactions and allocation** | Transaction life cycle, commit steps and their ordering, deferred frees, allocation groups, reservation arithmetic, metadata duplication, orphan handling, scrub, `kfs_check` |
 | **LLD-06.5 Query language** | Grammar, value types and coercion, wildcard semantics, index selection, the scan mode, result tokens, live query matching |
 | **LLD-06.6 Notifications** | Node monitor and live query message fields, queue bounds, overflow notice, ordering guarantees |
-| **LLD-06.7 bootfs format** | Header, directory and attribute records, alignment, how `init` serves it |
+| **LLD-06.7 bootfs server** | How the bootfs server serves the image to the vfs and Storage Kit. The **format** is [LLD-01.7](../lld/01.7-bootfs.md) |
 | **LLD-06.8 Page cache and pager** | Residency maps, the supply path (copy or move, Q-06.1), read-ahead, write-back with `mem_scan`, pressure response, resize |
 
 ## 10. Open questions

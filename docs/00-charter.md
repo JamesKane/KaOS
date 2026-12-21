@@ -30,7 +30,7 @@ and replaces the second, on a capability micro-kernel.
 
 | # | Goal | Measured by |
 |---|---|---|
-| **G-1** | **A BeOS workalike.** The BeBook's kits, servers and user experience, recognisable to a BeOS programmer and user, adapted where 1990s decisions no longer hold (§5.3) | The API map ([HLD-11](hld/11-api-and-kits.md)) covers the BeBook's kits, each item kept, changed or dropped with a reason |
+| **G-1** | **A BeOS workalike.** The BeBook's kits, servers and way of working (Tracker, Deskbar, workspaces, replicants, queries, a window thread per window), recognisable to a BeOS programmer and user, adapted where 1990s decisions no longer hold (§5.3). The visual style is not BeOS's (§5.5) | The API map ([HLD-11](hld/11-api-and-kits.md)) covers the BeBook's kits, each item kept, changed or dropped with a reason |
 | **G-2** | **64-bit RISC-V first.** RV64 is the first and, for now, only architecture. The kernel's core stays portable (Athanor `K.46`) so that others can follow | The kernel boots and runs the user land on QEMU `virt` and both boards (§4) |
 | **G-3** | **A capability micro-kernel** built from the Athanor design: no ambient authority, user-space drivers, bounded kernel work, no kernel heap | [HLD-02](hld/02-kernel.md)'s conformance list against Athanor's invariants |
 | **G-4** | **Responsiveness.** Input to pixels within one frame; audio without underruns under full load | Latency budgets in [01](01-architecture.md) §9, checked by tests on the boards |
@@ -105,6 +105,25 @@ true, and the replacing design cites the research or contemporary practice behin
 | **NG-5** | Other architectures before the RV64 boards work | G-2. The kernel core stays portable so it is a later choice, not a rewrite |
 | **NG-6** | Running as a virtualisation host | Athanor's non-goal; the K3's H extension is not used |
 | **NG-7** | Real-time certification | Deadline scheduling serves media; no hard real-time promise is made |
+| **NG-8** | BeOS's visual style (the yellow tab, bevelled grey controls, its icons and metrics) | Dated; replaced by a contemporary design that keeps pre-tablet desktop conventions (§5.5) |
+
+### 5.5 Visual design and the human interface guidelines
+
+KaOS does **not** reimplement BeOS's 1990s visual style: the yellow window tab, the bevelled
+grey controls, the bitmap-era icons and metrics. It gets a **contemporary visual design**
+that keeps the conventions of the **desktop before tabletisation**: a pointer and keyboard
+first, a menu bar and menus that show every command, visible controls with clear
+affordances, dense layouts sized for a mouse rather than a finger, keyboard shortcuts and
+full keyboard navigation, overlapping resizable windows, and no hidden gestures or
+hamburger menus standing in for menus. The KaOS **Human Interface Guidelines** (HIG) will
+write these down.
+
+The visual design and the HIG are their **own phase of research and prototyping (P6)**,
+before a release candidate. It studies the desktop guidelines of that era and what later
+systems lost or gained, prototypes on the running system, and tests with users. Until P6,
+the desktop uses a **plain interim theme**. Nothing before P6 may hard-code a look: the
+app_server's decorators and the Interface Kit's controls take their appearance from theme
+data ([HLD-07](hld/07-graphics.md)), so P6 changes data and drawing code, not APIs.
 
 ## 6. Engineering discipline
 
@@ -161,6 +180,7 @@ Each phase ends with a demonstration on the named targets. Dates are not set.
 | **P3** | Desktop | App server, input server, Interface Kit, Tracker and Deskbar on QEMU (virtio-gpu) and on the RV2's HDMI |
 | **P4** | Media and network | Media server and kit, audio on both QEMU and the RV2, TCP/IP, the BPI-SM10 booting to the desktop |
 | **P5** | Self-hosting | §5.2's toolchain runs on KaOS and builds a KaOS program on a board (G-6) |
+| **P6** | Visual design and HIG | Research and prototyping (§5.5): the KaOS HIG and visual design Accepted, implemented as the default theme, and tested with users. A release candidate follows P6 |
 
 ## 10. Risks
 

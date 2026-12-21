@@ -48,9 +48,9 @@ A **CMake superbuild** at the top drives one sub-build per target configuration,
 | Sub-build | Toolchain file | Builds |
 |---|---|---|
 | `host` | `cmake/toolchain-host.cmake` (host Clang, libc++) | Host tools (image builder, resource compiler, ABI dumper), kernel core + Crucible-Host, `lib/`, libsys-host, kits and servers for host tests, the model checker, fuzzers |
-| `kernel-rv64` | `cmake/toolchain-rv64-kernel.cmake` (`riscv64-unknown-none-elf`, `-ffreestanding -fno-exceptions -fno-rtti -nostdlib -mcmodel=medany -march=rv64gc_zba_zbb`) | The kernel, debug and release (§4.9) |
+| `kernel-rv64` | `cmake/toolchain-rv64-kernel.cmake` (`riscv64-unknown-none-elf`, `-ffreestanding -fno-exceptions -fno-rtti -nostdlib -mcmodel=medany -march=rv64imac_zicsr_zifencei_zba_zbb -mabi=lp64`: no F, D or V in compiled kernel code; the FP and vector save code enables them locally with `.option arch`, [LLD-12.6](../lld/12.6-build-and-qemu-runner.md)) | The kernel, debug and release (§4.9) |
 | `llvm-kaos` | `cmake/toolchain-host.cmake` | The patched Clang/LLD (HLD-10 §4.11), built once per pin and cached outside the tree |
-| `sysroot` | `cmake/toolchain-kaos.cmake` (`riscv64-unknown-kaos`, the patched Clang) | libroot, libsys, libc++, libc++abi, libunwind, compiler-rt into a staging sysroot |
+| `sysroot` | `cmake/toolchain-kaos.cmake` (`riscv64-unknown-kaos`, the patched Clang, `-march=rv64gc_zba_zbb -mabi=lp64d`) | libroot, libsys, libc++, libc++abi, libunwind, compiler-rt into a staging sysroot |
 | `system` | `cmake/toolchain-kaos.cmake` | runtime_loader, kits, servers, drivers, file systems, apps |
 | `images` | host tools | Boot images, disk images, SD card images (§4.3) |
 
@@ -58,7 +58,7 @@ A **CMake superbuild** at the top drives one sub-build per target configuration,
 (`CMakePresets.json`) name the common configurations: `host-test`, `qemu-plic`, `qemu-aia`,
 `opi-rv2`, `bpi-sm10`.
 
-**Pinned tools.** The LLVM version (one release, one commit for the patch set), CMake and
+**Pinned tools.** The LLVM version (stock LLVM 23 for P1, called by absolute path from `KAOS_LLVM_ROOT`; one release and one commit for the KaOS patch set later), CMake and
 Ninja minimum versions, and QEMU version are pinned in `tools/versions.txt`; the build
 refuses others (a check with its control: a fake newer version must be refused).
 
@@ -70,7 +70,7 @@ its strictest consumer.
 
 | Regime | Where | Rules (checked) |
 |---|---|---|
-| **K** (kernel) | `kernel/`, `lib/` | Freestanding C++23; no exceptions, RTTI, heap, thread-safe statics or dynamic initialisers (`constinit` only); only the allowed headers (`<atomic>`, `<bit>`, `<cstddef>`, `<cstdint>`, `<limits>`, `<type_traits>`, `<utility>`, `<array>`, `<span>`, `<concepts>`, `<new>` placement only, and KaOS's `kstd`) |
+| **K** (kernel) | `kernel/`, `lib/` | Freestanding C++23; no exceptions, RTTI, heap, thread-safe statics or dynamic initialisers (`constinit` only); only the allowed headers of HLD-02 §4.5 (`<cstdint>`, `<cstddef>`, `<climits>`, `<limits>`, `<type_traits>`, `<concepts>`, `<utility>`, `<bit>`, `<atomic>`, `<array>`, `<span>`, `<optional>`, `<new>` placement only, and KaOS's `kstd`) |
 | **K-core** | `kernel/core/` | K, plus no architecture name (`K.46`): the core must build against Crucible-Host alone |
 | **S** (system) | `system/` | C++23 user space, exceptions and RTTI on; kit headers obey HLD-11 |
 | **H** (host) | `tools/`, `tests/host/`, `lib/check/` | Host only; anything permitted |
@@ -85,7 +85,7 @@ A host tool, `mkimage`, written in C++ in regime H, builds:
 | **Boot image** | The kernel's boot file system (format: HLD-01): `init`, the servers and drivers needed to mount the root, a manifest | Every target |
 | **Root disk image** | A KFS volume (HLD-06) built by `mkfs.kfs` (host build of the KFS server's code over a file), populated from the staging tree with attributes and MIME types | QEMU (`virtio-blk`), boards |
 | **QEMU bundle** | Kernel `Image`, boot image, root disk, a run script with the machine configuration | QEMU tiers |
-| **SD card image** | GPT: a FAT partition U-Boot reads (kernel `Image`, the board's devicetree, boot image, `extlinux/extlinux.conf`), then the KFS root partition | Orange Pi RV2, BPI-SM10 |
+| **SD card image** | GPT: a FAT partition U-Boot reads (kernel `Image`, the board's devicetree, boot image, `extlinux/extlinux.conf`), then the KFS root partition. On the Orange Pi RV2 the boot script also stops both watchdogs U-Boot starts, the SoC's and the P1 PMIC's (LLD-01.1 Q-LLD-01.1.5), and loads KaOS's own RV2 devicetree (LLD-01.6 §6) | Orange Pi RV2, BPI-SM10 |
 
 The board firmware (OpenSBI, U-Boot in SPI NOR) is the vendor's and is not rebuilt.
 `mkimage` writes no timestamps except `SOURCE_DATE_EPOCH`.
@@ -167,8 +167,10 @@ The Athanor spikes ran on an exhaustive interleaving checker with a view-based w
 model (Athanor 02 §9, 09 §2). KaOS carries the **method** and rewrites the tool in C++ as
 `lib/check` (regime H):
 
-- Each modelled thread is a **C++20 coroutine**; every shared access is an awaited operation,
-  so the checker chooses the next thread at each one and explores all schedules up to a
+- Each modelled thread is a **stackful fiber** switched by a small assembly routine (not a
+  C++20 coroutine, which would force every function on the path to be rewritten, so the
+  kernel would no longer run the checked code; LLD-02.8); every shared access through the
+  world is a scheduling point, so the checker chooses the next thread at each one and explores all schedules up to a
   bound, with state hashing to prune.
 - Memory model: every location keeps its write history; loads may read any write not older
   than the thread's view; release, acquire and fences join views, as S1's model did.
@@ -285,7 +287,7 @@ checker's litmus tests, and a `ktest` self-test suite that checks failure report
 |---|---|---|---|
 | HLD-12-D1 | **Own `ktest`**, freestanding and hosted | GoogleTest, Catch2, doctest | One framework from kernel self-tests to kits (§4.5) |
 | HLD-12-D2 | **CMake superbuild of per-target sub-builds** | One CMake tree with multiple toolchains | CMake allows one toolchain per build tree |
-| HLD-12-D3 | **The checker rewritten in C++ with coroutines; algorithms generic over a world** | Keep Athanor's Swift checker for models | Models must compile from the same C++ source the kernel runs |
+| HLD-12-D3 | **The checker rewritten in C++ with stackful fibers; algorithms generic over a world** | Keep Athanor's Swift checker for models | Models must compile from the same C++ source the kernel runs |
 | HLD-12-D4 | **Local CI script first; a self-hosted runner calls it** | Hosted CI first | Boards and QEMU timing are local; one script avoids drift |
 | HLD-12-D5 | **Budgets judged only on boards; QEMU is functional evidence** | Judge in QEMU | QEMU timing is not the hardware's (Athanor 07 §9) |
 | HLD-12-D6 | **SD image with a FAT boot partition for U-Boot plus a KFS root** | Raw kernel on a partition; UEFI ESP | Matches the vendor U-Boot's `extlinux` flow on both boards (KD-4) |

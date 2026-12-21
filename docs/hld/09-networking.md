@@ -32,6 +32,7 @@ Wi-Fi (later, §6.4); file sharing and remote file systems (a later HLD).
 | R-09.8 | A crash of net_server or a NIC driver is survived: interfaces come back, sockets report an error, no client hangs | Arch §8 |
 | R-09.9 | Only permissively licensed code (KD-17) | C-6 |
 | R-09.10 | The stack and the transport run in host tests without a kernel | G-7, KD-16 |
+| R-09.11 | **Post-quantum TLS.** Key exchange uses a hybrid post-quantum group (`X25519MLKEM768`) by default wherever the peer supports it; post-quantum signatures (ML-DSA, SLH-DSA) are adopted for certificates as the Web PKI issues them; algorithms are chosen by policy, never hard-coded in programs | KD-21 |
 
 ## 3. BeOS, and what changes
 
@@ -223,6 +224,33 @@ under Apache-2.0 is the alternative, which also needs Apache-2.0 named in KD-17.
 certificates come from the Mozilla CA set (MPL-2.0 data, shipped as a data file, not
 linked code; accepted by the owner, 2026-12-21).
 
+#### 4.9.1 Post-quantum cryptography and agility (KD-21)
+
+Classical public-key algorithms (RSA, finite-field and elliptic-curve Diffie-Hellman,
+ECDSA, EdDSA) are expected to fall to a large quantum computer, and traffic recorded today
+can be decrypted then ("harvest now, decrypt later"). Cryptanalysis is also speeding up, with
+automated and machine-assisted tools now part of it. NIST has standardised replacements
+(FIPS 203 ML-KEM, FIPS 204 ML-DSA, FIPS 205 SLH-DSA, August 2024) and proposes deprecating
+the classical algorithms from 2030 and disallowing them from 2035 (NIST IR 8547, draft). So:
+
+| Use | KaOS rule | State of the art the rule rests on |
+|---|---|---|
+| **TLS key exchange** | **Hybrid `X25519MLKEM768` first** in the client's and server's group lists; plain X25519 and the NIST curves only as fallbacks for peers that lack it. A system policy can make the hybrid **required** for chosen destinations | LibreSSL's tree at the pinned revision implements ML-KEM and offers `X25519MLKEM768` (codepoint 4588) first by default (`../openbsd-src/lib/libssl/t1_lib.c`, `tls_key_share.c`); the major browsers and CDNs negotiate it by default |
+| **TLS authentication** | ECDSA and RSA certificates as the Web PKI issues them today; **ML-DSA and SLH-DSA certificates, alone or composite, as soon as CAs and the IETF settle them**. The verifier accepts them as soon as the library does | LibreSSL's libcrypto carries an ML-DSA implementation (`lib/libcrypto/mldsa`); its use in TLS is not yet wired (to confirm at import) |
+| **KaOS's own signatures** (updates, packages, a future verified boot) | **Hybrid from the first release**: Ed25519 + ML-DSA-65, both checked; SLH-DSA as the conservative fallback for long-lived roots | Hybrids stay secure while either half holds |
+| **Symmetric and hashes** | AES-256-GCM or ChaCha20-Poly1305; SHA-384/512, SHA-3, BLAKE3 (already KaOS's file digest) | Grover's algorithm only halves symmetric strength; 256-bit keys keep a 128-bit margin |
+
+**Agility.** Programs ask the TLS library for "the system policy", not for algorithms. The
+policy lives in one settings file the registrar distributes (HLD-03), so retiring an
+algorithm, or making the hybrid mandatory, is a policy update, not a rebuild. Every
+algorithm choice the system makes (TLS, signatures, KFS checksums) names its algorithm in
+its data, so a successor can be added beside it.
+
+**Library choice stands, with a watch item.** LibreSSL (HLD-09-D5) already meets the key
+exchange rule. If it falls behind on post-quantum signatures, OpenSSL 3.5 or later
+(Apache-2.0, permissive under KD-17), which ships ML-KEM, ML-DSA and SLH-DSA, is the
+replacement (Q-09.7).
+
 ### 4.10 The Network Kit
 
 | Class | Origin | KaOS |
@@ -301,6 +329,7 @@ WPA supplicant logic needs a permissive implementation (Q-09.4).
 | **HLD-09-D6** | **Network access is a set of grants on the session badge**; no privileged ports | Unix-style port privilege; no control | KD-8 |
 | **HLD-09-D7** | **Stub resolver in libroot**; a caching resolver later as its own server | Resolver in net_server | Keeps DNS parsing out of the stack's domain |
 | **HLD-09-D8** | **DHCP client inside net_server** | A separate daemon | Fewer moving parts at boot; it is already the interface owner |
+| **HLD-09-D9** | **Hybrid post-quantum key exchange by default; PQ signatures as the PKI adopts them; algorithms set by system policy** (§4.9.1) | Classical only until PQ is mandatory; PQ-only now | Recorded traffic is at risk today; hybrids keep classical security if a new algorithm breaks; policy makes the next change cheap |
 
 ## 9. LLDs needed
 
@@ -322,12 +351,16 @@ WPA supplicant logic needs a permissive implementation (Q-09.4).
 | Q-09.4 | A permissive WPA supplicant for Wi-Fi (the common one is BSD-3 but large); or write one? |
 | Q-09.5 | **Answered (KD-17):** the OpenSSL/SSLeay licences (LibreSSL) are accepted and the Mozilla CA bundle ships as data. GPL test tools such as packetdrill may be used (C-6) |
 | Q-09.6 | A firewall (`pf`, BSD) inside net_server: needed for a personal machine with grants per program? |
+| Q-09.7 | Does LibreSSL at import time support ML-DSA/SLH-DSA in TLS and X.509? If not when the Web PKI needs them, switch to OpenSSL 3.5+ (§4.9.1) |
 
 ## 11. References
 
 - L. Rizzo, "netmap: a novel framework for fast packet I/O", USENIX ATC 2012.
 - FreeBSD source: `sys/netinet`, `sys/netinet6`, `sys/netinet/cc`, `sys/net`, `sys/kern/uipc_mbuf.c` (BSD-2-Clause and BSD-3-Clause; each file's SPDX line checked before import).
 - lwIP, the lightweight TCP/IP stack (BSD-3-Clause), the fallback.
+- NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), August 2024.
+- NIST IR 8547 (initial public draft, 2024), *Transition to Post-Quantum Cryptography Standards*.
+- IETF TLS working group, hybrid ECDHE-MLKEM key agreement for TLS 1.3 (the `X25519MLKEM768` group).
 - F-Stack and libuinet: FreeBSD's network stack run in user space (prior art for the shim).
 - LibreSSL (OpenBSD project): `lib/libcrypto`, `lib/libssl`, `lib/libtls`.
 - RFC 9293 (TCP), RFC 8312 (CUBIC), RFC 2018 (SACK), RFC 7323 (TCP extensions for high performance), RFC 4861 (Neighbour Discovery), RFC 4862 (SLAAC), RFC 8981 (temporary IPv6 addresses), RFC 2131 (DHCP), RFC 8106 (RDNSS).

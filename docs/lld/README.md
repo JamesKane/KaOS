@@ -1,0 +1,57 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+# Low-level designs
+
+An LLD gives the detail an HLD leaves out: exact layouts, constants, instruction
+sequences, protocols and state machines. Code is written from it (Charter §6). Each LLD
+names the HLD sections it details and must not contradict them. A conflict found while
+writing one is fixed in the HLD first.
+
+## P1: the kernel
+
+Phase P1's exit (Charter §9): the kernel boots on QEMU `virt` with 4 harts, passes its
+host and QEMU tests, and runs a first program that makes calls, uses rings and takes faults
+across domains. Its milestones M1 to M12 are in [HLD-02](../hld/02-kernel.md) §7.
+
+LLDs are written in two waves. The first wave is the foundation that the second wave's
+LLDs cite. **LLD-02.8 and LLD-12.1 are one document** (the model checker), numbered
+LLD-02.8.
+
+| LLD | Subject | Milestones | Wave | Status |
+|---|---|---|---|---|
+| [01.1](01.1-early-boot-and-layout.md) | Early boot and the kernel's layout | M1 | 1 | Draft 1 |
+| [01.2](01.2-trap-and-context.md) | Trap entry and exit, the saved frame, FP and vector state | M2, M5 | 1 | Draft 1 |
+| [01.3](01.3-barriers-and-cache.md) | Barriers, atomics and cache maintenance on RVWMO | M2, M8, M9 | 1 | Draft 1 |
+| [01.6](01.6-devicetree-and-boot-facts.md) | Devicetree reader, boot facts, the platform report | M1, M3 | 1 | Draft 1 |
+| [01.7](01.7-bootfs.md) | `bootfs`, the boot image format and its builder | M5 | 1 | Draft 1 |
+| [01.8](01.8-crucible-host.md) | Crucible-Host | M2 | 1 | Draft 1 |
+| [02.1](02.1-abi.md) | The ABI: calls, registers, statuses, rights, the support page | M5–M12 | 1 | Draft 1 |
+| [02.3](02.3-objects-and-handles.md) | Objects, arenas, handles, pins, destroy, the reclaim context | M4, M11 | 1 | Draft 1 |
+| [02.8](02.8-model-checker.md) | `lib/check`, the C++ interleaving checker (also LLD-12.1) | M4, M8 | 1 | Draft 1 |
+| [01.4](01.4-interrupt-controllers.md) | Interrupt controllers: PLIC, APLIC/IMSIC, IPIs | M3, M9 | 2 | Draft 1 |
+| [01.5](01.5-translation-and-tlb.md) | Translation and TLB: Sv39/48, ASIDs, shootdown | M1, M3, M6 | 2 | Draft 1 |
+| [02.2](02.2-ipc-path.md) | The IPC path | M7 | 2 | Draft 1 |
+| [02.4](02.4-memory.md) | Memory | M6 | 2 | Draft 1 |
+| [02.5](02.5-scheduler.md) | Scheduler | M5, M11 | 2 | Draft 1 |
+| [02.6](02.6-hardware-objects.md) | Hardware objects: leases, windows, lines, streams, traps | M9 | 2 | Draft 1 |
+| [02.7](02.7-debug.md) | Debug | M10 | 2 | Draft 1 |
+| [02.9](02.9-signals-and-waits.md) | Signals, wait sets, address waits, doorbells, `lib/ring` | M8 | 2 | Draft 1 |
+| [12.6](12.6-build-and-qemu-runner.md) | P1 build, checks and QEMU runner | M1 | 2 | Draft 1 |
+
+Not needed for P1: LLD-01.4's AIA paths may follow the PLIC ones within the wave;
+LLD-12.2 (libsys-host), LLD-12.3 (SD images) and LLD-12.4 (board harness) belong to P2.
+HLD-03's startup block is P2: P1's first program takes Athanor's three start handles
+plus HLD-02's additions, defined in LLD-02.1.
+
+## Template
+
+1. **Scope.** The HLD sections detailed; what is left to another LLD.
+2. **Constants and types.** Every number the code will hold, with its source.
+3. **Data layouts.** Byte offsets and sizes, each a `static_assert` in the code.
+4. **Algorithms and sequences.** Pseudo-code or C++ declarations; instruction sequences
+   for assembly.
+5. **Interfaces.** The C++ declarations other components call.
+6. **Errors and edge cases.** Every status and what causes it.
+7. **Concurrency.** Locks, their order, atomics and their memory orders.
+8. **Tests.** Host, model-checked and QEMU tests, each with a control that must fail.
+9. **Traceability.** The HLD requirements and Athanor clauses it implements.
+10. **Open items.** What must be settled before or during coding (`Q-LLD-nn.n`).

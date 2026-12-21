@@ -276,6 +276,8 @@ budgets are Athanor 07 §9's, adjusted for RISC-V's slower cross-core line trans
 | **KD-17** | **Third-party code**: permissive licences only (MIT, BSD, ISC, zlib, Apache-2.0 with the LLVM exception, FreeType's FTL, the Unicode licence, and the OpenSSL/SSLeay licences of LibreSSL), under `third_party/` with its own SPDX lines and one manifest. **Data** (fonts, certificates) may carry SIL OFL 1.1 or the Bitstream Vera licence; the Mozilla CA bundle (MPL-2.0) ships as data. **GPL programs** may be built, used and shipped as separate programs under `ports/`, never linked into KaOS code (Q-7, the owner, 2026-12-21) | Allow LGPL libraries | C-6 |
 | **KD-18** | **CMake and Ninja** build everything, kernel included, with one toolchain file per target | Meson, GN, Make | LLVM, the toolchain KaOS must self-host, already needs CMake and Ninja (Charter §5.2) |
 | **KD-19** | **On the K3, the A100 harts stay off** until core classes with per-class vector length are built (Athanor `K.45`); **both boards run Sv39** | Use all 16 harts at once | The A100's 1024-bit vectors cannot share state with the X100's 256-bit; the K3 firmware walks only Sv39 tables |
+| **KD-20** | **No BeOS visual style.** Appearance (decorators, controls, icons, metrics, fonts, colours) is theme data drawn by the app_server and the Interface Kit; an interim plain theme serves until P6's research and prototyping produce a contemporary design and the KaOS HIG, keeping pre-tablet desktop conventions (Charter §5.5) | Recreate BeOS's look; adopt a current tablet-influenced style | The 1990s look is dated; tablet-era desktops traded density, menus and discoverability for touch |
+| **KD-21** | **Cryptographic agility, post-quantum first.** TLS uses hybrid post-quantum key exchange (`X25519MLKEM768`) by default; post-quantum signatures (ML-DSA, SLH-DSA) are adopted as the PKI issues them; KaOS's own signatures are hybrid (Ed25519 + ML-DSA) from the start; algorithms come from one system policy, and every stored algorithm choice is named in its data ([HLD-09](hld/09-networking.md) §4.9.1) | Classical algorithms until PQ is mandatory; PQ-only | Recorded traffic is at risk now and classical cryptanalysis keeps improving; hybrids hold if either half does; policy makes the next migration a settings change |
 
 ## 11. Source tree
 
@@ -287,7 +289,8 @@ KaOS/
     crucible/rv64/      Crucible-RV64: boot, traps, Sv39/48, SBI, PLIC, AIA, timers
     crucible/host/      Crucible-Host for tests
     include/kaos/abi/   the ABI headers (C and C++), shared with libsys
-  lib/                  libraries shared by kernel and user space (ring, object, memory);
+  lib/                  libraries shared by kernel and user space (sync: the world
+                        concepts and atomics; ipc, wait, ring, object, memory);
                         ktest (the test framework, freestanding-capable), check (the
                         interleaving model checker, host only)
   system/

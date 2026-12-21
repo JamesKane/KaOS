@@ -66,13 +66,13 @@ Athanor's 14 kinds and 4 auxiliary kinds (Ath-00 §4), with the phase each is bu
 | `Domain` | Create, kill, info, reap; authorities `LOG`, `HARDWARE`, `MINT_EXEC` | Budgets (reserve, limit, quanta) | `RESERVE` (only if a consumer appears, Ath-06 §4.1) |
 | `Thread` | Create, start, exit, info, fault binding; **name** (§4.3) | — | — |
 | `Sched_Context` | `Fixed`, `Timeshare`, budgets **with refill**, `sched` call (D16) | `Deadline`, partitioned admission | Core classes (K3), feedback (`K.10`) |
-| `Memory` | `Zero`, `Eager`, `Paged`, `Exec`, resizable, **sealed** | `Contiguous` with reach, attributes (`K.44`), `mem_clone_cow` | `Device` memory; scan and discard |
+| `Memory` | `Zero`, `Eager`, `Paged`, `Exec`, resizable, **sealed** | `Contiguous` with reach, attributes (`K.44`), `mem_clone_cow`, `SCAN`, `DISCARD` (LLD-02.4) | `Device` memory |
 | `Endpoint`, `ReplyToken` | Call, receive, reply, reply-receive, deadlines | Queue-limit call | — |
 | `Badge` | Mint, `BADGE_GONE` | `badge_revoke` | — |
 | `Signal` | Bits | **Timeline mode**, poison, `K.42` | — |
-| `Wait_Set` | All built sources; **line timestamp in the event** | `Thread` source (`STOPPED`, `EXITED`), `Doorbell`, `Supply` | — |
+| `Wait_Set` | All built sources and `Doorbell` (Q22); **line timestamp in the event** | `Thread` source (`STOPPED`, `EXITED`), `Supply` | — |
 | `Doorbell` | **Built**, with `PEER_GONE` (`R.9`) | — | User-interrupt fast path (Q12) |
-| `Lease`, `Window`, `Line`, `Stream`, `Trap` | Root lease, window, wired line, Direct stream, trap | Spec, division, `Part`, **`DMA_DIRECT` right, `K.49` list, quarantine, per-frame loans**, MSI lines (AIA) | Translated streams (K3 IOMMU, P4); slices |
+| `Lease`, `Window`, `Line`, `Stream`, `Trap` | Root lease, window, wired line, Direct stream with **per-frame loans**, trap, `DESTROY_DERIVED`, `STREAM_SYNC` (LLD-02.6) | Spec, division, `Part`, **`DMA_DIRECT` right, `K.49` list, quarantine (`STOP_BEGIN`, `STOP_PROVED`)**, MSI lines (AIA) | Translated streams (K3 IOMMU, P4); slices |
 | `Supply` | — | **Built** (clocks, resets, power domains on the K1) | Suspend (`system_sleep`) |
 | `Stop` | Count on the thread (as built) | `Stop` capability, interposer (Ath-10 §3, §5) | — |
 | `Submit_Ring` | Reserved | Reserved | Reserved (Ath-02 §8) |
@@ -91,7 +91,7 @@ directly. New calls take the next free numbers. The ceiling stays 64.
 | 16–21 | `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, `endpoint_create`, `badge_mint` | Short frame on 16, 17, 19 |
 | 22–27 | `signal_create`, `signal_raise`, `signal_wait`, `waitset_create`, `waitset_watch`, `waitset_wait` | |
 | 28–32 | `domain_create`, `domain_kill`, `fault_bind`, `domain_info`, `log_write` | |
-| 33 | `lease(op)` | Athanor's ops 0–13, plus `DESTROY_DERIVED` (D18), `MSI` (P2), `PART_*` (P2) |
+| 33 | `lease(op)` | Athanor's ops 0–13, plus 14 `DESTROY_DERIVED` (D18), 15 `STREAM_SYNC` (kernel-side cache maintenance of an attached range, Athanor `R.11`; LLD-01.3 §4.5), `MSI` (P2), `PART_*` (P2), 24 `STOP_BEGIN` and 25 `STOP_PROVED` (quarantine's proof of stop, P2; LLD-02.6). `Trap` functions add 5 `CLOCK_SET` and 6 `FW_REG` (reserved; K3, Q-01.2). LLD-02.1 numbers them all |
 | 34 | `mem(op)` | 0 `RESIZE`, 1 `SUPPLY`, 2 `SCAN`, 3 `DISCARD`, **4 `SEAL`**, **5 `CLONE_COW`**, **6 `SYNC_ICACHE`** (Ath-04 §3), **7 `SLICE`** (a `Memory` for a page range of an `Eager` one; used for `bootfs` files) |
 | 35 | `debug(op)` | Athanor's ops 0–7, then `INTERPOSE` (P2) |
 | 36 | `sched(op)` | `CONFIGURE`, `INFO`, `BIND`, `YIELD` (D16) |
@@ -119,6 +119,7 @@ with the bugs and the owner's deferrals.
 | Q29 | Child domains killed only 8 levels deep | **A restartable, iterative walk on the reclaim context** (`K.41`) | No recursion depth; no leak |
 | Q30 | User window [128 GiB, 512 GiB) | **The lower half**, bounds in the support page and auxiliary vector ([HLD-01](01-boot-and-platform.md) §4.14) | Sv39 |
 | Q31 | `Eager` stands in for sealing | **Build `mem_seal` in P1** (`mem` op 4) | Rings between distrusting domains need `K.51` from the first server |
+| Ath-04 §4 | A sealed object's charge passes to the dead owner's parent | **The charge stays with the dead owner**, whose record outlives every object charged to it (LLD-02.4, LLD-02.3) | No charge is ever moved, so no ancestor's limit can be exceeded by a death |
 | Q32 | Windows mapped lazily; no BAR placement; one holder per line | **Map windows eagerly** (Ath-05 §3); **BARs stay with the user-space PCIe bus manager** (Ath-D18); **one holder per line**, shared lines demultiplexed by the device's driver | A lazy window can fault after its supply ends, the hazard Ath-05 §4 exists to prevent |
 | Q33 | `debug MEM_READ` reads windows and creates zero pages | **As designed**: windows `NoRights`; untouched `Zero` pages read as zeros | A read must have no side effects and cost the target nothing (Ath-10 §4) |
 | Q34 | ASIDs never recycled | **Generation recycling** ([HLD-01](01-boot-and-platform.md) §4.8) | 255 spaces is not a desktop |
@@ -134,6 +135,8 @@ with the bugs and the owner's deferrals.
 | Badges | 256 live badge values per endpoint | **Badge values per endpoint sized by the profile** (thousands on the registrar's, fs servers' and app_server's endpoints) | One session per client team ([HLD-04](04-messaging.md), [HLD-06](06-storage.md)) |
 | Budgets | Domain budgets not built | **Reserve and limit per domain in P2** (`Ath-01` §4), with object budgets | Without them one team can exhaust frames or objects for all ([HLD-03](03-system-services.md)) |
 | Memory ops | `mem_scan`, `mem_discard` reserved | **Built in P2** (`mem` ops 2 and 3), before KFS's page cache relies on them | Dirty tracking and reclaim for mapped files ([HLD-06](06-storage.md)) |
+| Destroy claim | Part 1 of destroy is one `fetch_add` by the destroyer | **Part 1 claimed with `fetch_max` (`kill_claim`)**, like part 2 (LLD-02.3) | With last-reference death, three parties can start one destroy; without a claim the generation would move twice |
+| Badge counting | The endpoint counts live handles per badge value | **A `Badge` record is one session**, counted per record (LLD-02.3) | Sessions are what servers track; revocation and `BADGE_GONE` act on one record |
 | Language | Embedded Swift | **C++23** (KD-3), structure in §4.5 | C-2 |
 | `[New]` | Threads have no name | **A 32-byte name in the thread record**, set at creation or by `thread_ctl`, read by `thread_info` with `INSPECT` | BeOS tools (ProcessController, the debugger, the stuck report) show thread names; fixed size, no heap |
 
@@ -147,10 +150,10 @@ with the bugs and the owner's deferrals.
 | Status | `a0` (0 = `Ok`; Athanor's statuses, numbered in `kaos/abi/status.h`) |
 | Results | `a1`–`a4` |
 | Preserved | Every register except `a0`–`a4`; `sepc` advances past the `ecall` |
-| Short frame | `ipc_call`, `ipc_recv`, `ipc_reply_recv` may also clobber `s0`–`s11`, `t0`–`t6`, `a5`–`a7`, `ra`; they preserve `sp`, `gp`, `tp` (Ath-D10, S3). FP and vector registers are always preserved |
-| Message | Tag and the first words in registers; the rest (up to 32 words) and the handles in the thread's **message page**, a page registered with `thread_create` (LLD-02.2 fixes the split) |
+| Short frame | `ipc_call`, `ipc_recv`, `ipc_reply_recv` restore only `sp`, `gp`, `tp` and `a0`–`a4`; **every other integer register is returned zero** (or the caller's own value), so no other thread's or the kernel's values reach user mode (Ath-D10, S3; LLD-01.2, LLD-02.1 D-3). FP and vector registers are always preserved |
+| Message | **All message words** (up to 32) and the handles travel in the thread's **message page**, a page named at `thread_create`; the registers carry only the endpoint or badge handle, tag, meta word, deadline, badge value and reply token (LLD-02.1 D-1) |
 | Restart | A restartable wait rewinds `sepc` by 4 (`ecall` is never compressed) |
-| Thread pointer | `tp` is the user's; the kernel uses `sscratch` and never reads `tp` |
+| Thread pointer | `tp` is the user's in U-mode and is saved in the frame at entry; **in S-mode `tp` holds the current core's record** (`sscratch` holds it while in U-mode). The kernel never interprets the user's `tp` (LLD-01.2) |
 | Time | `rdtime` in user mode (`scounteren.TM`); rate and UTC offset in the support page |
 | Faults | Athanor's 8-word fault message; the two syndrome words are `scause` and `stval` |
 
@@ -164,6 +167,9 @@ free (`K.60`); per-core load (up to 64 cores, four words each).
 ### 4.5 C++ structure
 
 ```
+lib/sync/     the world concepts, `Order`, atomics wrappers (LLD-02.8)
+lib/ipc/      endpoints, calls, replies, badges' call path (LLD-02.2)
+lib/wait/     signals, wait sets, address waits, doorbells, the ring's wait side (LLD-02.9)
 lib/object/   handle tables, the state word, pins, two-part destroy (Ath-01 §1, §3)
 lib/ring/     the ring protocol (Ath-02 §2, §3)
 lib/memory/   frame record, page index, clone by index nodes, boot sizing (Ath-04)
@@ -182,7 +188,7 @@ kernel/crucible/{rv64,host}/   HLD-01 §4.18
   point. One source, three instantiations: the kernel runs the code that was checked.
 - **Atomics** in `lib/` are only those Athanor allows (single AMOs: `fetch_add`, `exchange`,
   `fetch_max`, `load`, `store`). **Compare-exchange** is allowed only where a design names it
-  (the per-core mailbox, if built) and compiles to `amocas.d` with `Zacas`, else a constrained
+  (through the one helper `kstd::cas`, LLD-01.3: the per-core mailbox if built, the ASID fast path of LLD-01.5, and the scheduling context's budget word of LLD-02.5) and compiles to `amocas.d` with `Zacas`, else a constrained
   LR/SC loop as the ISA manual defines it (base instructions only, at most 16 between `lr` and
   `sc`), which guarantees eventual success. Athanor's "no LR/SC loops" rule becomes "no
   unconstrained LR/SC loops".
@@ -208,17 +214,20 @@ points that differ from arm64 and amd64:
 - RVWMO allows load-load, load-store and store-store reordering, like arm64. Every order
   Athanor keeps "though the checker cannot show it" (the unpin release, Ath-01 §3; the
   ring's head release and acquire, Ath-02 §9) is kept.
-- `fetch_max` is one `amomax.d` (Ath-Q16); tags stay below 2^63 because it is signed.
-- `dma_fence` on non-coherent buses includes cache maintenance; on the boards it is not a
-  single fence (HLD-01 §4.19).
+- `fetch_max` is one **unsigned** `amomaxu.d` (Ath-Q16; LLD-01.3), so the signed-tag restriction of Ath-01 §3 does not apply; tags still stay below 2^47 by the state word's width.
+- `dma_fence` on non-coherent buses includes cache maintenance: `cbo.clean` of the
+  descriptor's blocks, then `fence iorw, iorw`, then the doorbell write; without user CMOs it is
+  `lease STREAM_SYNC` then `fence w, o` (LLD-01.3 §4.5, LLD-02.1 §3.8).
 - Release and acquire on the AMOs use the `.aq`/`.rl` bits rather than separate fences.
 
 ### 4.7 Scheduling on the targets
 
 Athanor 06 holds. KaOS adds:
 
-- **BeOS priority bands** ([01-architecture](../01-architecture.md) §4.2): `Timeshare` for 1–20,
-  `Fixed` below the real-time band for 21–99, `Deadline` or real-time `Fixed` for 100–120.
+- **BeOS priority bands** ([01-architecture](../01-architecture.md) §4.2,
+  [HLD-03](03-system-services.md) §4.7): 0 idle; `Timeshare` for 1–19; `Fixed` below the
+  real-time band for 20–99; real-time `Fixed` (Athanor priorities 192–252) or `Deadline` for
+  100–120, which need the kernel's **`REALTIME`** authority (LLD-02.1 D-6).
   Priority lending (`K.48`) is built in P2 because the app_server and media_server are called
   by user-interface and real-time threads.
 - **Core classes** arrive with the K3 (P4): two classes once the A100 harts are started, with
@@ -310,8 +319,9 @@ Athanor's evidence came from Swift on the host and from arm64 hardware. KaOS re-
 | S3 call, S4 locks | On the RV2's 8 harts | RISC-V cross-core line cost differs (Ath-07 §9) | P2 |
 | S7 sizing | Arithmetic only, at 2, 8 and 16 GiB and Sv39's ceiling | Cheap | P0 |
 
-**The checker.** The primary tool is a **C++ port of Athanor's interleaving checker**: C++20
-coroutines as the threads, every world operation a scheduling point, the view-based weak memory
+**The checker.** The primary tool is a **C++ port of Athanor's interleaving checker**: modelled
+threads are **stackful fibers** switched by a small assembly routine (not C++20 coroutines,
+which would force every function on the path to be rewritten; LLD-02.8), every world operation a scheduling point, the view-based weak memory
 model of Ath-02 §9, exhaustive search with state hashing. Porting it keeps the scenarios and the
 deliberate flaws, which are the valuable part (Ath-09 risk 5). The litmus controls (message
 passing, store buffering, coherence, release with a relaxed read) are run first, as Athanor did.

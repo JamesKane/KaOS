@@ -82,8 +82,9 @@ physical address of the devicetree. The boot hart need not be hart 0.
 
 **The first instructions** run position-independent at the load address. They: clear
 `.bss`; build an early page table that maps the image at both its load address and its
-link address, and the first 1 GiB gigapage of the direct map that holds the devicetree;
-turn on Sv39; jump to the link address; drop the identity mapping. This is the only
+link address, and a **boot-only window** (`0xFFFF_FFFF_0000_0000`) through which the
+devicetree and the boot image are read until the direct map exists; turn on Sv39; jump to the
+link address; drop the identity mapping and, after boot, the window (LLD-01.1). This is the only
 assembly beyond trap entry and context switch (C-2).
 
 **Boot arguments.** `/chosen/bootargs` carries the kernel command line
@@ -98,27 +99,13 @@ runtime loader, libroot, the boot servers and drivers, and their configuration: 
 mount the root volume ([HLD-03](03-system-services.md) lists the contents).
 
 **Format: `bootfs`** `[New]`, a read-only archive in which **every file starts on a 4 KiB
-page**:
+page**: a header page, a directory of fixed-size entries, a **string table** of UTF-8 paths,
+attribute records (typed, BFS-style, so `BEOS:TYPE` and an application signature survive into
+the boot volume), then the file data. Each entry names its file's offset, size, flags (`EXEC`,
+`INIT` for the first program) and a **BLAKE3-256 digest** of its contents; the header carries a
+checksum of the metadata. [LLD-01.7](../lld/01.7-bootfs.md) owns the exact layout.
 
-```
-record BootfsHeader {               ; page 0
-    magic        : u64              ; "KAOSBOOT"
-    version      : u32              ; 1
-    entry_count  : u32
-    dir_offset   : u64              ; directory, after the header
-    total_size   : u64              ; whole image, a multiple of 4 KiB
-    checksum     : u64              ; xxHash64 of the rest of the image (weak; detects truncation)
-}
-record BootfsEntry {                ; 64 bytes each
-    data_offset  : u64              ; page-aligned
-    size         : u64
-    flags        : u32              ; EXEC: a program or library
-    name_len     : u16
-    name         : [u8; 42]         ; UTF-8 path, no leading slash
-}
-```
-
-The kernel checks the header and hands the image to `init` as one read-only `Memory`
+The kernel checks only the header and the metadata checksum and hands the image to `init` as one read-only `Memory`
 (Athanor 08 §1). Because files are page-aligned, `init` and the runtime loader map a
 program's segments straight from the image with no copy, and a file can become its own
 `Memory` later by the kernel's slice operation ([HLD-02](02-kernel.md)). The kernel reads
@@ -156,6 +143,11 @@ are not aligned, so every program would be copied once at boot.
 | Console | `/chosen/stdout-path` | §4.11 |
 | Reserved memory | `/reserved-memory`, `/memreserve/` | Never handed to the frame table |
 
+**The Orange Pi RV2's shipped devicetree** (U-Boot's) gives `riscv,isa = "rv64imafdcv"`,
+which names neither `Zba` nor `Zbb`, so the boot hart would fail the floor. KaOS ships its own
+RV2 devicetree, compiled from the dual-licensed mainline `k1-orangepi-rv2.dts` and loaded by
+the boot script (LLD-01.6 §6, LLD-12.3).
+
 The kernel's devicetree reader (§4.13) is a bounded, read-only walker; it does not keep the
 tree. It records the facts above in per-core and machine records.
 
@@ -165,9 +157,11 @@ tree. It records the facts above in per-core and machine records.
   while in user mode and 0 in the kernel, so the entry tells a user trap (swap) from a kernel
   trap (zero). A user trap saves the 31 general registers, `sepc`, `sstatus`, `stval` and
   `scause` into the thread's frame and enters the core through Athanor's single upcall,
-  `enter(core, cause, frame)`.
+  `enter(core, cause, frame)`. In S-mode `tp` always holds the current core's record
+  (LLD-01.2); the user's `tp` is in the frame.
 - **The kernel is not preemptible and runs with `sstatus.SIE` clear** (Athanor 07 §5.1). An
-  interrupt is taken only in user mode or in the idle loop. A trap in kernel mode is a page
+  interrupt is taken only in user mode; the idle loop runs `wfi` with interrupts masked and
+  handles what is pending when it wakes (LLD-01.2). A trap in kernel mode is a page
   fault on a user copy (fixed up through an exception table) or a panic.
 - **The kernel is compiled without F, D or V** (`-march` with no float or vector letters), so
   no kernel code touches the FP or vector registers by accident; `sstatus.FS` and `VS` are
@@ -233,21 +227,24 @@ Crucible owns the controller; drivers get `Line`s (Athanor 05 §3).
 no direct mode), so the MSI path must exist before any K3 device interrupt works. Direct-mode
 APLIC is not implemented.
 
-Interrupts for a `Line` are routed to the boot core in P1 and spread by the scheduler's
-policy later (Athanor D17).
+Each `Line` is routed **per line** from P1: when it is bound, the kernel points it at the
+least-loaded core (Athanor D17), and it stays there until rebound. Nothing is routed to the
+boot core by default ([LLD-01.4](../lld/01.4-interrupt-controllers.md)).
 
 ### 4.10 Cache maintenance and page attributes
 
 - **Non-coherent DMA.** Every DMA master on the K1 and K3 that the specs describe is
   non-coherent (K1 03, 06, 07, 08, 09; K3 03, 08, 17). With `Zicbom` the kernel cleans
-  (`cbo.clean`) before a device reads a buffer, invalidates (`cbo.inval`) before the CPU reads
-  what a device wrote, and flushes (`cbo.flush`) where both apply, a block at a time using the
-  devicetree's block size. The kernel does this at `Stream` attach and detach. For steady-state
+  (`cbo.clean`) before a device reads a buffer and **flushes** (`cbo.flush`) before a device
+  writes one and again before the CPU reads what it wrote, a block at a time using the
+  devicetree's block size. **KaOS issues no `cbo.inval` anywhere**, in the kernel or in user
+  mode: an invalidate can drop a frame's zeroing still dirty in the cache and expose its
+  previous owner's data (LLD-01.3 §4.5). The kernel does this at `Stream` attach and detach. For steady-state
   rings the user support page says whether user mode may issue CBOs (`senvcfg.CBCFE`, `CBIE`)
   and the block size, so a driver can clean descriptors without a call (Athanor `R.11`). The
-  kernel enables `CBCFE` (clean and flush) for user mode; **`cbo.inval` stays privileged**,
-  because invalidating a line another domain has written loses its data; user code flushes
-  instead (`senvcfg.CBIE` = flush-as-inval is not used).
+  kernel enables `CBCFE` (clean and flush) for user mode and leaves `senvcfg.CBIE` = 00, so
+  `cbo.inval` faults in U-mode. Where user mode may not run CBOs, a driver uses `lease`
+  `STREAM_SYNC` ([HLD-02](02-kernel.md) §4.2).
 - **Without `Zicbom`** a non-coherent `Stream` attach fails `Unsupported` and the report says
   so (Athanor 07 §6). QEMU devices are coherent, so the non-coherent path is tested by a QEMU
   CPU with `zicbom=true` and a debug option that makes Crucible treat a chosen device as
@@ -259,7 +256,7 @@ policy later (Athanor D17).
   PMAs firmware set), and `WriteCombine` and `Uncached` RAM fail `Unsupported`.
 - **Instruction fetch.** After the kernel writes code it runs `fence.i` locally and, on other
   cores that may run the domain, through the shootdown IPI. User mode has no remote
-  instruction-cache sync; the call is a `mem` operation (Athanor D9).
+  instruction-cache sync; the call is `mem` `SYNC_ICACHE` (Athanor D9).
 
 ### 4.11 Console
 
@@ -315,7 +312,8 @@ Sv39 (both boards; QEMU by default):
 | `0x0000_003F_FFFF_F000` | 4 KiB | Never mapped |
 | `0xFFFF_FFC0_0000_0000` – `0xFFFF_FFDF_FFFF_FFFF` | 128 GiB | **Direct map** of RAM: a span from the lowest RAM address (Athanor 07 §4), 1 GiB and 2 MiB pages, never executable |
 | `0xFFFF_FFE0_0000_0000` – `0xFFFF_FFEF_FFFF_FFFF` | 64 GiB | Kernel arenas, frame table, per-core stacks with guard pages |
-| `0xFFFF_FFF0_0000_0000` – `0xFFFF_FFFF_7FFF_FFFF` | ~62 GiB | Kernel device mappings (interrupt controller, early UART, panic page), attribute-pool aliases |
+| `0xFFFF_FFF0_0000_0000` – `0xFFFF_FFFE_FFFF_FFFF` | 60 GiB | Kernel device mappings (interrupt controller, early UART, panic page), attribute-pool aliases |
+| `0xFFFF_FFFF_0000_0000` – `0xFFFF_FFFF_7FFF_FFFF` | 2 GiB | Boot-only window: the devicetree and boot image before the direct map exists (LLD-01.1) |
 | `0xFFFF_FFFF_8000_0000` – top | 2 GiB | Kernel image (`-mcmodel=medany`) |
 
 Under **Sv48** the upper-half ranges keep their addresses (they are the top of both
@@ -343,8 +341,10 @@ The record is cleaned to memory with `cbo.flush` as it is written (Athanor 10 §
 - **SBI extensions used:** BASE, HSM, TIME, IPI, RFENCE, SRST (reset and off), DBCN. Probed
   with `sbi_probe_extension`; legacy calls only as the console fallback.
 - **Reset and power off** are `Trap` functions 1 and 2 (Athanor 05 §3) implemented by SBI SRST.
-  Whether the K1's OpenSBI implements SRST shutdown, rather than reset only, is a board check;
-  without it, power off belongs to the P1 PMIC driver.
+  **On the Orange Pi RV2, SRST is reported to hang under its OpenSBI 1.3** (VectraOS's RV2
+  board notes); reset there goes through the SoC watchdog and power off through the P1 PMIC
+  driver. Which of TIME and DBCN that firmware implements is reported, to confirm on the board
+  (LLD-01.6 probes each and records `SBI_EXT_ABSENT`).
 - **The K3's APMU page** (`0xD4282000`–`0xD4282FFF`, holding the CPU clock registers) is
   M-mode only: firmware traps an S-mode access and performs it, walking only Sv39 tables, one
   trap per access (K3 spec 20 §20.6). The kernel never touches it. The clock driver reaches it
@@ -381,9 +381,9 @@ build links exactly one implementation (Athanor 07 §1). Groups follow Athanor 0
 | Group | Crucible-RV64 | Crucible-Host |
 |---|---|---|
 | Boot | Entry, `.bss`, early tables, devicetree facts, harts via HSM | A test fixture builds the facts (cores, RAM ranges, features) |
-| Translation | Sv39/Sv48 tables: map, unmap, protect, translate; 4 KiB, 2 MiB, 1 GiB leaves; `PBMT`; A and D bits (hardware-managed if `Svadu`, else the kernel sets them at fault: Athanor 07 §6) | A software page table with the same interface; faults raised by the test's accesses |
+| Translation | Sv39/Sv48 tables: map, unmap, protect, translate; 4 KiB, 2 MiB, 1 GiB leaves; `PBMT`; A and D bits (hardware-managed if `Svadu`, else the kernel sets them at fault: Athanor 07 §6) | **The real RV64 Sv39/Sv48 table code** running on fake physical memory (LLD-01.8); faults raised by the test's accesses |
 | TLB | `sfence.vma`, `Svinval`, IPI shootdown, ASID generations | Records invalidations, so tests check that every unmap was flushed on every recorded core |
-| Caches | `cbo.*` by block size; `fence.i` and remote sync | Records maintenance; a checker flags a non-coherent handover with no clean or invalidate |
+| Caches | `cbo.*` by block size; `fence.i` and remote sync | Records maintenance; a checker flags a non-coherent handover with no clean or flush |
 | Context | Frame of 31 registers + `sepc`, `sstatus`; FP and vector save keyed by `FS`/`VS` Dirty; restart a call (`sepc` −= 4) | A plain struct; "running" a thread is a test callback |
 | Traps | `stvec` entry, `scause` decode to Athanor's causes | Tests call `enter()` with synthetic causes |
 | Time | `rdtime`, `stimecmp` or SBI timer | A virtual clock the test advances |
@@ -405,8 +405,8 @@ the checker's ([HLD-02](02-kernel.md) §7).
 | `load_acquire` | `ld` then `fence r,rw` (or `ld.aq` with `Zalasr` when present) |
 | `store_release` | `fence rw,w` then `sd` (or `sd.rl` with `Zalasr`) |
 | `full_fence` | `fence rw,rw` |
-| `dma_fence` (descriptor visible to the device before the doorbell write) | Coherent: `fence w,o`. Non-coherent: `cbo.clean` of the descriptor's blocks, then `fence rw,rw`, then `fence w,o`. Exact sequence settled by litmus tests on both boards (LLD-01.3) |
-| `fetch_add`, `exchange`, `fetch_max` | `amoadd.d`, `amoswap.d`, `amomax.d` with `.aqrl` as the order requires (Athanor 01 §3; tags stay below 2^63 because `amomax` is signed) |
+| `dma_fence` (descriptor visible to the device before the doorbell write) | Coherent: `fence w,o`. Non-coherent: `cbo.clean` of the descriptor's blocks, then `fence iorw,iorw`, then the doorbell write; a weaker fence only once the board litmus tests allow it (LLD-01.3 §4.5) |
+| `fetch_add`, `exchange`, `fetch_max` | `amoadd.d`, `amoswap.d`, **`amomaxu.d`** (unsigned) with `.aq`/`.rl` as the order requires (Athanor 01 §3; LLD-01.3) |
 
 The user support page names the `dma_fence` sequence for the machine (Athanor `R.10`).
 
@@ -450,7 +450,7 @@ The user support page names the `dma_fence` sequence for the machine (Athanor `R
 | HLD-01-D5 | **Kernel shootdown by IPI**, SBI `RFENCE` only before the controller is up | SBI `RFENCE` always | The kernel needs the handler for responsiveness while spinning; IMSIC IPIs avoid firmware |
 | HLD-01-D6 | **ASIDs by generation** | Never recycle (Athanor as built) | 255-address-space limit is unacceptable |
 | HLD-01-D7 | **AIA in MSI mode only; no direct-mode APLIC** | Both | The K3 has no direct mode; QEMU offers both, PLIC covers wired-only |
-| HLD-01-D8 | **User mode may clean and flush cache blocks, not invalidate** | No user CBOs; all CBOs | `R.11` without calls; invalidation can destroy another domain's data |
+| HLD-01-D8 | **User mode may clean and flush cache blocks; nobody invalidates** (LLD-01.3) | No user CBOs; all CBOs | `R.11` without calls; an invalidate can expose a frame's previous contents |
 | HLD-01-D9 | **The kernel stops writing the UART when a driver holds its lease** | Kernel keeps the console | Two writers on one device; KD-6 |
 | HLD-01-D10 | **KaOS never writes the boards' SPI NOR** | Ship a KaOS U-Boot | Bricking risk (K1 15 §15.6); vendor firmware is adequate |
 

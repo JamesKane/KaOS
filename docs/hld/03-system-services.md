@@ -212,14 +212,14 @@ the program wants:
 | `media: playback`, `media: capture` | A `media_server` session; capture includes microphones and cameras |
 | `input: monitor` | An input filter or global key monitor in `input_server` |
 | `screen: capture` | `BScreen::GetBitmap()` and screen recording |
-| `realtime` | `Fixed` contexts in the real-time band and `Deadline` contexts, within a budget (§4.7) |
+| `realtime` | `Fixed` contexts in the real-time band and `Deadline` contexts, within a budget (§4.7). In the kernel this is the domain's **`REALTIME` authority** (LLD-02.1 D-6), set at `domain_create` by a creator that holds it |
 | `jit` | `MINT_EXEC` |
 | `script: <signature>` or `script: any` | Messengers to other applications' loopers for scripting (§4.4.5) |
 | `launch: <signature>` | Launching other applications by signature with arguments |
 | `trusted-tool` | The whole of `/boot/home`, the shared `/tmp`, and launching anything (a shell, a terminal, a compiler, `make`) |
 
 **Policy** lives in the registrar's policy store (`/boot/home/config/settings/kaos_policy`),
-keyed by signature and by the hash of the executable. Each entry is `allow`, `deny` or
+keyed by signature and by the **BLAKE3-256** hash of the executable (the digest `bootfs` already carries, LLD-01.7). Each entry is `allow`, `deny` or
 `ask`. Defaults: entries a system package declares are `allow`; everything else in a
 user-installed program is `ask` the first time. `trusted-tool`, `jit`, `input: monitor`,
 `screen: capture` and `realtime` always ask the first time, whatever the package says.
@@ -418,7 +418,10 @@ Athanor's 256 levels and context kinds:
   `set_thread_deadline(period, budget, deadline)`, used by the Media Kit
   ([HLD-08](08-media.md)); BeOS had no equivalent.
 - **Budgets.** Every team's threads share one `Timeshare` context per priority level the
-  team uses, so a team cannot multiply its CPU share by creating threads at one level.
+  team uses. Sharing a context shares its **budget**, but not its **share** of a core: the
+  P1 scheduler's virtual time is per thread ([LLD-02.5](../lld/02.5-scheduler.md) §4.4), so
+  a team that creates more threads at one level still gets more CPU. Closing that needs
+  group fairness in the scheduler (Q-03.7).
   Real-time contexts are per thread, with a budget the registrar sets from policy (default:
   25 % of one core per team, unlimited for `media_server`). A real-time thread that spins
   is throttled, not able to freeze the machine as on BeOS.
@@ -559,7 +562,7 @@ built, efficiency hints (§4.7) are how background work reaches them.
 | HLD-03-D2 | **`init` is the parent of every long-lived domain** (domain factory) | The registrar creates applications | A domain dies with its parent; the registrar is larger and more likely to crash |
 | HLD-03-D3 | **Three restart policies**, `critical` reboots to safe mode after 3 failures in 60 s | Always restart; never restart | Safe mode recovers from a broken add-on or driver without a recovery medium |
 | HLD-03-D4 | **Ids are koids widened to `int64`**, informative only | Keep `int32` ids as per-team indices | Stable across teams for tools and logs; no authority; 64-bit clean |
-| HLD-03-D5 | **Window threads run `Fixed` at the urgent-display level**, every team's ordinary threads share a `Timeshare` context per level | Per-thread contexts for all | A team cannot outrun others by spawning threads; windows stay responsive under compile load (G-4) |
+| HLD-03-D5 | **Window threads run `Fixed` at the urgent-display level**, every team's ordinary threads share a `Timeshare` context per level | Per-thread contexts for all | Windows stay responsive under compile load (G-4); a team cannot outrun others by spawning threads only once group fairness exists (Q-03.7) |
 | HLD-03-D6 | **Clipboard reads are restricted to the focused application** and grantees | BeOS's open clipboard | Clipboard sniffing is a common desktop leak; paste needs focus anyway |
 | HLD-03-D7 | **Terminal and its children are trusted tools**, marked in Deskbar | Confine shells | The POSIX world assumes the user's files; confinement there costs usability for no gain |
 | HLD-03-D8 | **Servers are found by registrar lookup**, re-looked-up after a restart | Well-known endpoints in every team's startup table | Restart without stale capabilities; policy at the lookup |
@@ -572,7 +575,7 @@ built, efficiency hints (§4.7) are how background work reaches them.
 | `init` service table and supervisor | File format, dependency and readiness protocol, safe mode profile |
 | Loader service protocol | Requests, the text cache key and invalidation, the checks on an image, add-on loading |
 | Registrar protocols | Message codes and fields for roster, launch, lookup, MIME, clipboard, policy, shutdown |
-| Policy store and manifest | Manifest schema, policy file format, the hash of an executable, the consent dialog's flow |
+| Policy store and manifest | Manifest schema, policy file format, the BLAKE3-256 hash of an executable, the consent dialog's flow |
 | Priority mapping | Final numbers, the real-time budget defaults, the core-class hints |
 | Crash report | File format, the fault forwarding protocol to a team's own handler |
 
@@ -585,6 +588,7 @@ built, efficiency hints (§4.7) are how background work reaches them.
 | Q-03.3 | What does a confined application see for `/boot/home/Desktop` and drag-and-drop to the Desktop? Tracker owns the Desktop; a drop grants a capability, but saving to the Desktop needs the powerbox |
 | Q-03.4 | Multiple user profiles (NG-4 says later): which parts of the registrar's state are per profile? Keep them under `/boot/home` so the answer is "all of it" |
 | Q-03.5 | Is a shared `Timeshare` context per level per team fair enough against a team that uses several levels? |
+| Q-03.7 | Should a team's threads at one level compete as one entity (group fairness: one scheduling entity per context per core, threads ordered inside it), so that more threads do not buy more CPU? Lean yes, in P2 ([LLD-02.5](../lld/02.5-scheduler.md) Q-LLD-02.5.5) |
 | Q-03.6 | The kernel's support for per-domain budgets is not yet built in Athanor (01 §4); until HLD-02 builds it, §4.8 is policy without enforcement |
 
 ## 11. References

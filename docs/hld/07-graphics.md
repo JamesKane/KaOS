@@ -56,7 +56,7 @@ renders through AGG.
 |---|---|
 | The `BView`/`BWindow` programming model, coordinates in floats, `Draw(BRect updateRect)`, `Invalidate()`, the drawing modes (`B_OP_COPY`, `B_OP_OVER`, `B_OP_ERASE`, `B_OP_INVERT`, `B_OP_ADD`, `B_OP_SUBTRACT`, `B_OP_BLEND`, `B_OP_MIN`, `B_OP_MAX`, `B_OP_SELECT`, `B_OP_ALPHA`) | G-1. The model is simple and well understood |
 | A thread per window | It is what makes BeOS feel responsive: a slow window never blocks the others |
-| The window manager inside the app_server, with the yellow-tab decorator, window looks and feels, 32 workspaces | The BeOS user experience (G-1) |
+| The window manager inside the app_server, with window looks and feels and 32 workspaces | The BeOS way of working (G-1). The yellow tab and BeOS's visual style are **not** kept (KD-20, Charter §5.5) |
 | `BScreen`, `BBitmap`, `BPicture`, `BRegion`, `BFont` | API familiarity |
 | `input_server` with device, filter and method add-ons | Proven extension points |
 
@@ -259,10 +259,13 @@ driver (§4.11).
   `B_FLOATING_WINDOW_LOOK`, `B_BORDERED_WINDOW_LOOK`, `B_NO_BORDER_WINDOW_LOOK`) and
   **feels** (normal, modal app/subset/all, floating app/subset/all) keep their BeBook
   meaning.
-- **The decorator** is the yellow sliding tab by default. It is drawn by the app_server
+- **The decorator's appearance is theme data** (KD-20): an interim plain theme until
+  P6's visual design replaces it. The BeOS yellow tab is not reimplemented. It is drawn by the app_server
   with KRender and themed by data (colours, metrics, fonts), **not** by add-on code: an
   add-on in the server would run with the server's authority over every window
-  (HLD-07-D7). Tab sliding (shift-drag) and window stacking are kept.
+  (HLD-07-D7). Whether tab sliding and window stacking survive is a P6 question.
+  Controls in the Interface Kit (`BButton`, `BMenuBar`, `BScrollBar` and the rest) draw
+  through the same theme data, so P6 changes data and drawing code, not the API.
 - **Workspaces**: up to 32, each with its own screen mode and desktop colour, as in BeOS.
 - **Focus**: click to focus by default; focus follows mouse and "warp" as options, as in
   BeOS's Mouse preferences. Focus moves only by user action or by the focused program,
@@ -322,7 +325,7 @@ driver (§4.11).
 - **`BTextLayout`** `[New]` handles paragraphs: bidi runs, line breaking, mixed fonts,
   hit-testing and caret movement. `BTextView` ([HLD-11](11-api-and-kits.md)) is built on it.
 - **Default fonts** must be permissively licensed: Noto (SIL OFL 1.1) for coverage and DejaVu
-  (Bitstream Vera licence) for the BeOS-like look. Font licences are not code licences;
+  (Bitstream Vera licence) for the interim theme; P6 chooses the final faces. Font licences are not code licences;
   §10 Q-07.8 asks for KD-17 to name them.
 
 ### 4.10 Sub-surfaces, video and 3D

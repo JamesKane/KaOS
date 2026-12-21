@@ -158,7 +158,7 @@ code builds against the kernel (`libsys`) or a host model (§7).
 | Interrupts | `Line`: `wait()`, `ack()`, `mask()`/`unmask()`, timestamp | Kernel masks on delivery; driver acks after draining (Athanor as built) |
 | DMA memory | `DmaBuffer`: a `Memory` attached to the device's `Stream`, with device addresses from `ATTACH` | Contiguous when the stream is Direct and the device needs one run (descriptor rings); pages otherwise |
 | Reach | Taken from the part; buffers come from the **contiguous pool** below the reach limit when RAM above it exists | K1: USB and other `storage-bus` masters reach only bus `0x0`–`0x7FFF_FFFF` (2 GiB); the EMAC reaches below 4 GiB (K1 specs 06, 07, 08) |
-| Cache maintenance | `sync_for_device(range)`, `sync_for_cpu(range)` around every transfer, no-ops on coherent streams | `Zicbom` `cbo.clean`/`cbo.inval`/`cbo.flush` by cache block, the block size from the support page; executed in user mode if the kernel enables it (`senvcfg.CBCFE`/`CBIE`), else one kernel call per batch (Athanor `R.11`) |
+| Cache maintenance | `sync_for_device(range)`, `sync_for_cpu(range)` around every transfer, no-ops on coherent streams | `Zicbom` `cbo.clean` (to device) and `cbo.flush` (before a device write and before the CPU reads what it wrote) by cache block, **never `cbo.inval`** (LLD-01.3 §4.5); the block size from the support page; executed in user mode where the kernel enables it (`senvcfg.CBCFE`), else `lease STREAM_SYNC`, one kernel call per batch (Athanor `R.11`, LLD-02.1) |
 | Device fence | `dma_fence()` before a doorbell write | `fence ow, ow` / `fence w, o` sequence named by the support page (Athanor `R.10`) |
 | Rings | Athanor ring library (`lib/ring`) for software clients; device rings keep the device's layout (Athanor 02 §7) | |
 | Supplies | `supply.enable()` is implicit at start; a driver asks for **rate** changes through the provider's protocol (a clock rate for SD speed modes) | |
@@ -171,7 +171,7 @@ rings live in **uncached** memory where the platform allows a per-page attribute
 (`Svpbmt` `NC`, from the kernel's attribute pool, Athanor 04 §5), and in cached memory
 with explicit maintenance otherwise. Data buffers stay cached with maintenance. QEMU
 models coherent DMA, so host tests run the cache calls against a **checking model** that
-records which ranges were cleaned or invalidated and fails a test that reads or hands
+records which ranges were cleaned or flushed and fails a test that reads or hands
 over a range out of order (§7).
 
 ### 4.6 Trust, quarantine and the `K.49` list
