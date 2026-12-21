@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# codegen-atomics' data (LLD-01.3 §2.1, §2.2, §4.1, §4.2, §4.3, §8.3): the tables of LLD-01.3 as
+# check-codegen reads them. A row changes only with the document.
+#
+#   code <march> <function> = <instructions>
+#       The function (tests/codegen/atomics.cpp) compiled with the kernel's flags at -O1 and
+#       -O2, for the kernel's -march (base) or that plus Zacas (zacas), disassembled without
+#       aliases or compressed forms, the return dropped. Instructions are separated by ';',
+#       each its mnemonic and, for fence, its operands. A '*' matches any run of instructions
+#       (after a narrow read, the extension of the returned value to the psABI's width).
+#   enc <hex> <instruction>
+#       llvm-mc assembles <instruction> (rs1 = a0 for the CMOs) to <hex>.
+
+# §4.2 C++ atomics
+code base load_relaxed = ld
+code base load_acquire = ld; fence r, rw
+code base load_seq_cst = fence rw, rw; ld; fence r, rw
+code base store_relaxed = sd
+code base store_release = fence rw, w; sd
+code base store_seq_cst = fence rw, w; sd; fence rw, rw
+code base fetch_add_relaxed = amoadd.d
+code base fetch_add_acquire = amoadd.d.aq
+code base fetch_add_release = amoadd.d.rl
+code base fetch_add_acq_rel = amoadd.d.aqrl
+code base fetch_add_seq_cst = amoadd.d.aqrl
+code base fetch_add32_acq_rel = amoadd.w.aqrl
+code base exchange_acquire = amoswap.d.aq
+code base fetch_and_release = amoand.d.rl
+code base fetch_or_relaxed = amoor.d
+code base fetch_max_unsigned = amomaxu.d.aqrl
+code base fetch_max_signed = amomax.d.aqrl
+code base cas_acq_rel = *; lr.d.aq; bne; sc.d.rl; bne; *
+code zacas cas_acq_rel = *; amocas.d.aqrl; *
+code base fetch_add8 = *; lr.w; *; sc.w; bne; *
+code base fence_acquire = fence r, rw
+code base fence_release = fence rw, w
+code base fence_acq_rel = fence.tso
+code base fence_seq_cst = fence rw, rw
+
+# kstd::cas: every order's loop is Clang's constrained form; amocas with Zacas.
+code base kstd::cas<unsigned long> = *; lr.d.aq; bne; sc.d.rl; bne; *
+code base kstd::cas<unsigned int> = *; lr.w.aq; bne; sc.w.rl; bne; *
+code zacas kstd::cas<unsigned long> = *; amocas.d.aqrl; *
+
+# §4.1 Crucible barriers
+code base crucible_load_acquire64 = ld; fence r, rw
+code base crucible_load_acquire32 = lw; fence r, rw; *
+code base crucible_store_release64 = fence rw, w; sd
+code base crucible_store_release32 = fence rw, w; sw
+code base crucible_full_fence = fence rw, rw
+code base crucible_acquire_fence = fence r, rw
+code base crucible_release_fence = fence rw, w
+code base crucible_dma_fence = fence w, o
+code base crucible_io_read_fence = fence i, r
+code base crucible_io_full_fence = fence iorw, iorw
+code base crucible_sync_icache_local = fence.i
+
+# §4.3 MMIO
+code base mmio_read32 = lw; fence i, r; *
+code base mmio_write32 = fence w, o; sw
+code base mmio_read32_relaxed = lw; *
+code base mmio_write32_relaxed = sw
+code base mmio_read8 = lbu; fence i, r; *
+code base mmio_write16 = fence w, o; sh
+code base mmio_read64 = ld; fence i, r
+code base mmio_write64_relaxed = sd
+
+# §4.5 CMOs
+code base cmo_clean = cbo.clean
+code base cmo_flush = cbo.flush
+code base cmo_zero = cbo.zero
+
+# §2.1 FENCE encodings
+enc 0x0230000f fence r, rw
+enc 0x0310000f fence rw, w
+enc 0x0330000f fence rw, rw
+enc 0x8330000f fence.tso
+enc 0x0140000f fence w, o
+enc 0x0820000f fence i, r
+enc 0x0ff0000f fence iorw, iorw
+enc 0x0000100f fence.i
+
+# §2.2 CMO encodings
+enc 0x0005200f cbo.inval (a0)
+enc 0x0015200f cbo.clean (a0)
+enc 0x0025200f cbo.flush (a0)
+enc 0x0045200f cbo.zero (a0)

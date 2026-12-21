@@ -7,7 +7,8 @@
 #     line of `clang --version` equals `llvm-version-string` (this refuses the swiftly Clang);
 #   - CMake and Ninja are at least their minimum;
 #   - QEMU (KAOS_QEMU, else qemu-system-riscv64 on PATH) prints `QEMU emulator version <pin>.`;
-#   - the OpenSBI firmware QEMU ships hashes to its pin.
+#   - the OpenSBI firmware QEMU ships hashes to its pin;
+#   - herd7 (KAOS_HERD7, else ~/.opam/default/bin/herd7, else PATH) prints `<pin>,`.
 #   - KAOS_LLVM_SRC, when set, is the pinned LLVM release.
 #
 #   check-versions [--llvm-root <dir>] [--llvm-src <dir>] [--control]
@@ -103,6 +104,12 @@ def main(argv):
         digest = hashlib.sha256(sbi.read_bytes()).hexdigest()
         if digest != pins["opensbi-qemu-sha256"]:
             fail("opensbi-qemu-sha256", f"{sbi} hashes to {digest}: QEMU's firmware changed (a pin change)")
+
+    herd = os.environ.get("KAOS_HERD7") or next(
+        (str(p) for p in [Path.home() / ".opam/default/bin/herd7"] if p.is_file()), None) or shutil.which("herd7")
+    line, err = first_line([herd, "-version"]) if herd else (None, "herd7 not found (opam install herdtools7, or set KAOS_HERD7)")
+    if line is None or not line.startswith(f"{pins['herd7-version']},"):
+        fail("herd7-version", f"herd7 is '{line or err or "silent"}', not {pins['herd7-version']}")
 
     if llvm_src:
         ver = Path(llvm_src) / "cmake" / "Modules" / "LLVMVersion.cmake"

@@ -1,0 +1,12 @@
+(* SPDX-License-Identifier: BSD-2-Clause *)
+RISCV MP+rel+acq
+"LLD-01.3 §8.1: message passing, release store then acquire load. Forbidden."
+{
+0:x5=x; 0:x6=y; 0:x7=1;
+1:x5=y; 1:x6=x;
+}
+ P0          | P1          ;
+ sd x7,0(x5) | ld x8,0(x5) ;
+ fence rw,w  | fence r,rw  ;
+ sd x7,0(x6) | ld x9,0(x6) ;
+exists (1:x8=1 /\ 1:x9=0)

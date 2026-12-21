@@ -172,3 +172,21 @@ target_compile_definitions(early_map_test_flaw PRIVATE KAOS_EARLY_MAP_FLAW_RODAT
 add_test(NAME early_map_test.control COMMAND $<TARGET_FILE:early_map_test_flaw> --suite early_map --case qemu_load)
 set_tests_properties(early_map_test.control PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "image page \\+0x3000 perm 0xeb, want 0xe3")
+
+# ---- M2.barriers: Crucible-Host's barriers and cache operations (LLD-01.3, LLD-01.8 §5.1) ----
+add_library(kaos_crucible_host_cache STATIC ${S}/kernel/crucible/host/cache.cpp)
+target_include_directories(kaos_crucible_host_cache PUBLIC
+  ${S}/kernel/core ${S}/kernel ${S}/kernel/include)
+target_compile_definitions(kaos_crucible_host_cache PUBLIC KAOS_CRUCIBLE_DIR=crucible/host)
+kaos_add_ktest(barrier_test SOURCES ${S}/tests/host/barrier/barrier_test.cpp
+  LIBS kaos_crucible_host_cache LABELS h1)
+
+# The litmus tests under herd7's RISC-V model (LLD-01.3 §8.1): pinned in tools/versions.txt.
+find_program(KAOS_HERD7 herd7 HINTS $ENV{KAOS_HERD7_DIR} $ENV{HOME}/.opam/default/bin)
+if(NOT KAOS_HERD7)
+  message(FATAL_ERROR "herd7 not found: `opam install herdtools7` (LLD-12.6 §2.1, tools/versions.txt)")
+endif()
+kaos_add_check(check-litmus
+  COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-litmus --herd7 ${KAOS_HERD7}
+  CONTROL ${Python3_EXECUTABLE} ${S}/tools/check/check-litmus --herd7 ${KAOS_HERD7} --control
+  CONTROL_REASON "FAIL MP\\+rel\\+acq: herd7 says Never, EXPECTED says Sometimes")

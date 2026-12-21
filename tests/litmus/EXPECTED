@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# LLD-01.3 §8.1: each test's verdict under herd7's riscv.cat. Never: the outcome is forbidden.
+# Sometimes: allowed (the controls, which show each fence is needed).
+MP+rel+acq   Never
+MP+rel+po    Sometimes
+SB+full      Never
+SB           Sometimes
+R6           Never
+R6-nofence   Sometimes
+LB+rel+acq   Never
+LB           Sometimes
+CAS-claim    Never

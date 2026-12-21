@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Compiled with the kernel's flags for the codegen check (LLD-01.3 §8.3).
+regime K

@@ -24,6 +24,7 @@
 #pragma once
 
 #include <cstdint>
+#include <type_traits>
 
 #include "kaos/object/flaws.hpp"
 #include "kaos/sync/world.hpp"
@@ -43,6 +44,9 @@ struct Slot {
     u64 pad[2];
 };
 static_assert(sizeof(Slot) == 64);
+// The part 2 claim is an unsigned 64-bit fetch_max, so RV64 uses amomaxu.d and tags need not
+// stay below 2^63 (LLD-01.3 §4.2). A signed claim would compile to amomax.d.
+static_assert(std::is_same_v<decltype(Slot::claim), std::uint64_t>);
 
 inline constexpr u64 kPoison = 0xdead;
 // Doorbells part 2 rings.

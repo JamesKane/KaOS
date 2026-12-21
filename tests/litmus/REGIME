@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# herd7 litmus tests (LLD-01.3 §8.1): data, run by tools/check/check-litmus.
+regime H

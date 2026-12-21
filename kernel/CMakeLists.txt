@@ -10,7 +10,8 @@ set(R ${KAOS_SRC}/kernel/crucible/rv64)
 set(KAOS_KERNEL_SOURCES
   ${R}/entry.S
   ${R}/early.cpp
-  ${R}/boot.cpp)
+  ${R}/boot.cpp
+  ${R}/cache.cpp)
 
 # The code that runs at the load address (.text.head, .text.boot): no stack protector, no jump
 # tables, -O2 in both flavours (LLD-01.1 §4.2).
@@ -36,8 +37,9 @@ function(kaos_kernel_flavour target stem image debug opt)
   add_executable(${target} ${KAOS_KERNEL_SOURCES})
   add_dependencies(${target} ${target}_ld)
   set_target_properties(${target} PROPERTIES OUTPUT_NAME ${stem} SUFFIX ".elf" LINK_DEPENDS ${ld})
-  target_include_directories(${target} PRIVATE ${KAOS_SRC}/kernel/include ${R})
-  target_compile_definitions(${target} PRIVATE KAOS_DEBUG=${debug})
+  target_include_directories(${target} PRIVATE
+    ${KAOS_SRC}/kernel/include ${KAOS_SRC}/kernel/core ${KAOS_SRC}/kernel ${R})
+  target_compile_definitions(${target} PRIVATE KAOS_DEBUG=${debug} KAOS_CRUCIBLE_DIR=crucible/rv64)
   target_compile_options(${target} PRIVATE ${opt})
   target_link_options(${target} PRIVATE
     -Wl,-T,${ld} -Wl,--gc-sections -Wl,--no-undefined -Wl,--error-unresolved-symbols
@@ -116,3 +118,33 @@ if(KAOS_QEMU AND KAOS_TIMEOUT)
       PASS_REGULAR_EXPRESSION "KaOS entry: upper half pc=0xffffffff8[0-9a-f]+ hart=0x0+ load_pa=0x0+80200000 dtb_pa=0x[0-9a-f]+ dtb_va=0xffffffff[0-9a-f]+ dtb_magic=0x00000000d00dfeed lottery=0x0+1")
   endforeach()
 endif()
+
+# ---- Atomics and barriers (LLD-01.3 §4.4, §8.3) ----
+# check-atomics on the images and the RV64 lib/ archive; its controls are the three fixtures.
+set(llvm_bin ${KAOS_LLVM_ROOT}/bin)
+add_library(fixture_atomics_narrow OBJECT ${F}/check-atomics/narrow/a.cpp)
+add_library(fixture_atomics_unconstrained OBJECT ${F}/check-atomics/unconstrained/a.S)
+add_library(fixture_atomics_wide OBJECT ${F}/check-atomics/wide/a.cpp)
+target_compile_options(fixture_atomics_wide PRIVATE -Wno-atomic-alignment)
+kaos_add_check(check-atomics
+  COMMAND ${Python3_EXECUTABLE} ${C}/check-atomics --llvm ${llvm_bin}
+          ${K}/kernel.elf ${K}/kernel-release.elf $<TARGET_FILE:kaos_boot_facts>
+  CONTROL ${Python3_EXECUTABLE} ${C}/check-atomics --llvm ${llvm_bin} $<TARGET_OBJECTS:fixture_atomics_narrow>
+  CONTROL_REASON "FAIL a.cpp.obj: .*fetch_add.*: lr.w[.a-z]* at 0x[0-9a-f]+ outside the allowed symbols \\(rule 2\\)")
+add_test(NAME check-atomics.control-unconstrained
+  COMMAND ${Python3_EXECUTABLE} ${C}/check-atomics --llvm ${llvm_bin}
+          --allow ${F}/check-atomics/unconstrained/allow.txt $<TARGET_OBJECTS:fixture_atomics_unconstrained>)
+set_tests_properties(check-atomics.control-unconstrained PROPERTIES LABELS check
+  PASS_REGULAR_EXPRESSION "fixture_unconstrained: '(c.)?ld' at 0x[0-9a-f]+ inside the lr/sc window")
+add_test(NAME check-atomics.control-wide
+  COMMAND ${Python3_EXECUTABLE} ${C}/check-atomics --llvm ${llvm_bin} $<TARGET_OBJECTS:fixture_atomics_wide>)
+set_tests_properties(check-atomics.control-wide PROPERTIES LABELS check
+  PASS_REGULAR_EXPRESSION "FAIL a.cpp.obj: calls __atomic_fetch_add_16 \\(not lock-free; rule 4\\)")
+
+# codegen-atomics: LLD-01.3's tables against the pinned compiler and the kernel's flags.
+kaos_add_check(check-codegen
+  COMMAND ${Python3_EXECUTABLE} ${C}/check-codegen --flags ${CMAKE_BINARY_DIR}/kernel-cxx-flags.txt
+          --work ${K}/codegen
+  CONTROL ${Python3_EXECUTABLE} ${C}/check-codegen --flags ${CMAKE_BINARY_DIR}/kernel-cxx-flags.txt
+          --work ${K}/codegen --control
+  CONTROL_REASON "FAIL atomics-control.table:[0-9]+: load_acquire \\(base -O1\\) is 'ld; fence r, rw', want 'ld; fence rw, rw'")

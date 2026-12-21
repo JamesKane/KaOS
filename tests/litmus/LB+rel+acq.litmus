@@ -1,0 +1,12 @@
+(* SPDX-License-Identifier: BSD-2-Clause *)
+RISCV LB+rel+acq
+"LLD-01.3 §8.1, Athanor 02 §9: load buffering with a release fence and an acquire fence. Forbidden."
+{
+0:x5=x; 0:x6=y; 0:x7=1;
+1:x5=y; 1:x6=x; 1:x7=1;
+}
+ P0          | P1          ;
+ ld x8,0(x5) | ld x8,0(x5) ;
+ fence rw,w  | fence r,rw  ;
+ sd x7,0(x6) | sd x7,0(x6) ;
+exists (0:x8=1 /\ 1:x8=1)

@@ -10,3 +10,4 @@ ninja-min           1.11
 qemu-version        11.1
 opensbi-qemu-path   /usr/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin
 opensbi-qemu-sha256 894e2aef99590fc07ec6c60ab00282b8bc5d5d5bb2a1d0c6ada0c52df24274c0
+herd7-version       7.59

@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-atomics (LLD-01.3 §4.4): over the linked kernel images and every RV64 lib/ object.
+#   1. Disassemble (llvm-objdump -d, no aliases). An object or archive is first linked into a
+#      scratch executable, so that branch targets are resolved.
+#   2. No lr. or sc. outside the symbols tools/atomics-allow.txt allows (kstd::cas).
+#   3. Inside an allowed symbol, every lr ... sc window is constrained: at most 16 instructions
+#      between them, all base-integer (no loads, stores or system instructions), no branch back
+#      into the window (a branch out of the loop, the failed compare, may go either way: the
+#      path that reaches the sc never takes it), and the instruction after the sc a branch back
+#      to the lr.
+#   4. No undefined __atomic_* or __sync_* symbol (a library call: not lock-free).
+#   5. No amo*.b or amo*.h unless the build's -march has zabha.
+#
+#   check-atomics --llvm <bin dir> [--allow <file>] [--zabha] <elf | object | archive>...
+# Exit 0 pass, 1 fail, 2 error.
+
+import argparse
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+ALLOW = ROOT / "tools/atomics-allow.txt"
+MAX_WINDOW = 16
+
+# What a constrained loop may hold between lr and sc (the ISA manual's definition): base
+# integer instructions that neither load, store, jump backward nor touch system state;
+# compressed forms included.
+BASE = {
+    "add", "addi", "addiw", "addw", "and", "andi", "auipc", "lui", "or", "ori", "sll", "slli",
+    "slliw", "sllw", "slt", "slti", "sltiu", "sltu", "sra", "srai", "sraiw", "sraw", "srl", "srli",
+    "srliw", "srlw", "sub", "subw", "xor", "xori",
+    "c.add", "c.addi", "c.addiw", "c.addw", "c.and", "c.andi", "c.li", "c.lui", "c.mv", "c.nop",
+    "c.or", "c.slli", "c.srai", "c.srli", "c.sub", "c.subw", "c.xor",
+}
+BRANCHES = {"beq", "bne", "blt", "bge", "bltu", "bgeu", "c.beqz", "c.bnez"}
+
+INSN = re.compile(r"^\s+([0-9a-f]+):\s+(\S+)\s*([^<]*)(?:<.*)?$")
+SYMBOL = re.compile(r"^[0-9a-f]+ <(.+)>:$")
+
+
+def run(cmd, **kw) -> str:
+    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if r.returncode != 0:
+        raise RuntimeError(f"{Path(cmd[0]).name}: {r.stderr.strip()[:2000]}")
+    return r.stdout
+
+
+def is_exec(path: Path) -> bool:
+    data = path.read_bytes()[:18]
+    return data[:4] == b"\x7fELF" and int.from_bytes(data[16:18], "little") == 2
+
+
+def branch_target(ops: str) -> int | None:
+    m = re.search(r"(0x[0-9a-f]+)\s*$", ops.strip())
+    return int(m[1], 16) if m else None
+
+
+def check_window(sym: str, insns: list[tuple[int, str, str]], i: int) -> list[str]:
+    """Rule 3 for the lr at insns[i]."""
+    lr_addr = insns[i][0]
+    for j in range(i + 1, min(i + 2 + MAX_WINDOW, len(insns))):
+        addr, mnem, ops = insns[j]
+        if mnem.startswith("sc."):
+            nxt = insns[j + 1] if j + 1 < len(insns) else None
+            if not nxt or nxt[1] not in BRANCHES or branch_target(nxt[2]) != lr_addr:
+                return [f"{sym}: the sc at {addr:#x} is not followed by a branch back to the lr at {lr_addr:#x}"]
+            return []
+        if mnem in BRANCHES:
+            # A branch that leaves the loop (the failed compare) may go either way: the path
+            # that reaches the sc never takes it. One that stays in the loop must go forward.
+            t = branch_target(ops)
+            if t is None or lr_addr <= t <= addr:
+                return [f"{sym}: backward branch at {addr:#x} inside the lr/sc window at {lr_addr:#x}"]
+            continue
+        if mnem not in BASE:
+            return [f"{sym}: '{mnem}' at {addr:#x} inside the lr/sc window at {lr_addr:#x} "
+                    f"(not a base-integer instruction a constrained loop may hold)"]
+    return [f"{sym}: no sc within {MAX_WINDOW} instructions of the lr at {lr_addr:#x}"]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--llvm", required=True, type=Path, help="directory of the pinned LLVM tools")
+    ap.add_argument("--allow", type=Path, default=ALLOW)
+    ap.add_argument("--zabha", action="store_true")
+    ap.add_argument("inputs", nargs="+", type=Path)
+    a = ap.parse_args()
+    allow = [re.compile(l.strip()) for l in a.allow.read_text().splitlines()
+             if l.strip() and not l.lstrip().startswith("#")]
+    errors = []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            for n, inp in enumerate(a.inputs):
+                # Rule 4 on the input as given.
+                for line in run([str(a.llvm / "llvm-nm"), "-u", "-A", str(inp)]).splitlines():
+                    sym = line.split()[-1]
+                    if re.match(r"^(__atomic_|__sync_)", sym):
+                        errors.append(f"{inp.name}: calls {sym} (not lock-free; rule 4)")
+                elf = inp
+                if not is_exec(inp):
+                    elf = Path(tmp) / f"linked{n}.elf"
+                    run([str(a.llvm / "ld.lld"), "--unresolved-symbols=ignore-all", "-e", "0",
+                         "--whole-archive", str(inp), "-o", str(elf)])
+                out = run([str(a.llvm / "llvm-objdump"), "-d", "-C", "--no-show-raw-insn",
+                           "-M", "no-aliases", str(elf)])
+                funcs: dict[str, list[tuple[int, str, str]]] = {}
+                cur = None
+                for line in out.splitlines():
+                    m = SYMBOL.match(line)
+                    if m:
+                        cur = funcs.setdefault(m[1], [])
+                        continue
+                    m = INSN.match(line)
+                    if m and cur is not None:
+                        cur.append((int(m[1], 16), m[2], m[3].strip()))
+                for sym, insns in funcs.items():
+                    allowed = any(p.search(sym) for p in allow)
+                    for i, (addr, mnem, _ops) in enumerate(insns):
+                        if re.match(r"^amo\w*\.(b|h)(\.|$)", mnem) and not a.zabha:
+                            errors.append(f"{inp.name}: {sym}: {mnem} at {addr:#x} without zabha (rule 5)")
+                        if not mnem.startswith(("lr.", "sc.")):
+                            continue
+                        if not allowed:
+                            errors.append(f"{inp.name}: {sym}: {mnem} at {addr:#x} outside the "
+                                          f"allowed symbols (rule 2)")
+                        elif mnem.startswith("lr."):
+                            errors += [f"{inp.name}: {e} (rule 3)" for e in check_window(sym, insns, i)]
+    except (OSError, RuntimeError) as e:
+        print(f"ERROR {e}", file=sys.stderr)
+        return 2
+    for e in dict.fromkeys(errors):
+        print(f"FAIL {e}")
+    if errors:
+        return 1
+    print(f"check-atomics: pass ({len(a.inputs)} inputs)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

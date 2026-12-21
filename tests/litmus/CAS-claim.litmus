@@ -1,0 +1,11 @@
+(* SPDX-License-Identifier: BSD-2-Clause *)
+RISCV CAS-claim
+"LLD-01.3 §8.1, Athanor 01 §3: two harts claim part 2 of a destroy by an atomic max of the same tag. Both reading a value below the tag (both winning) is forbidden. The kernel uses amomaxu.d.aqrl; herd7 7.59 implements only the signed amomax, which agrees with it on these values (0 and 5)."
+{
+claim=0;
+0:x5=claim; 0:x7=5;
+1:x5=claim; 1:x7=5;
+}
+ P0                       | P1                       ;
+ amomax.d.aqrl x8,x7,(x5) | amomax.d.aqrl x8,x7,(x5) ;
+exists (0:x8=0 /\ 1:x8=0)

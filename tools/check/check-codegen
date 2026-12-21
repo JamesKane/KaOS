@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# codegen-atomics (LLD-01.3 §8.3): compiles tests/codegen/atomics.cpp with the kernel's flags
+# (the kernel-rv64 sub-build's kernel-cxx-flags.txt) at -O1 and -O2, for the kernel's -march
+# and that plus Zacas, and matches each function's instructions against atomics.table; then
+# assembles the table's encoding rows with llvm-mc. The table is LLD-01.3's, so a compiler that
+# changes a mapping, or a primitive that drifts from its sequence, fails here.
+#
+#   check-codegen --flags <kernel-cxx-flags.txt> --work <dir> [--table <file>] [--control]
+# --control checks against a scratch copy of the table with load_acquire's fence weakened,
+# which must fail. Exit 0 pass, 1 fail, 2 error.
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+SOURCE = ROOT / "tests/codegen/atomics.cpp"
+TABLE = ROOT / "tests/codegen/atomics.table"
+
+# Compressed forms, written as the base instruction they expand to.
+COMPRESSED = {"c.bnez": "bne", "c.beqz": "beq", "c.j": "jal", "c.jr": "jalr", "c.jalr": "jalr",
+              "c.mv": "add", "c.li": "addi", "c.nop": "addi", "c.addi16sp": "addi",
+              "c.addi4spn": "addi", "c.ldsp": "ld", "c.sdsp": "sd", "c.lwsp": "lw", "c.swsp": "sw"}
+# The frame the kernel's flags force on every function (-mno-omit-leaf-frame-pointer).
+FRAME = re.compile(r"^((c\.)?addi sp, (sp, )?-?0x[0-9a-f]+|(c\.addi4spn|addi) s0, sp, 0x[0-9a-f]+"
+                   r"|(c\.sdsp|sd|c\.ldsp|ld) (ra|s0), -?0x[0-9a-f]+\(sp\))$")
+
+
+def run(cmd: list[str]) -> str:
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd[:3])} ...: {r.stderr.strip()[:2000]}")
+    return r.stdout
+
+
+def tool(compiler: str, name: str) -> str:
+    return str(Path(compiler).parent / name)
+
+
+def read_table(path: Path):
+    codes, encs = [], []
+    for n, line in enumerate(path.read_text().splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("code "):
+            m = re.match(r"code (base|zacas) (.+?) = (.+)$", line)
+            if not m:
+                raise ValueError(f"{path.name}:{n}: malformed code row")
+            codes.append((n, m[1], m[2], [i.strip() for i in m[3].split(";")]))
+        elif line.startswith("enc "):
+            _, hexval, insn = line.split(" ", 2)
+            encs.append((n, int(hexval, 16), insn))
+        else:
+            raise ValueError(f"{path.name}:{n}: unknown row")
+    return codes, encs
+
+
+def functions(objdump: str, obj: Path) -> dict[str, list[str]]:
+    """Each function's instructions: canonical mnemonic (and operands, for fences), with the
+    frame setup and the return dropped."""
+    out = run([objdump, "-d", "-C", "--no-show-raw-insn", "-M", "no-aliases", str(obj)])
+    funcs: dict[str, list[str]] = {}
+    cur = None
+    for line in out.splitlines():
+        m = re.match(r"^[0-9a-f]+ <(.+)>:$", line)
+        if m:
+            cur = funcs.setdefault(re.sub(r"\(.*$", "", m[1]), [])
+            continue
+        m = re.match(r"^\s+[0-9a-f]+:\s+(\S+)\s*(.*)$", line)
+        if not m or cur is None:
+            continue
+        raw, ops = m[1], m[2].split("<")[0].strip()
+        if FRAME.match(f"{raw} {ops}"):
+            continue
+        mnem = COMPRESSED.get(raw, raw[2:] if raw.startswith("c.") else raw)
+        if mnem == "jalr" and ops in ("zero, 0(ra)", "ra"):
+            continue
+        cur.append(f"{mnem} {ops}" if mnem == "fence" else mnem)
+    return funcs
+
+
+def matches(want: list[str], got: list[str]) -> bool:
+    """`want` with '*' matching any run of instructions, against all of `got`."""
+    if not want:
+        return not got
+    if want[0] == "*":
+        return any(matches(want[1:], got[i:]) for i in range(len(got) + 1))
+    return bool(got) and got[0] == want[0] and matches(want[1:], got[1:])
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--flags", required=True, type=Path)
+    ap.add_argument("--work", required=True, type=Path)
+    ap.add_argument("--table", type=Path, default=TABLE)
+    ap.add_argument("--control", action="store_true")
+    a = ap.parse_args()
+    lines = a.flags.read_text().splitlines()
+    cxx, flags = lines[0], [f for f in lines[2:] if f]
+    objdump, mc = tool(cxx, "llvm-objdump"), tool(cxx, "llvm-mc")
+    a.work.mkdir(parents=True, exist_ok=True)
+    table = a.table
+    if a.control:
+        text = table.read_text().replace("code base load_acquire = ld; fence r, rw",
+                                         "code base load_acquire = ld; fence rw, rw")
+        table = a.work / "atomics-control.table"
+        table.write_text(text)
+    errors = []
+    try:
+        codes, encs = read_table(table)
+        march = next(f for f in flags if f.startswith("-march="))
+        inc = [f"-I{ROOT / 'kernel/core'}", f"-I{ROOT / 'kernel'}", f"-I{ROOT / 'kernel/include'}",
+               "-DKAOS_CRUCIBLE_DIR=crucible/rv64"]
+        for variant, extra in (("base", []), ("zacas", [march + "_zacas"])):
+            for opt in ("-O1", "-O2"):
+                obj = a.work / f"atomics-{variant}{opt}.o"
+                run([cxx, *flags, *inc, *extra, opt, "-c", str(SOURCE), "-o", str(obj)])
+                funcs = functions(objdump, obj)
+                for n, v, name, want in codes:
+                    if v != variant:
+                        continue
+                    got = next((f for k, f in funcs.items()
+                                if k == name or k.endswith(" " + name)), None)
+                    if got is None:
+                        errors.append(f"{table.name}:{n}: no function {name} ({variant} {opt})")
+                    elif not matches(want, got):
+                        errors.append(f"{table.name}:{n}: {name} ({variant} {opt}) is "
+                                      f"'{'; '.join(got)}', want '{'; '.join(want)}'")
+        for n, want, insn in encs:
+            out = run_mc(mc, insn)
+            m = re.search(r"encoding: \[([^\]]*)\]", out)
+            got = int.from_bytes(bytes(int(b, 16) for b in m[1].split(",")), "little") if m else None
+            if got != want:
+                errors.append(f"{table.name}:{n}: '{insn}' encodes as "
+                              f"{'?' if got is None else hex(got)}, want {want:#010x}")
+    except (OSError, ValueError, RuntimeError, StopIteration) as e:
+        print(f"ERROR {e}", file=sys.stderr)
+        return 2
+    for e in errors:
+        print(f"FAIL {e}")
+    if errors:
+        return 1
+    print(f"check-codegen: pass ({len(codes)} code rows at -O1 and -O2, {len(encs)} encodings)")
+    return 0
+
+
+def run_mc(mc: str, insn: str) -> str:
+    r = subprocess.run([mc, "--triple=riscv64", "-mattr=+zicbom,+zicboz,+zifencei",
+                        "--show-encoding", "-riscv-no-aliases"],
+                       input=insn + "\n", capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"llvm-mc: {r.stderr.strip()}")
+    return r.stdout
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -48,7 +48,7 @@ ticked.
 | [x] | B.super | Superbuild: host and kernel sub-builds, RV64 cross toolchain, `tools/versions.txt` check | M | P0.exit | LLD-12.6 §2–3 |
 | [ ] | B.qemu | `tools/qemu-run`, machine configurations, `ktest` line matching | M | B.super | LLD-12.6 |
 | [x] | B.abi | `kaos/abi/` headers and the golden-file check | M | P0.exit | LLD-02.1 |
-| [ ] | B.checks | Text checks: `check-spdx`, `check-atomics`, regime rules, format | S | B.super | LLD-12.6, LLD-01.3 |
+| [ ] | B.checks | Text checks: `check-spdx`, regime rules, format, tidy | S | B.super | LLD-12.6, LLD-01.3 |
 | [ ] | B.ci | `tools/ci`: check, then H1, H2, QEMU | S | B.qemu, B.checks | HLD-12 §4 |
 | [ ] | B.model | `kaos_add_model` as LLD-02.8 §5.4 specifies: `.smoke` runs at bound 2, `FLAWS`, `TIMEOUT` | S | P0.exit | LLD-02.8 §5.4, §8.4 |
 | [ ] | B.genmc | GenMC cross-check harness for the libraries | M | B.model | HLD-02-D9, LLD-02.8 §4.9 |
@@ -70,7 +70,7 @@ ticked.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | M2.barriers | Barriers, atomics and cache maintenance on RVWMO | M | B.super | LLD-01.3 |
+| [x] | M2.barriers | Barriers, atomics and cache maintenance on RVWMO | M | B.super | LLD-01.3 |
 | [ ] | M2.trap | Trap entry and exit, the saved frame, FP and vector state | L | M1.entry, M2.barriers | LLD-01.2 |
 | [ ] | M2.timer | The timer and the kernel clock | S | M2.trap | LLD-01.2, LLD-02.5 |
 | [ ] | M2.host | Crucible-Host: fixtures, virtual clock, software page table, TLB recorder | L | M2.barriers, M1.dt | LLD-01.8 |
@@ -174,7 +174,8 @@ ticked.
 | [ ] | M12.invariants | The invariant map: each Athanor invariant names its test | M | M6.done, M8.done, M9.done, M10.done, M11.done | HLD-02 §7 |
 | [ ] | M12.variants | Release build; every QEMU variant (PLIC and AIA, Sv39 and Sv48, 1, 4 and 8 harts) | M | M9.done, M3.done | HLD-01 §7 |
 | [ ] | M12.demo | The P1 demonstration: calls, rings and faults across domains | M | M8.done, M10.done | Charter §9 |
-| [ ] | P1.exit | **P1 exit** | gate | M12.status, M12.invariants, M12.variants, M12.demo | Charter §9 |
+| [ ] | M12.litmus | The litmus runner as a test domain on QEMU, 4 and 8 harts; `tests/litmus/RESULTS.md` | S | M5.done | LLD-01.3 §8.2 |
+| [ ] | P1.exit | **P1 exit** | gate | M12.status, M12.invariants, M12.variants, M12.demo, M12.litmus | Charter §9 |
 
 ## P2: Base system
 
@@ -264,3 +265,11 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-3 | open | M1.entry | `kernel_main` is a stub that prints where it runs and parks; the boot order of LLD-01.1 §4.6 steps 1–3 replaces it, linking the boot facts into the kernel and retiring the `kernel.facts-undefined` test | M1.console |
 | D-4 | open | M1.entry | The QEMU smoke tests `kernel.entry-qemu.*` (a fixed 5 s timeout, the stub's output line) replaced by `boot-qemu-1` through the runner | M1.qtest |
 | D-5 | open | M1.entry | A test of `secondary_main`'s self-stop (`status = 0xBAD`, `HART_CLASS_MISMATCH`). The K3 never exercises it: the vendor tree's A100 harts lack `h` and list the same vector extensions as the X100s, so check 5 of LLD-01.6 §4.5 rejects them before they are started. The test must force a mismatch, such as a debug `kaos.test.*` option faking `vlenb` on one secondary | M3.harts |
+| D-6 | open | M2.barriers | `cache::probe()` (LLD-01.3 §4.7, §4.8): the CMO and `PBMT` probes under a trap guard, `senvcfg`, and `set_facts` from the boot facts; until then the facts stay at their defaults (no `Zicbom`, coherent) | M2.trap |
+| D-7 | open | M2.barriers | The support page's `dma_fence`, `user_cbo`, `cbom_block` and `cboz_block` words (LLD-01.3 §2.5) | M5.calls |
+| D-8 | open | M2.barriers | The probe tests on QEMU with `zicbom`, `zicboz`, `svpbmt` on and off, U-mode `cbo.inval` faulting and `cbo.clean` per `user_cbo` (LLD-01.3 §8.6) | M5.first |
+| D-9 | open | M2.barriers | Crucible-Host's cache operations go to a hook with a simple log; LLD-01.8's recorder and DMA model replace it, and the cache-model test of LLD-01.3 §8.4 runs against them | M2.host |
+| D-10 | open | M2.barriers | The non-coherent virtio handover recorder and its test (LLD-01.3 §8.4) | M9.streams |
+| D-11 | open | M2.barriers | The board tests: PDMA copy and the weaker fence (LLD-01.3 §8.4, Q-LLD-01.3.1), and the litmus runner's board results | P2.k1 |
+| D-12 | open | M2.barriers | Instruction-fetch sync across harts: the shootdown's `ICACHE` flag, `mem SYNC_ICACHE`, and the cross-hart code patch test (LLD-01.3 §4.9, §8.5) | M6.objects |
+| D-13 | open | M2.barriers | Rule A-2 (every atomic names its order, no `seq_cst`) at the source level: the clang-tidy check `kaos-atomic-explicit-order` (LLD-01.3 §4.4) | B.checks |

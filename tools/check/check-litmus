@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-litmus (LLD-01.3 §8.1): runs every tests/litmus/*.litmus under herd7 with the RISC-V
+# model herd7 ships (riscv.cat), and fails if any verdict differs from tests/litmus/EXPECTED:
+# Never for the fenced tests, Sometimes for their controls.
+#
+#   check-litmus --herd7 <path> [--control]
+# --control expects MP+rel+acq to be Sometimes, which must fail. Exit 0 pass, 1 fail, 2 error.
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+DIR = ROOT / "tests/litmus"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--herd7", required=True)
+    ap.add_argument("--control", action="store_true")
+    a = ap.parse_args()
+    expected = {}
+    for line in (DIR / "EXPECTED").read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, verdict = line.split()
+            expected[name] = verdict
+    if a.control:
+        expected["MP+rel+acq"] = "Sometimes"
+    tests = sorted(DIR.glob("*.litmus"))
+    errors = []
+    names = {t.stem for t in tests}
+    for missing in sorted(set(expected) - names):
+        errors.append(f"{missing}: in EXPECTED but no {missing}.litmus")
+    for t in tests:
+        if t.stem not in expected:
+            errors.append(f"{t.stem}: no verdict in EXPECTED")
+            continue
+        r = subprocess.run([a.herd7, "-model", "riscv.cat", str(t)], capture_output=True, text=True)
+        m = re.search(r"^Observation \S+ (Never|Sometimes|Always)", r.stdout, re.M)
+        if r.returncode != 0 or not m:
+            print(f"ERROR {t.name}: herd7 gave no verdict: {(r.stderr or r.stdout).strip()[:500]}",
+                  file=sys.stderr)
+            return 2
+        if m[1] != expected[t.stem]:
+            errors.append(f"{t.stem}: herd7 says {m[1]}, EXPECTED says {expected[t.stem]}")
+    for e in errors:
+        print(f"FAIL {e}")
+    if errors:
+        return 1
+    print(f"check-litmus: pass ({len(tests)} tests)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

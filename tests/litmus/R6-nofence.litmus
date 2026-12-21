@@ -1,0 +1,12 @@
+(* SPDX-License-Identifier: BSD-2-Clause *)
+RISCV R6-nofence
+"LLD-01.3 §8.1 control: R6 without the mover's fence. Allowed: the wakeup can be lost."
+{
+0:x5=cursor; 0:x6=wake_at; 0:x7=1;
+1:x5=wake_at; 1:x6=cursor; 1:x7=1;
+}
+ P0          | P1           ;
+ sd x7,0(x5) | sd x7,0(x5)  ;
+ ld x8,0(x6) | fence rw,rw  ;
+             | ld x8,0(x6)  ;
+exists (0:x8=0 /\ 1:x8=0)

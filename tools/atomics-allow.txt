@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# check-atomics (LLD-01.3 §4.4): the only symbols that may hold lr/sc, as regular expressions
+# over demangled names. Each loop inside is still audited (rule 3). Rule A-4: compare-exchange
+# lives only in kstd::cas.
+^bool kstd::cas<unsigned (int|long)>\(

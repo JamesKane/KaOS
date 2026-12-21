@@ -1,0 +1,12 @@
+(* SPDX-License-Identifier: BSD-2-Clause *)
+RISCV R6
+"LLD-01.3 §8.1, Athanor R.6: the ring's no-lost-wakeup. P0, the mover, publishes its cursor and reads the peer's wake_at; P1, the sleeper, publishes wake_at and re-reads the cursor. Both seeing the old value is forbidden."
+{
+0:x5=cursor; 0:x6=wake_at; 0:x7=1;
+1:x5=wake_at; 1:x6=cursor; 1:x7=1;
+}
+ P0          | P1           ;
+ sd x7,0(x5) | sd x7,0(x5)  ;
+ fence rw,rw | fence rw,rw  ;
+ ld x8,0(x6) | ld x8,0(x6)  ;
+exists (0:x8=0 /\ 1:x8=0)
