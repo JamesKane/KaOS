@@ -14,6 +14,7 @@
 #include "kmem.hpp"
 #include "kspace.hpp"
 #include "sbi_early.hpp"
+#include "time.hpp"
 #include "trap_kernel.hpp"
 #include "utest_layout.h"
 
@@ -28,6 +29,7 @@ extern const char utest_image[], utest_end[];
 extern const char ua_ecall1[], ua_ecall2[], ua_ecall3[], ua_ebreak[], ua_illegal[], ua_load[],
     ua_store[];
 extern const char ua_ecall4[], ua_ecall5[], ua_ecall6[], ua_ecall7[], ua_ecall8[];
+extern const char ua_timer1[], ua_spin[], ua_after_spin[], ua_timer2[];
 extern const char ub_start[], ub_ecall1[], ub_vec[], ub_ecall2[], uc_start[];
 u64 guarded_ebreak();
 #if KAOS_TRAP_FLAWS
@@ -52,6 +54,8 @@ constexpr u32 C_SWITCHES = 1000;
 
 alignas(64) ThreadContext g_t[3];
 u32 g_step;
+u32 g_timer_phase; // D-41's steps, between g_step 8 and 9
+u64 g_timer_saved[31];
 u32 g_c_runs;
 u64 g_saves_before;
 bool g_has_v;
@@ -227,8 +231,56 @@ void space_checks()
 	park_forever();
 }
 
+// D-41: the timer among the round trip's trap kinds. 1: at ua_timer1, arm the compare 5 ms
+// ahead. 2: the interrupt arrives in the spin with every register as the program set it; take
+// it and resume past the loop. 3: the dump after that full exit matches; restore the registers
+// the program had before, for the steps that follow.
+[[noreturn]] void timer_step(Core& c, const Cause& cause, Frame& f)
+{
+	switch (g_timer_phase) {
+	case 1:
+		expect_call(cause, f, ua_timer1);
+		for (u64 n = 1; n < 32; n++) {
+			g_timer_saved[n - 1] = f.x[n - 1];
+		}
+		core0_clock().arm(core0_clock().now() + 5'000'000);
+		g_timer_phase = 2;
+		run(c, A);
+	case 2:
+		expect(cause.kind == TrapKind::Timer, "timer", f.scause);
+		expect(f.pc == uva(ua_spin) && f.flags == 0, "timer-pc", f.pc);
+		for (u64 n = 1; n < 32; n++) {
+			expect(f.x[n - 1] == P(n), "timer-frame-x", n);
+		}
+#if KAOS_TRAP_FLAWS
+		if (g_trap_flaw != 8) // flaw 8: the timer is not taken, so it fires again at once
+#endif
+		{
+			expect(core0_clock().take(), "timer-due", core0_clock().now());
+		}
+		f.pc = uva(ua_after_spin);
+		f.x[reg(10)] = UTEST_DATA;
+		g_timer_phase = 3;
+		run(c, A);
+	default:
+		expect_call(cause, f, ua_timer2);
+		read_dump(u64{31} * 8);
+		for (u64 n = 1; n < 32; n++) {
+			expect(g_dump[n - 1] == (n == 10 ? UTEST_DATA : P(n)), "timer-exit-x", n);
+		}
+		for (u64 n = 1; n < 32; n++) {
+			f.x[n - 1] = g_timer_saved[n - 1];
+		}
+		g_timer_phase = 0;
+		run(c, A);
+	}
+}
+
 void enter(Core& c, const Cause& cause, Frame& f)
 {
+	if (g_timer_phase != 0) {
+		timer_step(c, cause, f);
+	}
 	switch (g_step++) {
 	case 0: // every register as the program set it; answer with Q(n) and the dump address
 		expect_call(cause, f, ua_ecall1);
@@ -286,6 +338,7 @@ void enter(Core& c, const Cause& cause, Frame& f)
 		expect(cause.kind == TrapKind::Software, "software", f.scause);
 		expect(f.pc == uva(ua_ecall4) + ECALL_LEN && f.flags == 0, "software-pc", f.pc);
 		asm volatile("csrc sie, %0" : : "r"(u64(1) << 1));
+		g_timer_phase = 1;
 		run(c, A);
 	case 9: // A's FP state is Dirty; B starts Initial
 		expect_call(cause, f, ua_ecall5);

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# M2.timer without Sstc: the same cases through SBI TIME's set_timer (LLD-01.4 §4.1).
+configs   virt-noext-4
+expect    ^KaOS timer: sbi-time$   within 10
+kernel    debug
+timeout   30
+cmdline   kaos.test.suite=time
+expect    ^KTEST time/timer_fires PASS   within 20
+expect    ^KTEST-END kernel pass=3 fail=0 skip=0$
+forbid    ^PANIC
+forbid    ^KAOS E[0-9]+
+forbid    ^KTEST \S+ FAIL

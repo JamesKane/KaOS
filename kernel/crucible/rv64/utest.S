@@ -62,6 +62,25 @@ ua_store:
 ua_ecall4:
 	ecall
 
+	/* 5b. The timer (D-41): the kernel arms it at this call; the program fills every register and
+	 * spins until the interrupt, after which the kernel resumes it past the loop to dump them. */
+	.globl	ua_timer1, ua_spin, ua_after_spin, ua_timer2
+ua_timer1:
+	ecall
+	FILL(1); FILL(2); FILL(3); FILL(4); FILL(5); FILL(6); FILL(7); FILL(8)
+	FILL(9); FILL(10); FILL(11); FILL(12); FILL(13); FILL(14); FILL(15); FILL(16)
+	FILL(17); FILL(18); FILL(19); FILL(20); FILL(21); FILL(22); FILL(23); FILL(24)
+	FILL(25); FILL(26); FILL(27); FILL(28); FILL(29); FILL(30); FILL(31)
+ua_spin:
+	j	ua_spin
+ua_after_spin:
+	DUMP(1); DUMP(2); DUMP(3); DUMP(4); DUMP(5); DUMP(6); DUMP(7); DUMP(8)
+	DUMP(9); DUMP(10); DUMP(11); DUMP(12); DUMP(13); DUMP(14); DUMP(15); DUMP(16)
+	DUMP(17); DUMP(18); DUMP(19); DUMP(20); DUMP(21); DUMP(22); DUMP(23); DUMP(24)
+	DUMP(25); DUMP(26); DUMP(27); DUMP(28); DUMP(29); DUMP(30); DUMP(31)
+ua_timer2:
+	ecall
+
 	/* 6. FP: a pattern in every register and fcsr, then thread B runs. */
 	.globl	ua_ecall5, ua_ecall6
 	li	t0, 0x3ff0000000000000

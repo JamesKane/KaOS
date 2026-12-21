@@ -17,6 +17,7 @@
 #include "kspace.hpp"
 #include "ktest_kernel.hpp"
 #include "sbi_early.hpp"
+#include "time.hpp"
 #include "trap_kernel.hpp"
 #include "trap_selftest.hpp"
 
@@ -159,6 +160,11 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 	// M2.trap: the trap path's stack words, the CMO and Svpbmt probes, vlenb, then the trap
 	// self-test in U-mode (it prints its line and parks).
 	trap_init(g_core0);
+	// M2.timer: the clock from the timebase, the compare disarmed, STIE on (LLD-01.4 §4.1).
+	timer_init(g_facts.timebase_hz, hart.ext.has(kaos::boot::Ext::sstc));
+	sbi_early::puts("KaOS timer: ");
+	sbi_early::puts(timer_kind());
+	sbi_early::puts("\r\n");
 	const CacheFacts cache = cache_probe(g_facts);
 	cache::set_facts(cache);
 	probe_vlenb(hart.ext.has(kaos::boot::Ext::v));

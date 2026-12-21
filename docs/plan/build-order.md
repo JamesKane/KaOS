@@ -72,7 +72,7 @@ ticked.
 |---|---|---|---|---|---|
 | [x] | M2.barriers | Barriers, atomics and cache maintenance on RVWMO | M | B.super | LLD-01.3 |
 | [x] | M2.trap | Trap entry and exit, the saved frame, FP and vector state | L | M1.entry, M2.barriers | LLD-01.2 |
-| [ ] | M2.timer | The timer and the kernel clock | S | M2.trap | LLD-01.2, LLD-02.5 |
+| [x] | M2.timer | The timer and the kernel clock | S | M2.trap | LLD-01.2, LLD-02.5 |
 | [x] | M2.host | Crucible-Host: fixtures, virtual clock, software page table, TLB recorder | L | M2.barriers, M1.dt | LLD-01.8 |
 | [ ] | M2.done | **M2: traps and timer; host tests run the same core paths** | gate | M1.done, M2.timer, M2.host, B.ci | HLD-02 §4.9 |
 
@@ -303,7 +303,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-38 | open | M2.trap | The core's side of the exits (LLD-01.2 §4.4, §5): `exit_to_user(Core&, Thread&, ExitKind)` over the core's thread, with step 1 (`ctx_enter` for a thread that is not the core's last), step 2 (the `satp` switch) and `cur_frame`; `enter` replaces `set_enter`'s self-test upcall; vector areas past one frame (`vlenb` > 128) taken contiguous at `thread_create` (§3.4); the trap self-test's three threads become real threads | M5.threads |
 | D-39 | open | M2.trap | Per hart: `trap_init` with each core's own stacks and emergency stack, `cache_probe` and the probe facts' agreement rule (LLD-01.3 §4.7 step 4), `probe_vlenb` against the boot hart's; the two-core lazy-restore test (LLD-01.2 §8) | M3.harts |
 | D-40 | open | M2.trap | §4.4 step 4: the exit answers a pending shootdown (`tlb_answer_remote`) before `sret`, and the idle loop's check (§4.5) | M3.shoot |
-| D-41 | open | M2.trap | The timer interrupt among the round trip's trap kinds (LLD-01.2 §8 Register round trip) | M2.timer |
+| D-41 | closed | M2.trap | The timer interrupt among the round trip's trap kinds (LLD-01.2 §8 Register round trip). Done: the self-test's program fills every register and spins until the compare fires; the frame and the dump after the full exit match, with the `kaos.flaw=8` control (LLD-01.2 §4.14) | M2.timer |
 | D-42 | open | M2.trap | `copy_in`'s resolve-and-retry loop over `resolve_user_fault` (§4.7) and the user-copy test into an unbacked `Zero` page | M6.faults |
 | D-43 | open | M2.trap | The fault message's words from the frame and `Cause` (§4.11), `REGS_GET`/`REGS_SET` over `frame_user_view_*`, and FP and vector writes bumping the save serial (§4.9) | M10.debug |
 | D-44 | open | M2.trap | The restart test: a thread in `addr_wait` stopped and resumed re-issues the call (LLD-01.2 §4.6, §8) | M8.addr |
@@ -323,3 +323,5 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-58 | open | B.checks | The TSan tree green: `lib/check`'s fibers switch stacks without `__tsan_create_fiber`/`__tsan_switch_to_fiber`, so `check.fiber.drop-no-leak` and the `model-short` cases `s1.early-timeouts`, `s2.counted.flaw.drain-in-part1`, `s2.counted.flaw.skip-part2-on-last-unpin`, `s2.d8-retire.counted` and `s2.weak.counted` crash under TSan (they did before B.checks) | B.ci |
 | D-59 | open | B.checks | `check-regimes` rule 4 on `user-p1`'s compile commands (`-ffreestanding` on regime S), registered once `user-p1` builds an object (LLD-12.6 §4.14) | M5.first |
 | D-60 | open | M1.qtest | `tests/qemu/release-boot.qtest`: the release kernel boots `init` and reaches `KAOS DONE status=0` on every configuration, with its `debug-kernel` control (LLD-12.6 §8, §4.15); `release.qtest` holds the no-`KTEST` half until then | M5.first |
+| D-61 | open | M2.timer | Each core's `CoreClock` in its core record (LLD-02.5 §3.5's `armed`), with `timer_init` and `sie.STIE` on every hart; core 0's is a static until then (LLD-01.2 §4.14) | M3.harts |
+| D-62 | open | M2.timer | The support page's `timebase_hz`, `ticks_to_ns_mult` and `ticks_to_ns_shift` (LLD-02.1 §4.9, offsets 0x028-0x038) from `core0_clock().clock()` (LLD-01.2 §4.14) | M5.calls |

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# M2.timer through Sstc's stimecmp (LLD-01.4 §4.1): the clock, a compare that fires and wakes
+# wfi, and a stale take. The register round trip's timer step (D-41) runs in boot-qemu-1.
+configs   virt-plic-1 virt-plic-4
+expect    ^KaOS timer: sstc$   within 10
+kernel    debug
+timeout   30
+cmdline   kaos.test.suite=time
+expect    ^KTEST time/timer_fires PASS   within 20
+expect    ^KTEST-END kernel pass=3 fail=0 skip=0$
+forbid    ^PANIC
+forbid    ^KAOS E[0-9]+
+forbid    ^KTEST \S+ FAIL

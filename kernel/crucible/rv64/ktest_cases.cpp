@@ -8,6 +8,7 @@
 #include "kmem.hpp"
 #include "ktest_kernel.hpp"
 #include "sv/ktables.hpp"
+#include "time.hpp"
 
 #include <kaos/ktest/ktest.hpp>
 
@@ -160,6 +161,61 @@ KTEST_CASE(space, kernel_image)
 	REQUIRE(data.ok);
 	CHECK(data.pa == at(__data_start));
 	CHECK((data.pte & (PTE_R | PTE_W | PTE_X | PTE_G)) == (PTE_R | PTE_W | PTE_G));
+}
+
+// The clock runs at the devicetree's rate: one second of ticks is 10^9 ns, give or take the
+// rounding of `mult`; it never goes back.
+KTEST_CASE(time, clock)
+{
+	const auto& clk = core0_clock().clock();
+	CHECK(clk.hz == g_ktest_env.facts->timebase_hz);
+	CHECK(clk.shift == 32);
+	const u64 s = kaos::core::time::ticks_to_ns(clk, clk.hz);
+	CHECK(s >= 999'999'999 && s <= 1'000'000'001);
+	u64 last = core0_clock().now();
+	for (int i = 0; i < 1000; i++) {
+		const u64 t = core0_clock().now();
+		CHECK(t >= last);
+		last = t;
+	}
+}
+
+// The compare fires: armed 1 ms ahead, `wfi` (SIE is 0, STIE is 1) wakes when STIP rises, not
+// before the deadline by the kernel's clock; take() lowers STIP.
+KTEST_CASE(time, timer_fires)
+{
+	constexpr u64 kStip = u64{1} << 5;
+	auto& clk = core0_clock();
+	const u64 start = clk.now();
+	const u64 when = start + 1'000'000;
+	clk.arm(when);
+	u64 sip = 0;
+	while (clk.now() < start + 1'000'000'000) {
+		asm volatile("wfi");
+		asm volatile("csrr %0, sip" : "=r"(sip));
+		if (sip & kStip) {
+			break;
+		}
+	}
+	REQUIRE(sip & kStip);
+	CHECK(clk.now() >= when);
+	CHECK(clk.take());
+	asm volatile("csrr %0, sip" : "=r"(sip));
+	CHECK((sip & kStip) == 0);
+	CHECK(clk.armed() == kaos::core::time::kNever);
+}
+
+// A stale take (the deadline moved later since the interrupt was raised) is not due and keeps
+// the compare armed.
+KTEST_CASE(time, stale_take)
+{
+	auto& clk = core0_clock();
+	const u64 later = clk.now() + 10'000'000'000;
+	clk.arm(later);
+	CHECK(!clk.take());
+	CHECK(clk.armed() == later);
+	clk.arm(kaos::core::time::kNever);
+	CHECK(clk.armed() == kaos::core::time::kNever);
 }
 
 // selftest.qtest's control: with kaos.test.inject_failure=1 this case fails.

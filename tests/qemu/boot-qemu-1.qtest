@@ -26,3 +26,4 @@ control   flaw-2 kernel flaw cmdline+ kaos.flaw=2 because selftest=FAIL short-ex
 control   flaw-3 kernel flaw cmdline+ kaos.flaw=3 because selftest=FAIL fp-initial-f 0x0+\b
 control   flaw-4 kernel flaw cmdline+ kaos.flaw=4 because PANIC kernel trap scause=0x0+d\b
 control   flaw-7 kernel flaw cmdline+ kaos.flaw=7 because selftest=FAIL save-on-dirty 0x0+3e8\b
+control   flaw-8 kernel flaw cmdline+ kaos.flaw=8 because selftest=FAIL not-a-call 0x80+5\b

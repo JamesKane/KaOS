@@ -252,6 +252,15 @@ foreach(c "1;host_tlb;stale_after_free;stale translation: core 1 asid 5 va 0x400
   set_tests_properties(host_test.control-${flaw} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
+# ---- M2.timer: the kernel clock (LLD-02.1 §4.9, LLD-02.5 §4) ----
+kaos_add_ktest(clock_test SOURCES ${S}/tests/host/time/clock_test.cpp LIBS kaos_crucible_host LABELS h1)
+add_executable(clock_test_flaw ${S}/tests/host/time/clock_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+target_link_libraries(clock_test_flaw PRIVATE kaos_ktest kaos_crucible_host)
+target_compile_definitions(clock_test_flaw PRIVATE KAOS_CLOCK_FLAW_ROUND_DOWN=1)
+add_test(NAME clock_test.control-round-down COMMAND $<TARGET_FILE:clock_test_flaw> --suite clock --case never_early)
+set_tests_properties(clock_test.control-round-down PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "a tick lands before its deadline")
+
 # ---- M3.tables: user spaces and ASIDs on Crucible-Host (LLD-01.5 §8, LLD-01.8 T2-T5) ----
 kaos_add_ktest(sv_test SOURCES ${S}/tests/host/crucible/sv_test.cpp LIBS kaos_crucible_host LABELS h1)
 target_include_directories(sv_test PRIVATE ${S}/kernel/crucible/rv64)
