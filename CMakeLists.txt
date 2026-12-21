@@ -31,6 +31,10 @@ kaos_add_check(check-versions
   CONTROL ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check/check-versions --control
   CONTROL_REASON "llvm-version-string: .*swiftlang")
 
+# The QEMU runner against recorded logs (LLD-12.6 §8); needs no QEMU.
+add_test(NAME qemu-run-selftest COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check/qemu-run-selftest)
+set_tests_properties(qemu-run-selftest PROPERTIES LABELS check)
+
 include(ExternalProject)
 string(REPLACE ";" "|" sanitize "${KAOS_HOST_SANITIZE}")
 set(KAOS_SUB_ARGS

@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The QEMU machine configurations (LLD-12.6 §4.8). tools/qemu-run builds the base command and
+# adds each configuration's machine options, CPU, harts, memory and command-line words.
+# `cpu` names an entry of [cpus] or is a literal -cpu string.
+
+[cpus]
+# Both boards' extensions. rv64 alone defaults to riscv,sv57: sv57=off everywhere.
+FULL = "rv64,sv48=off,sv57=off,v=on,vlen=256,zba=on,zbb=on,zicbom=on,zicboz=on,cbom_blocksize=64,cboz_blocksize=64,svpbmt=on,sstc=on,svinval=on"
+FULL_SV48 = "rv64,sv57=off,v=on,vlen=256,zba=on,zbb=on,zicbom=on,zicboz=on,cbom_blocksize=64,cboz_blocksize=64,svpbmt=on,sstc=on,svinval=on"
+NOEXT = "rv64,sv48=off,sv57=off,zicbom=off,zicboz=off,svpbmt=off,sstc=off,v=off,zba=on,zbb=on"
+
+[config.virt-plic-1]
+cpu = "FULL"
+harts = 1
+mem = "1G"
+
+[config.virt-plic-4]
+cpu = "FULL"
+harts = 4
+mem = "2G"
+
+[config.virt-aia-8]
+machine = ",aia=aplic-imsic"
+cpu = "FULL"
+harts = 8
+mem = "2G"
+
+[config.virt-sv48-4]
+cpu = "FULL_SV48"
+harts = 4
+mem = "2G"
+cmdline = "kaos.vm=sv48"
+
+[config.virt-noext-4]
+cpu = "NOEXT"
+harts = 4
+mem = "2G"
+
+[config.virt-plic-8]
+cpu = "FULL"
+harts = 8
+mem = "4G"
+long = true

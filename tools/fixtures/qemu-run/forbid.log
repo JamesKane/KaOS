@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+200 A
+300 PANIC kernel trap
+@exit 900

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# qemu-run-selftest: a test that ends with KAOS DONE.
+configs   virt-plic-1 virt-plic-4
+timeout   10
+expect    ^A within 2
+expect    ^B harts=${harts}$
+count     2 ^C
+forbid    ^PANIC
+done      0
+control   more cmdline+ x=1

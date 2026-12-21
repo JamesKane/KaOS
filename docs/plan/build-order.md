@@ -46,7 +46,7 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | B.super | Superbuild: host and kernel sub-builds, RV64 cross toolchain, `tools/versions.txt` check | M | P0.exit | LLD-12.6 §2–3 |
-| [ ] | B.qemu | `tools/qemu-run`, machine configurations, `ktest` line matching | M | B.super | LLD-12.6 |
+| [x] | B.qemu | `tools/qemu-run`, machine configurations, `ktest` line matching | M | B.super | LLD-12.6 |
 | [x] | B.abi | `kaos/abi/` headers and the golden-file check | M | P0.exit | LLD-02.1 |
 | [ ] | B.checks | Text checks: `check-spdx`, regime rules, format, tidy | S | B.super | LLD-12.6, LLD-01.3 |
 | [ ] | B.ci | `tools/ci`: check, then H1, H2, QEMU | S | B.qemu, B.checks | HLD-12 §4 |
@@ -305,3 +305,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-43 | open | M2.trap | The fault message's words from the frame and `Cause` (§4.11), `REGS_GET`/`REGS_SET` over `frame_user_view_*`, and FP and vector writes bumping the save serial (§4.9) | M10.debug |
 | D-44 | open | M2.trap | The restart test: a thread in `addr_wait` stopped and resumed re-issues the call (LLD-01.2 §4.6, §8) | M8.addr |
 | D-45 | open | M2.trap | `kernel.trap-qemu.*` and their controls move to `tools/qemu-run` beside `boot-qemu-1` | M1.qtest |
+| D-46 | open | B.qemu | The CTest resource spec (`tests/ctest-resources.json`, `KAOS_QEMU_JOBS`, `harts / 2` slots a test) and the `qemu-long` nightly run (LLD-12.6 §4.9, §7) | B.ci |
+| D-47 | open | B.qemu | The `images` sub-build makes `bootfs-<stem>.img` for each manifest a `.qtest` names, and `kaos_add_qemu_test` passes it as `--bootfs` (LLD-12.6 §4.5) | M1.bootfs |
+| D-48 | open | B.qemu | `tools/lldb/kaos.py` and `tools/gdb/kaos.gdb`: `kaos-early`, `kaos-late`, `kaos-cores`, `kaos-threads`, `kaos-log` (LLD-12.6 §4.11) | M10.debug |
+| D-49 | open | B.qemu | `tests/qemu/selftest.qtest` (`KTEST-END kernel … fail=0`, control `kaos.test.inject_failure=1`) and `release-boot.qtest` once the kernel runs its `ktest` cases at boot (LLD-12.6 §4.7, §8) | M1.qtest |

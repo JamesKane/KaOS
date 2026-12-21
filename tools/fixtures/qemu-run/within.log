@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+3000 A
+3100 B harts=1
+3200 C
+3300 C
+3400 KAOS DONE status=0
+@exit 3500

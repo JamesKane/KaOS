@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# qemu-run-selftest (LLD-12.6 §8): tools/qemu-run fed recorded console logs through --replay
+# instead of QEMU. A good log passes; each bad one fails for its own reason: a missing expect, a
+# `within` passed, a forbid hit, a wrong count, KAOS DONE status=1, no shutdown, the timeout.
+# Also --describe, the ${harts} expansion, a control, the no-`done` mode and a bad .qtest.
+# It is its own control set. Exit 0 pass, 1 fail; one line per wrong case.
+
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+RUN = ROOT / "tools" / "qemu-run"
+FX = ROOT / "tools" / "fixtures" / "qemu-run"
+
+# (qtest, config, log, extra args, exit code, text the output must contain)
+CASES = [
+    ("done", "virt-plic-1", "good", [], 0, "PASS"),
+    ("done", "virt-plic-1", "good", ["--control", "more"], 0, "PASS"),
+    ("done", "virt-plic-4", "good", [], 1, "QEMU exited before expect '^B harts=4$'"),
+    ("done", "virt-plic-1", "missing", [], 1, "QEMU exited before expect '^B harts=${harts}$'".replace("${harts}", "1")),
+    ("done", "virt-plic-1", "within", [], 1, "expect '^A' not seen within 2 s"),
+    ("done", "virt-plic-1", "forbid", [], 1, "forbid '^PANIC' matched: PANIC kernel trap"),
+    ("done", "virt-plic-1", "count", [], 1, "count '^C': 1 lines, want 2"),
+    ("done", "virt-plic-1", "status", [], 1, "KAOS DONE status=1, want 0"),
+    ("done", "virt-plic-1", "noshutdown", [], 1, "no shutdown"),
+    ("done", "virt-plic-1", "lateexit", [], 1, "no shutdown"),
+    ("done", "virt-plic-1", "timeout", [], 1, "timeout 10 s waiting for expect '^B harts=1$'"),
+    ("park", "virt-plic-1", "park", [], 0, "PASS"),
+    ("park", "virt-plic-1", "park-count", [], 1, "count '^C': 0 lines, want 1"),
+    ("park", "virt-plic-1", "good", [], 1, "KAOS DONE status=0 with no done directive"),
+    ("done", "virt-plic-8", "good", [], 2, "configuration 'virt-plic-8' is not in its configs"),
+    ("done", "virt-plic-1", "good", ["--control", "nope"], 2, "no control 'nope'"),
+    ("bad", "virt-plic-1", "good", [], 2, "unknown directive 'frobnicate'"),
+]
+
+DESCRIBE = "config virt-plic-1 qemu\nconfig virt-plic-4 qemu\ncontrol more\ntimeout 10\n"
+
+
+def main():
+    bad = 0
+    for qt, cfg, log, extra, want_rc, want_text in CASES:
+        cmd = [sys.executable, str(RUN), "--qtest", str(FX / f"{qt}.qtest"), "--config", cfg,
+               "--replay", str(FX / f"{log}.log")] + extra
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        out = p.stdout + p.stderr
+        if p.returncode != want_rc or want_text not in out:
+            print(f"FAIL {qt}.qtest {cfg} {log}.log {' '.join(extra)}: exit {p.returncode} want {want_rc}; "
+                  f"output {out.strip()!r}, want {want_text!r}")
+            bad += 1
+    p = subprocess.run([sys.executable, str(RUN), "--describe", str(FX / "done.qtest")], capture_output=True, text=True)
+    if p.returncode != 0 or p.stdout != DESCRIBE:
+        print(f"FAIL --describe: exit {p.returncode}, output {p.stdout!r}")
+        bad += 1
+    print(f"qemu-run-selftest: {len(CASES) + 1 - bad} of {len(CASES) + 1} cases right")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

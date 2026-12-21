@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The QEMU tests (LLD-12.6 §3.5, §4.9), registered from the images sub-build, which runs after
+# the kernel and user sub-builds.
+include(${KAOS_SRC}/cmake/KaosQemu.cmake)
+set(kernels ${KAOS_BUILD_ROOT}/kernel-rv64/kernel)
+
+kaos_add_qemu_test(${CMAKE_CURRENT_SOURCE_DIR}/selftests.qtest KERNEL_DIR ${kernels})

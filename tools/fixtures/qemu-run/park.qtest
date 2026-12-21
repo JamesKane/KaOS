@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# qemu-run-selftest: a test with no done (the kernel parks); settle 1 s after the last expect.
+configs   virt-plic-1
+timeout   10
+settle    1
+expect    ^A
+count     1 ^C
