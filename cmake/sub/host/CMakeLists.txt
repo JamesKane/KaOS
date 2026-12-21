@@ -173,13 +173,41 @@ add_test(NAME early_map_test.control COMMAND $<TARGET_FILE:early_map_test_flaw> 
 set_tests_properties(early_map_test.control PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "image page \\+0x3000 perm 0xeb, want 0xe3")
 
-# ---- M2.barriers: Crucible-Host's barriers and cache operations (LLD-01.3, LLD-01.8 §5.1) ----
-add_library(kaos_crucible_host_cache STATIC ${S}/kernel/crucible/host/cache.cpp)
-target_include_directories(kaos_crucible_host_cache PUBLIC
+# ---- Crucible-Host (LLD-01.8): the machine, its models and the devicetree writer ----
+add_library(kaos_dma_model STATIC ${S}/kernel/crucible/host/dma_model/dma_model.cpp)
+target_include_directories(kaos_dma_model PUBLIC ${S}/kernel)
+add_library(kaos_fdt_writer STATIC ${S}/tests/host/support/fdt_writer/fdt_writer.cpp)
+target_include_directories(kaos_fdt_writer PUBLIC ${S}/tests/host/support ${S}/kernel)
+find_package(Threads REQUIRED)
+add_library(kaos_crucible_host STATIC
+  ${S}/kernel/crucible/host/cache.cpp ${S}/kernel/crucible/host/machine.cpp
+  ${S}/kernel/crucible/host/recorder.cpp ${S}/kernel/crucible/host/intc.cpp
+  ${S}/kernel/crucible/host/tlb.cpp)
+target_include_directories(kaos_crucible_host PUBLIC
   ${S}/kernel/core ${S}/kernel ${S}/kernel/include)
-target_compile_definitions(kaos_crucible_host_cache PUBLIC KAOS_CRUCIBLE_DIR=crucible/host)
+target_compile_definitions(kaos_crucible_host PUBLIC KAOS_CRUCIBLE_DIR=crucible/host)
+target_link_libraries(kaos_crucible_host PUBLIC kaos_dma_model kaos_fdt_writer kaos_boot_facts Threads::Threads)
+
 kaos_add_ktest(barrier_test SOURCES ${S}/tests/host/barrier/barrier_test.cpp
-  LIBS kaos_crucible_host_cache LABELS h1)
+  LIBS kaos_crucible_host LABELS h1)
+kaos_add_ktest(host_test SOURCES ${S}/tests/host/crucible/host_test.cpp LIBS kaos_crucible_host LABELS h1)
+target_compile_definitions(host_test PRIVATE KAOS_TEST_DTB_DIR="${S}/tests/data/dtb")
+# The controls (LLD-01.8 §8): each flaw build runs one case, which must fail for its reason.
+foreach(c "1;host_tlb;stale_after_free;stale translation: core 1 asid 5 va 0x4000"
+          "2;host_tlb;nonleaf;freed table frame 0x[0-9a-f]+ still cached by core 1"
+          "3;host_dma;clean_before_read;device read a block the CPU has not cleaned"
+          "4;host_clock;timer;a timer was handled late"
+          "5;host_idle;lost_wakeup;lost wakeup: core 0 idled with 1 runnable")
+  list(GET c 0 flaw)
+  list(GET c 1 suite)
+  list(GET c 2 case)
+  list(GET c 3 regex)
+  add_executable(host_test_flaw${flaw} ${S}/tests/host/crucible/host_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(host_test_flaw${flaw} PRIVATE kaos_ktest kaos_crucible_host)
+  target_compile_definitions(host_test_flaw${flaw} PRIVATE KAOS_HOST_FLAW=${flaw} KAOS_TEST_DTB_DIR="${S}/tests/data/dtb")
+  add_test(NAME host_test.control-${flaw} COMMAND $<TARGET_FILE:host_test_flaw${flaw}> --suite ${suite} --case ${case})
+  set_tests_properties(host_test.control-${flaw} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
 
 # The litmus tests under herd7's RISC-V model (LLD-01.3 §8.1): pinned in tools/versions.txt.
 find_program(KAOS_HERD7 herd7 HINTS $ENV{KAOS_HERD7_DIR} $ENV{HOME}/.opam/default/bin)

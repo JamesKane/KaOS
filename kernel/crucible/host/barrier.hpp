@@ -35,13 +35,9 @@ inline void io_full_fence() { std::atomic_thread_fence(std::memory_order_seq_cst
 
 namespace cache {
 
-// What the host records in place of each operation (LLD-01.8 §5.1 "Caches"). M2.host's
-// recorder and DMA model replace this simple log (build-order D-8).
+// What the host records in place of each operation (LLD-01.8 §5.1 "Caches"): each goes to the
+// calling thread's HostMachine, if any (its recorder, and its DMA model for RAM addresses).
 enum class Op : std::uint8_t { Clean, Flush, ZeroFrame, IcacheLocal, DmaFence };
-
-// A hook the host test installs; null records nothing.
-using Hook = void (*)(Op op, std::uintptr_t addr);
-void set_hook(Hook h);
 void record(Op op, std::uintptr_t addr);
 
 void clean(const void* p, std::size_t n);

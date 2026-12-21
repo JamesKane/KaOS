@@ -10,7 +10,7 @@
 #include "facts/facts.hpp"
 #include "facts/report.hpp"
 #include "facts_dump.hpp"
-#include "fdt_builder.hpp"
+#include "../support/fdt_builder.hpp"
 
 #include <cstdio>
 #include <cstdlib>

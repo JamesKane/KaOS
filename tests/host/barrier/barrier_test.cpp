@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// The portable parts of LLD-01.3 on Crucible-Host: the cache block walk (§4.5), the handover's
-// choice between a fence and a clean, frame zeroing, the barriers as single events, and
+// The portable parts of LLD-01.3 on Crucible-Host: the cache block walk (§4.5) as the machine's
+// recorder sees it, the handover's choice between a fence and a clean, frame zeroing, the barriers as single events, and
 // kstd::cas's results for every order and both widths, alone and under contention. The RV64
 // sequences themselves are held by check-codegen.
 #include <crucible/barrier.hpp>
+#include <crucible/host/machine.hpp>
 #include <kstd/atomic.hpp>
 
 #include <kaos/ktest/ktest.hpp>
@@ -18,31 +19,38 @@
 #include <vector>
 
 namespace cache = kaos::crucible::cache;
-using cache::Op;
+namespace host = kaos::crucible::host;
+using host::Kind;
 
 namespace {
 
-struct Event {
-    Op op;
-    std::uintptr_t addr;
-};
-std::vector<Event> g_events;
-
-void hook(Op op, std::uintptr_t addr) { g_events.push_back({op, addr}); }
-
-// Records cache operations for the life of the guard, with the given facts.
+// A machine for the life of the guard, with the given facts; the cache operations record into it.
 struct Recording {
+    host::HostMachine m{host::Config{}};
+    std::uint64_t mark;
     explicit Recording(kaos::crucible::CacheFacts f)
     {
-        g_events.clear();
         cache::set_facts(f);
-        cache::set_hook(hook);
+        mark = m.record().mark();
     }
-    ~Recording()
+    ~Recording() { cache::set_facts({}); }
+    std::vector<host::Record> events() const
     {
-        cache::set_hook(nullptr);
-        cache::set_facts({});
+        std::vector<host::Record> v;
+        for (const host::Record& r : m.record().since(mark))
+            if (r.kind == Kind::cbo_clean || r.kind == Kind::cbo_flush || r.kind == Kind::cbo_zero ||
+                r.kind == Kind::dma_fence || r.kind == Kind::fence_i)
+                v.push_back(r);
+        return v;
     }
+    std::vector<std::uintptr_t> addrs(Kind k) const
+    {
+        std::vector<std::uintptr_t> v;
+        for (const host::Record& r : events())
+            if (r.kind == k) v.push_back(r.args[0]);
+        return v;
+    }
+    void clear() { mark = m.record().mark(); }
 };
 
 kaos::crucible::CacheFacts noncoherent(std::uint16_t block)
@@ -51,15 +59,6 @@ kaos::crucible::CacheFacts noncoherent(std::uint16_t block)
     f.cbom_block = block;
     f.coherent_dma = false;
     return f;
-}
-
-std::vector<std::uintptr_t> addrs(Op op)
-{
-    std::vector<std::uintptr_t> v;
-    for (const Event& e : g_events)
-        if (e.op == op)
-            v.push_back(e.addr);
-    return v;
 }
 
 }  // namespace
@@ -71,19 +70,19 @@ KTEST_CASE(barrier_host, block_walk)
     const auto base = reinterpret_cast<std::uintptr_t>(buf);
 
     cache::clean(buf, 0);
-    CHECK(g_events.empty());                                     // nothing for an empty range
+    CHECK(r.events().empty());                                     // nothing for an empty range
     cache::clean(buf, 64);
-    CHECK((addrs(Op::Clean) == std::vector<std::uintptr_t>{base}));
-    g_events.clear();
+    CHECK((r.addrs(Kind::cbo_clean) == std::vector<std::uintptr_t>{base}));
+    r.clear();
     cache::clean(buf + 63, 2);                                   // two bytes, two blocks
-    CHECK((addrs(Op::Clean) == std::vector<std::uintptr_t>{base, base + 64}));
-    g_events.clear();
+    CHECK((r.addrs(Kind::cbo_clean) == std::vector<std::uintptr_t>{base, base + 64}));
+    r.clear();
     cache::flush(buf + 100, 200);                                // [100, 300): blocks 64..256
-    CHECK((addrs(Op::Flush) == std::vector<std::uintptr_t>{base + 64, base + 128, base + 192, base + 256}));
-    g_events.clear();
+    CHECK((r.addrs(Kind::cbo_flush) == std::vector<std::uintptr_t>{base + 64, base + 128, base + 192, base + 256}));
+    r.clear();
     cache::flush(buf, 4096);
-    CHECK(addrs(Op::Flush).size() == 64);
-    CHECK(addrs(Op::Flush).back() == base + 4096 - 64);
+    CHECK(r.addrs(Kind::cbo_flush).size() == 64);
+    CHECK(r.addrs(Kind::cbo_flush).back() == base + 4096 - 64);
 }
 
 KTEST_CASE(barrier_host, no_zicbom)
@@ -95,7 +94,7 @@ KTEST_CASE(barrier_host, no_zicbom)
     static unsigned char buf[256];
     cache::clean(buf, sizeof buf);
     cache::flush(buf, sizeof buf);
-    CHECK(g_events.empty());
+    CHECK(r.events().empty());
 }
 
 KTEST_CASE(barrier_host, dma_fence_choice)
@@ -104,14 +103,14 @@ KTEST_CASE(barrier_host, dma_fence_choice)
     {
         Recording r(kaos::crucible::CacheFacts{});   // coherent: the fence only
         kaos::crucible::dma_fence(desc, sizeof desc);
-        CHECK(g_events.size() == 1 && g_events[0].op == Op::DmaFence);
+        CHECK(r.events().size() == 1 && r.events()[0].kind == Kind::dma_fence);
     }
     {
         Recording r(noncoherent(64));                // clean every block, then the fence
         kaos::crucible::dma_fence(desc, sizeof desc);
-        CHECK(g_events.size() == 3);
-        CHECK(addrs(Op::Clean).size() == 2);
-        CHECK(!g_events.empty() && g_events.back().op == Op::DmaFence);
+        CHECK(r.events().size() == 3);
+        CHECK(r.addrs(Kind::cbo_clean).size() == 2);
+        CHECK(!r.events().empty() && r.events().back().kind == Kind::dma_fence);
     }
 }
 
@@ -125,7 +124,7 @@ KTEST_CASE(barrier_host, zero_frame)
     for (int i = 0; i < 4096; i++)
         zero = zero && frame[i] == 0;
     CHECK(zero);
-    CHECK(addrs(Op::ZeroFrame).size() == 1);
+    CHECK(r.addrs(Kind::cbo_zero).size() == 1);
 }
 
 KTEST_CASE(barrier_host, acquire_release)
