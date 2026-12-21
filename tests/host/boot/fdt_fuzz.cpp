@@ -23,7 +23,9 @@ using namespace kaos::boot;
 namespace {
 
 constexpr std::size_t SLOW_CHECK_MAX_LEN = 40000;
-constexpr long SLOW_NS = 10'000'000;
+// The quadratic string-list walk this guards against took 3 s on one input; normal inputs take
+// 2-5 ms under ASan, and twice that on a loaded machine. 100 ms keeps a 30x margin both ways.
+constexpr long SLOW_NS = 100'000'000;
 
 long cpu_ns()
 {
