@@ -1,0 +1,408 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>KaOS desktop, interim plain theme</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&amp;family=IBM+Plex+Sans:wght@400;600&amp;family=IBM+Plex+Mono:wght@400;600&amp;family=Space+Grotesk:wght@400;500;700&amp;family=Chakra+Petch:wght@400;600;700&amp;family=Share+Tech+Mono&amp;family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700;1,9..144,500&amp;family=Source+Serif+4:wght@400;600&amp;family=Nunito:wght@500;700;800&amp;family=Archivo:wght@400;600;800&amp;family=Jost:wght@400;500;600&amp;family=Lexend:wght@400;500;600&amp;family=Atkinson+Hyperlegible:wght@400;700&amp;family=Josefin+Sans:wght@400;600;700&amp;display=swap">
+<style>
+body{margin:0}
+.kd button{font:inherit;color:inherit;cursor:default}
+.kd input{font:inherit;color:inherit}
+</style>
+</helmet>
+<div class="kd" style="position: relative; width: 1280px; height: 800px; overflow: hidden; box-sizing: border-box; {{s.root}}">
+
+<sc-if value="{{global}}" hint-placeholder-val="{{false}}">
+<div style="box-sizing: border-box; position: absolute; left: 0; top: 0; width: 1280px; display: flex; align-items: center; gap: 4px; padding: 0 12px; z-index: 5; {{s.gbar}}">
+<span style="box-sizing: border-box; padding: 0 10px 0 2px; {{s.glogo}}">KaOS</span>
+<span style="box-sizing: border-box; font-weight: 700; padding: 0 8px">Tracker</span>
+<sc-for list="{{menusMain}}" as="m" hint-placeholder-count="6">
+<button style="box-sizing: border-box; border: 0; padding: 4px 9px; {{m.style}}">{{m.label}}</button>
+</sc-for>
+<span style="box-sizing: border-box; flex: 1"></span>
+<span style="box-sizing: border-box; {{s.monoSmall}}">Mon 21 Dec · 10:42</span>
+</div>
+</sc-if>
+
+<div style="box-sizing: border-box; position: absolute; left: 28px; display: flex; gap: 26px; {{s.icons}}">
+<sc-for list="{{deskIcons}}" as="ic" hint-placeholder-count="3">
+<div style="box-sizing: border-box; width: 72px; display: flex; flex-direction: column; align-items: center; gap: 6px">
+<svg width="44" height="40" viewBox="0 0 44 40" aria-hidden="true"><path d="{{ic.path}}" fill="{{ic.fill}}" stroke="{{ic.stroke}}" stroke-width="1.5" stroke-linejoin="round"></path><path d="{{ic.path2}}" fill="{{ic.fill2}}" stroke="{{ic.stroke}}" stroke-width="1.5" stroke-linejoin="round"></path></svg>
+<span style="box-sizing: border-box; padding: 1px 6px; font-size: 12px; {{s.iconLabel}}">{{ic.label}}</span>
+</div>
+</sc-for>
+</div>
+
+<div style="box-sizing: border-box; position: absolute; left: 1064px; width: 196px; display: flex; flex-direction: column; {{s.deskbar}}">
+<div style="box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; {{s.deskbarTop}}">
+<span style="box-sizing: border-box; {{s.dlogo}}">KaOS</span>
+<span style="box-sizing: border-box; {{s.monoSmall}}">10:42</span>
+</div>
+<div style="box-sizing: border-box; padding: 4px 10px; font-size: 11px; {{s.mutedText}}">Workspace 1 of 4</div>
+<sc-for list="{{apps}}" as="a" hint-placeholder-count="4">
+<button style="box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; padding: 5px 10px; {{a.style}}"><span style="box-sizing: border-box; width: 12px; height: 12px; display: inline-block; {{a.dot}}"></span>{{a.label}}</button>
+</sc-for>
+</div>
+
+<div style="box-sizing: border-box; position: absolute; display: flex; flex-direction: column; {{main.win}}">
+<sc-if value="{{tab}}" hint-placeholder-val="{{false}}">
+<div style="box-sizing: border-box; position: absolute; display: flex; align-items: center; gap: 10px; padding: 0 9px; {{main.tab}}"><button aria-label="Close" style="box-sizing: border-box; padding: 0; {{main.gadget}}"></button><span style="box-sizing: border-box; white-space: nowrap">Query: design</span><button aria-label="Zoom" style="box-sizing: border-box; padding: 0; {{main.gadget}}"></button></div>
+</sc-if>
+<sc-if value="{{bar}}" hint-placeholder-val="{{true}}">
+<div style="box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 8px; flex: none; {{main.bar}}"><button aria-label="Close" style="box-sizing: border-box; padding: 0; {{main.gadget}}"></button><span style="box-sizing: border-box; flex: 1; text-align: center; white-space: nowrap">Query: design</span><button aria-label="Zoom" style="box-sizing: border-box; padding: 0; {{main.gadget}}"></button></div>
+</sc-if>
+<sc-if value="{{windowMenus}}" hint-placeholder-val="{{true}}">
+<div style="box-sizing: border-box; display: flex; align-items: center; gap: 2px; padding: 0 4px; flex: none; {{s.menubar}}">
+<sc-for list="{{menusMain}}" as="m" hint-placeholder-count="6">
+<button style="box-sizing: border-box; border: 0; padding: 3px 9px; {{m.style}}">{{m.label}}</button>
+</sc-for>
+</div>
+</sc-if>
+<div style="box-sizing: border-box; display: flex; align-items: center; gap: 6px; flex: none; {{s.toolbar}}">
+<button aria-label="Back" style="box-sizing: border-box; display: flex; align-items: center; justify-content: center; {{s.toolBtn}}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M8 2 L4 6 L8 10" fill="none" stroke="currentColor" stroke-width="1.8"></path></svg></button>
+<button aria-label="Forward" style="box-sizing: border-box; display: flex; align-items: center; justify-content: center; {{s.toolBtn}}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2 L8 6 L4 10" fill="none" stroke="currentColor" stroke-width="1.8"></path></svg></button>
+<label style="box-sizing: border-box; flex: 1; display: flex"><span style="position: absolute; left: -9999px">Location</span><input type="text" value="/boot/home/Documents/KaOS" readonly style="box-sizing: border-box; width: 100%; {{s.field}}"></label>
+<label style="box-sizing: border-box; width: 230px; display: flex"><span style="position: absolute; left: -9999px">Query</span><input type="text" value="name contains “design”" readonly style="box-sizing: border-box; width: 100%; {{s.field}}"></label>
+</div>
+<div style="box-sizing: border-box; display: grid; grid-template-columns: 30px minmax(0, 1fr) 84px 150px 112px 16px; flex: none; {{s.header}}">
+<span style="box-sizing: border-box; {{s.headCell}}"></span>
+<span style="box-sizing: border-box; {{s.headCell}}">Name ▾</span>
+<span style="box-sizing: border-box; text-align: right; {{s.headCell}}">Size</span>
+<span style="box-sizing: border-box; {{s.headCell}}">Modified</span>
+<span style="box-sizing: border-box; {{s.headCell}}">Kind</span>
+<span style="box-sizing: border-box; {{s.headCell}}"></span>
+</div>
+<div style="box-sizing: border-box; position: relative; flex: 1; overflow: hidden; {{s.list}}">
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="9">
+<div style="box-sizing: border-box; display: grid; grid-template-columns: 30px minmax(0, 1fr) 84px 150px 112px 16px; align-items: center; {{r.style}}">
+<span style="box-sizing: border-box; display: flex; justify-content: center"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="{{r.icon}}" fill="{{r.fill}}" stroke="{{r.stroke}}" stroke-width="1"></path></svg></span>
+<span style="box-sizing: border-box; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px">{{r.name}}</span>
+<span style="box-sizing: border-box; text-align: right; padding-right: 10px; {{r.sub}}">{{r.size}}</span>
+<span style="box-sizing: border-box; padding-left: 8px; {{r.sub}}">{{r.date}}</span>
+<span style="box-sizing: border-box; padding-left: 8px; {{r.sub}}">{{r.kind}}</span>
+<span></span>
+</div>
+</sc-for>
+<div aria-hidden="true" style="box-sizing: border-box; position: absolute; right: 0; top: 0; bottom: 0; width: 16px; display: flex; flex-direction: column; {{s.sbTrack}}">
+<span style="box-sizing: border-box; height: 16px; display: flex; align-items: center; justify-content: center; font-size: 8px; {{s.sbArrow}}">▲</span>
+<span style="box-sizing: border-box; flex: 1; position: relative"><span style="box-sizing: border-box; position: absolute; left: 1px; right: 1px; top: 8px; height: 46%; {{s.sbThumb}}"></span></span>
+<span style="box-sizing: border-box; height: 16px; display: flex; align-items: center; justify-content: center; font-size: 8px; {{s.sbArrow}}">▼</span>
+</div>
+</div>
+<div style="box-sizing: border-box; display: flex; justify-content: space-between; padding: 0 10px; flex: none; font-size: 11px; {{s.status}}"><span>11 items · 1 selected</span><span>42.1 GB free on Data</span></div>
+<sc-if value="{{menuOpen}}" hint-placeholder-val="{{false}}">
+<div role="menu" aria-label="File" style="box-sizing: border-box; position: absolute; width: 236px; padding: 4px 0; z-index: 4; {{s.dropdown}}">
+<sc-for list="{{fileMenu}}" as="mi" hint-placeholder-count="10">
+<sc-if value="{{mi.sep}}" hint-placeholder-val="{{false}}"><div style="box-sizing: border-box; height: 1px; margin: 4px 8px; {{s.sep}}"></div></sc-if>
+<sc-if value="{{mi.item}}" hint-placeholder-val="{{true}}"><button role="menuitem" style="box-sizing: border-box; width: 100%; display: flex; justify-content: space-between; border: 0; text-align: left; padding: 4px 14px; {{mi.style}}"><span>{{mi.label}}</span><span style="box-sizing: border-box; {{mi.keyStyle}}">{{mi.key}}</span></button></sc-if>
+</sc-for>
+</div>
+</sc-if>
+</div>
+
+<div style="box-sizing: border-box; position: absolute; display: flex; flex-direction: column; {{prefs.win}}">
+<sc-if value="{{tab}}" hint-placeholder-val="{{false}}">
+<div style="box-sizing: border-box; position: absolute; display: flex; align-items: center; gap: 10px; padding: 0 9px; {{prefs.tab}}"><button aria-label="Close" style="box-sizing: border-box; padding: 0; {{prefs.gadget}}"></button><span style="box-sizing: border-box; white-space: nowrap">Appearance</span><button aria-label="Zoom" style="box-sizing: border-box; padding: 0; {{prefs.gadget}}"></button></div>
+</sc-if>
+<sc-if value="{{bar}}" hint-placeholder-val="{{true}}">
+<div style="box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 8px; flex: none; {{prefs.bar}}"><button aria-label="Close" style="box-sizing: border-box; padding: 0; {{prefs.gadget}}"></button><span style="box-sizing: border-box; flex: 1; text-align: center">Appearance</span><button aria-label="Zoom" style="box-sizing: border-box; padding: 0; {{prefs.gadget}}"></button></div>
+</sc-if>
+<sc-if value="{{windowMenus}}" hint-placeholder-val="{{true}}">
+<div style="box-sizing: border-box; display: flex; align-items: center; gap: 2px; padding: 0 4px; flex: none; {{s.menubar}}">
+<sc-for list="{{menusPrefs}}" as="m" hint-placeholder-count="3">
+<button style="box-sizing: border-box; border: 0; padding: 3px 9px; {{m.style}}">{{m.label}}</button>
+</sc-for>
+</div>
+</sc-if>
+<div style="box-sizing: border-box; flex: 1; display: flex; flex-direction: column; overflow: hidden; {{s.prefsBody}}">
+<div role="tablist" style="box-sizing: border-box; display: flex; gap: 2px; padding-left: 10px; flex: none">
+<sc-for list="{{tabs}}" as="tb" hint-placeholder-count="4">
+<button role="tab" style="box-sizing: border-box; padding: 5px 14px; {{tb.style}}">{{tb.label}}</button>
+</sc-for>
+</div>
+<div style="box-sizing: border-box; flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; {{s.tabPanel}}">
+<fieldset style="box-sizing: border-box; margin: 0; display: flex; flex-direction: column; {{s.group}}">
+<legend style="box-sizing: border-box; padding: 0 6px; {{s.legend}}">Window chrome</legend>
+<sc-for list="{{chromeRadios}}" as="rd" hint-placeholder-count="2">
+<label style="box-sizing: border-box; display: flex; align-items: center; gap: 8px"><input type="radio" name="chrome" checked="{{rd.on}}" onChange="{{noop}}" style="box-sizing: border-box; appearance: none; margin: 0; width: 15px; height: 15px; border-radius: 50%; {{rd.style}}">{{rd.label}}</label>
+</sc-for>
+</fieldset>
+<fieldset style="box-sizing: border-box; margin: 0; display: flex; flex-direction: column; {{s.group}}">
+<legend style="box-sizing: border-box; padding: 0 6px; {{s.legend}}">Menu bar</legend>
+<sc-for list="{{menuRadios}}" as="rd" hint-placeholder-count="2">
+<label style="box-sizing: border-box; display: flex; align-items: center; gap: 8px"><input type="radio" name="menus" checked="{{rd.on}}" onChange="{{noop}}" style="box-sizing: border-box; appearance: none; margin: 0; width: 15px; height: 15px; border-radius: 50%; {{rd.style}}">{{rd.label}}</label>
+</sc-for>
+</fieldset>
+<fieldset style="box-sizing: border-box; margin: 0; display: flex; flex-direction: column; {{s.group}}">
+<legend style="box-sizing: border-box; padding: 0 6px; {{s.legend}}">Density</legend>
+<div style="box-sizing: border-box; position: relative; height: 22px">
+<span style="box-sizing: border-box; position: absolute; left: 0; right: 0; top: 8px; height: 6px; {{s.track}}"></span>
+<span style="box-sizing: border-box; position: absolute; top: 2px; width: 14px; height: 18px; {{s.thumb}}"></span>
+<input type="range" min="0" max="1" step="1" value="{{densityVal}}" aria-label="Density" onChange="{{noop}}" style="box-sizing: border-box; position: absolute; inset: 0; width: 100%; margin: 0; opacity: 0">
+</div>
+<div style="box-sizing: border-box; display: flex; justify-content: space-between; font-size: 11px; {{s.mutedText}}"><span>Standard</span><span>Comfort</span></div>
+<div style="box-sizing: border-box; font-size: 11px; {{s.mutedText}}">Follows each screen's scale</div>
+</fieldset>
+<fieldset style="box-sizing: border-box; margin: 0; display: flex; flex-direction: column; {{s.group}}">
+<legend style="box-sizing: border-box; padding: 0 6px; {{s.legend}}">Accent colour</legend>
+<div style="box-sizing: border-box; display: flex; gap: 8px; flex-wrap: wrap">
+<sc-for list="{{swatches}}" as="sw" hint-placeholder-count="6">
+<button aria-label="{{sw.label}}" style="box-sizing: border-box; width: 26px; height: 26px; padding: 0; {{sw.style}}"></button>
+</sc-for>
+</div>
+</fieldset>
+<div style="box-sizing: border-box; grid-column: 1 / -1; display: flex; align-items: center; gap: 10px">
+<label style="box-sizing: border-box; display: flex; align-items: center; gap: 10px; flex: 1">Interface font<input type="text" value="{{fontName}}" readonly style="box-sizing: border-box; flex: 1; {{s.field}}"></label>
+<button style="box-sizing: border-box; {{s.btn}}">Choose…</button>
+</div>
+<div style="box-sizing: border-box; grid-column: 1 / -1; display: flex; gap: 22px">
+<sc-for list="{{checks}}" as="ck" hint-placeholder-count="2">
+<label style="box-sizing: border-box; display: flex; align-items: center; gap: 8px"><input type="checkbox" checked="{{ck.on}}" onChange="{{noop}}" style="box-sizing: border-box; appearance: none; margin: 0; width: 15px; height: 15px; {{ck.style}}">{{ck.label}}</label>
+</sc-for>
+</div>
+</div>
+<div style="box-sizing: border-box; display: flex; justify-content: space-between; flex: none; {{s.footer}}">
+<button style="box-sizing: border-box; min-width: 92px; {{s.btnPrimary}}">Save</button>
+<button style="box-sizing: border-box; min-width: 92px; {{s.btn}}">Use</button>
+<button style="box-sizing: border-box; min-width: 92px; {{s.btn}}">Cancel</button>
+</div>
+</div>
+</div>
+
+<sc-if value="{{alertOpen}}" hint-placeholder-val="{{true}}">
+<div role="alertdialog" aria-label="Item already exists" style="box-sizing: border-box; position: absolute; display: flex; flex-direction: column; {{alert.win}}">
+<sc-if value="{{tab}}" hint-placeholder-val="{{false}}">
+<div style="box-sizing: border-box; position: absolute; display: flex; align-items: center; gap: 10px; padding: 0 12px; {{alert.tab}}"><span style="box-sizing: border-box; white-space: nowrap">Tracker</span></div>
+</sc-if>
+<sc-if value="{{bar}}" hint-placeholder-val="{{true}}">
+<div style="box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 0 8px; flex: none; {{alert.bar}}"><span>Tracker</span></div>
+</sc-if>
+<div style="box-sizing: border-box; display: flex; gap: 16px; {{s.alertBody}}">
+<svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true" style="flex: none"><path d="M20 4 L37 35 L3 35 Z" fill="{{alertFill}}" stroke="{{alertStroke}}" stroke-width="2" stroke-linejoin="round"></path><path d="M20 15 L20 25" stroke="{{alertMark}}" stroke-width="3" stroke-linecap="round"></path><circle cx="20" cy="30" r="1.8" fill="{{alertMark}}"></circle></svg>
+<div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 6px">
+<div style="box-sizing: border-box; font-weight: 700">An item named “Proposal.txt” already exists in “Documents”.</div>
+<div style="box-sizing: border-box; font-size: 12px; {{s.mutedText}}">Replacing it overwrites the file that is there now. Keeping both names the new copy “Proposal 2.txt”.</div>
+</div>
+</div>
+<div style="box-sizing: border-box; display: flex; justify-content: space-between; {{s.alertFoot}}">
+<button style="box-sizing: border-box; min-width: 104px; {{s.btnPrimary}}">Keep both</button>
+<button style="box-sizing: border-box; min-width: 104px; {{s.btn}}">Replace</button>
+<button style="box-sizing: border-box; min-width: 104px; {{s.btn}}">Cancel</button>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{hasOverlay}}" hint-placeholder-val="{{false}}">
+<div aria-hidden="true" style="box-sizing: border-box; position: absolute; inset: 0; pointer-events: none; z-index: 9; {{s.overlay}}"></div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"chrome":{"editor":"enum","options":["titlebar","tab"],"default":"titlebar"},"menus":{"editor":"enum","options":["window","global"],"default":"window"},"density":{"editor":"enum","options":["standard","comfort"],"default":"standard"},"scene":{"editor":"enum","options":["alert","menu"],"default":"alert"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const g = (k, d) => (p[k] === undefined || p[k] === null || p[k] === '' ? d : p[k]);
+    const font = g('font', "'Inter', sans-serif");
+    const t = {
+      font: font,
+      titlefont: g('titlefont', font),
+      mono: g('mono', "'IBM Plex Mono', monospace"),
+      titlecase: g('titlecase', 'none'),
+      titleweight: g('titleweight', '600'),
+      titlespacing: g('titlespacing', '0'),
+      desk: g('desk', 'linear-gradient(160deg, #6f7782, #4f5661)'),
+      deskink: g('deskink', '#ffffff'),
+      ink: g('ink', '#1f2328'),
+      muted: g('muted', '#555b63'),
+      surface: g('surface', '#f3f3f1'),
+      panel: g('panel', '#e7e7e4'),
+      rowalt: g('rowalt', '#ebebe8'),
+      line: g('line', '#8f9196'),
+      accent: g('accent', '#2f6fb3'),
+      accentink: g('accentink', '#ffffff'),
+      select: g('select', '#2f6fb3'),
+      selectink: g('selectink', '#ffffff'),
+      chromea: g('chromea', 'linear-gradient(#dfe3e8, #c9ced6)'),
+      chromeaink: g('chromeaink', '#1f2328'),
+      chromei: g('chromei', '#ececea'),
+      chromeiink: g('chromeiink', '#5d6168'),
+      menubg: g('menubg', g('surface', '#f3f3f1')),
+      menuink: g('menuink', g('ink', '#1f2328')),
+      btn: g('btn', 'linear-gradient(#ffffff, #e3e3e0)'),
+      btnink: g('btnink', g('ink', '#1f2328')),
+      btnline: g('btnline', g('line', '#8f9196')),
+      raise: g('raise', 'inset 1px 1px 0 rgba(255,255,255,.9), inset -1px -1px 0 rgba(0,0,0,.18)'),
+      sink: g('sink', 'inset 1px 1px 0 rgba(0,0,0,.22), inset -1px -1px 0 rgba(255,255,255,.8)'),
+      field: g('field', '#ffffff'),
+      shadow: g('shadow', '0 10px 30px rgba(0,0,0,.35)'),
+      shadowi: g('shadowi', '0 4px 14px rgba(0,0,0,.2)'),
+      gadget: g('gadget', 'linear-gradient(#ffffff, #d5d8dd)'),
+      gadgetline: g('gadgetline', g('line', '#8f9196')),
+      gadgetradius: g('gadgetradius', '2'),
+      radius: Number(g('radius', 4)),
+      btnradius: Number(g('btnradius', g('radius', 4))),
+      overlay: g('overlay', ''),
+      icona: g('icona', '#e9c46a'),
+      iconb: g('iconb', '#ffffff'),
+      iconline: g('iconline', '#3a3f47'),
+      deskbar: g('deskbar', g('surface', '#f3f3f1')),
+      iconlabel: g('iconlabel', 'background: rgba(0,0,0,.45); color: #fff; border-radius: 3px;'),
+      fs: Number(g('fs', 13)),
+      extra: g('extra', ''),
+      chromeline: g('chromeline', g('line', '#8f9196')),
+      dropshadow: g('dropshadow', '0 8px 20px rgba(0,0,0,.3)'),
+      menuhi: g('menuhi', g('select', '#2f6fb3')),
+      menuhiink: g('menuhiink', g('selectink', '#ffffff')),
+      fontname: g('fontname', 'Inter 12')
+    };
+    const comfort = p.density === 'comfort';
+    const u = comfort ? 1.22 : 1;
+    const fs = Math.round(t.fs * (comfort ? 1.08 : 1));
+    const global = p.menus === 'global';
+    const tab = p.chrome === 'tab';
+    const menuScene = p.scene === 'menu';
+    const barH = global ? 28 : 0;
+    const chH = Math.round(24 * u);
+    const mH = Math.round(24 * u);
+    const rowH = Math.round(22 * u);
+    const r = t.radius;
+    const titleText = `font-family: ${t.titlefont}; font-weight: ${t.titleweight}; letter-spacing: ${t.titlespacing}; text-transform: ${t.titlecase}; font-size: ${fs}px;`;
+    const win = (x, y, w, h, active) => {
+      const top = y + barH + (tab ? chH : 0);
+      const height = tab ? h - chH : h;
+      return `left: ${x}px; top: ${top}px; width: ${w}px; height: ${height}px; background: ${t.surface}; border: 1px solid ${t.chromeline}; border-radius: ${tab ? `0 ${r}px ${r}px ${r}px` : `${r}px`}; box-shadow: ${active ? t.shadow : t.shadowi}; color: ${t.ink}; font-size: ${fs}px; ${t.extra}`;
+    };
+    const chromeBg = (a) => `background: ${a ? t.chromea : t.chromei}; color: ${a ? t.chromeaink : t.chromeiink};`;
+    const bar = (a) => `height: ${chH}px; ${chromeBg(a)} border-bottom: 1px solid ${t.chromeline}; border-radius: ${r}px ${r}px 0 0; ${titleText}`;
+    const tabS = (a) => `left: -1px; top: -${chH}px; height: ${chH}px; ${chromeBg(a)} border: 1px solid ${t.chromeline}; border-bottom: 0; border-radius: ${r}px ${r}px 0 0; ${titleText}`;
+    const gadget = (a) => `width: 13px; height: 13px; flex: none; background: ${a ? t.gadget : 'transparent'}; border: 1px solid ${a ? t.gadgetline : t.chromeiink}; border-radius: ${t.gadgetradius}px; box-shadow: ${a ? t.raise : 'none'}; opacity: ${a ? 1 : .55};`;
+    const mk = (x, y, w, h, a) => ({ win: win(x, y, w, h, a), bar: bar(a), tab: tabS(a), gadget: gadget(a) });
+    const alertOpen = !menuScene;
+    const main = mk(24, 24, 790, 470, menuScene);
+    const prefs = comfort ? mk(640, 196, 600, 556, false) : mk(640, 236, 600, 470, false);
+    const alert = comfort ? mk(118, 440, 520, 252, true) : mk(118, 462, 520, 214, true);
+    alert.win = alert.win.replace(/height: \d+px;/, 'height: auto;');
+    const mainTop = 24 + barH + (tab ? chH : 0);
+    const btnBase = `padding: ${Math.round(5 * u)}px 14px; border: 1px solid ${t.btnline}; border-radius: ${t.btnradius}px; box-shadow: ${t.raise};`;
+    const s = {
+      root: `background: ${t.desk}; font-family: ${t.font}; color: ${t.ink}; font-size: ${fs}px;`,
+      gbar: `height: ${barH}px; background: ${t.menubg}; color: ${t.menuink}; border-bottom: 1px solid ${t.chromeline}; box-shadow: 0 1px 6px rgba(0,0,0,.18);`,
+      logo: `font-family: ${t.titlefont}; font-weight: 700; color: ${t.accent}; letter-spacing: ${t.titlespacing}; text-transform: ${t.titlecase};`,
+      monoSmall: `font-family: ${t.mono}; font-size: 12px;`,
+      mutedText: `color: ${t.muted};`,
+      icons: `top: ${barH + 710}px;`,
+      iconLabel: `${t.iconlabel}`,
+      deskbar: `top: ${12 + barH}px; background: ${t.deskbar}; border: 1px solid ${t.chromeline}; border-radius: ${r}px; box-shadow: ${t.shadowi}; color: ${t.ink}; overflow: hidden; ${t.extra}`,
+      deskbarTop: `border-bottom: 1px solid ${t.chromeline}; background: ${t.chromea}; color: ${t.chromeaink};`,
+      dlogo: `font-family: ${t.titlefont}; font-weight: 700; letter-spacing: ${t.titlespacing}; text-transform: ${t.titlecase}; color: ${t.chromeaink};`,
+      glogo: `font-family: ${t.titlefont}; font-weight: 700; letter-spacing: ${t.titlespacing}; text-transform: ${t.titlecase}; color: ${t.menuink};`,
+      menubar: `height: ${mH}px; background: ${t.menubg}; color: ${t.menuink}; border-bottom: 1px solid ${t.chromeline};`,
+      toolbar: `padding: ${Math.round(6 * u)}px 8px; background: ${t.panel}; border-bottom: 1px solid ${t.chromeline};`,
+      toolBtn: `width: ${Math.round(26 * u)}px; height: ${Math.round(24 * u)}px; padding: 0; background: ${t.btn}; color: ${t.btnink}; border: 1px solid ${t.btnline}; border-radius: ${t.btnradius}px; box-shadow: ${t.raise};`,
+      field: `height: ${Math.round(24 * u)}px; padding: 0 8px; background: ${t.field}; border: 1px solid ${t.line}; border-radius: ${Math.min(r, 6)}px; box-shadow: ${t.sink}; outline: none; font-size: ${fs - 1}px;`,
+      header: `background: ${t.panel}; border-bottom: 1px solid ${t.chromeline}; font-size: ${fs - 1}px;`,
+      headCell: `padding: ${Math.round(3 * u)}px 8px; background: ${t.btn}; color: ${t.btnink}; box-shadow: ${t.raise}; border-right: 1px solid ${t.line}; white-space: nowrap;`,
+      list: `background: ${t.field};`,
+      sbTrack: `background: ${t.panel}; border-left: 1px solid ${t.line}; box-shadow: ${t.sink};`,
+      sbArrow: `background: ${t.btn}; color: ${t.btnink}; box-shadow: ${t.raise}; border-bottom: 1px solid ${t.line};`,
+      sbThumb: `background: ${t.btn}; border: 1px solid ${t.btnline}; border-radius: ${Math.min(r, 6)}px; box-shadow: ${t.raise};`,
+      status: `height: ${Math.round(22 * u)}px; align-items: center; background: ${t.panel}; color: ${t.muted}; border-top: 1px solid ${t.chromeline};`,
+      dropdown: global ? `left: 118px; top: ${barH - mainTop}px; background: ${t.menubg}; color: ${t.menuink}; border: 1px solid ${t.chromeline}; border-radius: 0 0 ${r}px ${r}px; box-shadow: ${t.dropshadow};` : `left: 4px; top: ${(tab ? 0 : chH) + mH}px; background: ${t.menubg}; color: ${t.menuink}; border: 1px solid ${t.chromeline}; border-radius: 0 0 ${r}px ${r}px; box-shadow: ${t.dropshadow};`,
+      sep: `background: ${t.line}; opacity: .6;`,
+      prefsBody: `background: ${t.surface}; padding-top: ${Math.round(10 * u)}px; border-radius: 0 0 ${r}px ${r}px;`,
+      tabPanel: `margin: 0 10px; padding: ${Math.round(14 * u)}px; gap: ${Math.round(12 * u)}px; background: ${t.panel}; border: 1px solid ${t.line}; border-radius: 0 ${r}px ${r}px ${r}px; box-shadow: ${t.raise};`,
+      group: `padding: ${Math.round(8 * u)}px 12px ${Math.round(12 * u)}px; gap: ${Math.round(8 * u)}px; border: 1px solid ${t.line}; border-radius: ${Math.min(r, 6)}px; box-shadow: ${t.sink};`,
+      legend: `font-weight: 600; font-size: ${fs - 1}px; color: ${t.ink}; background: ${t.panel}; position: relative;`,
+      track: `background: ${t.field}; border: 1px solid ${t.line}; border-radius: 3px; box-shadow: ${t.sink};`,
+      thumb: `left: ${comfort ? 'calc(100% - 14px)' : '0px'}; background: ${t.btn}; border: 1px solid ${t.btnline}; border-radius: ${Math.min(t.btnradius, 4)}px; box-shadow: ${t.raise};`,
+      footer: `padding: ${Math.round(12 * u)}px 10px;`,
+      btn: `${btnBase} background: ${t.btn}; color: ${t.btnink};`,
+      btnPrimary: `${btnBase} background: ${t.accent}; color: ${t.accentink}; font-weight: 600;`,
+      alertBody: `padding: ${Math.round(16 * u)}px 18px 8px; background: ${t.surface};`,
+      alertFoot: `padding: ${Math.round(12 * u)}px 18px ${Math.round(16 * u)}px; background: ${t.surface}; border-radius: 0 0 ${r}px ${r}px;`,
+      overlay: t.overlay
+    };
+    const menuNames = ['File', 'Edit', 'View', 'Attributes', 'Window', 'Help'];
+    const menusMain = menuNames.map((m, i) => ({ label: m, style: (menuScene && i === 0) ? `background: ${t.menuhi}; color: ${t.menuhiink}; border-radius: 2px;` : `background: transparent;` }));
+    const menusPrefs = ['File', 'Edit', 'Help'].map((m) => ({ label: m, style: 'background: transparent;' }));
+    const fileItems = [
+      ['New folder', 'Cmd N'], ['Open', 'Cmd O'], ['Open with…', ''], 0,
+      ['Get info', 'Cmd I'], ['Rename', 'Cmd E'], ['Duplicate', 'Cmd D'], 0,
+      ['Find…', 'Cmd F'], ['Save query as…', ''], 0,
+      ['Move to Trash', 'Cmd T'], ['Empty Trash', '', true], 0, ['Close', 'Cmd W']
+    ];
+    const fileMenu = fileItems.map((it, i) => it === 0 ? { sep: true, item: false } : {
+      sep: false, item: true, label: it[0], key: it[1],
+      style: i === 4 ? `background: ${t.menuhi}; color: ${t.menuhiink};` : (it[2] ? `background: transparent; opacity: .45;` : 'background: transparent;'),
+      keyStyle: `font-family: ${t.mono}; font-size: 11px; opacity: .75;`
+    });
+    const docIcon = 'M3 1.5 H10 L13 4.5 V14.5 H3 Z';
+    const folderIcon = 'M1.5 4 H6 L7.5 5.5 H14.5 V13.5 H1.5 Z';
+    const data = [
+      ['Proposal.txt', '14 KB', '21 Dec 2026, 10:41', 'Text', 0],
+      ['Survey notes', '8 items', '21 Dec 2026, 09:12', 'Folder', 1],
+      ['HIG draft.txt', '96 KB', '21 Dec 2026, 10:38', 'Text', 0],
+      ['Candidate grid.png', '1.2 MB', '20 Dec 2026, 18:05', 'PNG image', 0],
+      ['Menu study.svg', '88 KB', '20 Dec 2026, 16:47', 'SVG image', 0],
+      ['Palettes', '12 items', '19 Dec 2026, 11:20', 'Folder', 1],
+      ['Button order.mov', '18.4 MB', '18 Dec 2026, 14:02', 'Video', 0],
+      ['Alert sound.wav', '640 KB', '18 Dec 2026, 13:55', 'Audio', 0],
+      ['Density test.kdoc', '33 KB', '17 Dec 2026, 09:30', 'Writer document', 0],
+      ['Workbench notes.txt', '7 KB', '16 Dec 2026, 20:14', 'Text', 0],
+      ['Readme', '3 KB', '15 Dec 2026, 08:00', 'Text', 0]
+    ];
+    const rows = data.map((d, i) => {
+      const sel = i === 0;
+      const bg = sel ? t.select : (i % 2 ? t.rowalt : t.field);
+      return {
+        name: d[0], size: d[1], date: d[2], kind: d[3],
+        icon: d[4] ? folderIcon : docIcon,
+        fill: d[4] ? t.icona : t.iconb, stroke: t.iconline,
+        style: `height: ${rowH}px; background: ${bg}; color: ${sel ? t.selectink : t.ink};`,
+        sub: `color: ${sel ? t.selectink : t.muted}; white-space: nowrap; overflow: hidden;`
+      };
+    });
+    const apps = ['Tracker', 'Writer', 'Terminal', 'Mail'].map((a, i) => ({
+      label: a,
+      style: i === 0 ? `background: ${t.select}; color: ${t.selectink}; font-weight: 600;` : `background: transparent; color: ${t.ink};`,
+      dot: `background: ${i === 0 ? t.selectink : t.icona}; border: 1px solid ${i === 0 ? t.selectink : t.iconline}; border-radius: ${Math.min(r, 3)}px;`
+    }));
+    const deskIcons = [
+      { label: 'Home', path: 'M4 10 H17 L20 14 H40 V36 H4 Z', path2: 'M4 16 H40 V36 H4 Z', fill: t.icona, fill2: t.icona },
+      { label: 'Data', path: 'M4 12 H40 V30 H4 Z', path2: 'M30 18 H36 V24 H30 Z', fill: t.iconb, fill2: t.accent },
+      { label: 'Trash', path: 'M9 10 H35 L32 37 H12 Z', path2: 'M6 6 H38 V10 H6 Z', fill: t.iconb, fill2: t.iconb }
+    ].map((d) => ({ ...d, stroke: t.iconline }));
+    const radio = (on) => `border: 1px solid ${t.line}; background: ${on ? `radial-gradient(circle, ${t.accent} 0 38%, ${t.field} 44%)` : t.field}; box-shadow: ${t.sink};`;
+    const chromeRadios = [['Title bar', !tab], ['Tab', tab]].map((x) => ({ label: x[0], on: x[1], style: radio(x[1]) }));
+    const menuRadios = [['In each window', !global], ['At the top of the screen', global]].map((x) => ({ label: x[0], on: x[1], style: radio(x[1]) }));
+    const sw = ['#2f6fb3', '#c0392b', '#d98e04', '#2a8c5a', '#7b4bb3', '#3a3f47'];
+    const swatches = [t.accent].concat(sw.filter((c) => c !== t.accent)).slice(0, 6).map((c, i) => ({
+      label: i === 0 ? 'Accent (current)' : 'Accent ' + c,
+      style: `background: ${c}; border: 1px solid ${t.line}; border-radius: ${Math.min(r, 6)}px; box-shadow: ${i === 0 ? `0 0 0 2px ${t.surface}, 0 0 0 4px ${t.ink}` : t.raise};`
+    }));
+    const box = (on) => `border: 1px solid ${t.line}; border-radius: 2px; background: ${on ? t.accent : t.field}; box-shadow: ${on ? `inset 0 0 0 3px ${t.field}` : t.sink};`;
+    const checks = [['Arrows on scroll bars', true], ['Animate opening windows', false]].map((x) => ({ label: x[0], on: x[1], style: box(x[1]) }));
+    const tabs = ['Windows', 'Colours', 'Fonts', 'Sounds'].map((x, i) => ({
+      label: x,
+      style: i === 0 ? `background: ${t.panel}; color: ${t.ink}; border: 1px solid ${t.line}; border-bottom: 1px solid ${t.panel}; border-radius: ${Math.min(r, 6)}px ${Math.min(r, 6)}px 0 0; margin-bottom: -1px; font-weight: 600; position: relative; z-index: 1;` : `background: ${t.surface}; color: ${t.muted}; border: 1px solid ${t.line}; border-bottom: 0; border-radius: ${Math.min(r, 6)}px ${Math.min(r, 6)}px 0 0;`
+    }));
+    return {
+      s, main, prefs, alert, tab, bar: !tab, global, windowMenus: !global,
+      menuOpen: menuScene, alertOpen, menusMain, menusPrefs, fileMenu, rows, apps, deskIcons,
+      chromeRadios, menuRadios, swatches, checks, tabs,
+      densityVal: comfort ? 1 : 0, fontName: t.fontname,
+      alertFill: t.icona, alertStroke: t.iconline, alertMark: t.iconline,
+      hasOverlay: !!t.overlay, noop: () => {}
+    };
+  }
+}
+</script>
+</body>
+</html>
