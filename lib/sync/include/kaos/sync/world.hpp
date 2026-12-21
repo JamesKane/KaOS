@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// The world concepts (LLD-02.8 §5.1): what a lib/ algorithm may do to shared memory. A world
+// is a type with static functions only, never an object, so the kernel's instantiation costs
+// nothing and the model checker's can take every operation.
+#pragma once
+
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+
+#include "kaos/sync/order.hpp"
+
+namespace kaos::sync {
+
+template <class W>
+concept World = requires(void* p, const void* cp, std::uint64_t v, Order o, unsigned n,
+                         const char* s, int line) {
+    { W::load(cp, o) } -> std::same_as<std::uint64_t>;
+    { W::store(p, v, o) } -> std::same_as<void>;
+    { W::fetch_add(p, v, o) } -> std::same_as<std::uint64_t>;  // wrapping; returns the old value
+    { W::exchange(p, v, o) } -> std::same_as<std::uint64_t>;
+    { W::fetch_max(p, v, o) } -> std::same_as<std::uint64_t>;  // unsigned (amomaxu.d)
+    { W::fence(o) } -> std::same_as<void>;                     // P1 code names only seq_cst
+    { W::lock(p) } -> std::same_as<void>;                      // acquire
+    { W::unlock(p) } -> std::same_as<void>;                    // release
+    { W::signal(n) } -> std::same_as<void>;                    // wake sleepers on doorbell n
+    { W::assert_failed(s, line, s) } -> std::same_as<void>;
+};
+
+// Rings add bulk copies of slot bytes (Ath-02: slot bytes are plain copies).
+template <class W>
+concept RingWorld = World<W> && requires(void* to, const void* from, std::size_t n) {
+    { W::copy(to, from, n) } -> std::same_as<void>;
+};
+
+// A shared 64-bit word, so library code reads naturally and every access names its order.
+// Standard layout, one uint64_t: ABI-visible layouts may hold it.
+template <class W>
+struct Word {
+    alignas(8) std::uint64_t raw;
+    std::uint64_t load(Order o) const { return W::load(&raw, o); }
+    void store(std::uint64_t v, Order o) { W::store(&raw, v, o); }
+    std::uint64_t fetch_add(std::uint64_t v, Order o) { return W::fetch_add(&raw, v, o); }
+    std::uint64_t exchange(std::uint64_t v, Order o) { return W::exchange(&raw, v, o); }
+    std::uint64_t fetch_max(std::uint64_t v, Order o) { return W::fetch_max(&raw, v, o); }
+};
+
+}  // namespace kaos::sync
+
+#define KAOS_WORLD_ASSERT(W, cond) \
+    ((cond) ? static_cast<void>(0) : W::assert_failed(__FILE__, __LINE__, #cond))

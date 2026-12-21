@@ -1,0 +1,51 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {"major": 3, "minor": 28, "patch": 0},
+  "configurePresets": [
+    {
+      "name": "host-test",
+      "displayName": "Host: libraries, checker and model tests (P0)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "${sourceDir}/cmake/toolchain-host.cmake",
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "RelWithDebInfo"}
+    },
+    {
+      "name": "host-asan",
+      "inherits": "host-test",
+      "displayName": "Host, AddressSanitizer and UBSan",
+      "cacheVariables": {"KAOS_HOST_SANITIZE": "address;undefined", "CMAKE_BUILD_TYPE": "Debug"}
+    }
+  ],
+  "buildPresets": [
+    {"name": "host-test", "configurePreset": "host-test"},
+    {"name": "host-asan", "configurePreset": "host-asan"}
+  ],
+  "testPresets": [
+    {
+      "name": "host-test",
+      "configurePreset": "host-test",
+      "output": {"outputOnFailure": true},
+      "filter": {"exclude": {"label": "^model-full$"}},
+      "execution": {"jobs": 4}
+    },
+    {
+      "name": "host-asan",
+      "inherits": "host-test",
+      "configurePreset": "host-asan"
+    },
+    {
+      "name": "host-model-full",
+      "displayName": "Host: the long model-full cases, one at a time",
+      "configurePreset": "host-test",
+      "output": {"outputOnFailure": true},
+      "filter": {"include": {"label": "^model-full$"}},
+      "execution": {"jobs": 1}
+    },
+    {
+      "name": "host-asan-model-full",
+      "inherits": "host-model-full",
+      "configurePreset": "host-asan"
+    }
+  ]
+}
