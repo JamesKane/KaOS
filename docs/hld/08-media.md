@@ -276,7 +276,7 @@ file ─► codec host (demux, decode) ─► frames in a sealed pool (YUV 4:2:0
 - Events flow on rings with performance-time stamps, like buffers.
 - Devices: USB MIDI class through the USB stack ([HLD-05](05-drivers.md)).
 - The General MIDI synthesiser (`BSynth`, `BMidiSynth`) is a node built on a permissively
-  licensed SoundFont player (TinySoundFont, MIT); FluidSynth is LGPL and excluded (C-6).
+  licensed SoundFont player (TinySoundFont, MIT); FluidSynth is LGPL and cannot be linked into a KaOS node (C-6); it may ship as a separate program under `ports/`.
 - MIDI 2.0 Universal MIDI Packets are a later extension of the event format.
 
 ### 4.12 Security

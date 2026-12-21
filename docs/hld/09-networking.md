@@ -221,7 +221,7 @@ interface. This needs **KD-17's licence list extended** to name the OpenSSL and 
 licences (BSD-style, with an acknowledgement clause); if the owner declines, OpenSSL 3
 under Apache-2.0 is the alternative, which also needs Apache-2.0 named in KD-17. Root
 certificates come from the Mozilla CA set (MPL-2.0 data, shipped as a data file, not
-linked code; *owner to confirm* this fits C-6).
+linked code; accepted by the owner, 2026-12-21).
 
 ### 4.10 The Network Kit
 
@@ -320,7 +320,7 @@ WPA supplicant logic needs a permissive implementation (Q-09.4).
 | Q-09.2 | Does a server with thousands of connections need a shared-ring mode (one ring per thread, `io_uring`-like) instead of a pair per socket? Decide when one exists |
 | Q-09.3 | Zero-copy send from the socket ring to the NIC pool: worth the DMA-loan complexity (the ring would be attached to the NIC's stream)? Measure after P4 |
 | Q-09.4 | A permissive WPA supplicant for Wi-Fi (the common one is BSD-3 but large); or write one? |
-| Q-09.5 | Does KD-17 accept the OpenSSL/SSLeay licences (LibreSSL) or Apache-2.0 (OpenSSL 3), and the Mozilla CA bundle as data? |
+| Q-09.5 | **Answered (KD-17):** the OpenSSL/SSLeay licences (LibreSSL) are accepted and the Mozilla CA bundle ships as data. GPL test tools such as packetdrill may be used (C-6) |
 | Q-09.6 | A firewall (`pf`, BSD) inside net_server: needed for a personal machine with grants per program? |
 
 ## 11. References

@@ -98,7 +98,7 @@ Each check is a CMake test labelled `check`, run by `ctest -L check`, and each h
 | Check | Enforces | Control fixture |
 |---|---|---|
 | `check-spdx` | Every source, header, script, CMake file and document has an SPDX line in its first five lines; KaOS-owned files say `BSD-2-Clause` | A file with no line; a KaOS file saying `MIT` |
-| `check-licences` | Every `third_party/` directory is in `third_party/MANIFEST` with name, version, upstream URL, SPDX licence; no licence outside the KD-17 list; no GPL/LGPL/AGPL text found by a licence scanner | A fixture directory with a GPL `COPYING` |
+| `check-licences` | Every `third_party/` directory is in `third_party/MANIFEST` with name, version, upstream URL, SPDX licence; no licence outside the KD-17 list; no GPL/LGPL/AGPL text found by a licence scanner in `third_party/` or any linked KaOS directory (GPL programs live under `ports/`, which the check skips but requires a licence file for) | A fixture directory with a GPL `COPYING` under `third_party/` |
 | `check-regimes` | Every directory has a `REGIME`; K-regime includes only allowed headers; K-core names no architecture | A K file including `<vector>`; a core file calling an RV64 function |
 | `check-kernel-symbols` | The linked kernel has no undefined symbol and references no allocation, exception, RTTI or `__cxa_guard` symbol (Athanor's `check-kernel`) | An allocating fixture linked in |
 | `check-release-kernel` | The release kernel names no self-test symbol (Athanor D14) | A release build with a test left in |

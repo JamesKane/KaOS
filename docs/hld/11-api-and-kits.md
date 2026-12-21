@@ -277,8 +277,7 @@ the host's choice**, never pushed into another program's team by a third party.
 
 - A **KaOS Book** in the BeBook's shape: one chapter per kit, an overview, then each class
   with its hooks, locking and ownership rules. It is generated from **Doxygen-style comments
-  in the headers** (Doxygen is GPL-2.0 as a tool, not linked or shipped; acceptable under
-  C-6 as a build tool, or replaced by a Clang-based extractor, Q-11.2) plus hand-written
+  in the headers** (Doxygen is GPL-2.0 as a tool, not linked; allowed under C-6, Q-11.2) plus hand-written
   overview pages in `docs/book/`.
 - Every class says, in its first paragraph, what changed from the BeBook and why, linking
   the HLD.
@@ -340,7 +339,7 @@ state (KD-19) never appears in an API type.
 | # | Question | Leaning |
 |---|---|---|
 | Q-11.1 | Can `BLooper` ending the team on an escaped exception be softened to "report and continue" for a looper whose handler declares itself exception-safe? | No, until a real need |
-| Q-11.2 | Doxygen (a GPL build tool) or a Clang-based extractor for the KaOS Book? | Clang-based (LibTooling), keeps the tree GPL-free even in tools |
+| Q-11.2 | Doxygen or a Clang-based extractor for the KaOS Book? | Licence no longer decides it (C-6 allows GPL tools, the owner, 2026-12-21); choose on output quality, leaning Doxygen |
 | Q-11.3 | Should Haiku's API additions beyond those named here (e.g. `BAboutWindow`, `BColumnListView`) be adopted wholesale? | Case by case, by kit HLD |
 | Q-11.4 | C++20 modules for kit headers? | Not before Clang's module support for installed system headers is reliable; headers first |
 

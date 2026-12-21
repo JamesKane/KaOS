@@ -26,7 +26,7 @@ internals (an LLD, §9); the build system that drives cross-builds (HLD-12).
 | R-10.2 | No POSIX interface is provided that no program on the list uses, until one does | C-5, KD-12 |
 | R-10.3 | POSIX calls never grant authority the caller does not hold. A path resolves only inside the caller's namespace | KD-8 |
 | R-10.4 | `fork()` is not provided. Process creation is `posix_spawn` | KD-12 |
-| R-10.5 | All code in the base system is under a permissive licence; no GPL, LGPL or AGPL code is linked or shipped | C-6, KD-17 |
+| R-10.5 | All code linked into KaOS (libroot, runtime_loader, kits) is under a permissive licence; GPL programs may ship as separate programs under `ports/` | C-6, KD-17 |
 | R-10.6 | Clang targets KaOS with a named OS triple, defaults to LLD and libc++, and finds the sysroot without flags | C-3 |
 | R-10.7 | The POSIX layer is testable on the host against libsys-host | G-7, KD-16 |
 | R-10.8 | Native kits never depend on the POSIX layer. POSIX is built on the Kernel Kit, not the reverse | KD-12 |

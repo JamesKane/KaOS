@@ -273,7 +273,7 @@ budgets are Athanor 07 §9's, adjusted for RISC-V's slower cross-core line trans
 | **KD-14** | **UTF-8 and Unicode throughout**, with a permissive Unicode library (ICU4C) and OpenType text shaping (HarfBuzz, FreeType) | BeOS's own UTF-8 handling and bitmap fonts | BeOS already chose UTF-8 `[Be]`; modern text needs shaping, bidi and fallback |
 | **KD-15** | **Time**: the kernel keeps nanoseconds; the kits keep `bigtime_t` (microseconds) as BeOS did and add nanosecond variants where media needs them | Change `bigtime_t` to nanoseconds | Familiarity; microseconds suffice for user interfaces |
 | **KD-16** | **Every user-space component reaches the kernel only through libsys, which has a host implementation**, so servers and kits run in host tests | Test only under QEMU | G-7 |
-| **KD-17** | **Third-party code**: permissive licences only (MIT, BSD, ISC, zlib, Apache-2.0 with the LLVM exception, FreeType's FTL, the Unicode licence, and the OpenSSL/SSLeay licences of LibreSSL), under `third_party/` with its own SPDX lines and one manifest. **Data** (fonts, certificates) may carry SIL OFL 1.1 or the Bitstream Vera licence; the Mozilla CA bundle (MPL-2.0) awaits the owner (Q-7) | Allow LGPL libraries | C-6 |
+| **KD-17** | **Third-party code**: permissive licences only (MIT, BSD, ISC, zlib, Apache-2.0 with the LLVM exception, FreeType's FTL, the Unicode licence, and the OpenSSL/SSLeay licences of LibreSSL), under `third_party/` with its own SPDX lines and one manifest. **Data** (fonts, certificates) may carry SIL OFL 1.1 or the Bitstream Vera licence; the Mozilla CA bundle (MPL-2.0) ships as data. **GPL programs** may be built, used and shipped as separate programs under `ports/`, never linked into KaOS code (Q-7, the owner, 2026-12-21) | Allow LGPL libraries | C-6 |
 | **KD-18** | **CMake and Ninja** build everything, kernel included, with one toolchain file per target | Meson, GN, Make | LLVM, the toolchain KaOS must self-host, already needs CMake and Ninja (Charter §5.2) |
 | **KD-19** | **On the K3, the A100 harts stay off** until core classes with per-class vector length are built (Athanor `K.45`); **both boards run Sv39** | Use all 16 harts at once | The A100's 1024-bit vectors cannot share state with the X100's 256-bit; the K3 firmware walks only Sv39 tables |
 
@@ -300,6 +300,8 @@ KaOS/
   tools/                image builder, checks
   tests/                host/, qemu/, board/
   third_party/          vendored permissive code, each with its licence
+  ports/                separate programs under their own licences, GPL included;
+                        never linked into KaOS code (C-6)
   cmake/                toolchain files, modules
 ```
 
@@ -320,4 +322,4 @@ overturns them.
 | Q-4 | Which 2D rasteriser? | Blend2D (zlib) without its JIT, ThorVG (MIT) the fallback; spike SG-1 on the RV2 decides ([HLD-07](hld/07-graphics.md)) |
 | Q-5 | Is the K1's GPU usable? | No: no open user space or redistributable firmware. The RV2 composes in software for good; the K3's GPU later through Mesa's PowerVR Vulkan driver ([HLD-07](hld/07-graphics.md)) |
 | Q-6 | How much of the Media Kit survives? | The API; execution splits into a cycle mode for live audio and BeOS's timed mode for files and video ([HLD-08](hld/08-media.md)) |
-| Q-7 | May the base system ship the Mozilla CA bundle (MPL-2.0) as data, and may GPL tools that are never shipped (Doxygen, packetdrill) be used in the build and tests? | Owner to decide; the HLDs lean "data yes, tools on the host only" and offer GPL-free alternatives |
+| Q-7 | May the base system ship the Mozilla CA bundle (MPL-2.0) as data, and may GPL tools that are never shipped (Doxygen, packetdrill) be used in the build and tests? | **Decided by the owner (2026-12-21):** the CA bundle ships as data; GPL applications and tools are fine as separate programs on top of KaOS's services, never linked into KaOS code (C-6, KD-17) |
