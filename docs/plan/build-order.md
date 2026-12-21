@@ -196,16 +196,19 @@ unique, `Needs` a comma-separated list of ids or `—`.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | P3.llds | P3 LLDs Accepted: LLD-G1 to G6; display and input protocols (LLD-05.7) | XL | P0.exit | HLD-07 §9 |
+| [ ] | P3.llds | P3 LLDs Accepted: LLD-G1 to G6 and G8 (theme data); display and input protocols (LLD-05.7); LLD-11.5 (standard commands) | XL | P0.exit | HLD-07 §9, HLD-11 §9 |
 | [ ] | P3.sg1 | Spike SG-1: Blend2D against ThorVG on the RV2 (Q-4) | M | P2.k1 | HLD-07 |
 | [ ] | P3.display | Display drivers: virtio-gpu; K1 DPU and HDMI | L | P2.devices, P3.llds | HLD-07, HLD-05 |
 | [ ] | P3.appserver | app_server: window protocol, composition, KRender | XL | P3.sg1, P3.display, P2.messaging | HLD-07 |
+| [ ] | P3.sg2 | Spike SG-2: software composition of a 1080p desktop at 60 Hz on the RV2, and whether blur fits (Q-07.4, Q-07.12) | M | P3.appserver | HLD-07 |
+| [ ] | P3.themeengine | The theme engine, shared by the decorator and the Kit: the versioned role schema, the canonical theme record and its fuzzed reader, derived depth, named symbols | L | P3.appserver, P3.llds | LLD-G8, HLD-07-D18 |
 | [ ] | P3.text | Fonts, `BFont`, text layout | L | P3.appserver | LLD-G4 |
-| [ ] | P3.input | input_server and input drivers | L | P2.devices, P3.llds | LLD-G5 |
-| [ ] | P3.kit | The Interface Kit | XL | P3.appserver, P3.text | HLD-07, HLD-11 |
+| [ ] | P3.input | input_server and input drivers; keymaps with their shortcut layer | L | P2.devices, P3.llds | LLD-G5, HLD-07-D21 |
+| [ ] | P3.kit | The Interface Kit, with the standard commands, theme roles and symbols | XL | P3.appserver, P3.text, P3.themeengine | HLD-07, HLD-11, LLD-11.5 |
 | [ ] | P3.wm | Window management: looks, workspaces, menu-bar modes, the interim plain theme | L | P3.kit | LLD-G6, KD-20, KD-22 |
-| [ ] | P3.tracker | Tracker and Deskbar | XL | P3.kit, P2.storage | HLD-06, HLD-07 |
-| [ ] | P3.exit | **P3 exit: the desktop on QEMU and the RV2's HDMI** | gate | P3.input, P3.wm, P3.tracker, P2.exit | Charter §9 |
+| [ ] | P3.winmem | The usable area and strip reservation, window memory, tile presets and edge-drag tiling | M | P3.wm | LLD-G6, HLD-07-D16, D17 |
+| [ ] | P3.tracker | Tracker and Deskbar, with the `BDeskbar` shelf API and its strip reservation | XL | P3.kit, P2.storage | HLD-06, HLD-07, HLD-11-D12 |
+| [ ] | P3.exit | **P3 exit: the desktop on QEMU and the RV2's HDMI** | gate | P3.input, P3.winmem, P3.tracker, P2.exit | Charter §9 |
 
 ## P4: Media and network
 
@@ -237,6 +240,8 @@ unique, `Needs` a comma-separated list of ids or `—`.
 | [ ] | P6.survey | The desktop HIG survey Accepted | M | P0.exit | docs/hig/00-survey.md |
 | [ ] | P6.proto | Prototypes: candidate designs, the on-demand menu bar (Q-07.10), fresh-install defaults (Q-07.9) | L | P6.survey, P3.exit | Charter §5.5 |
 | [ ] | P6.hig | The KaOS HIG and visual design Accepted | M | P6.proto | KD-20, KD-22 |
-| [ ] | P6.theme | The default theme implemented | L | P6.hig | HLD-07 |
-| [ ] | P6.users | Tested with users | M | P6.theme | Charter §5.5 |
+| [ ] | P6.importer | The theme importer in its own domain: packages, contrast checks, palette import and export; Use, Save and Cancel in Appearance | L | P6.hig, P3.exit | LLD-G8, HLD-07-D19 |
+| [ ] | P6.effects | Blur, translucency and motion as separate switches, dropped under Reduce settings or a missed frame | M | P6.hig, P3.sg2 | HLD-07-D20 |
+| [ ] | P6.theme | The default theme implemented, shipped as a package through the importer | L | P6.hig, P6.importer | HLD-07 |
+| [ ] | P6.users | Tested with users | M | P6.theme, P6.effects | Charter §5.5 |
 | [ ] | P6.exit | **P6 exit: the release candidate follows** | gate | P6.users, P4.exit, P5.exit | Charter §9 |
