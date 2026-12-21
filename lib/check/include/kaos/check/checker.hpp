@@ -61,6 +61,9 @@ struct Model {
 	Mutation mutation;
 	std::uint32_t max_depth = 1500;
 	std::uint64_t max_states = 0; // 0: none
+	// At most this many preemptions per execution: a switch away from the thread that ran last
+	// while it could still run (§5.4's `.smoke`). Unset: unbounded, the full search.
+	std::optional<std::uint8_t> preemption_bound;
 };
 
 struct Result {
@@ -78,9 +81,15 @@ struct Result {
 	std::string failure;      // message plus the trace (§4.7)
 	std::string replay;       // the choice prefix of the failing execution, "0.0.2.1"
 	double seconds = 0;
+	std::optional<std::uint8_t> bound; // the preemption bound the search ran under
+	bool early_timeouts = false;
 };
 
 Result check(const Model&);
+
+// A bound for every check() in this process, over each model's own (`<exe> --bound k`, the
+// `.smoke` runs). Unset again with std::nullopt.
+void set_bound_override(std::optional<std::uint8_t> bound);
 
 // One line per run, parsed by the CI summary (§4.6).
 void print_result_line(std::string_view scenario, const Result&);

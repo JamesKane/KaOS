@@ -3,8 +3,10 @@
 
 Spec: [LLD-02.8](../../../docs/lld/02.8-model-checker.md) §8.2 (`s2.*`).
 Ports Athanor's `spikes/s2-pins` (its `RESULTS.md`, 2026-12-15 and 2026-12-17) to `lib/object`.
-Run: `ctest --preset host-test` (short tier) and `ctest --preset host-model-full`
-(`s2.counted`, `s2.two-deaths`, `s2.counted.flaw.free-ignoring-pins`; about 9 s).
+Run: `ctest --preset host-test` (the short tier: each sound case's `.smoke` at preemption
+bound 2, and every flaw but `s2.counted.flaw.free-ignoring-pins`) and
+`ctest --preset host-model-full` (each sound case unbounded, and that flaw; the counts below;
+about 11 s).
 Toolchain: clang 23.1.6 (Fedora), host AMD Ryzen 7 9700X. Date: 2026-12-21.
 
 ## Verdict

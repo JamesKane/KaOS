@@ -22,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_set>
@@ -446,6 +447,97 @@ void replay_violation()
 	replay_reproduces(true);
 }
 
+// ---- bound.* ---------------------------------------------------------------------------------
+// The preemption bound (§5.4's `.smoke`). A writes x = 1 then x = 2; B reads x twice. Every
+// access is seq_cst, so the outcomes are exactly the interleavings. B sees 1 then 2 only as
+// A1 B1 A2 B2: two preemptions, since A could have gone on after A1 and B after B1.
+
+struct TwoStep {
+	alignas(64) std::array<std::byte, 64> words{};
+	u64 r1 = 0, r2 = 0;
+	std::set<std::pair<u64, u64>> seen;
+	Model model;
+
+	TwoStep()
+	{
+		std::byte* x = words.data();
+		model.name = "two-step";
+		model.regions.push_back(Region{words, -1, false, "x"});
+		model.reset = [this] { r1 = r2 = 0; };
+		model.threads = {
+		    [x] {
+			    CheckedWorld::store(x, 1, Order::seq_cst);
+			    CheckedWorld::store(x, 2, Order::seq_cst);
+		    },
+		    [this, x] {
+			    r1 = CheckedWorld::load(x, Order::seq_cst);
+			    r2 = CheckedWorld::load(x, Order::seq_cst);
+		    },
+		};
+		model.final = [this](std::span<const bool>,
+		                     std::span<const std::int64_t>) -> std::optional<std::string> {
+			seen.insert({r1, r2});
+			if (r1 == 1 && r2 == 2) {
+				return "B saw both writes";
+			}
+			return std::nullopt;
+		};
+	}
+};
+
+void bound_needs_two()
+{
+	for (int k = 0; k <= 3; ++k) {
+		TwoStep m;
+		m.model.preemption_bound = static_cast<std::uint8_t>(k);
+		Result r = kaos::check::check(m.model);
+		CHECK_MSG(r.bound && *r.bound == k, "the result does not carry the bound");
+		if (k < 2) {
+			CHECK_MSG(r.ok, "bound " + std::to_string(k) + " found a two-preemption failure");
+		} else {
+			CHECK_MSG(!r.ok && r.failure.find("B saw both writes") != std::string::npos,
+			          "bound " + std::to_string(k) + " missed the two-preemption failure");
+			CHECK_MSG(r.failure.find("with --bound " + std::to_string(k)) != std::string::npos,
+			          "the replay line does not name the bound");
+		}
+	}
+	TwoStep m;
+	Result r = kaos::check::check(m.model);
+	CHECK_MSG(!r.ok && !r.bound, "the unbounded search missed it, or claims a bound");
+}
+
+void bound_zero_serial()
+{
+	// Bound 0: each thread runs until it ends, so B reads before A or after it.
+	TwoStep m;
+	kaos::check::set_bound_override(0); // the override beats the model's own (here: none)
+	Result r = kaos::check::check(m.model);
+	kaos::check::set_bound_override(std::nullopt);
+	CHECK_MSG(r.ok, "bound 0 failed");
+	const std::set<std::pair<u64, u64>> serial{{0, 0}, {2, 2}};
+	CHECK_MSG(m.seen == serial,
+	          "bound 0 saw " + std::to_string(m.seen.size()) + " outcomes, not 2");
+
+	// Bound 1 adds exactly the one-switch outcomes: B between A's writes (1, 1), or A between
+	// B's reads (0, 2). (0, 1) and (1, 2) each need a switch away and a switch back.
+	TwoStep one;
+	one.model.preemption_bound = 1;
+	r = kaos::check::check(one.model);
+	const std::set<std::pair<u64, u64>> single{{0, 0}, {2, 2}, {1, 1}, {0, 2}};
+	CHECK_MSG(r.ok && one.seen == single, "bound 1 saw other outcomes than the four");
+
+	// Unbounded: all six.
+	TwoStep all;
+	all.model.final = [&all](std::span<const bool>,
+	                         std::span<const std::int64_t>) -> std::optional<std::string> {
+		all.seen.insert({all.r1, all.r2});
+		return std::nullopt;
+	};
+	r = kaos::check::check(all.model);
+	CHECK_MSG(r.ok && all.seen.size() == 6,
+	          "the unbounded search saw " + std::to_string(all.seen.size()) + " outcomes, not 6");
+}
+
 // ---- the table ------------------------------------------------------------------------------
 
 struct Test {
@@ -461,6 +553,8 @@ const Test kTests[] = {
     {"visited.reference", &visited_reference},
     {"replay.final", &replay_final},
     {"replay.violation", &replay_violation},
+    {"bound.needs-two", &bound_needs_two},
+    {"bound.zero-serial", &bound_zero_serial},
 };
 
 } // namespace

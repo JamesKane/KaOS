@@ -50,7 +50,7 @@ ticked.
 | [x] | B.abi | `kaos/abi/` headers and the golden-file check | M | P0.exit | LLD-02.1 |
 | [x] | B.checks | Text checks: `check-spdx`, regime rules, format, tidy | S | B.super | LLD-12.6, LLD-01.3 |
 | [ ] | B.ci | `tools/ci`: check, then H1, H2, QEMU | S | B.qemu, B.checks | HLD-12 §4 |
-| [ ] | B.model | `kaos_add_model` as LLD-02.8 §5.4 specifies: `.smoke` runs at bound 2, `FLAWS`, `TIMEOUT` | S | P0.exit | LLD-02.8 §5.4, §8.4 |
+| [x] | B.model | `kaos_add_model` as LLD-02.8 §5.4 specifies: `.smoke` runs at bound 2, `FLAWS`, `TIMEOUT` | S | P0.exit | LLD-02.8 §5.4, §8.4 |
 | [ ] | B.genmc | GenMC cross-check harness for the libraries | M | B.model | HLD-02-D9, LLD-02.8 §4.9 |
 
 ### M1: Boot on QEMU, one hart

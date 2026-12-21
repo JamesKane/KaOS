@@ -10,6 +10,7 @@
 #include "kaos/check/checker.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <span>
@@ -61,15 +62,32 @@ inline bool verdict(const Case& c, const Result& r, std::string& why)
 	return false;
 }
 
-// `<exe>` runs every case; `<exe> name...` runs those; `<exe> --list` prints the names.
-// The exit status is the number of cases that did not meet their expectation.
+inline const char* expect_name(Case::Expect e)
+{
+	return e == Case::Expect::pass ? "pass" : e == Case::Expect::flaw ? "flaw" : "gap";
+}
+
+// `<exe>` runs every case; `<exe> name...` runs those; `<exe> --list` prints each name and its
+// expectation. `--bound k` first runs every check under a preemption bound of k (§5.4's
+// `.smoke`). The exit status is the number of cases that did not meet their expectation.
 inline int run_cases(int argc, char** argv, std::span<const Case> cases)
 {
 	if (argc > 1 && std::strcmp(argv[1], "--list") == 0) {
 		for (const Case& c : cases) {
-			std::printf("%s\n", c.name);
+			std::printf("%s %s\n", c.name, expect_name(c.expect));
 		}
 		return 0;
+	}
+	if (argc > 2 && std::strcmp(argv[1], "--bound") == 0) {
+		char* end = nullptr;
+		const long k = std::strtol(argv[2], &end, 10);
+		if (end == argv[2] || *end != '\0' || k < 0 || k > 255) {
+			std::fprintf(stderr, "--bound wants 0 to 255, not %s\n", argv[2]);
+			return 1;
+		}
+		check::set_bound_override(static_cast<std::uint8_t>(k));
+		argc -= 2;
+		argv += 2;
 	}
 	int failed = 0, ran = 0;
 	for (const Case& c : cases) {
@@ -87,9 +105,7 @@ inline int run_cases(int argc, char** argv, std::span<const Case> cases)
 		check::print_result_line(c.name, r);
 		std::string why;
 		bool met = verdict(c, r, why);
-		const char* kind = c.expect == Case::Expect::pass   ? "pass"
-		                   : c.expect == Case::Expect::flaw ? "flaw"
-		                                                    : "gap";
+		const char* kind = expect_name(c.expect);
 		std::printf("CASE %s expect=%s %s\n", c.name, kind, met ? "OK" : "NOT MET");
 		if (c.expect != Case::Expect::pass && !r.ok) {
 			auto nl = r.failure.find('\n');

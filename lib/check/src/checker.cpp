@@ -132,6 +132,7 @@ std::uint64_t mix64(std::uint64_t x)
 
 class Checker;
 Checker* current = nullptr;
+std::optional<std::uint8_t> bound_override; // set_bound_override(); the process's `--bound`
 
 class Checker
 {
@@ -157,7 +158,10 @@ class Checker
 		}
 		threads_ = std::make_unique<std::array<ThreadState, kMaxThreads>>();
 		thread_count_ = static_cast<int>(model.threads.size());
+		bound_ = bound_override ? bound_override : model.preemption_bound;
 	}
+
+	std::optional<std::uint8_t> bound() const { return bound_; }
 
 	Result explore();
 
@@ -244,6 +248,9 @@ class Checker
 	bool trace_ = false;
 	std::vector<std::string> log_;
 	std::vector<Action> actions_, timeouts_;
+	std::optional<std::uint8_t> bound_; // the preemption bound of this check, if any
+	int last_ = -1;                     // the thread of the last action applied
+	int preemptions_ = 0;
 
 	FingerprintSet visited_;
 };
@@ -354,6 +361,9 @@ Result Checker::explore()
 				result.failure += "\n  " + log_[k];
 			}
 			result.failure += "\n  replay: KAOS_CHECK_REPLAY=" + result.replay;
+			if (bound_) {
+				result.failure += " with --bound " + std::to_string(*bound_);
+			}
 			break;
 		}
 		while (!choices.empty() && choices.back().choice + 1 >= choices.back().count) {
@@ -402,6 +412,8 @@ std::pair<std::vector<Choice>, Outcome> Checker::run(const std::vector<int>& pre
 	violation_.reset();
 	trace_ = trace;
 	log_.clear();
+	last_ = -1;
+	preemptions_ = 0;
 	for (int i = 0; i < thread_count_; ++i) {
 		ThreadState& t = thread(i);
 		t.body = &model_.threads[static_cast<std::size_t>(i)];
@@ -456,12 +468,26 @@ std::pair<std::vector<Choice>, Outcome> Checker::run(const std::vector<int>& pre
 		if (depth >= model_.max_depth) {
 			return {choices, Outcome::truncated};
 		}
+		// Preemption bounding: once the budget is spent, the last thread runs on while it can.
+		bool last_enabled = false;
+		if (bound_) {
+			for (const Action& x : actions_) {
+				last_enabled |= x.thread == last_;
+			}
+			if (last_enabled && preemptions_ >= *bound_) {
+				std::erase_if(actions_, [this](const Action& x) { return x.thread != last_; });
+			}
+		}
 		int c = depth < prefix.size() ? prefix[depth] : 0;
 		if (c < 0 || c >= static_cast<int>(actions_.size())) {
 			c = 0; // a replay prefix from another build
 		}
 		choices.push_back({c, static_cast<int>(actions_.size())});
 		Action a = actions_[static_cast<std::size_t>(c)];
+		if (last_enabled && a.thread != last_) {
+			++preemptions_;
+		}
+		last_ = a.thread;
 		apply(a);
 		++depth;
 	}
@@ -761,6 +787,10 @@ Fingerprint Checker::fingerprint() const
 	for (std::int64_t c : counters_) {
 		h.add(static_cast<std::uint64_t>(c));
 	}
+	if (bound_) { // a bounded search's state includes what the bound has left to spend
+		h.add(static_cast<std::uint64_t>(last_) + 1);
+		h.add(static_cast<std::uint64_t>(preemptions_));
+	}
 	for (int i = 0; i < thread_count_; ++i) {
 		const ThreadState& t = (*threads_)[static_cast<std::size_t>(i)];
 		h.add(t.done);
@@ -850,17 +880,27 @@ Result check(const Model& model)
 	Checker* outer = current;
 	current = checker.get(); // for the whole check: `final` and `reset` may peek
 	Result r = checker->explore();
+	r.bound = checker->bound();
+	r.early_timeouts = model.early_timeouts;
 	current = outer;
 	return r;
 }
 
+void set_bound_override(std::optional<std::uint8_t> bound)
+{
+	bound_override = bound;
+}
+
 void print_result_line(std::string_view scenario, const Result& r)
 {
-	std::printf(
-	    "MODEL %.*s result=%s states=%llu executions=%llu finals=%llu seconds=%.2f bound=none\n",
-	    static_cast<int>(scenario.size()), scenario.data(), r.ok ? "PASS" : "FAIL",
-	    static_cast<unsigned long long>(r.states), static_cast<unsigned long long>(r.executions),
-	    static_cast<unsigned long long>(r.finals), r.seconds);
+	const std::string bound = r.bound ? std::to_string(*r.bound) : "none";
+	std::printf("MODEL %.*s result=%s states=%llu executions=%llu finals=%llu seconds=%.2f "
+	            "bound=%s early_timeouts=%d\n",
+	            static_cast<int>(scenario.size()), scenario.data(), r.ok ? "PASS" : "FAIL",
+	            static_cast<unsigned long long>(r.states),
+	            static_cast<unsigned long long>(r.executions),
+	            static_cast<unsigned long long>(r.finals), r.seconds, bound.c_str(),
+	            r.early_timeouts ? 1 : 0);
 	std::fflush(stdout);
 }
 

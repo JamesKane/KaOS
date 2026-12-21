@@ -71,13 +71,34 @@ endforeach()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${S}/lib/check/tests/check_unit.cpp)
 
 kaos_add_model(check_litmus LITMUS SOURCES ${S}/lib/check/litmus/litmus.cpp)
-kaos_add_model(model_s1 SOURCES ${S}/tests/model/ring/s1.cpp LIBS kaos_ring)
+kaos_add_model(model_s1 SOURCES ${S}/tests/model/ring/s1.cpp LIBS kaos_ring
+  FLAWS s1.r7-no-deadline.control
+        s1.full-1slot.flaw.no-producer-fence s1.full-1slot.flaw.no-consumer-fence
+        s1.full-1slot.flaw.no-recheck s1.full-1slot.flaw.relaxed-publish
+        s1.full-1slot.flaw.relaxed-cursor-load
+        s1.consumer-only-4slot.flaw.no-producer-fence s1.consumer-only-4slot.flaw.no-consumer-fence
+        s1.consumer-only-4slot.flaw.no-recheck
+        s1.wide-16byte-plain.flaw.relaxed-publish s1.wide-16byte-plain.flaw.relaxed-cursor-load
+        s1.hostile.flaw.no-bound-check
+  TIMEOUT 10)  # 3x the last recorded time (2026-12-21, plain: all under 0.3 s), 10 s at least
 add_test(NAME check.determinism
   COMMAND ${CMAKE_COMMAND} "-DLAUNCH=${check_launch}" -DEXE=$<TARGET_FILE:model_s1>
           -DCASE=s1.full-1slot -P ${S}/lib/check/tests/same_twice.cmake)
 set_tests_properties(check.determinism PROPERTIES LABELS check-unit)
+# s2.counted.flaw.free-ignoring-pins needs 2.25 M states to be caught: model-full (§8.4).
 kaos_add_model(model_s2 SOURCES ${S}/tests/model/object/s2.cpp LIBS kaos_object
-  FULL s2.counted s2.two-deaths s2.counted.flaw.free-ignoring-pins)
+  FLAWS s2.counted.flaw.check-then-count s2.counted.flaw.free-ignoring-pins
+        s2.locked.flaw.free-ignoring-pins s2.locked.flaw.uncounted-pins
+        s2.counted.flaw.drain-in-part1 s2.locked.flaw.drain-in-part1
+        s2.counted.flaw.skip-part2-on-last-unpin s2.counted.flaw.plain-claim-flag
+        s2.counted.flaw.resume-by-index s2.locked.flaw.resume-by-index
+        s2.d8-retire.flaw.never-retire s2.d8-overflow.flaw.no-pin-guard
+        s2.d8-overflow.flaw.short-headroom s2.two-deaths.flaw.equality-claim
+        s2.two-deaths.flaw.plain-claim-flag s2.scrub.flaw.scrub-in-part1
+        s2.weak.flaw.relaxed-create s2.weak.flaw.relaxed-pin-acquire
+  FULL_ONLY s2.counted.flaw.free-ignoring-pins
+  # 3x the last recorded time (2026-12-21, plain), 10 s at least
+  TIMEOUT 10 s2.two-deaths=18)
 
 # ---- M1.dt: the devicetree reader, boot facts and the platform report (LLD-01.6) ----
 include(${S}/cmake/KaosKtest.cmake)

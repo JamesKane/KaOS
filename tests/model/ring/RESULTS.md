@@ -3,8 +3,9 @@
 
 Spec: [LLD-02.8](../../../docs/lld/02.8-model-checker.md) §8.1 (litmus), §8.2 (`s1.*`).
 Ports Athanor's `spikes/s1-ring` (its `RESULTS.md`, 2026-12-15) to `lib/ring` and `lib/check`.
-Run: `ctest --preset host-test` (the whole short tier, about 1 s), or one case with
-`build/host-test/model_s1 <case>`. Toolchain: clang 23.1.6 (Fedora), host AMD Ryzen 7 9700X.
+Run: `ctest --preset host-test` (the short tier: each sound case's `.smoke` at preemption
+bound 2, and every flaw; about 1 s) and `ctest --preset host-model-full` (each sound case
+unbounded; the counts below), or one case with `build/host-test/model_s1 [--bound k] <case>`. Toolchain: clang 23.1.6 (Fedora), host AMD Ryzen 7 9700X.
 Date: 2026-12-21.
 
 ## Verdict
