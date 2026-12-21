@@ -40,7 +40,7 @@ unique, `Needs` a comma-separated list of ids or `—`.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | B.super | Superbuild: host and kernel sub-builds, RV64 cross toolchain, `tools/versions.txt` check | M | P0.exit | LLD-12.6 §2–3 |
+| [x] | B.super | Superbuild: host and kernel sub-builds, RV64 cross toolchain, `tools/versions.txt` check | M | P0.exit | LLD-12.6 §2–3 |
 | [ ] | B.qemu | `tools/qemu-run`, machine configurations, `ktest` line matching | M | B.super | LLD-12.6 |
 | [ ] | B.abi | `kaos/abi/` headers and the golden-file check | M | P0.exit | LLD-02.1 |
 | [ ] | B.checks | Text checks: `check-spdx`, `check-atomics`, regime rules, format | S | B.super | LLD-12.6, LLD-01.3 |

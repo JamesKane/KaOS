@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# The pinned tools (LLD-12.6 §2.1): one `name value` pair per line. Changing a pin is one commit.
+# `llvm-version-string` is the first line of `clang --version`, matched exactly.
+llvm-version        23.1.8
+llvm-version-string clang version 23.1.8 (Fedora 23.1.8-2.fc45)
+llvm-tag            llvmorg-23.1.8
+llvm-tools          clang clang++ ld.lld llvm-ar llvm-ranlib llvm-objcopy llvm-objdump llvm-nm llvm-readelf clang-format clang-tidy lldb
+cmake-min           3.28
+ninja-min           1.11
+qemu-version        11.1
+opensbi-qemu-path   /usr/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin
+opensbi-qemu-sha256 894e2aef99590fc07ec6c60ab00282b8bc5d5d5bb2a1d0c6ada0c52df24274c0

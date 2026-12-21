@@ -3,23 +3,62 @@
   "cmakeMinimumRequired": {"major": 3, "minor": 28, "patch": 0},
   "configurePresets": [
     {
-      "name": "host-test",
-      "displayName": "Host: libraries, checker and model tests (P0)",
+      "name": "base",
+      "hidden": true,
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
-      "toolchainFile": "${sourceDir}/cmake/toolchain-host.cmake",
-      "cacheVariables": {"CMAKE_BUILD_TYPE": "RelWithDebInfo"}
+      "cacheVariables": {"KAOS_LLVM_SRC": "$env{KAOS_LLVM_SRC}"}
+    },
+    {
+      "name": "host-test",
+      "inherits": "base",
+      "displayName": "Host only: libraries, checker and model tests",
+      "cacheVariables": {"KAOS_SUBBUILDS": "host"}
     },
     {
       "name": "host-asan",
       "inherits": "host-test",
-      "displayName": "Host, AddressSanitizer and UBSan",
-      "cacheVariables": {"KAOS_HOST_SANITIZE": "address;undefined", "CMAKE_BUILD_TYPE": "Debug"}
+      "displayName": "Host only, AddressSanitizer and UBSan",
+      "cacheVariables": {"KAOS_HOST_SANITIZE": "address;undefined"}
+    },
+    {
+      "name": "host-tsan",
+      "inherits": "host-test",
+      "displayName": "Host only, ThreadSanitizer",
+      "cacheVariables": {"KAOS_HOST_SANITIZE": "thread"}
+    },
+    {
+      "name": "qemu",
+      "inherits": "base",
+      "displayName": "Everything: host, kernel (debug and release), P1 programs, images",
+      "cacheVariables": {"KAOS_SUBBUILDS": "host;kernel-rv64;user-p1;images"}
+    },
+    {
+      "name": "qemu-plic",
+      "inherits": "qemu",
+      "displayName": "Everything; QEMU tests on the PLIC machine",
+      "cacheVariables": {"KAOS_QEMU_IRQ": "plic"}
+    },
+    {
+      "name": "qemu-aia",
+      "inherits": "qemu",
+      "displayName": "Everything; QEMU tests on the AIA machine",
+      "cacheVariables": {"KAOS_QEMU_IRQ": "aia"}
+    },
+    {
+      "name": "release",
+      "inherits": "qemu",
+      "displayName": "Release images; sanitizers off"
     }
   ],
   "buildPresets": [
     {"name": "host-test", "configurePreset": "host-test"},
-    {"name": "host-asan", "configurePreset": "host-asan"}
+    {"name": "host-asan", "configurePreset": "host-asan"},
+    {"name": "host-tsan", "configurePreset": "host-tsan"},
+    {"name": "qemu", "configurePreset": "qemu"},
+    {"name": "qemu-plic", "configurePreset": "qemu-plic"},
+    {"name": "qemu-aia", "configurePreset": "qemu-aia"},
+    {"name": "release", "configurePreset": "release"}
   ],
   "testPresets": [
     {
@@ -29,11 +68,8 @@
       "filter": {"exclude": {"label": "^model-full$"}},
       "execution": {"jobs": 4}
     },
-    {
-      "name": "host-asan",
-      "inherits": "host-test",
-      "configurePreset": "host-asan"
-    },
+    {"name": "host-asan", "inherits": "host-test", "configurePreset": "host-asan"},
+    {"name": "host-tsan", "inherits": "host-test", "configurePreset": "host-tsan"},
     {
       "name": "host-model-full",
       "displayName": "Host: the long model-full cases, one at a time",
@@ -42,10 +78,9 @@
       "filter": {"include": {"label": "^model-full$"}},
       "execution": {"jobs": 1}
     },
-    {
-      "name": "host-asan-model-full",
-      "inherits": "host-model-full",
-      "configurePreset": "host-asan"
-    }
+    {"name": "host-asan-model-full", "inherits": "host-model-full", "configurePreset": "host-asan"},
+    {"name": "qemu", "inherits": "host-test", "configurePreset": "qemu"},
+    {"name": "qemu-plic", "inherits": "host-test", "configurePreset": "qemu-plic"},
+    {"name": "qemu-aia", "inherits": "host-test", "configurePreset": "qemu-aia"}
   ]
 }

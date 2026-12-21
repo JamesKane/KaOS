@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# The standard C++ headers kernel code may include (HLD-02 §4.5), one per line. check-regimes
+# rule 2 and the header probe (LLD-12.6 §4.3) both read this list. <new> is for placement new.
+cstdint
+cstddef
+climits
+limits
+type_traits
+concepts
+utility
+bit
+atomic
+array
+span
+optional
+new

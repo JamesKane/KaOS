@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The header probe (LLD-12.6 §4.3; check-regimes rule 5): every header on the kernel's
+# allow-list (tools/kernel-headers.txt) compiles with the kernel's exact flags, used as kernel
+# code would use it, and links into a throwaway freestanding ELF with --no-undefined against
+# only what the kernel itself defines (kstd's memcpy, memmove, memset, memcmp, strlen and the
+# stack protector's guard). A header that needs anything more fails here.
+#
+#   check-header-probe --flags <kernel-cxx-flags.txt> --work <dir> [--control]
+# --control probes <vector> instead, which must fail. Exit 0 pass, 1 fail, 2 error.
+
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+
+# How kernel code uses each header: nothing that throws (the kernel has no exceptions).
+USES = {
+    "cstdint": "std::uint64_t v = static_cast<std::uint64_t>(x); return static_cast<long>(v + UINT64_C(1));",
+    "cstddef": "std::size_t n = sizeof(std::max_align_t); std::byte b{1}; return static_cast<long>(n) + std::to_integer<int>(b) + x;",
+    "climits": "return x + CHAR_BIT + (LONG_MAX > 0);",
+    "limits": "return x + (std::numeric_limits<unsigned long>::max() > 0) + std::numeric_limits<int>::digits;",
+    "type_traits": "return x + std::is_same_v<std::remove_cv_t<const int>, int> + std::is_trivially_copyable_v<long>;",
+    "concepts": "auto f = []<std::integral T>(T v) { return v + 1; }; return f(x);",
+    "utility": "std::pair<long, long> p{x, 2}; long a = 1, b = 2; std::swap(a, b); return p.first + std::exchange(a, 5) + std::move(b);",
+    "bit": "unsigned long u = static_cast<unsigned long>(x); return std::popcount(u) + std::countr_zero(u | 1) + std::bit_cast<long>(u);",
+    "atomic": "static std::atomic<unsigned long> c; c.fetch_add(1, std::memory_order_relaxed); "
+              "unsigned long e = 0; c.compare_exchange_strong(e, 2, std::memory_order_acq_rel); "
+              "std::atomic_thread_fence(std::memory_order_seq_cst); "
+              "unsigned long w = 0; std::atomic_ref<unsigned long> r(w); r.store(3, std::memory_order_release); "
+              "return static_cast<long>(c.load(std::memory_order_acquire) + r.load(std::memory_order_acquire)) + x;",
+    "array": "std::array<long, 4> a{1, 2, 3, 4}; a[1] = x; long s = 0; for (long v : a) s += v; return s + static_cast<long>(a.size());",
+    "span": "static long buf[4] = {1, 2, 3, 4}; std::span<long> s(buf); return s.subspan(1, 2)[0] + static_cast<long>(s.size()) + x;",
+    "optional": "std::optional<long> o; if (x > 0) o = x; o.emplace(x + 1); return o.value_or(0) + (o.has_value() ? *o : 0);",
+    "new": "alignas(long) static unsigned char raw[sizeof(long)]; long* p = new (raw) long(x); return *p;",
+    # The control: a header off the list, used as user code would.
+    "vector": "std::vector<long> v; v.push_back(x); return v[0];",
+}
+
+STUBS = r"""
+#include <stddef.h>
+extern "C" {
+void* memcpy(void* d, const void* s, size_t n) { auto* o = static_cast<unsigned char*>(d); auto* i = static_cast<const unsigned char*>(s); while (n--) *o++ = *i++; return d; }
+void* memmove(void* d, const void* s, size_t n) { return memcpy(d, s, n); }
+void* memset(void* d, int c, size_t n) { auto* o = static_cast<unsigned char*>(d); while (n--) *o++ = static_cast<unsigned char>(c); return d; }
+int memcmp(const void* a, const void* b, size_t n) { auto* x = static_cast<const unsigned char*>(a); auto* y = static_cast<const unsigned char*>(b); for (; n; --n, ++x, ++y) if (*x != *y) return *x - *y; return 0; }
+size_t strlen(const char* s) { size_t n = 0; while (s[n]) ++n; return n; }
+unsigned long __stack_chk_guard = 0x5ca1ab1e5ca1ab1eUL;
+[[noreturn]] void __stack_chk_fail() { for (;;) {} }
+}
+"""
+
+
+def run(cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def main(argv):
+    flags_file = work = None
+    control = False
+    args = list(argv)
+    while args:
+        a = args.pop(0)
+        if a == "--flags" and args:
+            flags_file = Path(args.pop(0))
+        elif a == "--work" and args:
+            work = Path(args.pop(0))
+        elif a == "--control":
+            control = True
+        else:
+            print(f"check-header-probe: unknown argument {a}", file=sys.stderr)
+            return 2
+    if not flags_file or not work:
+        print("check-header-probe: --flags and --work are required", file=sys.stderr)
+        return 2
+    lines = flags_file.read_text(encoding="utf-8").splitlines()
+    cxx, ld, flags = lines[0], lines[1], [f for f in lines[2:] if f]
+
+    headers = ["vector"] if control else [
+        h.strip() for h in (ROOT / "tools" / "kernel-headers.txt").read_text(encoding="utf-8").splitlines()
+        if h.strip() and not h.startswith("#")]
+    work = work / ("control" if control else "probe")
+    work.mkdir(parents=True, exist_ok=True)
+
+    bad, objects, calls = [], [], []
+    for h in headers:
+        if h not in USES:
+            bad.append(f"tools/kernel-headers.txt:0: probe: <{h}> has no probe use in check-header-probe")
+            continue
+        fn = "probe_" + h
+        src = work / f"{fn}.cpp"
+        src.write_text(f"#include <{h}>\n#include <climits>\n#include <cstdint>\n"
+                       f"extern \"C\" long {fn}(long x) {{ {USES[h]} }}\n", encoding="utf-8")
+        obj = src.with_suffix(".o")
+        rc, out = run([cxx, *flags, "-c", str(src), "-o", str(obj)])
+        if rc != 0:
+            first = next((ln for ln in out.splitlines() if "error" in ln), out.splitlines()[0] if out else "")
+            bad.append(f"<{h}>:0: compile: {first}")
+            continue
+        objects.append(str(obj))
+        calls.append(fn)
+
+    entry = work / "probe_entry.cpp"
+    decls = "".join(f"extern \"C\" long {c}(long);\n" for c in calls)
+    body = " + ".join(f"{c}(x)" for c in calls) or "0"
+    entry.write_text(STUBS + decls + f"extern \"C\" long probe_entry(long x) {{ (void)x; return {body}; }}\n", encoding="utf-8")
+    rc, out = run([cxx, *flags, "-c", str(entry), "-o", str(entry.with_suffix(".o"))])
+    if rc != 0:
+        bad.append(f"probe_entry.cpp:0: compile: {out.splitlines()[0] if out else ''}")
+    elif not bad or control:
+        elf = work / "probe.elf"
+        rc, out = run([ld, "-static", "-no-pie", "--no-dynamic-linker", "-nostdlib", "--no-undefined",
+                       "--gc-sections", "-e", "probe_entry", "-o", str(elf), str(entry.with_suffix(".o")), *objects])
+        if rc != 0:
+            for ln in out.splitlines():
+                if "undefined symbol" in ln:
+                    bad.append(f"probe.elf:0: link: {ln.strip()}")
+            if not any("link:" in b for b in bad):
+                bad.append(f"probe.elf:0: link: {out.splitlines()[0] if out else 'failed'}")
+
+    for b in bad:
+        print(b)
+    if not bad:
+        print(f"{len(calls)} headers compile and link freestanding")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

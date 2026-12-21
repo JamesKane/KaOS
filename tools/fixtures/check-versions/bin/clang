@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# check-versions' control (LLD-12.6 §4.6): the swiftly Clang that comes first on PATH.
+echo "clang version 21.0.0 (https://github.com/swiftlang/llvm-project.git 2b6ad2b5d2b4b5d0b1d1b4d8b4f5f1b2a3c4d5e6)"
+echo "Target: x86_64-unknown-linux-gnu"

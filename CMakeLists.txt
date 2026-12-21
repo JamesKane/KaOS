@@ -1,79 +1,95 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026, The KaOS Authors
 #
-# P0 host build: the libraries the spikes S1 and S2 exercise (lib/sync, lib/ring, lib/object),
-# the model checker (lib/check) and the model tests. LLD-12.6's superbuild (kernel, images,
-# QEMU) replaces this file at M0; the host part keeps this shape as its `host` sub-build.
+# The KaOS superbuild (LLD-12.6 §4.1). It compiles nothing itself: it checks the pinned tools
+# and drives the sub-builds, each a CMake project of its own with its own toolchain file:
+#   host                the libraries, the model checker and the host tests (toolchain-host)
+#   kernel-cxx-headers  the kernel's freestanding libc++ headers (§4.3)
+#   kernel-rv64         the kernel images, debug and release (toolchain-rv64-kernel)
+#   user-p1             P1's test programs (toolchain-rv64-p1user)
+#   images              bootfs images for the QEMU tests
+# KAOS_SUBBUILDS (set by each preset) names the sub-builds to drive. One `ctest` at the top runs
+# every sub-build's tests.
 cmake_minimum_required(VERSION 3.28)
-project(KaOS LANGUAGES C CXX ASM)
+project(KaOS LANGUAGES NONE)
 
-if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_VERSION VERSION_LESS 23)
-  message(FATAL_ERROR "KaOS needs the pinned LLVM 23 (got ${CMAKE_CXX_COMPILER_ID} "
-                      "${CMAKE_CXX_COMPILER_VERSION} at ${CMAKE_CXX_COMPILER}); see cmake/toolchain-host.cmake")
-endif()
+set(KAOS_LLVM_ROOT "/usr" CACHE PATH "Root of the pinned LLVM install (tools/versions.txt)")
+set(KAOS_LLVM_SRC "$ENV{KAOS_LLVM_SRC}" CACHE PATH "LLVM source at the pinned tag, for the kernel's C++ headers")
+set(KAOS_HOST_SANITIZE "" CACHE STRING "Sanitizers for the host sub-build: address;undefined, or thread")
+set(KAOS_SUBBUILDS "host;kernel-rv64;user-p1;images" CACHE STRING "The sub-builds this tree drives")
 
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
-# Flags common to every target (LLD-12.6 §4.2).
-add_compile_options(
-  -Wall -Wextra -Werror -Wshadow -Wconversion -Wno-sign-conversion -Wimplicit-fallthrough -Wundef
-  -fno-common -ffile-prefix-map=${PROJECT_SOURCE_DIR}=/kaos)
-
-set(KAOS_HOST_SANITIZE "" CACHE STRING "Sanitizers for the host build: address;undefined, or thread")
-if(KAOS_HOST_SANITIZE)
-  list(JOIN KAOS_HOST_SANITIZE "," san)
-  add_compile_options(-fsanitize=${san} -fno-omit-frame-pointer -fno-sanitize-recover=all)
-  add_link_options(-fsanitize=${san})
-endif()
-
-if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
-  message(FATAL_ERROR "lib/check has a fiber switch for x86-64 hosts only so far (LLD-02.8 §4.1)")
-endif()
+include(cmake/KaosCommon.cmake)
+kaos_check_versions()
+kaos_source_date_epoch(KAOS_SOURCE_DATE_EPOCH)
+kaos_version(KAOS_VERSION)
+message(STATUS "KaOS ${KAOS_VERSION}, SOURCE_DATE_EPOCH ${KAOS_SOURCE_DATE_EPOCH}, sub-builds: ${KAOS_SUBBUILDS}")
 
 enable_testing()
-include(cmake/KaosModel.cmake)
+kaos_add_check(check-versions
+  COMMAND ${CMAKE_COMMAND} -E env "KAOS_LLVM_ROOT=${KAOS_LLVM_ROOT}" "KAOS_LLVM_SRC=${KAOS_LLVM_SRC}"
+          ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check/check-versions
+  CONTROL ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check/check-versions --control
+  CONTROL_REASON "llvm-version-string: .*swiftlang")
 
-# Regime K libraries: header-only templates over a world.
-add_library(kaos_abi INTERFACE)
-target_include_directories(kaos_abi INTERFACE kernel/include)
-add_library(kaos_sync INTERFACE)
-target_include_directories(kaos_sync INTERFACE lib/sync/include)
-add_library(kaos_ring INTERFACE)
-target_include_directories(kaos_ring INTERFACE lib/ring/include)
-target_link_libraries(kaos_ring INTERFACE kaos_sync kaos_abi)
-add_library(kaos_object INTERFACE)
-target_include_directories(kaos_object INTERFACE lib/object/include)
-target_link_libraries(kaos_object INTERFACE kaos_sync)
+include(ExternalProject)
+string(REPLACE ";" "|" sanitize "${KAOS_HOST_SANITIZE}")
+set(KAOS_SUB_ARGS
+  -G Ninja
+  -DKAOS_SRC=${CMAKE_SOURCE_DIR}
+  -DKAOS_LLVM_ROOT=${KAOS_LLVM_ROOT}
+  -DKAOS_VERSION=${KAOS_VERSION}
+  -DSOURCE_DATE_EPOCH=${KAOS_SOURCE_DATE_EPOCH})
 
-# Regime H: the checker.
-add_library(kaos_check STATIC
-  lib/check/src/checker.cpp lib/check/src/fiber.cpp lib/check/src/fingerprint_set.cpp
-  lib/check/src/fiber_x86_64.S)
-target_include_directories(kaos_check PUBLIC lib/check/include)
-target_link_libraries(kaos_check PUBLIC kaos_sync)
+set(subtests "")
+macro(kaos_subbuild name)
+  cmake_parse_arguments(SB "" "TOOLCHAIN" "DEPENDS;ARGS" ${ARGN})
+  ExternalProject_Add(${name}
+    SOURCE_DIR ${CMAKE_SOURCE_DIR}/cmake/sub/${name}
+    BINARY_DIR ${CMAKE_BINARY_DIR}/${name}
+    LIST_SEPARATOR |
+    CMAKE_ARGS ${KAOS_SUB_ARGS} -DCMAKE_TOOLCHAIN_FILE=${CMAKE_SOURCE_DIR}/cmake/${SB_TOOLCHAIN} ${SB_ARGS}
+    DEPENDS ${SB_DEPENDS}
+    BUILD_ALWAYS ON
+    INSTALL_COMMAND ""
+    USES_TERMINAL_BUILD ON)
+  string(APPEND subtests
+    "if(EXISTS \"${CMAKE_BINARY_DIR}/${name}/CTestTestfile.cmake\")\n"
+    "  subdirs(\"${CMAKE_BINARY_DIR}/${name}\")\n"
+    "endif()\n")
+endmacro()
 
-# The checker's own tests (LLD-02.8 §8.3): fibers, the visited set, replay; and determinism.
-add_executable(check_unit lib/check/tests/check_unit.cpp)
-target_link_libraries(check_unit PRIVATE kaos_check)
-target_include_directories(check_unit PRIVATE lib/check/src)
-kaos_model_launcher(check_launch "${KAOS_MODEL_MEMORY_MAX}")
-file(STRINGS lib/check/tests/check_unit.cpp check_lines REGEX "^    {\"[a-z.-]+\", &")
-foreach(line IN LISTS check_lines)
-  string(REGEX REPLACE "^    {\"([a-z.-]+)\".*" "check.\\1" name "${line}")
-  string(REGEX REPLACE "^check\\." "" arg "${name}")
-  add_test(NAME ${name} COMMAND ${check_launch} $<TARGET_FILE:check_unit> ${arg})
-  set_tests_properties(${name} PROPERTIES LABELS check-unit)
-endforeach()
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS lib/check/tests/check_unit.cpp)
+if("host" IN_LIST KAOS_SUBBUILDS)
+  kaos_subbuild(host TOOLCHAIN toolchain-host.cmake ARGS -DKAOS_HOST_SANITIZE=${sanitize})
+  set(host_dep host)
+endif()
+if("kernel-rv64" IN_LIST KAOS_SUBBUILDS OR "user-p1" IN_LIST KAOS_SUBBUILDS)
+  include(cmake/kernel-cxx-headers.cmake)
+endif()
+if("kernel-rv64" IN_LIST KAOS_SUBBUILDS)
+  kaos_subbuild(kernel-rv64 TOOLCHAIN toolchain-rv64-kernel.cmake
+    DEPENDS kernel-cxx-headers ${host_dep} ARGS -DKERNEL_CXX_HEADERS=${KERNEL_CXX_HEADERS})
+  set(kernel_dep kernel-rv64)
+endif()
+if("user-p1" IN_LIST KAOS_SUBBUILDS)
+  kaos_subbuild(user-p1 TOOLCHAIN toolchain-rv64-p1user.cmake
+    DEPENDS kernel-cxx-headers ARGS -DKERNEL_CXX_HEADERS=${KERNEL_CXX_HEADERS})
+  set(user_dep user-p1)
+endif()
+if("images" IN_LIST KAOS_SUBBUILDS)
+  ExternalProject_Add(images
+    SOURCE_DIR ${CMAKE_SOURCE_DIR}/cmake/sub/images
+    BINARY_DIR ${CMAKE_BINARY_DIR}/images
+    CMAKE_ARGS ${KAOS_SUB_ARGS} -DKAOS_BUILD_ROOT=${CMAKE_BINARY_DIR}
+    DEPENDS ${host_dep} ${kernel_dep} ${user_dep}
+    BUILD_ALWAYS ON
+    INSTALL_COMMAND "")
+  string(APPEND subtests
+    "if(EXISTS \"${CMAKE_BINARY_DIR}/images/CTestTestfile.cmake\")\n"
+    "  subdirs(\"${CMAKE_BINARY_DIR}/images\")\n"
+    "endif()\n")
+endif()
 
-kaos_add_model(check_litmus LITMUS SOURCES lib/check/litmus/litmus.cpp)
-kaos_add_model(model_s1 SOURCES tests/model/ring/s1.cpp LIBS kaos_ring)
-add_test(NAME check.determinism
-  COMMAND ${CMAKE_COMMAND} "-DLAUNCH=${check_launch}" -DEXE=$<TARGET_FILE:model_s1>
-          -DCASE=s1.full-1slot -P ${PROJECT_SOURCE_DIR}/lib/check/tests/same_twice.cmake)
-set_tests_properties(check.determinism PROPERTIES LABELS check-unit)
-kaos_add_model(model_s2 SOURCES tests/model/object/s2.cpp LIBS kaos_object
-  FULL s2.counted s2.two-deaths s2.counted.flaw.free-ignoring-pins)
+# Tests are registered here, at the top (§4.1): CTest descends into each sub-build's own test
+# file, so every property a sub-build sets (labels, fixtures, locks, memory caps) is kept.
+file(WRITE ${CMAKE_BINARY_DIR}/kaos-subtests.cmake "${subtests}")
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${CMAKE_BINARY_DIR}/kaos-subtests.cmake)
