@@ -4,12 +4,15 @@
 // Core 0's record, the stack protector, and kernel_main. kernel_main proves the entry (it runs
 // in the upper half on the boot stack and says where it was loaded), then runs LLD-01.1 §4.6's
 // steps 2-9: the devicetree and command line, the VM mode, the direct map, the blob copy and the
-// frame table. It checks them, prints one line, and parks. M1.console brings the console and the
-// boot lines of steps 1-3.
+// frame table. It checks them and prints one line; then the trap path (M2.trap) and its self-test,
+// which prints its own line and parks. M1.console brings the console and the boot lines of steps
+// 1-3.
 #include "boot.hpp"
 #include "facts/facts.hpp"
 #include "kmem.hpp"
 #include "sbi_early.hpp"
+#include "trap_kernel.hpp"
+#include "trap_selftest.hpp"
 
 #include <span>
 
@@ -115,7 +118,15 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
     sbi_early::puts(" selftest=");
     sbi_early::puts(memory_selftest(bm));
     sbi_early::puts("\r\n");
-    park_forever();
+
+    // M2.trap: the trap path's stack words, the CMO and Svpbmt probes, vlenb, then the trap
+    // self-test in U-mode (it prints its line and parks).
+    trap_init(g_core0);
+    const auto& hart = g_facts.harts[g_facts.boot_index];
+    const CacheFacts cache = cache_probe(g_facts);
+    cache::set_facts(cache);
+    probe_vlenb(hart.ext.has(kaos::boot::Ext::v));
+    trap_selftest(g_core0, g_facts, cache);
 }
 
 }

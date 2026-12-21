@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// The trap self-test (LLD-01.2 §8 on QEMU, until the core's threads exist): utest.S runs in
+// U-mode as three threads, and every trap it takes is one this file expects, in order. It checks
+// the register round trip through the full and short exits, the fault and interrupt causes, FP
+// and vector isolation and save-on-dirty, then the user copies and the trap guard, and prints one
+// line. KAOS_TRAP_FLAWS images take `kaos.flaw=<n>` and `kaos.test=kstack` from the command line:
+// the controls.
+#include "trap_selftest.hpp"
+
+#include <kaos/memory/frame.hpp>
+
+#include <cstring>
+
+#include "boot.hpp"
+#include "facts/facts.hpp"
+#include "kmem.hpp"
+#include "sbi_early.hpp"
+#include "trap_kernel.hpp"
+#include "utest_layout.h"
+
+using namespace kaos::crucible;
+using namespace kaos::crucible::rv64;
+
+extern "C" {
+extern const char utest_image[], utest_end[];
+extern const char ua_ecall1[], ua_ecall2[], ua_ecall3[], ua_ebreak[], ua_illegal[], ua_load[], ua_store[];
+extern const char ua_ecall4[], ua_ecall5[], ua_ecall6[], ua_ecall7[], ua_ecall8[];
+extern const char ub_start[], ub_ecall1[], ub_vec[], ub_ecall2[], uc_start[];
+u64 guarded_ebreak();
+#if KAOS_TRAP_FLAWS
+extern u32 g_trap_flaw;
+#endif
+}
+
+namespace kaos::crucible {
+namespace {
+
+constexpr u64 P(u64 n) { return 0xa5a5000000000000 + n * 0x0101; }
+constexpr u64 Q(u64 n) { return 0x5a5a000000000000 + n * 0x0303; }
+constexpr u64 KOID[3] = {2, 3, 4};
+enum { A, B, C };
+constexpr u32 C_SWITCHES = 1000;
+
+alignas(64) ThreadContext g_t[3];
+u32 g_step;
+u32 g_c_runs;
+u64 g_saves_before;
+bool g_has_v;
+CacheFacts g_cache;
+u64 g_dump[(64 + 32 * 128) / 8];
+
+u64 uva(const char* label) { return UTEST_CODE + u64(label - utest_image); }
+
+[[noreturn]] void fail(const char* what, u64 v)
+{
+    sbi_early::puts("\r\nKaOS trap: selftest=FAIL ");
+    sbi_early::puts(what);
+    sbi_early::puts(" ");
+    sbi_early::puthex(v);
+    sbi_early::puts("\r\n");
+    park_forever();
+}
+void expect(bool ok, const char* what, u64 v)
+{
+    if (!ok) fail(what, v);
+}
+
+[[noreturn]] void run(Core& c, int t, ExitKind k = ExitKind::Full) { exit_to_user(c, g_t[t], k); }
+[[noreturn]] void switch_to(Core& c, int from, int to)
+{
+    ctx_leave(c, g_t[from], KOID[from]);
+    ctx_enter(c, g_t[to], KOID[to]);
+    run(c, to);
+}
+
+// A fresh context; the external vector area stays.
+void init_thread(int t)
+{
+    const u64 ext = g_t[t].vec_ext;
+    ctx_init(g_t[t], g_has_v);
+    g_t[t].vec_ext = ext;
+}
+
+void read_dump(u64 bytes)
+{
+    const CopyResult r = copy_from_user(g_dump, UTEST_DATA, bytes);
+    expect(r.status == 0, "dump-copy", r.address);
+}
+
+void expect_call(const Cause& cause, const Frame& f, const char* after)
+{
+    expect(cause.kind == TrapKind::Call, "not-a-call", f.scause);
+    expect(f.pc == uva(after) + ECALL_LEN, "call-pc", f.pc);
+    expect(f.flags == FLAG_SYSCALL, "call-flags", f.flags);
+}
+void expect_fault(const Cause& cause, const Frame& f, FaultKind k, const char* at)
+{
+    expect(cause.kind == TrapKind::Fault && cause.fault == k, "fault-kind", f.scause);
+    expect(f.pc == uva(at), "fault-pc", f.pc);
+    expect(f.flags == 0, "fault-flags", f.flags);
+}
+
+void print_bool(const char* k, bool v)
+{
+    sbi_early::puts(k);
+    sbi_early::puts(v ? "1" : "0");
+}
+
+// The kernel side, after the threads: user copies (§4.7) and the trap guard (LLD-01.3 §4.7).
+[[noreturn]] void finish()
+{
+    u8 buf[32];
+    const u64 size = u64(utest_end - utest_image);
+    CopyResult r = copy_from_user(buf, UTEST_CODE + 4096 - 8, 16);   // across the code pages
+    expect(r.status == 0, "copy-across", r.address);
+    for (u64 i = 0; i < 16; i++) {
+        const u64 at = 4096 - 8 + i;
+        expect(buf[i] == (at < size ? u8(utest_image[at]) : 0), "copy-bytes", i);
+    }
+    r = copy_from_user(buf, UTEST_MAPPED_END - 8, 16);
+    expect(r.status == 1 && r.address == UTEST_UNMAPPED, "copy-unmapped", r.status);
+    r = copy_to_user(UTEST_CODE, buf, 8);
+    expect(r.status == 3 && r.address == UTEST_CODE, "copy-to-readonly", r.status);
+    const u32 word = 0xfeedf00d;
+    r = copy_to_user(UTEST_DATA + 200, &word, 4);
+    expect(r.status == 0, "copy-to", r.address);
+    u32 got = 0;
+    r = user_load_u32(UTEST_DATA + 200, &got);
+    expect(r.status == 0 && got == word, "load-u32", got);
+    r = user_zero(UTEST_DATA + 3, 300);
+    expect(r.status == 0, "zero", r.address);
+    r = user_load_u32(UTEST_DATA + 200, &got);
+    expect(r.status == 0 && got == 0, "zero-word", got);
+    r = user_load_u32(UTEST_UNMAPPED, &got);
+    expect(r.status == 1 && r.address == UTEST_UNMAPPED, "load-u32-unmapped", r.status);
+    expect(user_range_ok(UTEST_DATA, 8) && !user_range_ok(layout::KERNEL_LINK_BASE, 8) &&
+               !user_range_ok(~u64(0) - 4, 8) && !user_range_ok(0, 8),
+           "validation", 0);
+    expect(guarded_ebreak() == (1 | (3 << 8)), "guard", 0);
+
+    sbi_early::puts("KaOS trap: user=ok fp=ok vec=");
+    sbi_early::puts(g_has_v ? "ok" : "none");
+    sbi_early::puts(" copy=ok guard=ok vlenb=");
+    sbi_early::puthex(g_vlenb);
+    sbi_early::puts(" cbom=");
+    sbi_early::puthex(g_cache.cbom_block);
+    sbi_early::puts(" cboz=");
+    sbi_early::puthex(g_cache.cboz_block);
+    print_bool(" ucbo=", g_cache.user_clean_flush);
+    print_bool("", g_cache.user_zero);
+    print_bool(" svpbmt=", g_cache.svpbmt);
+    sbi_early::puts(" selftest=ok\r\n");
+    park_forever();
+}
+
+void enter(Core& c, const Cause& cause, Frame& f)
+{
+    switch (g_step++) {
+    case 0:   // every register as the program set it; answer with Q(n) and the dump address
+        expect_call(cause, f, ua_ecall1);
+        for (u64 n = 1; n < 32; n++) expect(f.x[n - 1] == P(n), "frame-x", n);
+        for (u64 n = 1; n < 32; n++) f.x[n - 1] = Q(n);
+        f.x[reg(10)] = UTEST_DATA;
+        run(c, A);
+    case 1:   // after the full exit
+        expect_call(cause, f, ua_ecall2);
+        read_dump(31 * 8);
+        for (u64 n = 1; n < 32; n++) expect(g_dump[n - 1] == (n == 10 ? UTEST_DATA : Q(n)), "full-exit-x", n);
+        run(c, A, ExitKind::Short);
+    case 2: {   // after the short exit: sp, gp, tp, a0-a4 restored, the rest zero
+        expect_call(cause, f, ua_ecall3);
+        read_dump(31 * 8);
+        for (u64 n = 1; n < 32; n++) {
+            const u64 want = n == 10 ? UTEST_DATA : (n >= 2 && n <= 4) || (n >= 11 && n <= 14) ? Q(n) : 0;
+            expect(g_dump[n - 1] == want, "short-exit-x", n);
+        }
+        run(c, A);
+    }
+    case 3:
+        expect_fault(cause, f, FaultKind::Breakpoint, ua_ebreak);
+        f.pc += 4;
+        run(c, A);
+    case 4:
+        expect_fault(cause, f, FaultKind::Illegal, ua_illegal);
+        f.pc += 4;
+        run(c, A);
+    case 5:
+        expect_fault(cause, f, FaultKind::Unmapped, ua_load);
+        expect(cause.translation && cause.access == Access::Read && cause.address == UTEST_UNMAPPED, "load-fault",
+               cause.address);
+        f.pc += 4;
+        run(c, A);
+    case 6:
+        expect_fault(cause, f, FaultKind::Unmapped, ua_store);
+        expect(cause.translation && cause.access == Access::Write && cause.address == UTEST_CODE, "store-fault",
+               cause.address);
+        f.pc += 4;
+        run(c, A);
+    case 7:   // raise SSIP: the interrupt is taken before the next instruction
+        expect_call(cause, f, ua_ecall4);
+        asm volatile("csrs sip, %0\n\tcsrs sie, %0" : : "r"(u64(1) << 1));
+        run(c, A);
+    case 8:
+        expect(cause.kind == TrapKind::Software, "software", f.scause);
+        expect(f.pc == uva(ua_ecall4) + ECALL_LEN && f.flags == 0, "software-pc", f.pc);
+        asm volatile("csrc sie, %0" : : "r"(u64(1) << 1));
+        run(c, A);
+    case 9:   // A's FP state is Dirty; B starts Initial
+        expect_call(cause, f, ua_ecall5);
+        expect(field_fs(f.sstatus) == XState::Dirty, "fp-dirty", f.sstatus);
+        init_thread(B);
+        frame_init_entry(g_t[B].frame, uva(ub_start), UTEST_STACK_B, UTEST_DATA, 0, 0, 0);
+        switch_to(c, A, B);
+    case 10:   // B read zeros; A's state comes back
+        expect_call(cause, f, ub_ecall1);
+        read_dump(33 * 8);
+        for (u32 i = 0; i < 33; i++) expect(g_dump[i] == 0, "fp-initial-f", i);
+        g_t[A].frame.x[reg(10)] = UTEST_DATA;
+        switch_to(c, B, A);
+    case 11:   // A's FP state as it left it; then C, which never uses FP
+        expect_call(cause, f, ua_ecall6);
+        read_dump(33 * 8);
+        for (u32 i = 0; i < 32; i++) expect(g_dump[i] == 0x3ff0000000000000 + i, "fp-restore-f", i);
+        expect(g_dump[32] == 0x65, "fp-restore-fcsr", g_dump[32]);
+        init_thread(C);
+        frame_init_entry(g_t[C].frame, uva(uc_start), UTEST_STACK_C, 0, 0, 0, 0);
+        ctx_leave(c, g_t[A], KOID[A]);
+        ctx_enter(c, g_t[C], KOID[C]);
+        g_saves_before = g_trap_stats.fp_saves + g_trap_stats.vec_saves;
+        run(c, C);
+    case 12:   // save-on-dirty: C switched out and in again costs no save
+        expect(cause.kind == TrapKind::Call && f.pc == uva(uc_start) + ECALL_LEN, "c-call", f.pc);
+        ctx_leave(c, g_t[C], KOID[C]);
+        ctx_enter(c, g_t[C], KOID[C]);
+        if (++g_c_runs < C_SWITCHES) {
+            g_step--;
+            run(c, C);
+        }
+        expect(g_trap_stats.fp_saves + g_trap_stats.vec_saves == g_saves_before, "save-on-dirty",
+               g_trap_stats.fp_saves + g_trap_stats.vec_saves - g_saves_before);
+        if (!g_has_v) finish();
+        g_t[A].frame.x[reg(10)] = UTEST_DATA;
+        switch_to(c, C, A);
+    case 13:   // A's vector state is Dirty; B, still vector-Initial, reads it
+        expect_call(cause, f, ua_ecall7);
+        expect(field_vs(f.sstatus) == XState::Dirty, "vec-dirty", f.sstatus);
+        frame_init_entry(g_t[B].frame, uva(ub_vec), UTEST_STACK_B, UTEST_DATA, 0, 0, 0);
+        switch_to(c, A, B);
+    case 14: {
+        expect_call(cause, f, ub_ecall2);
+        read_dump(64 + 32 * g_vlenb);
+        expect(g_dump[0] == 0, "vec-initial-vl", g_dump[0]);
+        expect(g_dump[1] >> 63, "vec-initial-vill", g_dump[1]);
+        expect(g_dump[2] == 0 && g_dump[3] == 0, "vec-initial-csrs", g_dump[3]);
+        for (u64 i = 0; i < 4 * g_vlenb; i++) expect(g_dump[8 + i] == 0, "vec-initial-v", i);
+        g_t[A].frame.x[reg(10)] = UTEST_DATA;
+        switch_to(c, B, A);
+    }
+    case 15: {
+        expect_call(cause, f, ua_ecall8);
+        read_dump(64 + 32 * g_vlenb);
+        expect(g_dump[0] == 3, "vec-restore-vl", g_dump[0]);
+        expect(g_dump[1] == 0xd0, "vec-restore-vtype", g_dump[1]);
+        expect(g_dump[2] == 0 && g_dump[3] == 4, "vec-restore-vcsr", g_dump[3]);
+        const auto* v = reinterpret_cast<const u8*>(&g_dump[8]);
+        for (u64 i = 0; i < 32 * g_vlenb; i++)
+            expect(v[i] == 0x11 * (1 + i / (8 * g_vlenb)), "vec-restore-v", i);
+        finish();
+    }
+    default: fail("unexpected-trap", f.scause);
+    }
+}
+
+void enter_upcall(Core& c, const Cause& cause, Frame& f) { enter(c, cause, f); }
+
+[[maybe_unused]] bool cmdline_has(const boot::BootFacts& f, const char* s)
+{
+    const u64 n = std::strlen(s);
+    for (u64 i = 0; i + n <= f.cmdline_len; i++)
+        if (std::memcmp(f.cmdline + i, s, n) == 0 && (i == 0 || f.cmdline[i - 1] == ' ')) return true;
+    return false;
+}
+
+}  // namespace
+
+[[noreturn]] void trap_selftest(Core& c, const boot::BootFacts& facts, const CacheFacts& cache)
+{
+    g_cache = cache;
+    g_has_v = g_vlenb != 0;
+#if KAOS_TRAP_FLAWS
+    for (u32 n = 1; n <= 9; n++) {
+        char opt[] = "kaos.flaw=0";
+        opt[10] = char('0' + n);
+        if (cmdline_has(facts, opt)) g_trap_flaw = n;
+    }
+    if (cmdline_has(facts, "kaos.test=kstack")) {
+        // A kernel trap with the stack 64 bytes above its limit: the entry's check catches it.
+        const u64 near = c.kstack_limit + 64;
+        asm volatile("mv sp, %0\n\tebreak" : : "r"(near) : "memory");
+        __builtin_unreachable();
+    }
+#else
+    (void)facts;
+#endif
+
+    // The program's pages: code (copied), data, three stacks.
+    const u64 size = u64(utest_end - utest_image);
+    if (size > UTEST_CODE_PAGES * 4096) fail("utest-size", size);
+    struct Region {
+        u64 va, pages, perm;
+    } const regions[] = {
+        {UTEST_CODE, UTEST_CODE_PAGES, PTE_V | PTE_R | PTE_X | PTE_U | PTE_A | PTE_D},
+        {UTEST_DATA, (UTEST_MAPPED_END - UTEST_DATA) / 4096, PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D},
+    };
+    for (const Region& r : regions)
+        for (u64 i = 0; i < r.pages; i++) {
+            const u32 p = frame_alloc(true);
+            if (p == 0) fail("utest-frames", i);
+            if (r.va == UTEST_CODE) {
+                const u64 off = i * 4096;
+                if (off < size)
+                    std::memcpy(reinterpret_cast<void*>(dmap_va(mem::pa_of(p))), utest_image + off,
+                                size - off < 4096 ? size - off : 4096);
+            }
+            if (kmap_late(r.va + i * 4096, mem::pa_of(p), 4096, r.perm) != sv::KStatus::ok) fail("utest-map", r.va);
+        }
+    // An external vector area where vlenb is past the inline 1 KiB.
+    if (g_vlenb > VEC_INLINE_MAX_VLENB)
+        for (auto& t : g_t) {
+            const u32 p = frame_alloc(true);
+            if (p == 0) fail("vec-area", 0);
+            t.vec_ext = p;
+        }
+
+    set_enter(enter_upcall);
+    init_thread(A);
+    frame_init_entry(g_t[A].frame, UTEST_CODE, UTEST_STACK_A, 0, 0, 0, 0);
+    ctx_enter(c, g_t[A], KOID[A]);
+    run(c, A);
+}
+
+}  // namespace kaos::crucible

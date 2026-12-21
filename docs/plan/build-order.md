@@ -71,7 +71,7 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | M2.barriers | Barriers, atomics and cache maintenance on RVWMO | M | B.super | LLD-01.3 |
-| [ ] | M2.trap | Trap entry and exit, the saved frame, FP and vector state | L | M1.entry, M2.barriers | LLD-01.2 |
+| [x] | M2.trap | Trap entry and exit, the saved frame, FP and vector state | L | M1.entry, M2.barriers | LLD-01.2 |
 | [ ] | M2.timer | The timer and the kernel clock | S | M2.trap | LLD-01.2, LLD-02.5 |
 | [x] | M2.host | Crucible-Host: fixtures, virtual clock, software page table, TLB recorder | L | M2.barriers, M1.dt | LLD-01.8 |
 | [ ] | M2.done | **M2: traps and timer; host tests run the same core paths** | gate | M1.done, M2.timer, M2.host, B.ci | HLD-02 §4.9 |
@@ -261,11 +261,11 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | Tracker | Status | Deferred from | What | Lands in |
 |---|---|---|---|---|
 | D-1 | open | M1.entry | `_secondary_start`, the start blocks and the trampoline root (LLD-01.1 §3.5, §4.7), written where they can be tested on several harts | M3.harts |
-| D-2 | open | M1.entry | The stand-in `kernel_trap_entry` in `entry.S`, which reports like `early_trap`, replaced by LLD-01.2's vector | M2.trap |
+| D-2 | closed | M1.entry | The stand-in `kernel_trap_entry` in `entry.S`, which reports like `early_trap`, replaced by LLD-01.2's vector. Done: `entry.S` installs `trap_entry` (trap.S) with `sscratch` = 0 | M2.trap |
 | D-3 | open | M1.entry | `kernel_main` is a stub that prints where it runs and parks; the boot order of LLD-01.1 §4.6 steps 1–3 replaces it, linking the boot facts into the kernel and retiring the `kernel.facts-undefined` test | M1.console |
 | D-4 | open | M1.entry | The QEMU smoke tests `kernel.entry-qemu.*` (a fixed 5 s timeout, the stub's output line) replaced by `boot-qemu-1` through the runner | M1.qtest |
 | D-5 | open | M1.entry | A test of `secondary_main`'s self-stop (`status = 0xBAD`, `HART_CLASS_MISMATCH`). The K3 never exercises it: the vendor tree's A100 harts lack `h` and list the same vector extensions as the X100s, so check 5 of LLD-01.6 §4.5 rejects them before they are started. The test must force a mismatch, such as a debug `kaos.test.*` option faking `vlenb` on one secondary | M3.harts |
-| D-6 | open | M2.barriers | `cache::probe()` (LLD-01.3 §4.7, §4.8): the CMO and `PBMT` probes under a trap guard, `senvcfg`, and `set_facts` from the boot facts; until then the facts stay at their defaults (no `Zicbom`, coherent) | M2.trap |
+| D-6 | closed | M2.barriers | `cache::probe()` (LLD-01.3 §4.7, §4.8): the CMO and `PBMT` probes under a trap guard, `senvcfg`, and `set_facts` from the boot facts; until then the facts stay at their defaults (no `Zicbom`, coherent). Done: `cache_probe` (trap.cpp) runs each CMO and the `Svpbmt` load under the `.ex_guard` trap guard, writes `senvcfg` and reads it back, and `kernel_main` passes the result to `set_facts`; on the boot hart only (D-39) | M2.trap |
 | D-7 | open | M2.barriers | The support page's `dma_fence`, `user_cbo`, `cbom_block` and `cboz_block` words (LLD-01.3 §2.5) | M5.calls |
 | D-8 | open | M2.barriers | The probe tests on QEMU with `zicbom`, `zicboz`, `svpbmt` on and off, U-mode `cbo.inval` faulting and `cbo.clean` per `user_cbo` (LLD-01.3 §8.6) | M5.first |
 | D-9 | closed | M2.barriers | Crucible-Host's cache operations go to a hook with a simple log; LLD-01.8's recorder and DMA model replace it, and the cache-model test of LLD-01.3 §8.4 runs against them. Done: the recorder and `DmaModel` replaced the hook; the Stream and libdriver half of §8.4 is D-10's | M2.host |
@@ -279,7 +279,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-17 | open | M1.frames | Scenario M-7 (magazine flush against merge against another core's refill) with a checked frame world (LLD-02.4 §8.2) | M6.objects |
 | D-18 | open | M1.frames | `dma_low_limit` in the boot facts from the buses' `dma-ranges`, so the K1 gets its `Low` zone (LLD-02.4 §4.4; LLD-01.6 has no such fact yet) | P2.k1 |
 | D-19 | open | M1.frames | The QEMU boot frame accounting test (LLD-02.4 §8.3): `frames_total` against the devicetree less the reservations, `frames_free` after boot; 1 hart, 512 MiB and 4 GiB, Sv39 here, the other variants with M12.variants | M1.qtest |
-| D-20 | open | M2.host | `kaos::core::enter` replaces Crucible-Host's stand-in upcall, with LLD-01.2's `Frame` and causes; `kernel/core/crucible.hpp`'s free functions route to `current_machine()`; the `kaos_core_host` targets and the architecture link check (LLD-01.8 §4.12) | M2.trap |
+| D-20 | open | M2.host | `kaos::core::enter` replaces Crucible-Host's stand-in upcall, with LLD-01.2's `Frame` and causes; `kernel/core/crucible.hpp`'s free functions route to `current_machine()`; the `kaos_core_host` targets and the architecture link check (LLD-01.8 §4.12). Moved from M2.trap: the core's `enter` comes with the core's threads; M2.trap gave `Frame`, `Cause` and `decode` in `trap.hpp`, which build for the host | M5.threads |
 | D-21 | open | M2.host | Crucible-Host's user threads and scripts, `resume_user` binding by entry `pc`, `user_copy` and its injected faults (LLD-01.8 §4.5, §4.9); the threaded mode, `host.threaded.smoke`, and the `direct_syscall` hook (§4.11) | M5.threads |
 | D-22 | open | M2.host | Crucible-Host's checked mode and `kaos_core_host_checked` (LLD-01.8 §4.10) | M7.models |
 | D-23 | open | M2.host | The kernel's `sv/` table code built into Crucible-Host; TLB checks T4 (ASID rollover) and T5 (kernel mappings) and `host.asid.rollover` (LLD-01.8 §4.4, §8) | M3.tables |
@@ -297,3 +297,11 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-35 | open | M1.ktables | `kernel_main` parses the devicetree and applies the span with no `Report`, and prints through the legacy SBI console: the console of steps 1 and 10, the boot lines, and the report entries `parse` and `apply_span` give (RAM_DROPPED, RESERVED_IGNORED...) | M1.console |
 | D-36 | open | M1.ktables | `kernel.memory-qemu.*` (the memory line and its self-test) move to `tools/qemu-run` with `boot-qemu-1`, as `kernel.entry-qemu.*` do | M1.qtest |
 | D-37 | open | M1.ktables | `frames_total` and `frames_free` into the support page (LLD-02.4 §4.1 step 4, LLD-02.1 §4.9) | M5.calls |
+| D-38 | open | M2.trap | The core's side of the exits (LLD-01.2 §4.4, §5): `exit_to_user(Core&, Thread&, ExitKind)` over the core's thread, with step 1 (`ctx_enter` for a thread that is not the core's last), step 2 (the `satp` switch) and `cur_frame`; `enter` replaces `set_enter`'s self-test upcall; vector areas past one frame (`vlenb` > 128) taken contiguous at `thread_create` (§3.4); the trap self-test's three threads become real threads | M5.threads |
+| D-39 | open | M2.trap | Per hart: `trap_init` with each core's own stacks and emergency stack, `cache_probe` and the probe facts' agreement rule (LLD-01.3 §4.7 step 4), `probe_vlenb` against the boot hart's; the two-core lazy-restore test (LLD-01.2 §8) | M3.harts |
+| D-40 | open | M2.trap | §4.4 step 4: the exit answers a pending shootdown (`tlb_answer_remote`) before `sret`, and the idle loop's check (§4.5) | M3.shoot |
+| D-41 | open | M2.trap | The timer interrupt among the round trip's trap kinds (LLD-01.2 §8 Register round trip) | M2.timer |
+| D-42 | open | M2.trap | `copy_in`'s resolve-and-retry loop over `resolve_user_fault` (§4.7) and the user-copy test into an unbacked `Zero` page | M6.faults |
+| D-43 | open | M2.trap | The fault message's words from the frame and `Cause` (§4.11), `REGS_GET`/`REGS_SET` over `frame_user_view_*`, and FP and vector writes bumping the save serial (§4.9) | M10.debug |
+| D-44 | open | M2.trap | The restart test: a thread in `addr_wait` stopped and resumed re-issues the call (LLD-01.2 §4.6, §8) | M8.addr |
+| D-45 | open | M2.trap | `kernel.trap-qemu.*` and their controls move to `tools/qemu-run` beside `boot-qemu-1` | M1.qtest |

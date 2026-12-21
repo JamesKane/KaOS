@@ -21,7 +21,8 @@ SECTIONS {
   __text_end = .;
   __rodata_start = .;
   .rodata : { *(.rodata .rodata.*) *(.srodata .srodata.*) }
-  .ex_table : { __ex_table_start = .; KEEP(*(.ex_table)) __ex_table_end = .; }  /* LLD-01.2 */
+  .ex_table : { __ex_table_start = .; KEEP(*(.ex_table)) __ex_table_end = .; }  /* LLD-01.2 §3.6 */
+  .ex_guard : { __ex_guard_start = .; KEEP(*(.ex_guard)) __ex_guard_end = .; }  /* LLD-01.3 §4.7 */
 #if KAOS_DEBUG
   .kaos_ktest : { __ktest_start = .; KEEP(*(.kaos_ktest)) __ktest_end = .; }   /* LLD-12.6 §3.3 */
 #endif

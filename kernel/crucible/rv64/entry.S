@@ -5,8 +5,7 @@
  * early_map, the switch to Sv39 and the jump to the link address. Everything in .text.head runs
  * at the load address first, so it uses only PC-relative addresses (check-boot-relocs).
  *
- * Until LLD-01.2's trap vector exists (M2.trap), kernel_trap_entry is a stand-in below that
- * reports like early_trap.
+ * In the upper half, stvec becomes LLD-01.2's trap_entry (trap.S), with sscratch = 0.
  */
 #include "core_offsets.hpp"
 
@@ -88,7 +87,8 @@ _start:
 	add	t4, t4, t3
 	jr	t4				/* into the upper half */
 3:	add	sp, sp, t3			/* the boot stack, by its VA */
-	lla	t0, kernel_trap_entry		/* PC-relative, so now the VA */
+	csrw	sscratch, zero			/* LLD-01.2 §4.1: 0 in S-mode */
+	lla	t0, trap_entry			/* PC-relative, so now the VA */
 	csrw	stvec, t0
 	lla	tp, g_core0
 	lla	t0, g_early_result		/* drop the identity gigapages */
@@ -141,7 +141,7 @@ fail_code:
 	j	park_forever
 
 	/*
-	 * E9: any trap before kernel_trap_entry. Prints `KAOS E9 scause=<hex> sepc=<hex>` and
+	 * E9: any trap before trap_entry. Prints `KAOS E9 scause=<hex> sepc=<hex>` and
 	 * parks. Uses no stack: the trap may be a bad stack.
 	 */
 	.balign	4
@@ -204,13 +204,6 @@ switch_stack:
 	mv	sp, a0
 	mv	ra, zero
 	jr	a1
-
-	/* Until M2.trap brings LLD-01.2's vector: report like early_trap. */
-	.section .text.kernel_trap_entry, "ax", @progbits
-	.balign	4
-	.globl	kernel_trap_entry
-kernel_trap_entry:
-	tail	early_trap
 
 	/* The lottery word is .data, not .bss: .bss is not clear when a second hart arrives. */
 	.section .data.hart_lottery, "aw", @progbits

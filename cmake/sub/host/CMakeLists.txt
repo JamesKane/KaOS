@@ -184,6 +184,17 @@ add_test(NAME ktables_test.control COMMAND $<TARGET_FILE:ktables_test_flaw> --su
 set_tests_properties(ktables_test.control PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "a direct-map page translated to the wrong frame")
 
+# ---- M2.trap: the trap path's portable parts (LLD-01.2 §8) ----
+kaos_add_ktest(trap_test SOURCES ${S}/tests/host/boot/trap_test.cpp LABELS h1)
+target_include_directories(trap_test PRIVATE ${S}/kernel/crucible/rv64)
+add_executable(trap_test_flaw ${S}/tests/host/boot/trap_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+target_link_libraries(trap_test_flaw PRIVATE kaos_ktest)
+target_include_directories(trap_test_flaw PRIVATE ${S}/kernel/crucible/rv64)
+target_compile_definitions(trap_test_flaw PRIVATE KAOS_TRAP_FLAW_DECODE=1)
+add_test(NAME trap_test.control COMMAND $<TARGET_FILE:trap_test_flaw> --suite trap --case decode_exceptions)
+set_tests_properties(trap_test.control PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "exception 13: access")
+
 # ---- Crucible-Host (LLD-01.8): the machine, its models and the devicetree writer ----
 add_library(kaos_dma_model STATIC ${S}/kernel/crucible/host/dma_model/dma_model.cpp)
 target_include_directories(kaos_dma_model PUBLIC ${S}/kernel)
