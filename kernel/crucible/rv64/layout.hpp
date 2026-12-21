@@ -63,6 +63,10 @@ inline constexpr uptr DMAP_BASE_SV48 = 0xFFFF'FEE0'0000'0000;
 inline constexpr uptr DMAP_END = 0xFFFF'FFDF'FFFF'FFFF;  // inclusive, both modes
 inline constexpr uptr USER_BASE = 0x0000'0000'0001'0000;
 inline constexpr u32 KVA_DEVICE_TABLES = 4;
+// The boot window (kmem.cpp): the image's level-1 table's last 2 MiB, beyond KERNEL_IMAGE_MAX,
+// through which the direct map's own table frames are reached before it exists. Empty after
+// boot step 6.
+inline constexpr uptr KVA_BOOT_WINDOW = KERNEL_LINK_BASE + 511 * MEGA;
 
 constexpr uptr user_top(VmMode m)
 {
@@ -109,6 +113,7 @@ static_assert(KVA_FRAMES - DMAP_BASE_SV39 == 128 * GIGA);
 static_assert(DMAP_END + 1 - DMAP_BASE_SV48 == 1024 * GIGA);
 static_assert(percore(MAX_CORES_LAYOUT - 1) + PERCORE_STRIDE <= KVA_RESERVED);
 static_assert(KERNEL_IMAGE_MAX / MEGA == 16);  // one level-1 table, 16 level-0 tables
+static_assert(KVA_BOOT_WINDOW >= KERNEL_LINK_BASE + KERNEL_IMAGE_MAX && root_index(KVA_BOOT_WINDOW) == 510);
 
 }  // namespace layout
 }  // namespace kaos::crucible

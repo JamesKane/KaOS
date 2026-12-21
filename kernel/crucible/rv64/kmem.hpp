@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// The kernel's memory at boot (LLD-01.1 §4.6 steps 4-9; LLD-01.5 §4.8; LLD-02.4 §4.1, §5.2):
+// the VM mode, the direct map, the kernel root and its seal, the boot allocator, the blob copy,
+// the frame table, and the frame allocator's per-core magazines.
+#pragma once
+
+#include <cstdint>
+
+#include "layout.hpp"
+#include "sv/ktables.hpp"
+
+namespace kaos::boot {
+struct BootFacts;
+}
+
+namespace kaos::crucible {
+
+// ---- the direct map (LLD-01.1 §2.2) ----------------------------------------------------------
+extern u64 g_dmap_pa_base;    // lowest RAM, rounded down to 1 GiB
+extern u64 g_dmap_va_base;    // DMAP_BASE_SV39 or DMAP_BASE_SV48
+extern VmMode g_vm_mode;
+extern bool g_dmap_ready;     // set at the end of step 6
+extern bool g_upper_sealed;   // LLD-01.5 §4.8: set before the first space_create (step 13)
+extern u32 g_first_pfn;       // the frame table's first record
+
+inline uptr dmap_va(u64 pa) { return g_dmap_va_base + (pa - g_dmap_pa_base); }
+inline u64 dmap_pa(uptr va) { return va - g_dmap_va_base + g_dmap_pa_base; }
+
+// LLD-01.5 §5.1: a table or frame by physical address. Before the direct map exists, only the
+// image and the boot window's frames are reachable.
+void* phys_to_virt(u64 pa);
+void zero_page(void* p);
+
+// The kernel's root for sv:: (Sv39: g_kernel_root; Sv48: the L3 root over it).
+sv::KRoot kernel_root();
+
+[[noreturn]] void kpanic(const char* what, u64 a);
+[[noreturn]] void kpanic3(const char* what, const char* file, u64 line, const char* detail);
+
+// What steps 4-9 did, for the boot line and the self-test.
+struct BootMemory {
+    u64 load_pa, image_size;
+    u64 boot_tables;          // table frames taken for the kernel's mappings
+    u64 window_slots;         // of them, reached through the boot window before the direct map
+    u64 dmap_bytes;           // mapped by the direct map
+    u32 dmap_ranges;
+    u64 boot_pages;           // frames the boot allocator handed out
+    u64 frames_total, frames_free;
+};
+
+// Steps 4-9 of LLD-01.1 §4.6, after the devicetree is parsed into `f` (step 2) and the command
+// line into f.opt (step 3): the mode (and the switch to Sv48), the span, the boot allocator, the
+// direct map, the blob copy, the early window's removal, the upper half's fixed tables and the
+// frame table. Panics on any failure. Per-core areas are M3.harts' (LLD-01.1 §3.3).
+BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size);
+
+// LLD-02.4 §5.2. boot_alloc panics if it cannot give the frames, or after the frame table closed
+// it. frame_alloc and frame_free are order-0 frames through this core's magazine.
+u32 boot_alloc(u64 pages, u64 align = 1);
+u32 frame_alloc(bool zero);   // 0: none left
+void frame_free(u32 pfn);
+
+}  // namespace kaos::crucible

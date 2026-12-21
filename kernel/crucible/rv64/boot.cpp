@@ -1,13 +1,55 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// Core 0's record, the stack protector, and kernel_main. Until M1.console brings the boot order
-// of LLD-01.1 §4.6, kernel_main proves the entry: it runs in the upper half on the boot stack,
-// says where it was loaded, and parks.
+// Core 0's record, the stack protector, and kernel_main. kernel_main proves the entry (it runs
+// in the upper half on the boot stack and says where it was loaded), then runs LLD-01.1 §4.6's
+// steps 2-9: the devicetree and command line, the VM mode, the direct map, the blob copy and the
+// frame table. It checks them, prints one line, and parks. M1.console brings the console and the
+// boot lines of steps 1-3.
 #include "boot.hpp"
+#include "facts/facts.hpp"
+#include "kmem.hpp"
 #include "sbi_early.hpp"
 
+#include <span>
+
 using namespace kaos::crucible;
+
+namespace {
+
+constinit kaos::boot::BootFacts g_facts{};
+
+void line(const char* k, u64 v)
+{
+    sbi_early::puts(k);
+    sbi_early::puthex(v);
+}
+
+// The memory self-test: the direct map translates and holds, a frame goes round the allocator,
+// and the blob's copy is readable through the direct map.
+const char* memory_selftest(const BootMemory& bm)
+{
+    struct Ph {
+        u64* table(u64 pa) { return static_cast<u64*>(phys_to_virt(pa)); }
+        u64 take_table() { return 0; }
+    } ph;
+    const auto t = sv::ktranslate(kernel_root(), ph, dmap_va(bm.load_pa));
+    if (!t.ok || t.pa != bm.load_pa || (t.pte & (PTE_W | PTE_G)) != (PTE_W | PTE_G) || (t.pte & PTE_X))
+        return "dmap-translate";
+    if (sv::ktranslate(kernel_root(), ph, layout::KVA_EARLY).ok) return "early-window";
+    const u32 p = frame_alloc(true);
+    if (p == 0) return "frame-alloc";
+    auto* w = reinterpret_cast<volatile u64*>(dmap_va(u64(p) << 12));
+    for (u32 i = 0; i < 512; i++)
+        if (w[i] != 0) return "frame-zero";
+    for (u32 i = 0; i < 512; i++) w[i] = 0x9e3779b97f4a7c15ull * (i + p);
+    for (u32 i = 0; i < 512; i++)
+        if (w[i] != 0x9e3779b97f4a7c15ull * (i + p)) return "frame-pattern";
+    frame_free(p);
+    return "ok";
+}
+
+}  // namespace
 
 extern "C" {
 
@@ -43,6 +85,35 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
     sbi_early::puthex(__builtin_bswap32(*reinterpret_cast<const volatile u32*>(g_early_result.dtb_va)));
     sbi_early::puts(" lottery=");
     sbi_early::puthex(g_hart_lottery);
+    sbi_early::puts("\r\n");
+
+    // Steps 2 and 3: the devicetree, through the early window, and the command line.
+    const auto* dtb = reinterpret_cast<const u8*>(g_early_result.dtb_va);
+    const u32 dtb_size = __builtin_bswap32(*reinterpret_cast<const u32*>(dtb + 4));
+    const auto pr = kaos::boot::parse(std::span<const u8>(dtb, dtb_size), boot_hart, g_facts);
+    if (pr.error != kaos::boot::Error::Ok) kpanic(kaos::boot::error_name(pr.error), pr.detail);
+    g_facts.dtb_pa = dtb_pa;
+    g_facts.dtb_size = dtb_size;
+    kaos::boot::parse_options(kstd::StrView(g_facts.cmdline, g_facts.cmdline_len), g_facts.opt);
+
+    // Steps 4 to 9.
+    const u64 image_size = u64(__image_end - __image_start);
+    const BootMemory bm = boot_memory(g_facts, load_pa, image_size);
+    const u32 copy_magic =
+        __builtin_bswap32(*reinterpret_cast<const volatile u32*>(dmap_va(g_facts.dtb_copy_pa)));
+    sbi_early::puts(g_vm_mode == VmMode::Sv48 ? "KaOS memory: sv48" : "KaOS memory: sv39");
+    line(" dmap=", g_dmap_va_base);
+    line(" dmap_pa=", g_dmap_pa_base);
+    line(" ranges=", bm.dmap_ranges);
+    line(" dmap_bytes=", bm.dmap_bytes);
+    line(" tables=", bm.boot_tables);
+    line(" window=", bm.window_slots);
+    line(" boot_pages=", bm.boot_pages);
+    line(" frames=", bm.frames_total);
+    line(" free=", bm.frames_free);
+    line(" copy_magic=", copy_magic);
+    sbi_early::puts(" selftest=");
+    sbi_early::puts(memory_selftest(bm));
     sbi_early::puts("\r\n");
     park_forever();
 }

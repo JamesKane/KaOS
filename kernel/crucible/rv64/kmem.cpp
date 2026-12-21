@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// Boot memory (LLD-01.1 §4.6 steps 4-9): see kmem.hpp.
+//
+// THE BOOT WINDOW. The direct map's own tables, and the first frames the boot allocator gives,
+// lie in RAM the kernel cannot reach until the direct map exists. Until then each table frame is
+// mapped at its own page of a 2 MiB window, KVA_BOOT_WINDOW (g_image_l1's last entry, beyond the
+// image's 32 MiB), through a static level-0 table in .bss. Once the direct map is complete every
+// frame is reached through it, and the window is emptied.
+#include "kmem.hpp"
+
+#include <kaos/memory/boot_alloc.hpp>
+#include <kaos/memory/buddy.hpp>
+#include <kaos/memory/frame_table.hpp>
+
+#include <cstring>
+#include <span>
+
+#include "boot.hpp"
+#include "facts/facts.hpp"
+#include "kworld.hpp"
+#include "sbi_early.hpp"
+
+namespace kaos::crucible {
+
+u64 g_dmap_pa_base;
+u64 g_dmap_va_base;
+VmMode g_vm_mode = VmMode::Sv39;
+bool g_dmap_ready;
+bool g_upper_sealed;
+u32 g_first_pfn;
+
+namespace {
+
+using FW = KernelFrameWorld;
+#define PAGETABLE [[gnu::section(".bss.pagetables")]] alignas(4096)
+PAGETABLE u64 g_root48[sv::kPtes];       // the Sv48 L3 root (LLD-01.1 §4.4)
+PAGETABLE u64 g_boot_window[sv::kPtes];  // the boot window's level-0 table
+u64 g_window_pa[sv::kPtes];
+u32 g_window_used;
+u64 g_boot_tables;
+
+mem::RamMap g_ram;
+mem::BootAlloc g_ba;
+mem::Node g_node;
+mem::Magazine g_mags[layout::MAX_CORES];
+
+constexpr u32 kWindowL1 = 511;
+static_assert(layout::KVA_BOOT_WINDOW == layout::KERNEL_LINK_BASE + kWindowL1 * MEGA);
+
+inline void sfence_va(u64 va) { asm volatile("sfence.vma %0, zero" : : "r"(va) : "memory"); }
+inline void sfence_all() { asm volatile("sfence.vma zero, zero" : : : "memory"); }
+inline u64 read_satp()
+{
+    u64 v;
+    asm volatile("csrr %0, satp" : "=r"(v));
+    return v;
+}
+inline void write_satp(u64 v) { asm volatile("csrw satp, %0" : : "r"(v) : "memory"); }
+
+// The image is linked at KERNEL_LINK_BASE and loaded at load_pa (LLD-01.1 §4.5).
+inline u64 image_pa(const void* p) { return reinterpret_cast<u64>(p) - g_early_result.offset; }
+inline bool in_image(u64 pa)
+{
+    const u64 lo = image_pa(__image_start);
+    return pa >= lo && pa < lo + u64(__image_end - __image_start);
+}
+
+void* window_map(u64 pa)
+{
+    if (g_window_used == 0) {
+        g_image_l1[kWindowL1] = pte_table(image_pa(g_boot_window));
+        sfence_all();
+    }
+    if (g_window_used == sv::kPtes) kpanic("boot window full", pa);
+    const u32 i = g_window_used++;
+    g_window_pa[i] = pa;
+    g_boot_window[i] = pte_leaf(pa, PTE_KERN_RW);
+    const u64 va = layout::KVA_BOOT_WINDOW + u64(i) * PAGE_SIZE;
+    sfence_va(va);
+    return reinterpret_cast<void*>(va);
+}
+
+// The table code's view of physical memory at boot (sv::KernelPhys).
+struct BootPhys {
+    u64* table(u64 pa) { return static_cast<u64*>(phys_to_virt(pa)); }
+    u64 take_table()
+    {
+        const u64 pa = mem::pa_of(boot_alloc(1));
+        void* p = g_dmap_ready ? reinterpret_cast<void*>(dmap_va(pa)) : window_map(pa);
+        zero_page(p);
+        g_boot_tables++;
+        return pa;
+    }
+};
+
+void kmap_or_panic(u64 va, u64 pa, u64 len, u64 perm, u8 max_level, const char* what)
+{
+    BootPhys ph;
+    if (const sv::KStatus s = sv::kmap(kernel_root(), ph, va, pa, len, perm, max_level); s != sv::KStatus::ok)
+        kpanic3(what, "kmap", u64(s), "");
+}
+
+// LLD-01.1 §4.4: Sv48 only when asked, every usable hart has it, and satp keeps mode 9.
+bool try_sv48(const boot::BootFacts& f)
+{
+    if (f.opt.vm != 48) return false;
+    for (u32 i = 0; i < f.hart_count; i++)
+        if (f.harts[i].usable && f.harts[i].mmu < 48) return false;
+    g_root48[511] = pte_table(image_pa(g_kernel_root));   // the Sv39 root, as L2
+    const u64 old = read_satp();
+    write_satp(SATP_MODE_SV48 | (image_pa(g_root48) >> 12));
+    sfence_all();
+    if ((read_satp() >> 60) == 9) return true;
+    write_satp(old);
+    sfence_all();
+    g_root48[511] = 0;
+    return false;
+}
+
+}  // namespace
+
+// ---- kmem.hpp -----------------------------------------------------------------------------------
+
+void* phys_to_virt(u64 pa)
+{
+    if (g_dmap_ready) return reinterpret_cast<void*>(dmap_va(pa));
+    if (in_image(pa)) return reinterpret_cast<void*>(pa + g_early_result.offset);
+    const u64 page = pa & ~(PAGE_SIZE - 1);
+    for (u32 i = 0; i < g_window_used; i++)
+        if (g_window_pa[i] == page)
+            return reinterpret_cast<void*>(layout::KVA_BOOT_WINDOW + u64(i) * PAGE_SIZE + (pa - page));
+    kpanic("no virtual address before the direct map for", pa);
+}
+
+void zero_page(void* p) { std::memset(p, 0, PAGE_SIZE); }
+
+sv::KRoot kernel_root()
+{
+    if (g_vm_mode == VmMode::Sv48) return {image_pa(g_root48), 4, g_upper_sealed};
+    return {image_pa(g_kernel_root), 3, g_upper_sealed};
+}
+
+[[noreturn]] void kpanic(const char* what, u64 a)
+{
+    sbi_early::puts("\r\nPANIC ");
+    sbi_early::puts(what);
+    sbi_early::puts(" ");
+    sbi_early::puthex(a);
+    sbi_early::puts("\r\n");
+    park_forever();
+}
+
+[[noreturn]] void kpanic3(const char* what, const char* file, u64 line, const char* detail)
+{
+    sbi_early::puts("\r\nPANIC ");
+    sbi_early::puts(what);
+    sbi_early::puts(" ");
+    sbi_early::puts(file);
+    sbi_early::puts(":");
+    sbi_early::puthex(line);
+    sbi_early::puts(" ");
+    sbi_early::puts(detail);
+    sbi_early::puts("\r\n");
+    park_forever();
+}
+
+u32 boot_alloc(u64 pages, u64 align)
+{
+    if (g_ba.closed()) kpanic("boot_alloc after the frame table closed it", pages);
+    const mem::Pfn p = g_ba.alloc(pages, align);
+    if (p == mem::kNoPfn) kpanic("boot_alloc: no frames for pages", pages);
+    return p;
+}
+
+u32 frame_alloc(bool zero)
+{
+    Core* c;
+    asm("mv %0, tp" : "=r"(c));
+    return mem::alloc0<FW>(g_node, g_mags[c->index], zero);
+}
+
+void frame_free(u32 pfn)
+{
+    Core* c;
+    asm("mv %0, tp" : "=r"(c));
+    mem::free0<FW>(g_node, g_mags[c->index], pfn);
+}
+
+BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size)
+{
+    BootMemory bm{};
+    bm.load_pa = load_pa;
+    bm.image_size = image_size;
+
+    // Step 4 and 5: the mode, the span, the direct map's addresses.
+    if (try_sv48(f)) g_vm_mode = VmMode::Sv48;
+    const u8 vm = g_vm_mode == VmMode::Sv48 ? 48 : 39;
+    g_dmap_pa_base = boot::apply_span(f, vm);
+    g_dmap_va_base = vm == 48 ? layout::DMAP_BASE_SV48 : layout::DMAP_BASE_SV39;
+    boot::check_initrd_overlap(f, load_pa, image_size);
+
+    // Step 6: the boot allocator over RAM minus everything in use.
+    mem::ByteRange ram[boot::MAX_RAM_RANGES];
+    for (u32 i = 0; i < f.ram_count; i++) ram[i] = {f.ram[i].base, f.ram[i].size};
+    if (!g_ram.init(ram, f.ram_count)) kpanic("RAM map refused; ranges", f.ram_count);
+    mem::ByteRange ex[mem::kMaxExcluded];
+    u32 nex = 0;
+    for (u32 i = 0; i < f.reserved_count && nex < mem::kMaxExcluded; i++)
+        ex[nex++] = {f.reserved[i].base, f.reserved[i].size};
+    if (nex + 4 > mem::kMaxExcluded) kpanic("too many exclusions", f.reserved_count);
+    ex[nex++] = {load_pa, image_size};
+    ex[nex++] = {f.dtb_pa, f.dtb_size};
+    if (f.initrd.size) ex[nex++] = {f.initrd.base, f.initrd.size};
+    if (f.panic_record_pa) ex[nex++] = {f.panic_record_pa, PAGE_SIZE};
+    if (const auto r = g_ba.init(g_ram, ex, nex); r != mem::BootAlloc::Init::Ok)
+        kpanic("boot allocator refused", u64(r));
+
+    // The direct map: RAM minus no-map reservations, in the largest leaves that fit.
+    sv::PaRange rr[boot::MAX_RAM_RANGES], nomap[boot::MAX_RESERVED], dm[boot::MAX_RAM_RANGES + boot::MAX_RESERVED];
+    u32 nn = 0;
+    for (u32 i = 0; i < f.ram_count; i++) rr[i] = {f.ram[i].base, f.ram[i].size};
+    for (u32 i = 0; i < f.reserved_count; i++)
+        if (f.reserved[i].flags & boot::MEM_NO_MAP) nomap[nn++] = {f.reserved[i].base, f.reserved[i].size};
+    u32 ndm = sizeof(dm) / sizeof(dm[0]);
+    if (!sv::dmap_ranges(rr, f.ram_count, nomap, nn, dm, ndm)) kpanic("direct map ranges", ndm);
+    for (u32 i = 0; i < ndm; i++) {
+        kmap_or_panic(dmap_va(dm[i].base), dm[i].base, dm[i].size, PTE_KERN_RW, 2, "direct map");
+        bm.dmap_bytes += dm[i].size;
+    }
+    bm.dmap_ranges = ndm;
+    bm.window_slots = g_window_used;
+    g_dmap_ready = true;
+    for (u32 i = 0; i < g_window_used; i++) g_boot_window[i] = 0;   // every frame through the direct map now
+    g_image_l1[kWindowL1] = 0;
+    sfence_all();
+
+    // Step 7: the blob into frames, its rng-seed wiped (LLD-01.6 §4.8).
+    if (f.dtb_size) {
+        const u64 pages = (f.dtb_size + PAGE_SIZE - 1) / PAGE_SIZE;
+        const u64 pa = mem::pa_of(boot_alloc(pages));
+        auto* copy = reinterpret_cast<u8*>(dmap_va(pa));
+        std::memcpy(copy, reinterpret_cast<const void*>(g_early_result.dtb_va), f.dtb_size);
+        boot::wipe_rng_seed(std::span<u8>(copy, f.dtb_size));
+        f.dtb_copy_pa = pa;
+    }
+
+    // Step 8: the early window goes (LLD-01.1 §4.3).
+    g_kernel_root[layout::root_index(layout::KVA_EARLY)] = 0;
+    g_kernel_root[layout::root_index(layout::KVA_EARLY) + 1] = 0;
+    sfence_all();
+
+    // The upper half's fixed tables (LLD-01.1 §2.2): per-core areas and the first device
+    // entries. The frame window's come with the frame table below; the arenas' with M4.done.
+    {
+        BootPhys ph;
+        const sv::KRoot r = kernel_root();
+        if (sv::klink(r, ph, layout::KVA_PERCORE, 1) != sv::KStatus::ok) kpanic("per-core tables", 0);
+        for (u32 i = 0; i < layout::KVA_DEVICE_TABLES; i++)
+            if (sv::klink(r, ph, layout::KVA_DEVICE + u64(i) * GIGA, 1) != sv::KStatus::ok)
+                kpanic("device tables", i);
+    }
+
+    // Step 9: the frame table (LLD-02.4 §4.1), then the boot allocator closes.
+    g_first_pfn = g_ram.first();
+    const bool mapped = mem::frame_table_map<FW>(g_ba, g_ram, [](u64 wpage, mem::Pfn first, u64 pages) {
+        BootPhys ph;
+        return sv::kmap(kernel_root(), ph, layout::KVA_FRAMES + wpage * PAGE_SIZE, mem::pa_of(first),
+                        pages * PAGE_SIZE, PTE_KERN_RW, 1) == sv::KStatus::ok;
+    });
+    if (!mapped) kpanic("frame table: no frames", 0);
+    bm.boot_tables = g_boot_tables;
+    bm.boot_pages = g_ba.taken_pages();
+    mem::frame_table_fill<FW>(g_node, g_ram, g_ba, mem::kNoPfn);
+    g_ba.close();
+    bm.frames_total = g_node.frames_total;
+    bm.frames_free = g_node.frames_free;
+    return bm;
+}
+
+}  // namespace kaos::crucible

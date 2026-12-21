@@ -61,7 +61,7 @@ ticked.
 | [ ] | M1.console | Early console and boot lines; `kernel_main`'s steps 1–3 (banner, devicetree through the early window, command line) | S | M1.entry | LLD-01.1 |
 | [x] | M1.dt | Devicetree reader, boot facts, the platform report | M | B.super | LLD-01.6 |
 | [x] | M1.frames | Frame table | M | M1.dt | LLD-02.4 |
-| [ ] | M1.ktables | Permanent kernel page tables and the direct map | M | M1.entry, M1.frames | LLD-01.5 |
+| [x] | M1.ktables | Permanent kernel page tables and the direct map | M | M1.entry, M1.frames | LLD-01.5 |
 | [ ] | M1.bootfs | `bootfs` format and its builder (`mkimage bootfs`) | M | B.super | LLD-01.7 |
 | [ ] | M1.qtest | `boot-qemu-1` and its `KAOS E3` control through `tools/qemu-run`, retiring `kernel.entry-qemu.*` | S | M1.console, M1.ktables, B.qemu | LLD-01.1 §8 |
 | [ ] | M1.done | **M1: boots on QEMU (1 hart)** | gate | M1.console, M1.ktables, M1.qtest | HLD-02 §4.9 |
@@ -273,7 +273,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-11 | open | M2.barriers | The board tests: PDMA copy and the weaker fence (LLD-01.3 §8.4, Q-LLD-01.3.1), and the litmus runner's board results | P2.k1 |
 | D-12 | open | M2.barriers | Instruction-fetch sync across harts: the shootdown's `ICACHE` flag, `mem SYNC_ICACHE`, and the cross-hart code patch test (LLD-01.3 §4.9, §8.5) | M6.objects |
 | D-13 | open | M2.barriers | Rule A-2 (every atomic names its order, no `seq_cst`) at the source level: the clang-tidy check `kaos-atomic-explicit-order` (LLD-01.3 §4.4) | B.checks |
-| D-14 | open | M1.frames | The kernel's frame world (records through `KVA_FRAMES`, frames through the direct map); `boot_alloc_init` with the exclusion list from the boot facts; `frame_table_map` through the kernel mapping, `frame_table_fill`, closing the boot allocator; `g_mags` and the panicking wrappers (LLD-02.4 §4.1, §5.2) | M1.ktables |
+| D-14 | closed | M1.frames | The kernel's frame world (records through `KVA_FRAMES`, frames through the direct map); `boot_alloc_init` with the exclusion list from the boot facts; `frame_table_map` through the kernel mapping, `frame_table_fill`, closing the boot allocator; `g_mags` and the panicking wrappers (LLD-02.4 §4.1, §5.2) | M1.ktables |
 | D-15 | open | M1.frames | `frames_total` and `frames_free` in the support page with `K.60`'s sequence protocol (LLD-02.4 §4.1 step 4) | M5.calls |
 | D-16 | open | M1.frames | The holding units of LLD-02.4 §4.2 (`hold`, `drop`, `map_ref`, `map_unref`, `free_frame` with `note_frame_free`, and `note_frame_alloc` on reuse), their overflow refusal and its test, and `set_alloc_fault` | M6.objects |
 | D-17 | open | M1.frames | Scenario M-7 (magazine flush against merge against another core's refill) with a checked frame world (LLD-02.4 §8.2) | M6.objects |
@@ -292,3 +292,8 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-30 | open | M4.pins | The object lock (LLD-02.3 §7.1): a 32-bit ticket lock in the header's `lock` word, since the world's lock is 64-bit; first needed by the `Domain` life lock | M5.threads |
 | D-31 | open | M4.pins | The `Domain` kind's hooks for `Kernel` (`domain_table`, `domain_live`, `charge`, `uncharge` with §4.13's counters) and its body (LLD-02.3 §3.6, §5.5) | M5.threads |
 | D-32 | open | M4.pins | LLD-02.1's call table gives `cap_close` only `a0 h`, but LLD-02.3 §4.9 closes with a `DESTROY` flag: add the flags argument to the ABI | M5.calls |
+| D-33 | open | M1.ktables | `sv/`'s user-space interface (LLD-01.5 §5.2) beside `ktables.hpp`; `g_upper_sealed` set at boot step 13 and the debug check at every `space_create` that a user root's kernel entries equal the kernel root's (`sv_upper_half`, LLD-01.5 §4.8, §8) | M3.tables |
+| D-34 | open | M1.ktables | Boot step 9's per-core areas for every usable core and core 0's move to its per-core stack (`switch_stack`, LLD-01.1 §3.3, §4.6) | M3.harts |
+| D-35 | open | M1.ktables | `kernel_main` parses the devicetree and applies the span with no `Report`, and prints through the legacy SBI console: the console of steps 1 and 10, the boot lines, and the report entries `parse` and `apply_span` give (RAM_DROPPED, RESERVED_IGNORED...) | M1.console |
+| D-36 | open | M1.ktables | `kernel.memory-qemu.*` (the memory line and its self-test) move to `tools/qemu-run` with `boot-qemu-1`, as `kernel.entry-qemu.*` do | M1.qtest |
+| D-37 | open | M1.ktables | `frames_total` and `frames_free` into the support page (LLD-02.4 §4.1 step 4, LLD-02.1 §4.9) | M5.calls |

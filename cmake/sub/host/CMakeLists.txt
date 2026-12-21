@@ -173,6 +173,17 @@ add_test(NAME early_map_test.control COMMAND $<TARGET_FILE:early_map_test_flaw> 
 set_tests_properties(early_map_test.control PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "image page \\+0x3000 perm 0xeb, want 0xe3")
 
+# ---- M1.ktables: the kernel's permanent tables (LLD-01.5 §4.2, §4.8) ----
+kaos_add_ktest(ktables_test SOURCES ${S}/tests/host/boot/ktables_test.cpp LABELS h1)
+target_include_directories(ktables_test PRIVATE ${S}/kernel/crucible/rv64)
+add_executable(ktables_test_flaw ${S}/tests/host/boot/ktables_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+target_link_libraries(ktables_test_flaw PRIVATE kaos_ktest)
+target_include_directories(ktables_test_flaw PRIVATE ${S}/kernel/crucible/rv64)
+target_compile_definitions(ktables_test_flaw PRIVATE KAOS_KTABLES_FLAW_UNALIGNED_LEAF=1)
+add_test(NAME ktables_test.control COMMAND $<TARGET_FILE:ktables_test_flaw> --suite ktables --case unaligned_pa)
+set_tests_properties(ktables_test.control PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "a direct-map page translated to the wrong frame")
+
 # ---- Crucible-Host (LLD-01.8): the machine, its models and the devicetree writer ----
 add_library(kaos_dma_model STATIC ${S}/kernel/crucible/host/dma_model/dma_model.cpp)
 target_include_directories(kaos_dma_model PUBLIC ${S}/kernel)

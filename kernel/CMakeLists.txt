@@ -11,7 +11,12 @@ set(KAOS_KERNEL_SOURCES
   ${R}/entry.S
   ${R}/early.cpp
   ${R}/boot.cpp
-  ${R}/cache.cpp)
+  ${R}/cache.cpp
+  ${R}/kmem.cpp
+  ${KAOS_SRC}/kernel/core/libc/string.cpp)
+
+# The string functions must not be compiled back into calls to themselves.
+set_source_files_properties(${KAOS_SRC}/kernel/core/libc/string.cpp PROPERTIES COMPILE_OPTIONS "-fno-builtin")
 
 # The code that runs at the load address (.text.head, .text.boot): no stack protector, no jump
 # tables, -O2 in both flavours (LLD-01.1 §4.2).
@@ -38,7 +43,9 @@ function(kaos_kernel_flavour target stem image debug opt)
   add_dependencies(${target} ${target}_ld)
   set_target_properties(${target} PROPERTIES OUTPUT_NAME ${stem} SUFFIX ".elf" LINK_DEPENDS ${ld})
   target_include_directories(${target} PRIVATE
-    ${KAOS_SRC}/kernel/include ${KAOS_SRC}/kernel/core ${KAOS_SRC}/kernel ${R})
+    ${KAOS_SRC}/kernel/include ${KAOS_SRC}/kernel/core ${KAOS_SRC}/kernel ${R}
+    ${KAOS_SRC}/lib/memory/include ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/fdt/include)
+  target_link_libraries(${target} PRIVATE kaos_boot_facts)
   target_compile_definitions(${target} PRIVATE KAOS_DEBUG=${debug} KAOS_CRUCIBLE_DIR=crucible/rv64)
   target_compile_options(${target} PRIVATE ${opt})
   target_link_options(${target} PRIVATE
@@ -116,6 +123,18 @@ if(KAOS_QEMU AND KAOS_TIMEOUT)
               -kernel ${K}/${image})
     set_tests_properties(kernel.entry-qemu.${name} PROPERTIES LABELS qemu
       PASS_REGULAR_EXPRESSION "KaOS entry: upper half pc=0xffffffff8[0-9a-f]+ hart=0x0+ load_pa=0x0+80200000 dtb_pa=0x[0-9a-f]+ dtb_va=0xffffffff[0-9a-f]+ dtb_magic=0x00000000d00dfeed lottery=0x0+1")
+  endforeach()
+  # Boot steps 2-9 (M1.ktables): the direct map, the blob copy and the frame table, checked by
+  # kernel_main's self-test, under Sv39 at 3000 MiB (whole and partial gigabytes) and Sv48.
+  foreach(run IN ITEMS "debug;Image;sv39;-m;3000M" "release;Image-release;sv39;-m;3000M"
+                       "debug-sv48;Image;sv48;-m;3000M;-append;kaos.vm=sv48")
+    list(POP_FRONT run name image mode)
+    add_test(NAME kernel.memory-qemu.${name}
+      COMMAND ${KAOS_TIMEOUT} 8 ${KAOS_QEMU} -M virt -smp 1 -nographic -bios ${opensbi}
+              -kernel ${K}/${image} ${run})
+    set_tests_properties(kernel.memory-qemu.${name} PROPERTIES LABELS qemu
+      PASS_REGULAR_EXPRESSION "KaOS memory: ${mode} dmap=0x[0-9a-f]+ dmap_pa=0x0+80000000 ranges=0x0+1 dmap_bytes=0x0+bb7a0000 .* copy_magic=0x0+d00dfeed selftest=ok"
+      FAIL_REGULAR_EXPRESSION "PANIC")
   endforeach()
 endif()
 

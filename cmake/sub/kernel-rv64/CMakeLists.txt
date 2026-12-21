@@ -33,8 +33,8 @@ kaos_add_check(check-header-probe
   CONTROL_REASON "<vector>|undefined symbol")
 
 # The devicetree reader and boot facts (LLD-01.6), built with the kernel's flags: the same
-# sources the host tests run. Until kernel_main parses the devicetree and links them in, a test
-# checks that the archive needs nothing the kernel will not define.
+# sources the host tests run, linked into the kernel (kernel_main parses the devicetree). A test
+# also checks that the archive alone needs nothing the kernel will not define.
 add_library(kaos_boot_facts STATIC
   ${KAOS_SRC}/lib/fdt/src/fdt.cpp
   ${KAOS_SRC}/kernel/crucible/rv64/facts/isa.cpp
