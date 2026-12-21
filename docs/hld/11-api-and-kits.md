@@ -114,7 +114,7 @@ Verdicts: **K** kept (same class and meaning, modernised signatures), **C** chan
 | `BScreen` | C | Multiple screens, scale factor, refresh rate |
 | Controls: `BControl`, `BButton`, `BCheckBox`, `BRadioButton`, `BTextControl`, `BSlider`, `BColorControl`, `BStatusBar`, `BStringView`, `BBox`, `BTabView`, `BScrollBar`, `BScrollView`, `BListView`, `BOutlineListView`, `BTextView`, `BSeparatorView` | K | Restyled; accessibility roles added to each (**N**) |
 | Menus: `BMenu`, `BMenuBar`, `BMenuItem`, `BPopUpMenu`, `BMenuField`, `BSeparatorItem` | K | `BMenuBar` draws in its window or hands its model to the app_server's global bar, by user preference; no program change (KD-22, HLD-07 §4.6) |
-| `BAlert` | K | Lays out buttons in the BeOS order whatever order the program passes them in: Cancel leftmost and set apart, the default rightmost (KD-22) |
+| `BAlert` | K | Lays out buttons in the Amiga order whatever order the program passes them in: the positive choice leftmost, Cancel rightmost. Return activates no button; the system modifier gives the outer buttons their keys; an alert the program raised on its own takes no keystrokes until the user acts (KD-22) |
 | Layout: `BLayout`, `BGroupLayout`, `BGridLayout`, `BLayoutBuilder` | N | From Haiku; BeOS had only frame-based layout, which fails with fonts and scale factors |
 | Replicants: `BDragger`, `BShelf` | K | A replicant runs in its **own** team and draws into a sub-surface; loading foreign code into another team's address space is rule 1 |
 | `BPrintJob` | K | Later phase |

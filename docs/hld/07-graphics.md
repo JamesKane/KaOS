@@ -268,7 +268,7 @@ driver (§4.11).
   tab sliding (shift-drag) and window stacking (Stack & Tile) work with both
   (HLD-07-D14). Controls in the Interface Kit (`BButton`, `BMenuBar`, `BScrollBar` and the rest) draw
   through the same theme data, so P6 changes data and drawing code, not the API.
-- **Menu placement is a user preference** (KD-22, HLD-07-D13). In **per-window** mode a
+- **Menu placement is a user preference** (KD-22, HLD-07-D13), in three forms. In **per-window** mode a
   `BMenuBar` draws inside its window, as in BeOS. In **global** mode the app_server
   owns one menu-bar surface along the top edge of each screen and shows the menus of
   the window that has focus. The Interface Kit sends the key menu bar's **model** (items,
@@ -276,7 +276,10 @@ driver (§4.11).
   session and keeps it current; the app_server draws it with the theme and sends an
   invocation back as the item's `BMessage`. The window keeps its `BMenuBar` view
   hidden, so programs need no change. A program cannot draw into the global bar,
-  only describe menus, so the bar cannot impersonate another program. Shortcuts,
+  only describe menus, so the bar cannot impersonate another program. The **on-demand**
+  form (the Amiga's) is the global mode with the bar hidden until the menu button is
+  held; sticky menus and menus at the pointer are options, and an open menu never stops
+  other programs drawing. Shortcuts,
   menu search and keyboard access to menus (CP-2, CP-14 in the
   [HIG survey](../hig/00-survey.md)) work the same in both modes.
 - **Workspaces**: up to 32, each with its own screen mode and desktop colour, as in BeOS.
@@ -508,7 +511,7 @@ too). Hot-plug and EDID come from the HDMI TX's DDC on the K1 and from DP AUX on
 | **HLD-07-D10** | Software composition and drawing is the product on every target; the GPU path is later and starts on the K3 | GPU first | Q-5's assessment (§4.11) |
 | **HLD-07-D11** | `BDirectWindow` describes the window's own buffers; direct scan-out gives the zero-copy path | Frame-buffer access | Rule 1 |
 | **HLD-07-D12** | Display drivers take atomic commits of output, mode and planes | Separate mode-set and flip calls | Avoids half-applied states and tearing; one protocol for all three targets |
-| **HLD-07-D13** | Per-window or global menu bar, by user preference; in global mode the client sends a menu model and the app_server draws the bar | One placement for everyone; the client draws into a shared bar surface | KD-22. A model keeps the bar in the theme and stops a program drawing over another's menus |
+| **HLD-07-D13** | Per-window, global or on-demand global menu bar, by user preference; in global mode the client sends a menu model and the app_server draws the bar | One placement for everyone; the client draws into a shared bar surface | KD-22. A model keeps the bar in the theme and stops a program drawing over another's menus |
 | **HLD-07-D14** | Title bar or tab, by user option, for every look; stacking works with both | Tab only (BeOS); title bar only | KD-22; BeOS shipped alternative decors |
 | **HLD-07-D15** | A per-screen density step (standard or comfort) beside the scale factor; metrics derive from the font size | One fixed density; a touch mode | KD-22; displays now range from HiDPI laptops to large external screens |
 
