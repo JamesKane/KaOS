@@ -278,9 +278,10 @@ driver (§4.11).
   hidden, so programs need no change. A program cannot draw into the global bar,
   only describe menus, so the bar cannot impersonate another program. An **on-demand**
   form (the Amiga's), unsettled until prototyped against the always-visible bar
-  (Q-07.10), would be the global mode with the bar hidden until a key is held, not a
-  mouse button: the secondary button keeps BeOS's context menus and the middle button
-  (a wheel press) belongs to scrolling. Sticky menus and menus at the pointer are
+  (Q-07.10), would be one edge strip that shows status and switches to the focused
+  program's menus while a key is held (not a mouse button): the secondary button
+  keeps BeOS's context menus and the middle button (a wheel press) belongs to
+  scrolling. Sticky menus and menus at the pointer are
   options, and an open menu never stops other programs drawing. Shortcuts, menu search
   and keyboard access to menus (CP-2, CP-14 in the [HIG survey](../hig/00-survey.md))
   work the same in every mode.

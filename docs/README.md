@@ -11,6 +11,7 @@ KaOS is a BeOS-workalike for 64-bit RISC-V. These documents come before the code
 | [hld/](hld/README.md) | One high-level design per subsystem | Accepted |
 | [lld/](lld/README.md) | Low-level designs, written when an HLD names one: the 18 for P1 | Accepted |
 | [hig/00-survey.md](hig/00-survey.md) | Desktop HIG survey: the classic guidelines, the evidence, and post-2012 practice. Research base for the P6 HIG and visual design (Charter §5.5). Notes in [hig/survey-notes/](hig/survey-notes/) | Draft 1 |
+| [hig/01-hig.md](hig/01-hig.md) | KaOS Human Interface Guidelines: the normative rules (H-n.m) for programs and for the Interface Kit's defaults, traced to the survey's principles and the owner's decisions HIG-D1–D11 | Draft 1 |
 
 The kernel's base design is **Athanor draft 4**
 (`../Athanor-workspace/Athanor-workspace/design/`, cited as `Ath-NN §n`). KaOS
