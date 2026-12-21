@@ -2,7 +2,7 @@
 # 03 — Desktop customisation survey: what rice and restoration culture says about the HIG
 
 > **Status:** Draft 1 (2026-12-21).
-> **Feeds from:** [00-survey.md](00-survey.md) (CP-1 to CP-30, HIG-D1 to D11), [01-hig.md](01-hig.md) (rules, HP-n, J-n) and [02-candidates.md](02-candidates.md) (the round-1 candidates).
+> **Feeds from:** [00-survey.md](00-survey.md) (CP-1 to CP-30, HIG-D1 to D12), [01-hig.md](01-hig.md) (rules, HP-n, J-n) and [02-candidates.md](02-candidates.md) (the round-1 candidates).
 > **Notes:** [rice-notes/](rice-notes/): [linux_unixporn.md](rice-notes/linux_unixporn.md), [mainstream_distros.md](rice-notes/mainstream_distros.md), [retro_and_character.md](rice-notes/retro_and_character.md), [windows_macos_customisation.md](rice-notes/windows_macos_customisation.md).
 
 When people are free to change their desktops, the largest measured effort goes to two

@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
-# 02 — Candidate visual designs, round 1
+# 02 — Candidate visual designs
 
 > **Status:** Draft 1 (2026-12-21).
 > **Feeds from:** [00-survey.md](00-survey.md) §8 (dimensions and constraints) and [01-hig.md](01-hig.md) §19 (what P6 prototypes must test).
-> **Canvas:** [KaOS candidate visual designs](https://claude.ai/artifact/2vuHU5JHrfg98v2839465H) (private to the owner until shared).
-> **Source:** [prototypes/round1/](prototypes/round1/).
+> **Canvases:** round 1, [KaOS candidate visual designs](https://claude.ai/artifact/2vuHU5JHrfg98v2839465H); round 2, [KaOS candidate visual designs, round 2](https://claude.ai/artifact/9zgD5eED31BvnbdE2Bb6EL) (both private to the owner until shared).
+> **Source:** [prototypes/round1/](prototypes/round1/), [prototypes/round2/](prototypes/round2/).
 
 ## 1. Method
 
@@ -108,3 +108,36 @@ and group boxes read, pressed controls recess. They differ in how they draw it.
 |---|---|
 | [`prototypes/round1/KDesktop.dc.html`](prototypes/round1/KDesktop.dc.html) | The shared desktop component: structure, scene and the theme-token defaults (the interim plain theme) |
 | [`prototypes/round1/gen-candidates.py`](prototypes/round1/gen-candidates.py) | The theme table for the twelve candidates; generates the boards and the canvas index (`python3 gen-candidates.py OUTPUT_DIR`) |
+| [`prototypes/round2/KDesktop.dc.html`](prototypes/round2/KDesktop.dc.html) | The round-1 component with the round-2 fonts added (Arimo, VT323, Michroma, Barlow, Barlow Semi Condensed); structure unchanged |
+| [`prototypes/round2/gen-candidates.py`](prototypes/round2/gen-candidates.py) | The theme table for candidates 13 to 16; reuses round 1's board generator |
+| [`prototypes/round2/gen-deskbar.py`](prototypes/round2/gen-deskbar.py) | Generates the HIG-D12 Deskbar board (`python3 gen-deskbar.py OUTPUT_FILE`) |
+
+## 7. Round 2: CDE/Motif and cassette futurism
+
+Round 2 draws two styles the customisation survey ([03-rice-survey.md](03-rice-survey.md))
+found with real followings that round 1 had not tried, two variants of each. The method,
+scene and levers are round 1's (§1): one component, theme data only.
+
+| # | Candidate | Direction | Signature | Depth encoding | Type (body / titles) | Accent | Radius |
+|---|---|---|---|---|---|---|---|
+| 13 | CDE Workstation | CDE's default palette, Motif widgets | Plum active frame, lavender-grey surfaces, patterned backdrop, thick grab frame | Two-pixel Motif bevel on every control | Arimo (for Helvetica) | #b24d7a | 0 |
+| 14 | CDE Desert | The same grammar in CDE's warm Desert palette | Teal active frame, sand surfaces, sienna accent, woven backdrop | Two-pixel Motif bevel | Arimo | #a8411f | 0 |
+| 15 | Cassette Amber | Cassette futurism on the screen: amber-phosphor CRT | Inverse-video title bars, scan lines, curved-glass vignette | Double-ruled keys with glow = actionable; dark recess = read-only | Barlow Semi Condensed / IBM Plex Mono, upper-case titles | #ffb641 | 0 |
+| 16 | Cassette Console | Cassette futurism as hardware | Putty plastic, smoked title bars with green fluorescent-display lettering, safety-orange gadgets | Chunky keys with travel | Barlow / Michroma, upper-case titles | #e8742a | 4 (keys 3) |
+
+What each pair tests:
+
+- **CDE/Motif** tests whether a strict, uniform bevel grammar can carry the whole
+  identity, and how far it travels on colour alone (13 against 14). Its lineage is the
+  Unix workstation, so a small following is no argument against it (03 §1, lineage).
+  The CDE palettes are approximations, not taken from CDE's palette files.
+- **Cassette futurism** tests character without gloss or translucency. 15 is the CRT
+  itself; 16 is the hardware around it. Both keep a proportional interface face and
+  confine monospace to titles and labels (03, the monospace-UI conflict).
+
+The round-2 canvas also holds **HIG-D12: One Deskbar, three forms**, a board drawing the
+Deskbar in its corner form, as a labelled taskbar and in its dock layout, with pinned
+programs and the running, not-running and attention states (H-3.8, H-3.9).
+
+Round-2 risks to check in the contrast audit: muted amber text on 15, the green title
+text on 16's smoked bar, and the 16 px title gadgets against CDE's thick frames.

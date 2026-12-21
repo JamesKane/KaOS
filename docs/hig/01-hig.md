@@ -89,8 +89,8 @@ The desktop is BeOS's: Tracker, the Deskbar, workspaces and replicants (Charter 
 
 ### 3.2 Deskbar
 
-- **H-3.8** The Deskbar MUST be movable to any screen corner or along the top or bottom edge, by dragging and by a setting, and MUST be able to fold to a strip that full-screen windows do not cover. *Why:* frequent direct manipulation stays; Windows 11 lost and regained this. (CP-19) [Haiku]
-- **H-3.9** The Deskbar's application list MUST show each running program and, on demand, its windows, with text labels. It MUST accept a dropped file on a program's entry and offer it to that program. *Why:* Microsoft removed both and restored both. (CP-19) [Be] [New]
+- **H-3.8** The Deskbar MUST be movable to any screen corner or along the top or bottom edge, by dragging and by a setting, and MUST be able to fold to a strip that full-screen windows do not cover. Along an edge it MUST offer two layouts of the same Deskbar: a taskbar (one labelled entry per program) and a dock layout (larger icons, centred). KaOS MUST NOT provide a separate dock beside it (HIG-D12). *Why:* frequent direct manipulation stays; Windows 11 lost and regained this. (CP-19) [Haiku]
+- **H-3.9** The Deskbar's application list MUST show each running program and, on demand, its windows, with text labels in every form and layout; an icon-only form MUST NOT be offered. The user MUST be able to pin programs to the list, in an order they choose, and launch a pinned program with one click; running programs not pinned follow after a separator. A running entry MUST differ from a pinned one that is not running by more than a dot (for example an edge bar, label weight and a window count). It MUST accept a dropped file on a program's entry and offer it to that program. *Why:* Microsoft removed both and restored both. (CP-19) [Be] [New]
 - **H-3.10** The Deskbar menu MUST be a folder the user can edit by dragging files and queries into it. [Haiku]
 - **H-3.11** A program SHOULD put an item on the Deskbar shelf only for information that changes often or a function used several times a session. Anything on the shelf MUST also be reachable from the program's own window or menus. (CP-4) [Haiku]
 
@@ -831,6 +831,7 @@ No candidate principle is rejected. CP-25 is adopted as process, not as a rule. 
 | HIG-D9 Shared shortcut letters: Command+A Select all, Command+Shift+S Save as; letters the same in every locale | §6.2 (H-6.6) |
 | HIG-D10 Menu names File and Delete; Undo first in Edit | §5.2 (H-5.6, H-5.7) |
 | HIG-D11 Window positions persist automatically | §4.3 (H-4.14) |
+| HIG-D12 The Deskbar stays; pinned programs; corner, taskbar and dock layouts; labels always; no separate dock | §3.2 (H-3.8, H-3.9) |
 
 ### A.3 Architecture and HLD decisions
 
