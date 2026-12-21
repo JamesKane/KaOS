@@ -55,7 +55,25 @@ add_library(kaos_check STATIC
 target_include_directories(kaos_check PUBLIC lib/check/include)
 target_link_libraries(kaos_check PUBLIC kaos_sync)
 
+# The checker's own tests (LLD-02.8 §8.3): fibers, the visited set, replay; and determinism.
+add_executable(check_unit lib/check/tests/check_unit.cpp)
+target_link_libraries(check_unit PRIVATE kaos_check)
+target_include_directories(check_unit PRIVATE lib/check/src)
+kaos_model_launcher(check_launch "${KAOS_MODEL_MEMORY_MAX}")
+file(STRINGS lib/check/tests/check_unit.cpp check_lines REGEX "^    {\"[a-z.-]+\", &")
+foreach(line IN LISTS check_lines)
+  string(REGEX REPLACE "^    {\"([a-z.-]+)\".*" "check.\\1" name "${line}")
+  string(REGEX REPLACE "^check\\." "" arg "${name}")
+  add_test(NAME ${name} COMMAND ${check_launch} $<TARGET_FILE:check_unit> ${arg})
+  set_tests_properties(${name} PROPERTIES LABELS check-unit)
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS lib/check/tests/check_unit.cpp)
+
 kaos_add_model(check_litmus LITMUS SOURCES lib/check/litmus/litmus.cpp)
 kaos_add_model(model_s1 SOURCES tests/model/ring/s1.cpp LIBS kaos_ring)
+add_test(NAME check.determinism
+  COMMAND ${CMAKE_COMMAND} "-DLAUNCH=${check_launch}" -DEXE=$<TARGET_FILE:model_s1>
+          -DCASE=s1.full-1slot -P ${PROJECT_SOURCE_DIR}/lib/check/tests/same_twice.cmake)
+set_tests_properties(check.determinism PROPERTIES LABELS check-unit)
 kaos_add_model(model_s2 SOURCES tests/model/object/s2.cpp LIBS kaos_object
   FULL s2.counted s2.two-deaths s2.counted.flaw.free-ignoring-pins)

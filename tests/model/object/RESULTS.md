@@ -73,5 +73,4 @@ does: the table there predates a later change to its `lib/object`. Not a diverge
 Athanor's list stands unchanged: the main models are sequentially consistent and `unpin`'s
 release is not showable (load buffering); one slot, no table or slot generation, at most two
 deaths and three threads; rules 4 and 5 are not enforced by a debug check; the locked version
-holds its lock across no step; pruning by state hash is sound up to collision. Also, as for S1,
-LLD-02.8 §8.3's tests of the checker itself are not written yet.
+holds its lock across no step; pruning by state hash is sound up to collision.

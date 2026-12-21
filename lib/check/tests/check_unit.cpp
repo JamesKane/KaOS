@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// Tests of the checker itself (LLD-02.8 §8.3), apart from determinism (same_twice.cmake):
+//   fiber.*    the fiber switch: a round trip, the floating-point control state each context
+//              keeps, and a fiber dropped unfinished leaking nothing (ASan's fake stacks);
+//   visited.*  the visited set against std::unordered_set, through many growths;
+//   replay.*   a planted failure's replay string, fed back through KAOS_CHECK_REPLAY,
+//              reproduces the same failure and the same trace.
+// `<exe>` runs every test; `<exe> name...` runs those; `<exe> --list` prints the names. The
+// exit status is the number of tests that failed.
+
+#include <x86intrin.h>
+
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "fiber.hpp"
+#include "fingerprint_set.hpp"
+#include "kaos/check/checked_world.hpp"
+
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define KAOS_TEST_ASAN 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__)
+#define KAOS_TEST_ASAN 1
+#endif
+
+#ifdef KAOS_TEST_ASAN
+// fiber.drop-no-leak needs fake stacks whatever ASAN_OPTIONS the environment sets by default.
+extern "C" const char* __asan_default_options() { return "detect_stack_use_after_return=1"; }
+#endif
+
+namespace {
+
+using kaos::check::Fiber;
+using kaos::check::Fingerprint;
+using kaos::check::FingerprintSet;
+using u64 = std::uint64_t;
+
+// ---- a minimal runner ----------------------------------------------------------------------
+
+int failures = 0;
+
+void fail(const char* file, int line, const std::string& what) {
+    std::printf("  FAILED %s:%d: %s\n", file, line, what.c_str());
+    ++failures;
+}
+
+#define CHECK(cond)                                         \
+    do {                                                    \
+        if (!(cond)) fail(__FILE__, __LINE__, #cond);       \
+    } while (0)
+#define CHECK_MSG(cond, msg)                                \
+    do {                                                    \
+        if (!(cond)) fail(__FILE__, __LINE__, (msg));       \
+    } while (0)
+
+// ---- fiber.round-trip ----------------------------------------------------------------------
+
+struct Ping {
+    u64 to_fiber = 0;
+    u64 from_fiber = 0;
+    int rounds = 0;
+};
+
+void ping_entry(void* arg) {
+    auto* p = static_cast<Ping*>(arg);
+    // Values live across every switch: the callee-saved registers must come back intact.
+    u64 sum = 0, product = 1, last = 0;
+    for (int i = 0; i < p->rounds; ++i) {
+        sum += p->to_fiber;
+        product = product * 3 + p->to_fiber;
+        last = p->to_fiber;
+        p->from_fiber = p->to_fiber * 2 + 1;
+        Fiber::yield();
+    }
+    p->from_fiber = sum ^ product ^ last;
+}
+
+void fiber_round_trip() {
+    Fiber f;
+    for (int run = 0; run < 3; ++run) {  // the same fiber restarted after finishing
+        Ping p{.rounds = 1000};
+        f.start(&ping_entry, &p);
+        u64 sum = 0, product = 1, last = 0;
+        for (int i = 0; i < p.rounds; ++i) {
+            p.to_fiber = static_cast<u64>(i) * 7 + static_cast<u64>(run);
+            CHECK(!f.resume());
+            CHECK_MSG(p.from_fiber == p.to_fiber * 2 + 1, "round " + std::to_string(i) + ": wrong reply");
+            sum += p.to_fiber;
+            product = product * 3 + p.to_fiber;
+            last = p.to_fiber;
+        }
+        CHECK(f.resume());  // finishes
+        CHECK(p.from_fiber == (sum ^ product ^ last));
+        CHECK(f.resume());  // a finished fiber stays finished
+    }
+}
+
+// ---- fiber.fp-control ----------------------------------------------------------------------
+// x86-64 System V: MXCSR's control bits and the x87 control word are callee-saved; the switch
+// keeps them per context, and a new fiber starts with the defaults (0x1F80, 0x037F).
+
+constexpr std::uint32_t kMxcsrRounding = 0x6000;  // RC, bits 13-14
+constexpr std::uint16_t kX87Rounding = 0x0C00;    // RC, bits 10-11
+
+std::uint16_t x87_cw() {
+    std::uint16_t cw;
+    asm volatile("fnstcw %0" : "=m"(cw));
+    return cw;
+}
+void set_x87_cw(std::uint16_t cw) { asm volatile("fldcw %0" : : "m"(cw)); }
+
+struct FpProbe {
+    std::uint32_t mxcsr_at_start = 0;
+    std::uint16_t x87_at_start = 0;
+    std::uint32_t mxcsr_after_yield = 0;
+    std::uint16_t x87_after_yield = 0;
+};
+
+void fp_entry(void* arg) {
+    auto* p = static_cast<FpProbe*>(arg);
+    p->mxcsr_at_start = _mm_getcsr();
+    p->x87_at_start = x87_cw();
+    // Round down (01) in this fiber.
+    _mm_setcsr((_mm_getcsr() & ~kMxcsrRounding) | 0x2000);
+    set_x87_cw(static_cast<std::uint16_t>((x87_cw() & ~kX87Rounding) | 0x0400));
+    Fiber::yield();
+    p->mxcsr_after_yield = _mm_getcsr();
+    p->x87_after_yield = x87_cw();
+}
+
+void fiber_fp_control() {
+    const std::uint32_t mxcsr0 = _mm_getcsr();
+    const std::uint16_t x870 = x87_cw();
+    // Round toward zero (11) in the caller.
+    const std::uint32_t mine_mxcsr = (mxcsr0 & ~kMxcsrRounding) | 0x6000;
+    const auto mine_x87 = static_cast<std::uint16_t>((x870 & ~kX87Rounding) | 0x0C00);
+    _mm_setcsr(mine_mxcsr);
+    set_x87_cw(mine_x87);
+
+    FpProbe p;
+    Fiber f;
+    f.start(&fp_entry, &p);
+    CHECK(!f.resume());
+    const std::uint32_t caller_mxcsr = _mm_getcsr();
+    const std::uint16_t caller_x87 = x87_cw();
+    CHECK(f.resume());
+    const std::uint32_t caller_mxcsr2 = _mm_getcsr();
+    const std::uint16_t caller_x872 = x87_cw();
+    _mm_setcsr(mxcsr0);
+    set_x87_cw(x870);
+
+    CHECK_MSG((p.mxcsr_at_start & 0xFFC0) == 0x1F80, "a new fiber does not start with the default MXCSR");
+    CHECK_MSG(p.x87_at_start == 0x037F, "a new fiber does not start with the default x87 control word");
+    CHECK_MSG(caller_mxcsr == mine_mxcsr && caller_mxcsr2 == mine_mxcsr, "the caller's MXCSR was not kept");
+    CHECK_MSG(caller_x87 == mine_x87 && caller_x872 == mine_x87, "the caller's x87 control word was not kept");
+    CHECK_MSG((p.mxcsr_after_yield & kMxcsrRounding) == 0x2000, "the fiber's MXCSR was not kept across a yield");
+    CHECK_MSG((p.x87_after_yield & kX87Rounding) == 0x0400, "the fiber's x87 control word was not kept across a yield");
+}
+
+// ---- fiber.drop-no-leak --------------------------------------------------------------------
+// A model run the checker drops leaves its fiber unfinished. Under ASan each such fiber holds
+// a fake stack, which only the fiber itself can release; before Fiber::abandon() every dropped
+// run leaked one (one S2 case reached 10 GB). Drop many runs that hold frames with escaping
+// locals (so they live on the fake stack), through both start() and ~Fiber(), and bound the
+// growth of the resident set.
+
+u64 resident_bytes() {
+    std::FILE* f = std::fopen("/proc/self/statm", "r");
+    if (f == nullptr) return 0;
+    unsigned long size = 0, resident = 0;
+    int n = std::fscanf(f, "%lu %lu", &size, &resident);
+    std::fclose(f);
+    return n == 2 ? static_cast<u64>(resident) * 4096 : 0;
+}
+
+// The frame's address escapes, so under ASan the frame lives on the fake stack.
+void escape(std::byte* p) { asm volatile("" : : "r"(p) : "memory"); }
+
+[[gnu::noinline]] void park() {
+    for (;;) Fiber::yield();  // never finishes: always dropped
+}
+
+[[gnu::noinline]] void deep(int depth) {
+    std::array<std::byte, 2048> frame{};
+    escape(frame.data());
+    if (depth == 0)
+        park();
+    else
+        deep(depth - 1);
+    escape(frame.data());
+}
+
+void drop_entry(void*) { deep(6); }
+
+void fiber_drop_no_leak() {
+    auto run_drops = [](int n) {
+        Fiber reused;
+        for (int i = 0; i < n; ++i) {
+            reused.start(&drop_entry, nullptr);  // drops the previous run
+            CHECK(!reused.resume());
+            CHECK(!reused.resume());
+            if (i % 8 == 0) {  // and through the destructor
+                Fiber gone;
+                gone.start(&drop_entry, nullptr);
+                CHECK(!gone.resume());
+            }
+        }
+    };
+    run_drops(2000);  // warm up: allocator pools, the first fake stacks
+    const u64 before = resident_bytes();
+    run_drops(20000);
+    const u64 after = resident_bytes();
+    const u64 grew = after > before ? after - before : 0;
+    std::printf("  resident set: %llu MB before, %llu MB after 20000 + 2500 dropped runs\n",
+                static_cast<unsigned long long>(before >> 20), static_cast<unsigned long long>(after >> 20));
+    CHECK_MSG(before != 0, "cannot read /proc/self/statm");
+    CHECK_MSG(grew < (u64{64} << 20), "dropped fibers leak: the resident set grew by " +
+                                          std::to_string(grew >> 20) + " MB");
+}
+
+// ---- visited.reference ---------------------------------------------------------------------
+
+u64 splitmix(u64& s) {
+    u64 z = (s += 0x9E3779B97F4A7C15ull);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
+
+struct PairHash {
+    std::size_t operator()(const std::pair<u64, u64>& p) const { return std::hash<u64>{}(p.first * 31 + p.second); }
+};
+
+void visited_reference() {
+    FingerprintSet set;
+    std::unordered_set<std::pair<u64, u64>, PairHash> ref;
+    std::vector<Fingerprint> inserted;
+    u64 seed = 2026;
+    // 1.5M operations: the set starts at 2^16 slots and doubles past a load of 0.7, so it grows
+    // about five times. A third re-insert an earlier key; a quarter of the new keys share `a`
+    // (the probe start) with an earlier key and differ only in `b`, so probe runs get long.
+    for (int i = 0; i < 1'500'000; ++i) {
+        u64 r = splitmix(seed);
+        Fingerprint f;
+        if (!inserted.empty() && r % 3 == 0) {
+            f = inserted[splitmix(seed) % inserted.size()];
+        } else if (!inserted.empty() && r % 4 == 1) {
+            f = {inserted[splitmix(seed) % inserted.size()].a, splitmix(seed) | 1};
+        } else {
+            f = {splitmix(seed), splitmix(seed) | 1};
+        }
+        bool fresh = set.insert(f);
+        bool ref_fresh = ref.insert({f.a, f.b}).second;
+        if (fresh != ref_fresh) {
+            fail(__FILE__, __LINE__, "operation " + std::to_string(i) + ": the set and the reference disagree");
+            return;
+        }
+        if (fresh) inserted.push_back(f);
+    }
+    CHECK(set.size() == ref.size());
+    for (const Fingerprint& f : inserted) {  // every key survived every growth
+        if (set.insert(f)) {
+            fail(__FILE__, __LINE__, "a key was lost in a growth");
+            return;
+        }
+    }
+    CHECK(set.size() == ref.size());
+    std::printf("  %zu distinct keys\n", ref.size());
+}
+
+// ---- replay.* ------------------------------------------------------------------------------
+// A planted failure: message passing with a relaxed flag, whose weak outcome the checker must
+// find, once as a final-state failure and once as an `expect` violation in a thread.
+
+using kaos::check::CheckedWorld;
+using kaos::check::Model;
+using kaos::check::Region;
+using kaos::check::Result;
+using kaos::sync::Order;
+
+struct MpModel {
+    alignas(64) std::array<std::byte, 64> words{};
+    u64 r1 = 0, r2 = 0;
+    Model model;
+
+    explicit MpModel(bool as_violation) {
+        std::byte* x = words.data();
+        std::byte* f = words.data() + 8;
+        model.name = as_violation ? "planted-violation" : "planted-final";
+        model.regions.push_back(Region{words, -1, false, "w"});
+        model.reset = [this] { r1 = r2 = 0; };
+        model.threads = {
+            [x, f] {
+                CheckedWorld::store(x, 1, Order::relaxed);
+                CheckedWorld::store(f, 1, Order::relaxed);
+            },
+            [this, x, f, as_violation] {
+                r1 = CheckedWorld::load(f, Order::relaxed);
+                if (r1 == 1) r2 = CheckedWorld::load(x, Order::relaxed);
+                if (as_violation) kaos::check::expect(!(r1 == 1 && r2 == 0), "saw the flag without the data");
+            },
+        };
+        model.final = [this](std::span<const bool> done, std::span<const std::int64_t>) -> std::optional<std::string> {
+            for (bool d : done)
+                if (!d) return "stranded";
+            if (r1 == 1 && r2 == 0) return "weak outcome: the flag without the data";
+            return std::nullopt;
+        };
+    }
+};
+
+std::vector<std::string> lines_of(const std::string& s) {
+    std::vector<std::string> out;
+    std::size_t from = 0;
+    for (;;) {
+        std::size_t nl = s.find('\n', from);
+        out.push_back(s.substr(from, nl == std::string::npos ? std::string::npos : nl - from));
+        if (nl == std::string::npos) return out;
+        from = nl + 1;
+    }
+}
+
+void replay_reproduces(bool as_violation) {
+    MpModel m(as_violation);
+    ::unsetenv("KAOS_CHECK_REPLAY");
+    Result first = kaos::check::check(m.model);
+    CHECK_MSG(!first.ok, "the planted failure was not found");
+    CHECK_MSG(!first.replay.empty(), "a failure without a replay string");
+    if (first.ok || first.replay.empty()) return;
+
+    ::setenv("KAOS_CHECK_REPLAY", first.replay.c_str(), 1);
+    Result again = kaos::check::check(m.model);
+    ::unsetenv("KAOS_CHECK_REPLAY");
+    CHECK_MSG(!again.ok, "the replay did not fail");
+    CHECK_MSG(again.executions == 1, "a replay ran more than one execution");
+    CHECK_MSG(again.replay == first.replay, "the replay took other choices: " + again.replay);
+
+    // first:  "<name>: <why>", the trace, "replay: KAOS_CHECK_REPLAY=<prefix>"
+    // again:  "<name>: replay <prefix> -> <why>", the trace
+    std::vector<std::string> a = lines_of(first.failure);
+    std::vector<std::string> b = lines_of(again.failure);
+    const std::string why = a[0].substr(m.model.name.size() + 2);
+    const std::string replay_head = m.model.name + ": replay " + first.replay + " -> " + why;
+    CHECK_MSG(b[0] == replay_head, "a different failure: '" + b[0] + "', expected '" + replay_head + "'");
+    CHECK_MSG(a.back() == "  replay: KAOS_CHECK_REPLAY=" + first.replay, "no replay line in the report");
+    a.erase(a.begin());
+    a.pop_back();
+    b.erase(b.begin());
+    CHECK_MSG(!a.empty(), "a failure without a trace");
+    CHECK_MSG(a == b, "the replay's trace differs from the failure's");
+    std::printf("  replay %s: %s (%zu trace lines)\n", first.replay.c_str(), why.c_str(), a.size());
+}
+
+void replay_final() { replay_reproduces(false); }
+void replay_violation() { replay_reproduces(true); }
+
+// ---- the table ------------------------------------------------------------------------------
+
+struct Test {
+    const char* name;
+    void (*run)();
+};
+
+// The CMake registration reads these names (lines of the form `    {"<name>", &`).
+const Test kTests[] = {
+    {"fiber.round-trip", &fiber_round_trip},
+    {"fiber.fp-control", &fiber_fp_control},
+    {"fiber.drop-no-leak", &fiber_drop_no_leak},
+    {"visited.reference", &visited_reference},
+    {"replay.final", &replay_final},
+    {"replay.violation", &replay_violation},
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--list") == 0) {
+        for (const Test& t : kTests) std::printf("%s\n", t.name);
+        return 0;
+    }
+    int failed = 0, ran = 0;
+    for (const Test& t : kTests) {
+        if (argc > 1) {
+            bool wanted = false;
+            for (int k = 1; k < argc; ++k) wanted |= std::strcmp(argv[k], t.name) == 0;
+            if (!wanted) continue;
+        }
+        ++ran;
+        std::printf("TEST %s\n", t.name);
+        std::fflush(stdout);
+        failures = 0;
+        t.run();
+        std::printf("TEST %s %s\n", t.name, failures == 0 ? "OK" : "FAILED");
+        std::fflush(stdout);
+        if (failures != 0) ++failed;
+    }
+    if (argc > 1 && ran == 0) {
+        std::fprintf(stderr, "no test named %s\n", argv[1]);
+        return 1;
+    }
+    return failed;
+}

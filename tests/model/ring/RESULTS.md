@@ -88,8 +88,17 @@ first failure, as Athanor reports them:
 2. **The hardware leg** of Athanor 02 §9 (threshold line against a shared one): not rerun.
 3. Small rings only (1 to 4 slots, 2 or 3 entries, one producer, one consumer); fences dropped
    per thread, not per call site.
-4. LLD-02.8 §8.3's tests of the checker itself (fiber unit tests, the visited set against a
-   reference set, replay, determinism) are not written yet.
+
+## The checker's own tests (§8.3)
+
+`lib/check/tests`, label `check-unit`, in both presets: the fiber switch (a round trip; MXCSR
+and the x87 control word kept per context, a new fiber starting from the defaults; 22,500
+dropped runs growing the resident set by at most 1 MB under ASan), the visited set against
+`std::unordered_set` through 1.5M operations and five growths, replay of a planted failure (as a
+final state and as an `expect` violation) giving the same failure and trace, and two runs of
+`s1.full-1slot` giving identical counts. Each fiber test was checked against a planted break:
+without `Fiber::abandon()` the drop test sees 879 MB of growth; without the MXCSR save the
+floating-point test fails.
 
 ## Findings
 
