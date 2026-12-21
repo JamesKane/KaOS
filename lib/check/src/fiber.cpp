@@ -37,10 +37,37 @@ std::size_t page_size() { return static_cast<std::size_t>(sysconf(_SC_PAGESIZE))
 }  // namespace
 
 Fiber::~Fiber() {
+    abandon();
     if (stack_ != nullptr) munmap(stack_, mapped_);
 }
 
+// ASan gives a fiber a fake stack (for detect_stack_use_after_return) and frees it only when
+// the fiber itself switches away saying it is done: __sanitizer_start_switch_fiber with a null
+// save slot. A run dropped mid-way never says so, and every such run leaked its fake stack:
+// with thousands per check, one model case went from 53 MB to 10 GB. So a live fiber is
+// resumed one last time, and its yield() leaves through leave() instead of returning.
+void Fiber::abandon() {
+#ifdef KAOS_FIBER_ASAN
+    if (!live_) return;
+    abandon_ = true;
+    resume();
+    abandon_ = false;
+#endif
+}
+
+void Fiber::leave() {
+#ifdef KAOS_FIBER_ASAN
+    live_ = false;
+    __sanitizer_start_switch_fiber(nullptr, caller_bottom_, caller_size_);  // this stack is done
+#endif
+    // Save into sp_, never a local: this frame may sit on the fake stack just released. A left
+    // fiber is never resumed, and start() rewrites sp_.
+    kaos_fiber_switch(&sp_, caller_sp_);
+    __builtin_trap();
+}
+
 void Fiber::start(void (*entry)(void*), void* arg) {
+    abandon();
     if (stack_ == nullptr) {
         mapped_ = kStackSize + page_size();
         stack_ = mmap(nullptr, mapped_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
@@ -104,21 +131,18 @@ void Fiber::yield() {
     kaos_fiber_switch(&self->sp_, self->caller_sp_);
 #ifdef KAOS_FIBER_ASAN
     __sanitizer_finish_switch_fiber(self->fake_stack_, &self->caller_bottom_, &self->caller_size_);
+    if (self->abandon_) self->leave();
 #endif
 }
 
 void Fiber::run_entry() {
 #ifdef KAOS_FIBER_ASAN
     __sanitizer_finish_switch_fiber(nullptr, &caller_bottom_, &caller_size_);
+    live_ = true;
 #endif
     entry_(arg_);
     finished_ = true;
-#ifdef KAOS_FIBER_ASAN
-    __sanitizer_start_switch_fiber(nullptr, caller_bottom_, caller_size_);  // this stack is done
-#endif
-    void* discard = nullptr;
-    kaos_fiber_switch(&discard, caller_sp_);
-    __builtin_trap();  // a finished fiber is never resumed
+    leave();
 }
 
 }  // namespace kaos::check

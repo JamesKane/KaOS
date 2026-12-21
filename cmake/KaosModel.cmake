@@ -90,14 +90,6 @@ function(kaos_add_model exe)
       add_test(NAME ${c} COMMAND ${short_launch} $<TARGET_FILE:${exe}> ${c})
       set_tests_properties(${c} PROPERTIES LABELS model-short)
     endif()
-    if("address" IN_LIST KAOS_HOST_SANITIZE)
-      # A run the checker drops mid-way strands its fiber's ASan fake stack: Fiber::start()
-      # forgets it (lib/check/src/fiber.cpp), and ASan frees a fake stack only from the fiber
-      # that owns it. Thousands of dropped runs took one case from 53 MB to 10 GB. Until the
-      # checker unwinds dropped fibers, model tests go without stack-use-after-return checks.
-      set_tests_properties(${c} PROPERTIES
-        ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=0")
-    endif()
     if(M_LITMUS)
       set_tests_properties(${c} PROPERTIES FIXTURES_SETUP checker_litmus)
     else()
