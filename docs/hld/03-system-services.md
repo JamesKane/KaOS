@@ -357,6 +357,14 @@ with one addition at the end:
    (Athanor 05 §4, §8).
 6. `init` calls the reset or power-off `Trap` that `device_manager` handed it.
 
+**Force quit** uses step 2's alert for one application. When the user closes a window that is
+not responding ([HLD-07](07-graphics.md) §4.6, HLD-07-D23), the app_server sends the
+registrar a request naming the team. The registrar accepts it from the app_server only,
+shows the alert (**Force quit** or **Cancel**, saying that all the program's windows will
+close), and on Force quit ends the team with the `Domain` handle it has held since launch
+(§4.5.2). If the window responds first, the app_server withdraws the request and the alert
+closes. The app_server never holds `KILL`, and nothing but the user's answer ends the team.
+
 ### 4.6 Service discovery
 
 A program never names a server by a guessable id (R-03.2). It finds:
@@ -574,7 +582,7 @@ built, efficiency hints (§4.7) are how background work reaches them.
 | Startup block and capability table | Exact layout, versioning, the slot-name table, how `argv`/`envp` and inherited file descriptors are encoded |
 | `init` service table and supervisor | File format, dependency and readiness protocol, safe mode profile |
 | Loader service protocol | Requests, the text cache key and invalidation, the checks on an image, add-on loading |
-| Registrar protocols | Message codes and fields for roster, launch, lookup, MIME, clipboard, policy, shutdown |
+| Registrar protocols | Message codes and fields for roster, launch, lookup, MIME, clipboard, policy, shutdown, force quit (request and withdrawal) |
 | Policy store and manifest | Manifest schema, policy file format, the BLAKE3-256 hash of an executable, the consent dialog's flow |
 | Priority mapping | Final numbers, the real-time budget defaults, the core-class hints |
 | Crash report | File format, the fault forwarding protocol to a team's own handler |

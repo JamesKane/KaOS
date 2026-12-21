@@ -765,7 +765,7 @@ measured there and set §9 of the architecture's budget.
 | **LLD-06.2 vfs and fs session protocol** | Every call and ring operation with its arguments and statuses; fids, rights and floors; `walk` results; export and redeem; mount crossing; restart and reconnection after a server crash; limits |
 | **LLD-06.3 KFS on-disk format** | Superblock, block pointer, tree node and every item layout; feature flags; checksum fields; inline data and attribute sizes; index key encoding per type, with case folding; the reserved snapshot fields |
 | **LLD-06.4 KFS transactions and allocation** | Transaction life cycle, commit steps and their ordering, deferred frees, allocation groups, reservation arithmetic, metadata duplication, orphan handling, scrub, the defragmenter's choice of files and its thresholds, `kfs_check` |
-| **LLD-06.5 Query language** | Grammar, value types and coercion, wildcard semantics, index selection, the scan mode, result tokens, live query matching |
+| **LLD-06.5 Query language** | Grammar, value types and coercion, wildcard semantics, `~=` and `!~=` (folding, wildcards and classes under folding, their `BQuery` operators), index selection, the scan mode, result tokens, live query matching |
 | **LLD-06.6 Notifications** | Node monitor and live query message fields, queue bounds, overflow notice, ordering guarantees |
 | **LLD-06.7 bootfs server** | How the bootfs server serves the image to the vfs and Storage Kit. The **format** is [LLD-01.7](../lld/01.7-bootfs.md) |
 | **LLD-06.9 Attribute archive** | The pax keyword and its value encoding (names, type codes, binary values), what the lossy-copy check ignores, the Storage Kit call and its result |

@@ -129,9 +129,9 @@ Verdicts: **K** kept (same class and meaning, modernised signatures), **C** chan
 | Class | Verdict | Note |
 |---|---|---|
 | `entry_ref`, `node_ref` | C | Keep their `dev_t`/`ino_t` fields as identifiers only; `entry_ref` gains a capability slot (an exported badge) without which it cannot be opened ([HLD-06](06-storage.md) §4) |
-| `BEntry`, `BNode`, `BFile`, `BDirectory`, `BSymLink`, `BPath`, `BStatable` | K | 64-bit sizes; operations confined to the namespace |
+| `BEntry`, `BNode`, `BFile`, `BDirectory`, `BSymLink`, `BPath`, `BStatable` | K | 64-bit sizes; operations confined to the namespace. `BFile::Preallocate()` (**N**) asks for contiguous space ahead of writing (HLD-06 §4.8.10) |
 | `BVolume`, `BVolumeRoster` | K | Only volumes in the namespace |
-| `BQuery` (and live queries) | K | Results limited to what the caller may name |
+| `BQuery` (and live queries) | K | Results limited to what the caller may name; case-blind operators `~=` and `!~=` (**N**, HLD-06-D15) |
 | `BNodeInfo`, `BAppFileInfo`, `BMimeType` | K | |
 | `BResources` | C | Reads the `.kaos.rsrc` ELF section (KD-13) |
 | `BFilePanel`, `BRefFilter` | C | Runs in the powerbox server (architecture §4.3) |
@@ -259,6 +259,9 @@ nobody can name correctly in advance, and BeOS broke binaries anyway.
 - `B_CAPABILITY_TYPE` (`'CAPS'`) is **N**: a capability carried in a `BMessage`.
 - System message constants (`B_QUIT_REQUESTED`, `B_REFS_RECEIVED`, `B_MOUSE_DOWN` …) keep
   BeOS values.
+- New in KaOS: the error **`B_WOULD_DEADLOCK`**, the value of `EDEADLK` (HLD-04-D10), and the
+  message **`B_INPUT_LOST`** (HLD-07-D22). The LLD that first needs a new code fixes its
+  value (the looper internals LLD, LLD-G1); LLD-11.2 collects them.
 
 ### 4.9 Time and sizes (KD-15)
 
@@ -336,7 +339,7 @@ state (KD-19) never appears in an API type.
 | LLD | Must settle |
 |---|---|
 | LLD-11.1 Kit ABI rules and tooling | Version-script format, the ABI dump tool (Clang-based), `B_ABI_OPEN` marking, the release check |
-| LLD-11.2 Error and type code tables | The full `status_t` and type-code lists, their `errno` correspondence |
+| LLD-11.2 Error and type code tables | The full `status_t` and type-code lists, their `errno` correspondence; collects the codes earlier LLDs fixed (§4.8) |
 | LLD-11.3 Add-on ABI record | `kaos_addon_abi` layout, per-kind entry points and versions |
 | LLD-11.4 KaOS Book tooling | Comment syntax, extractor, output format, example tests |
 | LLD-11.5 Standard commands | The command table (commands, menus, order, shortcut letters), the standard-item API, collision rules, how the table reaches the global menu bar's model |

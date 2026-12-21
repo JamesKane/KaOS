@@ -192,12 +192,14 @@ ticked.
 | [ ] | P2.devices | device_manager and libdriver | XL | P2.llds, P1.exit | HLD-05 |
 | [ ] | P2.drivers | Console, virtio block and net drivers | L | P2.devices | HLD-05 |
 | [ ] | P2.storage | VFS, KFS, the bootfs server, the Storage Kit | XL | P2.drivers, P2.messaging | HLD-06 |
+| [ ] | P2.defrag | KFS's online defragmenter, with the ageing test | M | P2.storage | LLD-06.4, HLD-06-D14 |
+| [ ] | P2.attrarchive | The lossy-copy check, the pax attribute archive, the warnings in `cp` and `mv` | M | P2.storage, P2.shell | LLD-06.9, HLD-06-D16 |
 | [ ] | P2.shell | A shell on QEMU | M | P2.libroot, P2.storage, P2.services | Charter §9 |
 | [ ] | P2.boardkit | SD image and the board harness | M | P2.llds | LLD-12.3, LLD-12.4 |
 | [ ] | P2.k1 | The kernel on the Orange Pi RV2: non-coherent streams, PLIC, 8 harts | L | P1.exit, P2.boardkit | HLD-01, HLD-02 §6 |
 | [ ] | P2.board | S3, S4 on the RV2; S1 hardware leg on the K1; S6 and S8 board legs | M | P2.k1, P2.spikes | HLD-02 §7.1 |
 | [ ] | P2.serial | A serial shell on the RV2 | M | P2.k1, P2.shell | Charter §9 |
-| [ ] | P2.exit | **P2 exit** | gate | P2.clone, P2.board, P2.serial | Charter §9 |
+| [ ] | P2.exit | **P2 exit** | gate | P2.clone, P2.board, P2.serial, P2.defrag, P2.attrarchive | Charter §9 |
 
 ## P3: Desktop
 
@@ -214,8 +216,9 @@ ticked.
 | [ ] | P3.kit | The Interface Kit, with the standard commands, theme roles and symbols | XL | P3.appserver, P3.text, P3.themeengine | HLD-07, HLD-11, LLD-11.5 |
 | [ ] | P3.wm | Window management: looks, workspaces, menu-bar modes, the interim plain theme | L | P3.kit | LLD-G6, KD-20, KD-22 |
 | [ ] | P3.winmem | The usable area and strip reservation, window memory, tile presets and edge-drag tiling | M | P3.wm | LLD-G6, HLD-07-D16, D17 |
-| [ ] | P3.tracker | Tracker and Deskbar, with the `BDeskbar` shelf API and its strip reservation | XL | P3.kit, P2.storage | HLD-06, HLD-07, HLD-11-D12 |
-| [ ] | P3.exit | **P3 exit: the desktop on QEMU and the RV2's HDMI** | gate | P3.input, P3.winmem, P3.tracker, P2.exit | Charter §9 |
+| [ ] | P3.hung | Windows that do not respond: detection, the title state, force quit through the registrar | S | P3.wm, P2.services | LLD-G6, HLD-07-D23, HLD-03 §4.5.4 |
+| [ ] | P3.tracker | Tracker and Deskbar, with the `BDeskbar` shelf API and its strip reservation, and the question before a copy that loses attributes | XL | P3.kit, P2.storage, P2.attrarchive | HLD-06, HLD-07, HLD-11-D12 |
+| [ ] | P3.exit | **P3 exit: the desktop on QEMU and the RV2's HDMI** | gate | P3.input, P3.winmem, P3.hung, P3.tracker, P2.exit | Charter §9 |
 
 ## P4: Media and network
 
