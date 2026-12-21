@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-07 — Graphics, Windows and Input
 
-> **Status:** Accepted (2026-12-21); version 2 in Review (HIG-D9 to D13: window memory,
+> **Status:** Accepted, version 2 (2026-12-21). Version 2 carries HIG-D9 to D13 (window memory,
 > the usable area, tile presets, the theme schema and packages, effects, the shortcut
 > layer; HLD-07-D16 to D21). **Implements:** G-1, G-4, KD-7, KD-8, KD-10, KD-14,
 > KD-16, KD-17, KD-22. **Depends on:** [01-architecture](../01-architecture.md),
