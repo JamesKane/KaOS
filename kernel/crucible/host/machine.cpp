@@ -316,9 +316,27 @@ RunResult HostMachine::run_until_quiescent(std::uint64_t max_steps)
 std::vector<std::string> HostMachine::check_tlb() const
 {
     std::vector<std::string> out;
+    constexpr std::uint64_t perms = PTE_R | PTE_W | PTE_X | PTE_U;
+    for (const HostCore& k : cores_)
+        for (const TlbEntry& e : k.tlb.entries) {
+            // T4: an entry under the number this core now runs, filled from another space: the
+            // number was given again without the old generation's entries flushed.
+            if (!e.global && k.root != 0 && e.asid == k.asid && e.root != k.root)
+                out.push_back(fmt("asid %u reused with old-generation entries on core %u (va %#llx)", e.asid, k.id,
+                                  (unsigned long long)e.page));
+            // T5: a global entry the kernel tables no longer allow: a kernel mapping changed and no
+            // global flush reached this core.
+            if (e.global) {
+                const Walk w = walk(reader(), cfg_.paging, e.root, e.page);
+                if (!w.ok || pte_pa(w.pte) != pte_pa(e.pte) || (e.pte & perms & ~w.pte) != 0)
+                    out.push_back(fmt("kernel mapping changed without a global flush: core %u va %#llx", k.id,
+                                      (unsigned long long)e.page));
+            }
+        }
     if (freed_.empty()) return out;
     for (const HostCore& k : cores_) {
         for (const TlbEntry& e : k.tlb.entries) {   // T1
+            if (e.global) continue;   // the direct map covers every frame, freed or not; T5 covers kernel entries
             const std::uint64_t first = pte_pa(e.pte) >> 12, n = leaf_bytes(e.level) >> 12;
             auto it = freed_.lower_bound(first);
             if (it != freed_.end() && it->first < first + n)

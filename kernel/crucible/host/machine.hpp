@@ -146,7 +146,7 @@ public:
 
     // ---- Checks (§4.4, §4.6, §4.8): each returns its findings; the automatic ones (T1, T3,
     // lost wakeups, physical accesses) are also collected in failures() after every delivery.
-    std::vector<std::string> check_tlb() const;                       // T1, T3
+    std::vector<std::string> check_tlb() const;                       // T1, T3, T4, T5
     std::vector<std::string> check_unmapped(std::uint16_t asid, VirtAddr va, std::uint64_t len) const;  // T2
     std::vector<std::string> check_lines() const { return intc_.check(); }
     std::vector<std::string> check_dma() const { return dma_.violations(); }

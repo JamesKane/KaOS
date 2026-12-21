@@ -11,6 +11,7 @@
 #include "facts/facts.hpp"
 #include "kmem.hpp"
 #include "sbi_early.hpp"
+#include "kspace.hpp"
 #include "trap_kernel.hpp"
 #include "trap_selftest.hpp"
 
@@ -126,6 +127,12 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
     const CacheFacts cache = cache_probe(g_facts);
     cache::set_facts(cache);
     probe_vlenb(hart.ext.has(kaos::boot::Ext::v));
+
+    // M3.tables: the ASID probe and allocator; the upper half is sealed before the first user
+    // space (LLD-01.5 §4.6, §4.8; boot step 13's place).
+    g_svinval = hart.ext.has(kaos::boot::Ext::svinval);
+    tlb_init(1);
+    seal_upper_half();
     trap_selftest(g_core0, g_facts, cache);
 }
 

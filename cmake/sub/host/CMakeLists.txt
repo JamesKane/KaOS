@@ -231,6 +231,24 @@ foreach(c "1;host_tlb;stale_after_free;stale translation: core 1 asid 5 va 0x400
   set_tests_properties(host_test.control-${flaw} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
+# ---- M3.tables: user spaces and ASIDs on Crucible-Host (LLD-01.5 §8, LLD-01.8 T2-T5) ----
+kaos_add_ktest(sv_test SOURCES ${S}/tests/host/crucible/sv_test.cpp LIBS kaos_crucible_host LABELS h1)
+target_include_directories(sv_test PRIVATE ${S}/kernel/crucible/rv64)
+foreach(c "pbmt;KAOS_SV_FLAW_PBMT_SWAP;sv;encode;KTEST sv/encode FAIL"
+          "index;KAOS_SV_FLAW_INDEX;sv;walk_golden_sv39;sv39 golden: "
+          "large;KAOS_SV_FLAW_LARGE_UNALIGNED;sv;large_split;an unaligned run mapped to the wrong frame"
+          "upper;KAOS_SV_FLAW_SKIP_511;sv;upper_half;upper_half_mismatch"
+          "reserve;KAOS_ASID_FLAW_NO_RESERVE;tlb;asid_rollover;duplicate number|reused with old-generation"
+          "remote;KAOS_HOST_TLB_FLAW_NO_REMOTE_FLUSH;tlb;asid_rollover;asid [0-9]+ reused with old-generation entries")
+  list(POP_FRONT c name def suite case regex)
+  add_executable(sv_test_flaw_${name} ${S}/tests/host/crucible/sv_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(sv_test_flaw_${name} PRIVATE kaos_ktest kaos_crucible_host)
+  target_include_directories(sv_test_flaw_${name} PRIVATE ${S}/kernel/crucible/rv64)
+  target_compile_definitions(sv_test_flaw_${name} PRIVATE ${def}=1)
+  add_test(NAME sv_test.control-${name} COMMAND $<TARGET_FILE:sv_test_flaw_${name}> --suite ${suite} --case ${case})
+  set_tests_properties(sv_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
+
 # The litmus tests under herd7's RISC-V model (LLD-01.3 §8.1): pinned in tools/versions.txt.
 find_program(KAOS_HERD7 herd7 HINTS $ENV{KAOS_HERD7_DIR} $ENV{HOME}/.opam/default/bin)
 if(NOT KAOS_HERD7)

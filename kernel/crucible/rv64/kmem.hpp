@@ -62,10 +62,6 @@ u32 boot_alloc(u64 pages, u64 align = 1);
 u32 frame_alloc(bool zero);   // 0: none left
 void frame_free(u32 pfn);
 
-// After boot, until M3.tables' sv:: interface: a mapping in the kernel's root whose tables come
-// from frame_alloc, then a full sfence. The trap self-test's user pages (in the lower half).
-sv::KStatus kmap_late(u64 va, u64 pa, u64 len, u64 perm);
-
 // One page at KVA_BOOT_WINDOW's last slot with the leaf bits `perm` (the boot probes' scratch
 // translation, LLD-01.3 §4.8), and its removal. One at a time.
 uptr scratch_map(u64 pa, u64 perm);

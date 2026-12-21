@@ -16,6 +16,7 @@
 #include "boot.hpp"
 #include "facts/facts.hpp"
 #include "kmem.hpp"
+#include "kspace.hpp"
 #include "sbi_early.hpp"
 #include "trap_kernel.hpp"
 #include "utest_layout.h"
@@ -50,6 +51,8 @@ u64 g_saves_before;
 bool g_has_v;
 CacheFacts g_cache;
 u64 g_dump[(64 + 32 * 128) / 8];
+sv::Space g_space, g_space2;   // the program's, and a second for the ASID switch
+sv::Gather g_gather;
 
 u64 uva(const char* label) { return UTEST_CODE + u64(label - utest_image); }
 
@@ -108,6 +111,54 @@ void print_bool(const char* k, bool v)
     sbi_early::puts(v ? "1" : "0");
 }
 
+// LLD-01.5 on the hardware: the tables translate, a second space under its own ASID sees its own
+// page at the same address, and an unmap flushed by address faults the next access.
+void space_checks()
+{
+    KernelPhys ph;
+    FrameTables al;
+    const sv::Translation t = sv::translate(g_space, ph, UTEST_DATA);
+    expect(t.ok && t.level == 0 && (t.pte & PTE_U) && (t.pte & PTE_W) && !(t.pte & PTE_G), "space-translate", t.pte);
+    const u32 mark1 = 0x1111'0001, mark2 = 0x2222'0002;
+    expect(copy_to_user(UTEST_DATA, &mark1, 4).status == 0, "space-mark", 1);
+
+    expect(space_create(g_space2, 2) == sv::Status::ok, "space2-create", 0);
+    const u32 p = frame_alloc(true);
+    expect(p != 0, "space2-frame", 0);
+    *reinterpret_cast<u32*>(dmap_va(mem::pa_of(p))) = mark2;
+    expect(sv::map(g_space2, ph, al, UTEST_DATA, mem::pa_of(p), 4096, sv::ProtR, sv::Attr::Cached, 0, false) ==
+               sv::Status::ok,
+           "space2-map", 0);
+    u32 got = 0;
+    g_tlb.switch_to(g_space2);
+    expect(user_load_u32(UTEST_DATA, &got).status == 0 && got == mark2, "space2-read", got);
+    g_tlb.switch_to(g_space);
+    expect(user_load_u32(UTEST_DATA, &got).status == 0 && got == mark1, "space1-read", got);
+    expect(g_tlb.flush_mode() || (g_space.asid & 0xFFFF) != (g_space2.asid & 0xFFFF), "asid-distinct", g_space2.asid);
+
+    const u64 leaves = g_space.leaves;
+    const sv::StepResult r = sv::unmap(g_space, ph, al, UTEST_DATA, 2 * 4096, g_gather);
+    expect(r.st == sv::Status::ok && r.next == UTEST_DATA + 2 * 4096 && g_gather.n == 2 && !g_gather.all,
+           "unmap", g_gather.n);
+    expect(g_space.leaves == leaves - 2 && g_gather.n_leaf_frames == 2, "unmap-leaves", g_space.leaves);
+    g_tlb.flush(g_gather);
+    sv::release_tables(g_gather, al, g_space.domain);
+    for (u32 i = 0; i < g_gather.n_leaf_frames; i++) frame_free(u32(g_gather.leaf_frames[i] >> 12));
+    const CopyResult f = user_load_u32(UTEST_DATA, &got);
+    expect(f.status == 1 && f.address == UTEST_DATA, "unmap-fault", f.status);
+
+    sbi_early::puts("KaOS space: asid_bits=");
+    sbi_early::puthex(g_tlb.asid_bits());
+    sbi_early::puts(g_tlb.flush_mode() ? " mode=flush" : " mode=asid");
+    sbi_early::puts(" asid=");
+    sbi_early::puthex(g_space.asid);
+    sbi_early::puts(" asid2=");
+    sbi_early::puthex(g_space2.asid);
+    sbi_early::puts(" tables=");
+    sbi_early::puthex(g_space.tables);
+    sbi_early::puts(" switch=ok unmap=ok\r\n");
+}
+
 // The kernel side, after the threads: user copies (§4.7) and the trap guard (LLD-01.3 §4.7).
 [[noreturn]] void finish()
 {
@@ -139,6 +190,7 @@ void print_bool(const char* k, bool v)
                !user_range_ok(~u64(0) - 4, 8) && !user_range_ok(0, 8),
            "validation", 0);
     expect(guarded_ebreak() == (1 | (3 << 8)), "guard", 0);
+    space_checks();
 
     sbi_early::puts("KaOS trap: user=ok fp=ok vec=");
     sbi_early::puts(g_has_v ? "ok" : "none");
@@ -309,11 +361,15 @@ void enter_upcall(Core& c, const Cause& cause, Frame& f) { enter(c, cause, f); }
     const u64 size = u64(utest_end - utest_image);
     if (size > UTEST_CODE_PAGES * 4096) fail("utest-size", size);
     struct Region {
-        u64 va, pages, perm;
+        u64 va, pages;
+        u8 prot;
     } const regions[] = {
-        {UTEST_CODE, UTEST_CODE_PAGES, PTE_V | PTE_R | PTE_X | PTE_U | PTE_A | PTE_D},
-        {UTEST_DATA, (UTEST_MAPPED_END - UTEST_DATA) / 4096, PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D},
+        {UTEST_CODE, UTEST_CODE_PAGES, sv::ProtR | sv::ProtX},
+        {UTEST_DATA, (UTEST_MAPPED_END - UTEST_DATA) / 4096, sv::ProtR | sv::ProtW},
     };
+    if (space_create(g_space, 1) != sv::Status::ok) fail("space-create", 0);
+    KernelPhys ph;
+    FrameTables al;
     for (const Region& r : regions)
         for (u64 i = 0; i < r.pages; i++) {
             const u32 p = frame_alloc(true);
@@ -324,8 +380,11 @@ void enter_upcall(Core& c, const Cause& cause, Frame& f) { enter(c, cause, f); }
                     std::memcpy(reinterpret_cast<void*>(dmap_va(mem::pa_of(p))), utest_image + off,
                                 size - off < 4096 ? size - off : 4096);
             }
-            if (kmap_late(r.va + i * 4096, mem::pa_of(p), 4096, r.perm) != sv::KStatus::ok) fail("utest-map", r.va);
+            if (sv::map(g_space, ph, al, r.va + i * 4096, mem::pa_of(p), 4096, r.prot, sv::Attr::Cached, 0, false) !=
+                sv::Status::ok)
+                fail("utest-map", r.va + i * 4096);
         }
+    g_tlb.switch_to(g_space);
     // An external vector area where vlenb is past the inline 1 KiB.
     if (g_vlenb > VEC_INLINE_MAX_VLENB)
         for (auto& t : g_t) {

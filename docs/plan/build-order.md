@@ -80,7 +80,7 @@ ticked.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | M3.tables | Sv39/48 table code, `PBMT`, A/D, ASID generations | L | M1.ktables, M2.host | LLD-01.5 |
+| [x] | M3.tables | Sv39/48 table code, `PBMT`, A/D, ASID generations | L | M1.ktables, M2.host | LLD-01.5 |
 | [ ] | M3.harts | HSM bring-up of the secondary harts, per-core records | M | M2.trap, M1.dt | LLD-01.1 |
 | [ ] | M3.plic | PLIC and IPIs | M | M2.trap, M1.dt | LLD-01.4 |
 | [ ] | M3.shoot | TLB shootdown; `tlb.order` and `asid.fastpath` models | M | M3.tables, M3.plic, B.model | LLD-01.5, LLD-02.8 |
@@ -282,7 +282,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-20 | open | M2.host | `kaos::core::enter` replaces Crucible-Host's stand-in upcall, with LLD-01.2's `Frame` and causes; `kernel/core/crucible.hpp`'s free functions route to `current_machine()`; the `kaos_core_host` targets and the architecture link check (LLD-01.8 §4.12). Moved from M2.trap: the core's `enter` comes with the core's threads; M2.trap gave `Frame`, `Cause` and `decode` in `trap.hpp`, which build for the host | M5.threads |
 | D-21 | open | M2.host | Crucible-Host's user threads and scripts, `resume_user` binding by entry `pc`, `user_copy` and its injected faults (LLD-01.8 §4.5, §4.9); the threaded mode, `host.threaded.smoke`, and the `direct_syscall` hook (§4.11) | M5.threads |
 | D-22 | open | M2.host | Crucible-Host's checked mode and `kaos_core_host_checked` (LLD-01.8 §4.10) | M7.models |
-| D-23 | open | M2.host | The kernel's `sv/` table code built into Crucible-Host; TLB checks T4 (ASID rollover) and T5 (kernel mappings) and `host.asid.rollover` (LLD-01.8 §4.4, §8) | M3.tables |
+| D-23 | closed | M2.host | The kernel's `sv/` table code built into Crucible-Host; TLB checks T4 (ASID rollover) and T5 (kernel mappings) and `host.asid.rollover` (LLD-01.8 §4.4, §8) | M3.tables |
 | D-24 | closed | M4.arenas | The pin half of LLD-02.3 over `lib/object`'s table: `try_pin`, `unpin`, `add_ref`, `release_ref`, `create` (§4.4), destroy parts 1 and 2 with `arena_give` and `arena_retire`, `Pinned`, and `lookup`, `install`, `cap_close`, `cap_attenuate`, `cap_copy` composed from `resolve` and the `table_*` halves; §5.1's `load32`, `fetch_add32`, `pin_limit`; the §6 rows that need a pin | M4.pins |
 | D-25 | open | M4.arenas | Scenarios O-7 (the table seqlock, with `TableFlaws`' `lookup_no_reread` and `install_w0_first` as its flaws) and O-8 (stale close) on the checker (LLD-02.3 §8.2) | M4.models |
 | D-26 | open | M4.arenas | The kernel's object bring-up: each arena's 1 GiB window in `KVA_ARENAS` committed for `profile()`'s capacities, the profile's `G` and `D` from the boot facts, `kaos.arena.<kind>=N` and `/chosen/kaos,arena-<kind>`, `check_profile()` failures as panics, the platform report lines, the per-core koid blocks; the M4 boot self-test (LLD-02.3 §4.15, §8.3) | M4.done |
@@ -292,7 +292,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-30 | open | M4.pins | The object lock (LLD-02.3 §7.1): a 32-bit ticket lock in the header's `lock` word, since the world's lock is 64-bit; first needed by the `Domain` life lock | M5.threads |
 | D-31 | open | M4.pins | The `Domain` kind's hooks for `Kernel` (`domain_table`, `domain_live`, `charge`, `uncharge` with §4.13's counters) and its body (LLD-02.3 §3.6, §5.5) | M5.threads |
 | D-32 | open | M4.pins | LLD-02.1's call table gives `cap_close` only `a0 h`, but LLD-02.3 §4.9 closes with a `DESTROY` flag: add the flags argument to the ABI | M5.calls |
-| D-33 | open | M1.ktables | `sv/`'s user-space interface (LLD-01.5 §5.2) beside `ktables.hpp`; `g_upper_sealed` set at boot step 13 and the debug check at every `space_create` that a user root's kernel entries equal the kernel root's (`sv_upper_half`, LLD-01.5 §4.8, §8) | M3.tables |
+| D-33 | closed | M1.ktables | `sv/`'s user-space interface (LLD-01.5 §5.2) beside `ktables.hpp`; `g_upper_sealed` set at boot step 13 and the debug check at every `space_create` that a user root's kernel entries equal the kernel root's (`sv_upper_half`, LLD-01.5 §4.8, §8) | M3.tables |
 | D-34 | open | M1.ktables | Boot step 9's per-core areas for every usable core and core 0's move to its per-core stack (`switch_stack`, LLD-01.1 §3.3, §4.6) | M3.harts |
 | D-35 | open | M1.ktables | `kernel_main` parses the devicetree and applies the span with no `Report`, and prints through the legacy SBI console: the console of steps 1 and 10, the boot lines, and the report entries `parse` and `apply_span` give (RAM_DROPPED, RESERVED_IGNORED...) | M1.console |
 | D-36 | open | M1.ktables | `kernel.memory-qemu.*` (the memory line and its self-test) move to `tools/qemu-run` with `boot-qemu-1`, as `kernel.entry-qemu.*` do | M1.qtest |
@@ -309,3 +309,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-47 | open | B.qemu | The `images` sub-build makes `bootfs-<stem>.img` for each manifest a `.qtest` names, and `kaos_add_qemu_test` passes it as `--bootfs` (LLD-12.6 §4.5) | M1.bootfs |
 | D-48 | open | B.qemu | `tools/lldb/kaos.py` and `tools/gdb/kaos.gdb`: `kaos-early`, `kaos-late`, `kaos-cores`, `kaos-threads`, `kaos-log` (LLD-12.6 §4.11) | M10.debug |
 | D-49 | open | B.qemu | `tests/qemu/selftest.qtest` (`KTEST-END kernel … fail=0`, control `kaos.test.inject_failure=1`) and `release-boot.qtest` once the kernel runs its `ktest` cases at boot (LLD-12.6 §4.7, §8) | M1.qtest |
+| D-50 | open | M3.tables | Page tables charged to the domain's budget: LLD-02.4's `TableAlloc` in place of `frame_alloc` in `kspace.cpp`, and the tables of a failed `map` kept charged until the space dies (LLD-01.5 §4.3, Q-LLD-01.5.2) | M6.objects |
+| D-51 | open | M3.tables | The remote halves: `Platform::shootdown` and `flush_all_others` (they panic on core 0 now); `tlb_checks` (10⁵ random operations, T1–T5 with one control each), `shoot_no_deadlock`, `tlb_stress_qemu`; decide whether the rollover's eager remote `FLUSH_ALL` stays, since the join fence already keeps T4, and restate the T4 controls of LLD-01.5 §8 and LLD-01.8 §8 accordingly | M3.shoot |
+| D-52 | open | M3.tables | The ASID width probed on each secondary and a disagreeing hart stopped; `ASID_BITS` in LLD-01.6's report (`asid_probe_qemu`) | M3.harts |
+| D-53 | open | M3.tables | `sv::clear_ad` and `sv::dmap_remove_block`/`dmap_restore_block` (LLD-01.5 §5.2), for LLD-02.4's P2 `SCAN` and attribute pool | P2.clone |

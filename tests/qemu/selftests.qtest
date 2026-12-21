@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026, The KaOS Authors
 #
-# The boot self-tests that exist before ktest runs in the kernel (M1.ktables, M2.trap): the entry,
-# the memory line and the trap line, on the smallest machine, four harts, and the floor. The
+# The boot self-tests that exist before ktest runs in the kernel (M1.ktables, M2.trap, M3.tables):
+# the entry, the memory line, the space line and the trap line, on the smallest machine, four harts, and the floor. The
 # command line's kaos.flaw=1 means nothing to the debug and release images; the control boots
 # the flaw image, which honours it (the full exit leaves s1 unrestored) and must fail.
 configs   virt-plic-1 virt-plic-4 virt-noext-4
@@ -11,6 +11,7 @@ timeout   30
 cmdline   kaos.flaw=1
 expect    ^KaOS entry: upper half pc=0xffffffff8[0-9a-f]+ hart=0x[0-9a-f]+ load_pa=0x0+80200000   within 10
 expect    ^KaOS memory: sv39 .* selftest=ok$
+expect    ^KaOS space: asid_bits=0x0+10 mode=asid asid=0x0+10001 asid2=0x0+10002 .* switch=ok unmap=ok$
 expect    ^KaOS trap: user=ok fp=ok vec=(ok|none) copy=ok guard=ok .* selftest=ok$
 forbid    ^PANIC
 forbid    ^KAOS E[0-9]+

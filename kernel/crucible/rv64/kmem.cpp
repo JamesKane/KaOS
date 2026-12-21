@@ -279,25 +279,6 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size)
     return bm;
 }
 
-namespace {
-struct LatePhys {
-    u64* table(u64 pa) { return static_cast<u64*>(phys_to_virt(pa)); }
-    u64 take_table()
-    {
-        const u32 p = frame_alloc(true);
-        return p ? mem::pa_of(p) : 0;
-    }
-};
-}  // namespace
-
-sv::KStatus kmap_late(u64 va, u64 pa, u64 len, u64 perm)
-{
-    LatePhys ph;
-    const sv::KStatus s = sv::kmap(kernel_root(), ph, va, pa, len, perm, 0);
-    sfence_all();
-    return s;
-}
-
 uptr scratch_map(u64 pa, u64 perm)
 {
     constexpr u32 slot = sv::kPtes - 1;

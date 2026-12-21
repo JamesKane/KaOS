@@ -17,6 +17,7 @@ set(KAOS_KERNEL_SOURCES
   ${R}/context.S
   ${R}/usercopy.S
   ${R}/trap.cpp
+  ${R}/kspace.cpp
   ${R}/trap_selftest.cpp
   ${R}/utest.S
   ${KAOS_SRC}/kernel/core/libc/string.cpp)

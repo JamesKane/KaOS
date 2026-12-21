@@ -5,8 +5,9 @@
 // the machine's fake physical memory, as the privileged specification's translation algorithm
 // reads it. Each core's TLB holds every translation the host performed on its behalf, and in
 // prefetch mode every valid leaf of the active space on each return to user mode: a real TLB
-// may hold any of them. Checks T1-T3 read the TLBs; T4 and T5 come with the core's ASID
-// allocator and kernel mappings (M3.tables).
+// may hold any of them. Checks T1-T5 read the TLBs: T4 (an ASID number given again while a core
+// still holds the old space's entries under it) and T5 (a global entry the kernel tables no longer
+// allow) came with M3.tables.
 #pragma once
 
 #include <cstdint>
