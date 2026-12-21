@@ -12,6 +12,7 @@ T = [
  btn="linear-gradient(#f6f5f2, #d8d5cf)", raise_="inset 1px 1px 0 #ffffff, inset -1px -1px 0 #8e8a83", sink="inset 1px 1px 0 #8e8a83, inset -1px -1px 0 #ffffff",
  gadget="linear-gradient(#f5b54a, #d88a12)", gadgetline="#2c3138", radius="3", icona="#f0a531", iconb="#f7f6f3", iconline="#2c3138", menuhi="#f0a531", menuhiink="#1d2126", deskbar="#e9e7e3", fontname="IBM Plex Sans 12")),
 ("C02-Liquid-Light","02 Liquid Light","Material behaviour, not texture: light, gloss and refraction mark what can be pressed. Aqua's optimism without the pinstripes.","titlebar",dict(
+ gadgetink="#ffffff",
  font="'Lexend', sans-serif", titleweight="500",
  desk="radial-gradient(120% 90% at 20% 10%, #cfe6ff 0%, #7fb2e8 40%, #3d6fb0 100%)", ink="#13233a", muted="#47566b", surface="#f4f7fb", panel="#e6edf6", rowalt="#eef3f9", field="#ffffff", line="#9fb1c8", chromeline="#7d93b0",
  accent="#1f6fd1", accentink="#ffffff", select="#1f6fd1", selectink="#ffffff", chromea="linear-gradient(rgba(255,255,255,.92), rgba(206,224,246,.92))", chromeaink="#13233a", chromei="#eef2f7", chromeiink="#5f6c80",
@@ -19,6 +20,7 @@ T = [
  shadow="0 18px 40px rgba(16,40,80,.35), 0 2px 6px rgba(16,40,80,.2)", gadget="radial-gradient(circle at 35% 30%, #ffffff 0 15%, #ff8a73 30%, #d8432c 85%)", gadgetline="#a33220", gadgetradius="50", radius="9", btnradius="12",
  icona="#8cc4ff", iconb="#ffffff", iconline="#2b4b75", menuhi="#1f6fd1", iconlabel="background: rgba(255,255,255,.8); color: #13233a; border-radius: 9px;", fontname="Lexend 12")),
 ("C03-Neon-Noir","03 Neon Noir","Cyberpunk retro-future: night grid, magenta and cyan light, scan lines. Outer glow means actionable, inner glow means read-only.","titlebar",dict(
+ gadgetink="#00f0ff",
  font="'Chakra Petch', sans-serif", mono="'Share Tech Mono', monospace", titlecase="uppercase", titlespacing=".14em", titleweight="700",
  desk="repeating-linear-gradient(0deg, rgba(255,43,214,.28) 0 1px, transparent 1px 32px), repeating-linear-gradient(90deg, rgba(0,240,255,.18) 0 1px, transparent 1px 32px), radial-gradient(ellipse at 50% 110%, #5a1a6e 0%, #1a0b2e 45%, #07040d 80%)",
  ink="#e6f7ff", muted="#a9bcd0", surface="#0e0a1a", panel="#151026", rowalt="#120d22", field="#0a0714", line="#4a3a72", chromeline="#ff2bd6",
@@ -57,6 +59,7 @@ T = [
  gadget="#fbf6ef", gadgetline="#0c524d", gadgetradius="3", icona="#f2a65a", iconb="#fffdf9", iconline="#3a302a", menuhi="#127a73", shadow="0 16px 34px rgba(60,20,40,.35)",
  iconlabel="background: rgba(31,26,23,.6); color: #ffffff; border-radius: 6px;", fontname="Jost 12")),
 ("C08-Nocturne","08 Nocturne","Dark first. Light means focus: the active window is lit by a warm lamp, everything else rests in blue shadow.","titlebar",dict(
+ gadgetink="#1a1206",
  desk="radial-gradient(circle at 80% 90%, #2b3b63 0%, #121a2e 55%, #0a0f1c 100%)", ink="#dfe6f3", muted="#a3afc5", surface="#172036", panel="#1d2842", rowalt="#1a2440", field="#111a2d", line="#3d4b6c", chromeline="#4a5a80",
  accent="#ffb45e", accentink="#1a1206", select="#ffb45e", selectink="#1a1206", chromea="linear-gradient(#2e3d60, #243150)", chromeaink="#fff2df", chromei="#172036", chromeiink="#8995ad", menubg="#172036", menuink="#dfe6f3",
  btn="linear-gradient(#2c3a5b, #232e4a)", btnink="#dfe6f3", btnline="#4a5a80", raise_="inset 0 1px 0 rgba(255,255,255,.14), 0 1px 2px rgba(0,0,0,.5)", sink="inset 0 1px 3px rgba(0,0,0,.6)",
@@ -71,6 +74,7 @@ T = [
  gadget="#ffd23f", gadgetline="#1c2b6b", gadgetradius="50", icona="#ff48b0", iconb="#fffbf3", iconline="#1c2b6b", menuhi="#1c2b6b", menuhiink="#fff6e9", dropshadow="5px 5px 0 #1c2b6b",
  extra="border-width: 2px;", iconlabel="background: #1c2b6b; color: #fff6e9; border-radius: 6px; font-weight: 700;", fontname="Archivo 12")),
 ("C10-Daylight-Aero","10 Daylight Aero","Optimism: sky, green hills, glossy glass chrome and gel gadgets. The Frutiger Aero mood, held to the contrast floor.","titlebar",dict(
+ gadgetink="#0b3d16",
  font="'Nunito', sans-serif", titleweight="800",
  desk="radial-gradient(ellipse 70% 40% at 25% 105%, #6cc24a 0 60%, transparent 61%), radial-gradient(ellipse 60% 35% at 85% 110%, #3fa34d 0 60%, transparent 61%), radial-gradient(circle at 80% 15%, #ffffff 0 30px, rgba(255,255,255,0) 120px), linear-gradient(#3aa0e8, #a9dcff 70%, #e6f6ff)",
  ink="#10304a", muted="#35536c", surface="#f7fbff", panel="#eaf4fc", rowalt="#f0f7fd", field="#ffffff", line="#9cc3e0", chromeline="#5e9cc8",

@@ -78,6 +78,7 @@ and group boxes read, pressed controls recess. They differ in how they draw it.
 | Group-box titles were struck through by the box's border | Owner's screenshot of 04 | Fixed in the shared component: titles sit on the panel colour |
 | The alert had a dead band below its buttons | Same | Fixed: alerts size to their content |
 | The Deskbar's "KaOS" mark in the accent colour lacked contrast on several themes | Same | Fixed: the Deskbar header takes the active title-bar colours |
+| Window gadgets were blank boxes that did not say what they do: the flat anti-pattern the HIG exists to prevent | Owner | Fixed: Close, Minimise and Zoom carry glyphs at rest, in active and inactive windows, with a per-theme glyph ink (`gadgetink`); H-4.8 now requires it |
 | 04's orange check and radio fills meet the contrast floor against fields, not panels | Review | Open: measure in the contrast audit |
 
 ## 4. Known risks
