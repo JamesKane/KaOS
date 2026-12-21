@@ -23,6 +23,11 @@ with two departures the dependencies force:
 `tools/build-order` reads the tables below: keep the column order, one item per row, ids
 unique, `Needs` a comma-separated list of ids or `—`.
 
+**Deferred work is tracked** in [Deferred work](#deferred-work) at the end: when a finished item
+leaves part of its design to a later one, a tracker names the part and the row it lands in.
+`tools/build-order --check` fails if a tracker names no row, or stays open after its row is
+ticked.
+
 ## P0: Design
 
 | Done | ID | Work item | Size | Needs | Design |
@@ -52,13 +57,14 @@ unique, `Needs` a comma-separated list of ids or `—`.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | M1.entry | Entry assembly, linker script, early tables, the upper half | L | B.super | LLD-01.1 |
-| [ ] | M1.console | Early console and boot lines | S | M1.entry | LLD-01.1 |
+| [x] | M1.entry | Entry assembly, linker script, early tables, the upper half | L | B.super | LLD-01.1 |
+| [ ] | M1.console | Early console and boot lines; `kernel_main`'s steps 1–3 (banner, devicetree through the early window, command line) | S | M1.entry | LLD-01.1 |
 | [x] | M1.dt | Devicetree reader, boot facts, the platform report | M | B.super | LLD-01.6 |
 | [ ] | M1.frames | Frame table | M | M1.dt | LLD-02.4 |
 | [ ] | M1.ktables | Permanent kernel page tables and the direct map | M | M1.entry, M1.frames | LLD-01.5 |
 | [ ] | M1.bootfs | `bootfs` format and its builder (`mkimage bootfs`) | M | B.super | LLD-01.7 |
-| [ ] | M1.done | **M1: boots on QEMU (1 hart)** | gate | M1.console, M1.ktables, B.qemu | HLD-02 §4.9 |
+| [ ] | M1.qtest | `boot-qemu-1` and its `KAOS E3` control through `tools/qemu-run`, retiring `kernel.entry-qemu.*` | S | M1.console, M1.ktables, B.qemu | LLD-01.1 §8 |
+| [ ] | M1.done | **M1: boots on QEMU (1 hart)** | gate | M1.console, M1.ktables, M1.qtest | HLD-02 §4.9 |
 
 ### M2: Traps, timer, the host harness
 
@@ -245,3 +251,16 @@ unique, `Needs` a comma-separated list of ids or `—`.
 | [ ] | P6.theme | The default theme implemented, shipped as a package through the importer | L | P6.hig, P6.importer | HLD-07 |
 | [ ] | P6.users | Tested with users | M | P6.theme, P6.effects | Charter §5.5 |
 | [ ] | P6.exit | **P6 exit: the release candidate follows** | gate | P6.users, P4.exit, P5.exit | Charter §9 |
+
+## Deferred work
+
+One row per piece of a design that a finished item left to a later one. `Lands in` is the
+row that does it; close the tracker (`closed`) in the commit that ticks that row.
+
+| Tracker | Status | Deferred from | What | Lands in |
+|---|---|---|---|---|
+| D-1 | open | M1.entry | `_secondary_start`, the start blocks and the trampoline root (LLD-01.1 §3.5, §4.7), written where they can be tested on several harts | M3.harts |
+| D-2 | open | M1.entry | The stand-in `kernel_trap_entry` in `entry.S`, which reports like `early_trap`, replaced by LLD-01.2's vector | M2.trap |
+| D-3 | open | M1.entry | `kernel_main` is a stub that prints where it runs and parks; the boot order of LLD-01.1 §4.6 steps 1–3 replaces it, linking the boot facts into the kernel and retiring the `kernel.facts-undefined` test | M1.console |
+| D-4 | open | M1.entry | The QEMU smoke tests `kernel.entry-qemu.*` (a fixed 5 s timeout, the stub's output line) replaced by `boot-qemu-1` through the runner | M1.qtest |
+| D-5 | open | M1.entry | A test of `secondary_main`'s self-stop (`status = 0xBAD`, `HART_CLASS_MISMATCH`). The K3 never exercises it: the vendor tree's A100 harts lack `h` and list the same vector extensions as the X100s, so check 5 of LLD-01.6 §4.5 rejects them before they are started. The test must force a mismatch, such as a debug `kaos.test.*` option faking `vlenb` on one secondary | M3.harts |

@@ -61,6 +61,34 @@ def parse(text):
     return items, errors
 
 
+TRACKER = re.compile(r"^\|\s*(D-\d+)\s*\|\s*(open|closed)\s*\|")
+
+
+def trackers(text, items):
+    """The Deferred work table: each tracker names a real row, and none stays open once its
+    row is ticked."""
+    by_id = {it["id"]: it for it in items}
+    errors, seen = [], set()
+    for n, line in enumerate(text.splitlines(), 1):
+        m = TRACKER.match(line)
+        if not m:
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) != 5:
+            errors.append(f"line {n}: tracker {m[1]}: {len(cells)} columns, not 5")
+            continue
+        ident, status, source, _what, lands = cells
+        if ident in seen:
+            errors.append(f"line {n}: tracker {ident} is used twice")
+        seen.add(ident)
+        for role, ref in (("deferred from", source), ("lands in", lands)):
+            if ref not in by_id:
+                errors.append(f"line {n}: tracker {ident} {role} {ref}, which is not an item")
+        if status == "open" and lands in by_id and by_id[lands]["done"]:
+            errors.append(f"line {n}: tracker {ident} is open but {lands} is ticked")
+    return errors
+
+
 def analyse(items):
     errors = []
     by_id = {}
@@ -131,7 +159,7 @@ def main(argv):
     text = PLAN.read_text(encoding="utf-8")
     items, errors = parse(text)
     if not errors:
-        errors = analyse(items)
+        errors = analyse(items) + trackers(text, items)
     if errors:
         for e in errors:
             print(f"{PLAN.relative_to(ROOT)}: {e}", file=sys.stderr)

@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-kernel-symbols (LLD-12.6 §4.6; HLD-02 §4.5): the kernel has no heap, no exceptions, no
+# RTTI, no thread-local storage and no library atomics. Over each kernel ELF: no undefined
+# symbol; none of the forbidden symbols defined or referenced; none of the forbidden sections.
+# Over an object (the controls): the forbidden symbols and sections.
+#
+#   check-kernel-symbols [--elf <kernel.elf>]... [--object <file>]...
+# Exit 0 pass, 1 fail, 2 error.
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kelf  # noqa: E402
+
+FORBIDDEN = re.compile(r"^(_Znwm|_Znam|_ZdlPv|_ZdaPv|malloc|calloc|realloc|free|__cxa_.*"
+                       r"|__gxx_personality_v0|_Unwind_.*|__dynamic_cast|_ZTI.*|_ZTS.*"
+                       r"|__atomic_.*|__sync_.*|__tls_get_addr)$")
+SECTIONS = (".init_array", ".fini_array", ".ctors", ".dtors", ".eh_frame", ".gcc_except_table",
+            ".tdata", ".tbss")
+
+
+def scan(p: Path, linked: bool) -> list[str]:
+    e = kelf.Elf(p)
+    errors = []
+    for s in e.symbols:
+        if not s.name:
+            continue
+        undefined = s.shndx == kelf.SHN_UNDEF
+        if linked and undefined:
+            errors.append(f"{p.name}: undefined symbol {s.name}")
+        if FORBIDDEN.match(s.name):
+            errors.append(f"{p.name}: {'references' if undefined else 'defines'} forbidden symbol {s.name}")
+    for s in e.sections:
+        if any(s.name == n or s.name.startswith(n + ".") for n in SECTIONS):
+            errors.append(f"{p.name}: has forbidden section {s.name}")
+    return errors
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--elf", action="append", default=[], type=Path)
+    ap.add_argument("--object", action="append", default=[], type=Path)
+    a = ap.parse_args()
+    errors = []
+    try:
+        for p in a.elf:
+            errors += scan(p, True)
+        for p in a.object:
+            errors += scan(p, False)
+    except (OSError, ValueError) as ex:
+        print(f"ERROR {ex}", file=sys.stderr)
+        return 2
+    for e in sorted(set(errors)):
+        print(f"FAIL {e}")
+    if errors:
+        return 1
+    print("check-kernel-symbols: pass")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

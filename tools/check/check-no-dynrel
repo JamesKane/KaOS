@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-no-dynrel (LLD-01.1 §4.5, §8): the kernel is never relocated at run time and has no
+# dynamic initialisation (HLD-02 §4.5). Each kernel ELF is a static executable with no
+# dynamic section, dynamic relocations or interpreter; no object linked into it has an
+# .init_array, .fini_array, .ctors or .dtors input section (the linker script discards those,
+# so they are caught here rather than lost).
+#
+#   check-no-dynrel [--elf <kernel.elf>]... [--objects <dir-or-object>]...
+# Exit 0 pass, 1 fail, 2 error.
+
+import argparse
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kelf  # noqa: E402
+
+DYNAMIC_SECTIONS = (".rela.dyn", ".rel.dyn", ".dynamic", ".dynsym", ".dynstr", ".interp",
+                    ".got", ".got.plt", ".plt")
+INIT_SECTIONS = (".init_array", ".fini_array", ".ctors", ".dtors")
+
+
+def objects(paths: list[Path]) -> list[Path]:
+    out = []
+    for p in paths:
+        out += sorted(p.rglob("*.obj")) + sorted(p.rglob("*.o")) if p.is_dir() else [p]
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--elf", action="append", default=[], type=Path)
+    ap.add_argument("--objects", action="append", default=[], type=Path)
+    a = ap.parse_args()
+    errors = []
+    try:
+        for p in a.elf:
+            e = kelf.Elf(p)
+            if e.type != kelf.ET_EXEC:
+                errors.append(f"{p.name}: ELF type {e.type}, not a static executable")
+            for s in e.sections:
+                if s.name in DYNAMIC_SECTIONS:
+                    errors.append(f"{p.name}: has section {s.name}")
+            for seg in e.segments:
+                if seg[0] in (kelf.PT_DYNAMIC, kelf.PT_INTERP):
+                    errors.append(f"{p.name}: has a {'PT_DYNAMIC' if seg[0] == kelf.PT_DYNAMIC else 'PT_INTERP'} segment")
+        objs = objects(a.objects)
+        if a.objects and not objs:
+            errors.append(f"no object files under {', '.join(map(str, a.objects))}")
+        for p in objs:
+            for s in kelf.Elf(p).sections:
+                if any(s.name == n or s.name.startswith(n + ".") for n in INIT_SECTIONS):
+                    errors.append(f"{p.name}: has input section {s.name} (dynamic initialisation)")
+    except (OSError, ValueError) as ex:
+        print(f"ERROR {ex}", file=sys.stderr)
+        return 2
+    for e in errors:
+        print(f"FAIL {e}")
+    if errors:
+        return 1
+    print("check-no-dynrel: pass")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

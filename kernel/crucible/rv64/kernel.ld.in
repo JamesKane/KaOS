@@ -1,0 +1,66 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026, The KaOS Authors */
+/*
+ * The kernel's linker script (LLD-01.1 §3.2), preprocessed with clang -E -P -x c
+ * -DKAOS_DEBUG=0|1 into kernel-debug.ld and kernel-release.ld. The link uses
+ * --orphan-handling=error: an input section this script does not place fails the link.
+ */
+OUTPUT_ARCH(riscv)
+ENTRY(_start)
+KERNEL_LINK_BASE = 0xFFFFFFFF80000000;
+
+SECTIONS {
+  . = KERNEL_LINK_BASE;
+  __image_start = .;
+  .text.head : { KEEP(*(.text.head)) }          /* header + _start */
+  .text.boot : { *(.text.boot .text.boot.*) }   /* early_map: PC-relative only (§4.2) */
+  . = ALIGN(4096);
+  __text_start = .;                              /* RX begins at the image start */
+  .text : { *(.text .text.*) }
+  . = ALIGN(4096);
+  __text_end = .;
+  __rodata_start = .;
+  .rodata : { *(.rodata .rodata.*) *(.srodata .srodata.*) }
+  .ex_table : { __ex_table_start = .; KEEP(*(.ex_table)) __ex_table_end = .; }  /* LLD-01.2 */
+#if KAOS_DEBUG
+  .kaos_ktest : { __ktest_start = .; KEEP(*(.kaos_ktest)) __ktest_end = .; }   /* LLD-12.6 §3.3 */
+#endif
+  . = ALIGN(4096);
+  __rodata_end = .;
+  __data_start = .;
+  .data : { *(.data .data.*) *(.sdata .sdata.*) }
+  . = ALIGN(4096);
+  __bss_start = .;
+  .bss (NOLOAD) : {
+    *(.bss.pagetables)                           /* 4 KiB-aligned members, first */
+    *(.sbss .sbss.*) *(.bss .bss.*) *(COMMON)
+  }
+  . = ALIGN(4096);
+  __bss_end = .;
+  __image_end = .;
+
+  /* Not loaded: debug information and the RISC-V attributes. */
+  .riscv.attributes 0 : { *(.riscv.attributes) }
+  .debug_abbrev 0 : { *(.debug_abbrev) }
+  .debug_info 0 : { *(.debug_info) }
+  .debug_line 0 : { *(.debug_line) }
+  .debug_line_str 0 : { *(.debug_line_str) }
+  .debug_str 0 : { *(.debug_str) }
+  .debug_str_offsets 0 : { *(.debug_str_offsets) }
+  .debug_addr 0 : { *(.debug_addr) }
+  .debug_rnglists 0 : { *(.debug_rnglists) }
+  .debug_loclists 0 : { *(.debug_loclists) }
+  .debug_frame 0 : { *(.debug_frame) }
+  .debug_aranges 0 : { *(.debug_aranges) }
+  .debug_ranges 0 : { *(.debug_ranges) }
+  .debug_loc 0 : { *(.debug_loc) }
+  .debug_names 0 : { *(.debug_names) }
+  .symtab 0 : { *(.symtab) }
+  .strtab 0 : { *(.strtab) }
+  .shstrtab 0 : { *(.shstrtab) }
+
+  /DISCARD/ : { *(.eh_frame*) *(.note.*) *(.comment) *(.init_array*) *(.fini_array*) *(.ctors*) *(.dtors*) }
+}
+ASSERT(__image_end - __image_start <= 32M, "kernel image over KERNEL_IMAGE_MAX")
+ASSERT(SIZEOF(.text.head) <= 4096, "header page overflow")
+ASSERT(__image_start == KERNEL_LINK_BASE, "the image does not start at KERNEL_LINK_BASE")

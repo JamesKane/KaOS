@@ -157,3 +157,18 @@ kaos_add_check(check-abi-doc
   CONTROL_REASON "FAIL in the headers, not in the document: KAOS_SYS_IPC_CALL = 16")
 
 kaos_add_ktest(abi_test SOURCES ${S}/tests/host/abi/abi_test.cpp LIBS kaos_abi LABELS h1)
+
+# ---- M1.entry: the layout and the early page table (LLD-01.1 §8) ----
+kaos_add_ktest(layout_test SOURCES ${S}/tests/host/boot/layout_test.cpp LABELS h1)
+target_include_directories(layout_test PRIVATE ${S}/kernel/crucible/rv64)
+kaos_add_ktest(early_map_test SOURCES ${S}/tests/host/boot/early_map_test.cpp LABELS h1)
+target_include_directories(early_map_test PRIVATE ${S}/kernel/crucible/rv64)
+# The control: a build that maps .rodata RX must fail, on the first .rodata page. Its suites
+# are not registered: only this run of it is a test.
+add_executable(early_map_test_flaw ${S}/tests/host/boot/early_map_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+target_link_libraries(early_map_test_flaw PRIVATE kaos_ktest)
+target_include_directories(early_map_test_flaw PRIVATE ${S}/kernel/crucible/rv64)
+target_compile_definitions(early_map_test_flaw PRIVATE KAOS_EARLY_MAP_FLAW_RODATA_RX=1)
+add_test(NAME early_map_test.control COMMAND $<TARGET_FILE:early_map_test_flaw> --suite early_map --case qemu_load)
+set_tests_properties(early_map_test.control PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "image page \\+0x3000 perm 0xeb, want 0xe3")

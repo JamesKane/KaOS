@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The kernel images (LLD-12.6 §4.2, §4.4), included by the kernel-rv64 sub-build: kernel.elf,
+# kernel.debug and Image (KAOS_DEBUG=1, -O1), and kernel-release.elf, kernel-release.debug and
+# Image-release (KAOS_DEBUG=0, -O2), from the same sources. Then the checks on them
+# (LLD-01.1 §8, LLD-12.6 §4.6).
+set(R ${KAOS_SRC}/kernel/crucible/rv64)
+
+set(KAOS_KERNEL_SOURCES
+  ${R}/entry.S
+  ${R}/early.cpp
+  ${R}/boot.cpp)
+
+# The code that runs at the load address (.text.head, .text.boot): no stack protector, no jump
+# tables, -O2 in both flavours (LLD-01.1 §4.2).
+set(KAOS_BOOT_SOURCES ${R}/entry.S ${R}/early.cpp)
+set_source_files_properties(${KAOS_BOOT_SOURCES} PROPERTIES
+  COMPILE_OPTIONS "-fno-stack-protector;-fno-jump-tables;-O2")
+
+find_program(KAOS_OBJCOPY llvm-objcopy HINTS ${KAOS_LLVM_ROOT}/bin REQUIRED)
+find_program(KAOS_READELF llvm-readelf HINTS ${KAOS_LLVM_ROOT}/bin REQUIRED)
+find_program(KAOS_NM llvm-nm HINTS ${KAOS_LLVM_ROOT}/bin REQUIRED)
+find_program(KAOS_OBJDUMP llvm-objdump HINTS ${KAOS_LLVM_ROOT}/bin REQUIRED)
+
+# kaos_kernel_flavour(<target> <elf stem> <image name> DEBUG 0|1 OPT <-O>)
+function(kaos_kernel_flavour target stem image debug opt)
+  set(ld ${CMAKE_CURRENT_BINARY_DIR}/${stem}.ld)
+  add_custom_command(OUTPUT ${ld}
+    COMMAND ${CMAKE_C_COMPILER} -E -P -x c -DKAOS_DEBUG=${debug} ${R}/kernel.ld.in -o ${ld}
+    DEPENDS ${R}/kernel.ld.in
+    COMMENT "Preprocessing the linker script (KAOS_DEBUG=${debug})"
+    VERBATIM)
+  add_custom_target(${target}_ld DEPENDS ${ld})
+
+  add_executable(${target} ${KAOS_KERNEL_SOURCES})
+  add_dependencies(${target} ${target}_ld)
+  set_target_properties(${target} PROPERTIES OUTPUT_NAME ${stem} SUFFIX ".elf" LINK_DEPENDS ${ld})
+  target_include_directories(${target} PRIVATE ${KAOS_SRC}/kernel/include ${R})
+  target_compile_definitions(${target} PRIVATE KAOS_DEBUG=${debug})
+  target_compile_options(${target} PRIVATE ${opt})
+  target_link_options(${target} PRIVATE
+    -Wl,-T,${ld} -Wl,--gc-sections -Wl,--no-undefined -Wl,--error-unresolved-symbols
+    -Wl,--emit-relocs -Wl,-z,max-page-size=4096 -Wl,--orphan-handling=error
+    -Wl,--sort-section=name)
+  set(dir ${CMAKE_CURRENT_BINARY_DIR})
+  add_custom_command(TARGET ${target} POST_BUILD
+    COMMAND ${KAOS_OBJCOPY} --only-keep-debug $<TARGET_FILE:${target}> ${dir}/${stem}.debug
+    COMMAND ${KAOS_OBJCOPY} --strip-debug --add-gnu-debuglink=${dir}/${stem}.debug
+            $<TARGET_FILE:${target}> ${dir}/${stem}.stripped.elf
+    COMMAND ${KAOS_OBJCOPY} -O binary ${dir}/${stem}.stripped.elf ${dir}/${image}
+    BYPRODUCTS ${dir}/${stem}.debug ${dir}/${stem}.stripped.elf ${dir}/${image}
+    COMMENT "Splitting ${stem}.elf into ${stem}.debug and ${image}"
+    VERBATIM)
+endfunction()
+
+kaos_kernel_flavour(kaos_kernel kernel Image 1 -O1)
+kaos_kernel_flavour(kaos_kernel_release kernel-release Image-release 0 -O2)
+
+# ---- The checks on the images (LLD-01.1 §8, LLD-12.6 §4.6) ----
+set(F ${KAOS_SRC}/tools/fixtures)
+set(C ${KAOS_SRC}/tools/check)
+set(K ${CMAKE_CURRENT_BINARY_DIR})
+
+# The control fixtures, compiled with the kernel's flags (object only: they are scanned, not
+# linked).
+add_library(fixture_jump_table OBJECT ${F}/check-boot-relocs/jump-table/early.cpp)
+target_compile_options(fixture_jump_table PRIVATE -O2 -fjump-tables -fno-stack-protector)
+add_library(fixture_dynrel_ctor OBJECT ${F}/check-no-dynrel/ctor/a.cpp)
+add_library(fixture_symbols_alloc OBJECT ${F}/check-kernel-symbols/alloc/a.cpp)
+add_library(fixture_symbols_ctor OBJECT ${F}/check-kernel-symbols/ctor/a.cpp)
+
+foreach(flavour IN ITEMS "kernel;Image" "kernel-release;Image-release")
+  list(GET flavour 0 stem)
+  list(GET flavour 1 image)
+  kaos_add_check(check-image.${stem}
+    COMMAND ${Python3_EXECUTABLE} ${C}/check-image --image ${K}/${image} --elf ${K}/${stem}.elf
+    CONTROL ${Python3_EXECUTABLE} ${C}/check-image --image ${K}/${image} --elf ${K}/${stem}.elf --control
+    CONTROL_REASON "FAIL ${image}: magic2 is 0x5435372, want 0x5435352")
+endforeach()
+
+kaos_add_check(check-boot-relocs
+  COMMAND ${Python3_EXECUTABLE} ${C}/check-boot-relocs ${K}/kernel.elf ${K}/kernel-release.elf
+  CONTROL ${Python3_EXECUTABLE} ${C}/check-boot-relocs $<TARGET_OBJECTS:fixture_jump_table>
+  CONTROL_REASON "FAIL early.cpp.obj: absolute relocation R_RISCV_64 in .rodata.* in .text.boot")
+
+kaos_add_check(check-no-dynrel
+  COMMAND ${Python3_EXECUTABLE} ${C}/check-no-dynrel --elf ${K}/kernel.elf --elf ${K}/kernel-release.elf
+          --objects ${K}/CMakeFiles/kaos_kernel.dir --objects ${K}/CMakeFiles/kaos_kernel_release.dir
+  CONTROL ${Python3_EXECUTABLE} ${C}/check-no-dynrel --objects $<TARGET_OBJECTS:fixture_dynrel_ctor>
+  CONTROL_REASON "FAIL a.cpp.obj: has input section .init_array")
+
+kaos_add_check(check-kernel-symbols
+  COMMAND ${Python3_EXECUTABLE} ${C}/check-kernel-symbols --elf ${K}/kernel.elf --elf ${K}/kernel-release.elf
+  CONTROL ${Python3_EXECUTABLE} ${C}/check-kernel-symbols --object $<TARGET_OBJECTS:fixture_symbols_alloc>
+  CONTROL_REASON "FAIL a.cpp.obj: references forbidden symbol _Znwm")
+add_test(NAME check-kernel-symbols.control-ctor
+  COMMAND ${Python3_EXECUTABLE} ${C}/check-kernel-symbols --object $<TARGET_OBJECTS:fixture_symbols_ctor>)
+set_tests_properties(check-kernel-symbols.control-ctor PROPERTIES LABELS check
+  PASS_REGULAR_EXPRESSION "FAIL a.cpp.obj: has forbidden section .init_array")
+
+# ---- The entry on QEMU, until M1.done's boot-qemu-1 (LLD-01.1 §8) through tools/qemu-run ----
+# kernel_main prints where it runs and parks; the test stops QEMU after a few seconds.
+find_program(KAOS_QEMU qemu-system-riscv64)
+find_program(KAOS_TIMEOUT timeout)
+file(STRINGS ${KAOS_SRC}/tools/versions.txt opensbi REGEX "^opensbi-qemu-path ")
+string(REGEX REPLACE "^opensbi-qemu-path +" "" opensbi "${opensbi}")
+if(KAOS_QEMU AND KAOS_TIMEOUT)
+  foreach(flavour IN ITEMS "debug;Image" "release;Image-release")
+    list(GET flavour 0 name)
+    list(GET flavour 1 image)
+    add_test(NAME kernel.entry-qemu.${name}
+      COMMAND ${KAOS_TIMEOUT} 5 ${KAOS_QEMU} -M virt -smp 1 -m 256M -nographic -bios ${opensbi}
+              -kernel ${K}/${image})
+    set_tests_properties(kernel.entry-qemu.${name} PROPERTIES LABELS qemu
+      PASS_REGULAR_EXPRESSION "KaOS entry: upper half pc=0xffffffff8[0-9a-f]+ hart=0x0+ load_pa=0x0+80200000 dtb_pa=0x[0-9a-f]+ dtb_va=0xffffffff[0-9a-f]+ dtb_magic=0x00000000d00dfeed lottery=0x0+1")
+  endforeach()
+endif()

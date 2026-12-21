@@ -2,8 +2,8 @@
 # Copyright (c) 2026, The KaOS Authors
 #
 # The `kernel-rv64` sub-build (LLD-12.6 §4.1, §4.4): the kernel's debug and release images,
-# built with toolchain-rv64-kernel.cmake. Until M1 brings kernel sources it holds the checks on
-# the toolchain itself: the header probe (§4.3).
+# built with toolchain-rv64-kernel.cmake: the header probe on the toolchain itself (§4.3), the
+# boot-facts archive, and kernel/CMakeLists.txt's images and their checks.
 cmake_minimum_required(VERSION 3.28)
 project(KaOS-kernel LANGUAGES C CXX ASM)
 
@@ -33,8 +33,8 @@ kaos_add_check(check-header-probe
   CONTROL_REASON "<vector>|undefined symbol")
 
 # The devicetree reader and boot facts (LLD-01.6), built with the kernel's flags: the same
-# sources the host tests run. Until M1.entry links a kernel, a test checks that the archive
-# needs nothing the kernel will not define.
+# sources the host tests run. Until kernel_main parses the devicetree and links them in, a test
+# checks that the archive needs nothing the kernel will not define.
 add_library(kaos_boot_facts STATIC
   ${KAOS_SRC}/lib/fdt/src/fdt.cpp
   ${KAOS_SRC}/kernel/crucible/rv64/facts/isa.cpp

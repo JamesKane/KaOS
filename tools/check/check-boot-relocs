@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-boot-relocs (LLD-01.1 §4.2, §8): the code that runs at the load address with the MMU off
+# (.text.head and .text.boot) must not depend on the link address. Over kernel.elf linked with
+# --emit-relocs, or over an object file:
+#   1. relocations applied to .text.head and .text.boot are PC-relative, branches, calls and
+#      relaxation markers only (in .text.head also the ADD64/SUB64 pair of image_size);
+#   2. a call or jump from .text.boot stays in .text.boot (early_map calls nothing else);
+#   3. no absolute relocation anywhere in loaded memory points into .text.head or .text.boot
+#      (a jump table, or a pointer to boot code in data, would hold a link-time address).
+#
+#   check-boot-relocs <elf-or-object>...
+# Exit 0 pass, 1 fail, 2 error.
+
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kelf  # noqa: E402
+
+BOOT = (".text.head", ".text.boot")
+ALLOWED = {
+    "R_RISCV_PCREL_HI20", "R_RISCV_PCREL_LO12_I", "R_RISCV_PCREL_LO12_S", "R_RISCV_BRANCH",
+    "R_RISCV_JAL", "R_RISCV_CALL", "R_RISCV_CALL_PLT", "R_RISCV_RVC_BRANCH", "R_RISCV_RVC_JUMP",
+    # Relaxation: markers, and what lld leaves of a relaxed sequence under --emit-relocs.
+    "R_RISCV_RELAX", "R_RISCV_ALIGN", "R_RISCV_NONE",
+}
+HEAD_ONLY = {"R_RISCV_ADD64", "R_RISCV_SUB64"}
+CALLS = {"R_RISCV_JAL", "R_RISCV_CALL", "R_RISCV_CALL_PLT", "R_RISCV_RVC_JUMP"}
+ABSOLUTE = {"R_RISCV_32", "R_RISCV_64", "R_RISCV_HI20", "R_RISCV_LO12_I", "R_RISCV_LO12_S"}
+
+
+def is_boot(name: str) -> str | None:
+    for b in BOOT:
+        if name == b or name.startswith(b + "."):
+            return b
+    return None
+
+
+def check(path: Path) -> list[str]:
+    elf = kelf.Elf(path)
+    errors = []
+    for r in elf.relocs():
+        where = is_boot(r.section.name)
+        target = elf.symbol_section(r.symbol)
+        tname = target.name if target else "(undefined)"
+        sym = r.symbol.name or tname
+        if where:
+            if r.type not in ALLOWED and not (where == ".text.head" and r.type in HEAD_ONLY):
+                errors.append(f"{path.name}: {r.type} in {r.section.name}+{r.offset:#x} "
+                              f"to {sym}: not PC-relative")
+            if where == ".text.boot" and r.type in CALLS and is_boot(tname) != ".text.boot":
+                errors.append(f"{path.name}: {r.type} in {r.section.name}+{r.offset:#x} "
+                              f"leaves .text.boot for {sym} in {tname}")
+        elif r.section.flags & kelf.SHF_ALLOC and r.type in ABSOLUTE and is_boot(tname):
+            errors.append(f"{path.name}: absolute relocation {r.type} in {r.section.name}"
+                          f"+{r.offset:#x} to {sym} in {tname}")
+    if not any(is_boot(s.name) for s in elf.sections):
+        errors.append(f"{path.name}: no .text.head or .text.boot section")
+    elif not any(s.type == kelf.SHT_RELA and is_boot(elf.sections[s.info].name)
+                 for s in elf.sections):
+        errors.append(f"{path.name}: no relocations for the boot sections (link with --emit-relocs)")
+    return errors
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print(__doc__ or "usage: check-boot-relocs <elf-or-object>...", file=sys.stderr)
+        return 2
+    errors = []
+    for arg in sys.argv[1:]:
+        try:
+            errors += check(Path(arg))
+        except (OSError, ValueError) as e:
+            print(f"ERROR {e}", file=sys.stderr)
+            return 2
+    for e in errors:
+        print(f"FAIL {e}")
+    if errors:
+        return 1
+    print("check-boot-relocs: pass")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
