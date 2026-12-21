@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-06 — Storage
 
-> **Status:** Accepted (2026-12-21). **Implements:** G-1, G-5, G-7; KD-7, KD-8, KD-9,
+> **Status:** Accepted, version 2 (2026-12-21). Version 2 adds fragmentation, case-blind
+> queries and copies that would lose attributes (R-06.13 to R-06.15, HLD-06-D14 to D16).
+> **Implements:** G-1, G-5, G-7; KD-7, KD-8, KD-9,
 > KD-12, KD-14, KD-16. **Depends on:** [01-architecture](../01-architecture.md),
 > [HLD-02](02-kernel.md) (Paged memory, rings), [HLD-03](03-system-services.md)
 > (namespaces, registrar), [HLD-04](04-messaging.md) (messages, capabilities in
@@ -46,6 +48,9 @@ device_manager ([HLD-05](05-drivers.md)) and mounted by the vfs like any volume.
 | R-06.10 | KFS, the vfs and the fs protocol run in host tests against a simulated block device that can crash, reorder and tear writes | G-7, KD-16 |
 | R-06.11 | Offsets, sizes and node numbers are 64-bit; a volume may be at least 16 TiB | G-2 |
 | R-06.12 | The POSIX calls of Charter §5.2's toolchain (`open`, `openat`, `rename`, `fsync`, `mmap`, `readdir`, `stat`, symbolic links, `O_EXCL`) map onto the protocol with their POSIX meaning | C-5, KD-12 |
+| R-06.13 | Fragmentation never makes a write fail while the volume has free space, and can be undone while the volume is in use | G-5, Charter §5.3 rule 3 |
+| R-06.14 | A query can ignore case without spelling it out letter by letter, and an index still serves it | Charter §5.3 rule 3 |
+| R-06.15 | The system's own tools never drop a user's attributes without saying so | G-1, G-5 |
 
 ## 3. BeOS, and what changes
 
@@ -89,6 +94,9 @@ volumes as `BVolume`s with `B_FS_*` capability flags.
 | Weak crash ordering for data (a renamed file could be empty after a crash) | After a crash the volume holds exactly the operations of some commit prefix | 4 | Pillai et al., OSDI 2014: applications assume ordering that journaled file systems do not give |
 | Index built only from writes after `fs_create_index`; old files never indexed | Creating an index builds it in the background over existing files | 3 | BFS's own documented limitation; designer's judgement |
 | Byte-exact names, no normalisation | Normalisation-insensitive, preserving names (NFC compare), still case-sensitive | 2 | Unicode UAX #15 and its stability policy; APFS's move to normalisation-insensitive lookup |
+| A badly fragmented file could stop growing with free space left, and no tool undid fragmentation | Extents are tree items with no limit per file; an online defragmenter (§4.8.10) | 3 | Users' accounts of BFS; btrfs's and XFS's online defragmenters |
+| Case-blind matching only by `"[mM][pP]3"`, which an index serves badly | The `~=` operator over case-folded index keys (§4.8.6, §4.9.1) | 3 | Unicode default case folding |
+| Attributes silently lost on a copy to another file system | The copy asks first, and offers an archive that keeps them (§4.12.1) | 3 | Haiku's experience with foreign file systems and with zip |
 | Page cache in the kernel | The page cache is the fs server's `Paged` memory objects (Athanor 04 §7) | 1 | Arch §6 |
 | Kernel `B_NODE_MONITOR` delivery with unbounded queues | Bounded per-subscriber queues; an overflow is reported (`B_WATCH_OVERFLOW`, new) so the subscriber rescans | 1 | Arch §1.6; Linux inotify's `IN_Q_OVERFLOW` shows the need |
 
@@ -400,6 +408,12 @@ An attribute is `(name, type code, value)`, as in BFS:
 - An index tree's key is `(value, ino)`; string keys are the first **255 bytes** of the
   value. A value longer than that is indexed by its prefix and checked against the node
   during a query.
+- **String keys are case-folded** (Unicode default folding, then NFC) before they are cut
+  to 255 bytes (HLD-06-D15), by the volume's fixed tables (HLD-06-D7). One index so
+  serves both `==` and `~=`: it finds the candidates, and the node's own value decides.
+  Directory lookup does not use these indexes and stays case-sensitive. The cost falls on
+  a case-sensitive **range** over strings (`name > "m"`), whose order the folded keys do
+  not follow: it walks the whole index. It gives the same answers, more slowly.
 - **Creating an index builds it in the background** over existing nodes (§3.3). Until
   it is built, the index is *building*: a query that needs it fails `B_BUSY` unless the
   caller asks for a scan.
@@ -438,6 +452,32 @@ The format **reserves** what they need: a tree-of-snapshots id in the root tree 
 per-extent reference count in the space tree's extent items, maintained from the first
 version, so adding them is not a format change (Q-06.5).
 
+#### 4.8.10 Fragmentation
+
+Copy-on-write moves every rewritten block, so a file written at random places (a database,
+a disk image) breaks into many extents. KFS plans for it (R-06.13, HLD-06-D14).
+
+- **It never blocks a write.** Extents are items in a tree, so a file has no greatest
+  number of them. Data takes several extents when no free run is long enough.
+- **Avoid it.** Blocks are allocated at commit, not at `write`, so everything a file
+  gained in a transaction is placed together. A program that knows a file's final size
+  says so (`BFile::SetSize`, or a new `BFile::Preallocate`), and the allocator looks for
+  one run.
+- **Undo it.** The fs server has an **online defragmenter**. It rewrites a file's extents
+  into longer runs through ordinary transactions, so a crash in the middle is an ordinary
+  crash. It runs in the background I/O class, and stops while clients are waiting.
+- **When it runs.** The server counts extents per file as it writes them. It considers
+  only files whose average extent is short, that are read often enough to matter, and that
+  have not changed lately. It never runs on battery. On flash, where a seek costs little
+  and a rewrite costs wear, the threshold is far higher. LLD-06.4 sets the numbers from
+  measurement.
+- **Snapshots.** Rewriting an extent that a snapshot shares would store it twice, so the
+  defragmenter skips shared extents (their reference count tells it, §4.8.9).
+- **Free space** is joined up by the same mechanism: emptying a nearly empty allocation
+  group is a rewrite of the files in it.
+- The user can ask for it per file, folder or volume from the volume's preferences and
+  from a command, both of which show the state before and after.
+
 ### 4.9 Queries
 
 #### 4.9.1 Language
@@ -450,14 +490,21 @@ or_expr    := and_expr ( "||" and_expr )*
 and_expr   := unary ( "&&" unary )*
 unary      := "!" unary | "(" or_expr ")" | term
 term       := attribute op value
-op         := "==" | "!=" | "<" | "<=" | ">" | ">="
+op         := "==" | "!=" | "~=" | "!~=" | "<" | "<=" | ">" | ">="
 attribute  := name | quoted name
 value      := number | quoted string | time
 ```
 
-String values with `==` and `!=` may use `*` and `?` wildcards and `[...]` classes
-(`"[mM][pP]3"` for a case-blind match), as BFS's did. `BQuery`'s push API
-(`PushAttr`, `PushOp`, `PushString`) builds the same tree.
+String values with `==`, `!=`, `~=` and `!~=` may use `*` and `?` wildcards and `[...]`
+classes, as BFS's did. `BQuery`'s push API (`PushAttr`, `PushOp`, `PushString`) builds the
+same tree.
+
+**`~=` and `!~=`** are `==` and `!=` ignoring case (HLD-06-D15): `name ~= "*.mp3"` finds
+`Song.MP3`. Both sides are folded as index keys are (§4.8.6). They are a KaOS addition; on
+a value that is not a string they are refused `B_BAD_VALUE`. Folding is Unicode's
+default, the same in every locale, so a query's answer does not depend on the user's
+language. Tracker's Find window uses `~=` unless the user asks to match case. The old
+`"[mM][pP]3"` form still works.
 
 #### 4.9.2 Evaluation
 
@@ -535,6 +582,29 @@ boot `Memory` without copying. It is built on the host by the image tool ([HLD-1
 
 Each non-KFS file system is a separate fs server program sharing a **fs server library**
 (sessions, fids, rings, the pager loop, notices) with KFS.
+
+#### 4.12.1 Copies that would lose attributes
+
+D10 stands: KaOS does not hide attributes in files of its own on other systems' disks. But
+the user must not lose them unawares (R-06.15, HLD-06-D16).
+
+- **The Storage Kit's copy** looks before it writes. If the target's `KnowsAttr()` is
+  false and a source has attributes that KaOS cannot recompute, it returns the list before
+  copying anything. `BEOS:TYPE`, when the registrar would compute the same type, and
+  Tracker's own window and icon positions do not count.
+- **Tracker** then asks **once for the whole operation**, naming the volume and what would
+  be lost: **Copy as archive**, **Copy without attributes**, or **Cancel**. "Do the same for
+  this volume" is offered.
+- **The archive** is a **pax tar** file. Each attribute is an extended-header record under
+  a KaOS vendor keyword, holding its name, type code and value. It has no 64 KiB limit, as
+  zip's extra field has (Haiku's zip leaves out attributes beyond it). Other systems' `tar`
+  still unpacks the files and ignores the records.
+- **`cp` and `mv`** print one warning naming the count of files affected. `mv` to such a
+  volume removes the source, so it **refuses** unless told to go on.
+- **Drives in mixed use** keep working: nothing is added to the card that the user did not
+  choose.
+
+The same check serves any target without attributes, including a network file system later.
 
 ### 4.13 Threads and state in an fs server
 
@@ -650,6 +720,13 @@ superblock without `FLUSH`) that the checker must catch.
 
 **Property tests.** Queries against a brute-force evaluator; live queries against a
 re-run after every commit; normalisation against UAX #15's conformance file.
+`~=` through an index against a scan, over names whose folding changes their length.
+Attributes of every type and of sizes up to several MiB through the pax archive and back,
+and the archive unpacked by the host's `tar`.
+
+**Ageing.** A volume filled to 95 % and rewritten at random for many times its size: no
+write fails for want of a long run, and the defragmenter restores read speed to a stated
+share of a fresh volume's. The crash oracle runs with the defragmenter active.
 
 **QEMU.** The whole stack with virtio-blk: a build of a kit under load, killed at random
 times, then remounted and checked. Node monitor and live query delivery under a slow
@@ -676,6 +753,9 @@ measured there and set §9 of the architecture's budget.
 | **HLD-06-D11** | Live queries are matched **at commit**, not at every write | At every write (BFS) | Bounded work; subscribers never see a state a crash can undo |
 | **HLD-06-D12** | Partitions are **range-restricted sessions** on the block driver, not a partition server in the I/O path | A partition server forwarding requests | No extra hop; the driver checks the range |
 | **HLD-06-D13** | Metadata written twice on single-device volumes by default | Single copy | A single bad sector on an SD card should not lose a directory; cost is metadata writes only |
+| **HLD-06-D14** | **An online defragmenter from the first version**, rewriting through ordinary transactions, in the background, skipping shared extents | None (BFS); an offline tool; defragment as files are written (btrfs `autodefrag`) | Copy-on-write fragments more than BFS did, and BFS's users complained of it. Ordinary transactions need no new crash case |
+| **HLD-06-D15** | **`~=` ignores case, and all string index keys are folded** | Case-sensitive only (BFS); a second, folded index per attribute | One index serves both. BFS was criticised for the I/O its indexes already cost, so a second is the wrong price. Case-sensitive string ranges are rare |
+| **HLD-06-D16** | **Ask before a copy that loses attributes, and offer a pax tar archive** | Silent loss (BeOS, Haiku); sidecar files (refused by D10); zip | The user decides. pax records have no size limit that matters and other systems still read the files |
 
 ## 9. LLDs needed
 
@@ -683,11 +763,12 @@ measured there and set §9 of the architecture's budget.
 |---|---|
 | **LLD-06.1 Block protocol** | Session call, ring slot layouts, the buffer pool and its slot rules for non-coherent devices, `INFO` fields, error codes, scheduling classes, range-restricted sessions |
 | **LLD-06.2 vfs and fs session protocol** | Every call and ring operation with its arguments and statuses; fids, rights and floors; `walk` results; export and redeem; mount crossing; restart and reconnection after a server crash; limits |
-| **LLD-06.3 KFS on-disk format** | Superblock, block pointer, tree node and every item layout; feature flags; checksum fields; inline data and attribute sizes; index key encoding per type; the reserved snapshot fields |
-| **LLD-06.4 KFS transactions and allocation** | Transaction life cycle, commit steps and their ordering, deferred frees, allocation groups, reservation arithmetic, metadata duplication, orphan handling, scrub, `kfs_check` |
+| **LLD-06.3 KFS on-disk format** | Superblock, block pointer, tree node and every item layout; feature flags; checksum fields; inline data and attribute sizes; index key encoding per type, with case folding; the reserved snapshot fields |
+| **LLD-06.4 KFS transactions and allocation** | Transaction life cycle, commit steps and their ordering, deferred frees, allocation groups, reservation arithmetic, metadata duplication, orphan handling, scrub, the defragmenter's choice of files and its thresholds, `kfs_check` |
 | **LLD-06.5 Query language** | Grammar, value types and coercion, wildcard semantics, index selection, the scan mode, result tokens, live query matching |
 | **LLD-06.6 Notifications** | Node monitor and live query message fields, queue bounds, overflow notice, ordering guarantees |
 | **LLD-06.7 bootfs server** | How the bootfs server serves the image to the vfs and Storage Kit. The **format** is [LLD-01.7](../lld/01.7-bootfs.md) |
+| **LLD-06.9 Attribute archive** | The pax keyword and its value encoding (names, type codes, binary values), what the lossy-copy check ignores, the Storage Kit call and its result |
 | **LLD-06.8 Page cache and pager** | Residency maps, the supply path (copy or move, Q-06.1), read-ahead, write-back with `mem_scan`, pressure response, resize |
 
 ## 10. Open questions
@@ -703,6 +784,8 @@ measured there and set §9 of the architecture's budget.
 | Q-06.7 | `B_WATCH_OVERFLOW` is new to the BeBook's API. Is a separate message right, or a flag on the next notice? | A separate message; HLD-11 to confirm |
 | Q-06.8 | Which file locks do the toolchain's programs actually use? | Measure on the host with the port's test suite before building range locks |
 | Q-06.9 | Does Tracker need `OPEN_BY_ID` for the whole system volume, or can it work from the user's home capability plus the powerbox? | HLD-03 and HLD-07 to decide |
+| Q-06.10 | Is the defragmenter worth running unasked on flash at all, or only when the user asks? | Measure read speed by extent size on the RV2's SD card and NVMe and the K3's UFS |
+| Q-06.11 | Which pax library: libarchive (BSD) in the Storage Kit's helper domain, or a small writer and reader of our own? | LLD-06.9; the reader parses untrusted files, so it is confined either way |
 
 ## 11. References
 
@@ -722,3 +805,10 @@ measured there and set §9 of the architecture's budget.
 - Unicode Standard Annex #15, *Unicode Normalization Forms*, and the Unicode normalisation stability policy.
 - Bell Labs, Plan 9 *intro(5)*: the 9P protocol and fids.
 - Athanor design: 02 (rings), 03 §2 (badges), 04 §4, §7, §7.1 (sealing, paging, resize).
+- M. Tsai, "Be File System Retrospective" (2018), quoting Hacker News comments: BFS's
+  fragmentation, "disk full" on appending to a fragmented file, the cost and case of its
+  indexes. Users' accounts, not measured.
+- Haiku ticket 11023 (zip loses attributes beyond 64 KiB); the paper on Haiku's metadata
+  at DC-2011 (attributes lost on copying to most foreign file systems).
+- IEEE Std 1003.1, *pax* (the extended header format).
+- The Unicode Standard, default case folding (`CaseFolding.txt`).

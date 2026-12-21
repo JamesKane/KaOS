@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-07 — Graphics, Windows and Input
 
-> **Status:** Accepted, version 2 (2026-12-21). Version 2 carries HIG-D9 to D13 (window memory,
-> the usable area, tile presets, the theme schema and packages, effects, the shortcut
-> layer; HLD-07-D16 to D21). **Implements:** G-1, G-4, KD-7, KD-8, KD-10, KD-14,
+> **Status:** Accepted, version 3 (2026-12-21). Version 3 adds full event rings and windows
+> that do not respond (R-07.13, HLD-07-D22, D23). Version 2 carries HIG-D9 to D13
+> (window memory, the usable area, tile presets, the theme schema and packages, effects,
+> the shortcut layer; HLD-07-D16 to D21). **Implements:** G-1, G-4, KD-7, KD-8, KD-10, KD-14,
 > KD-16, KD-17, KD-22. **Depends on:** [01-architecture](../01-architecture.md),
 > [HLD-02](02-kernel.md) (sealed memory, timelines, doorbells, slices),
 > [HLD-04](04-messaging.md) (loopers, connections), [HLD-05](05-drivers.md) (display,
@@ -38,6 +39,7 @@ Kit's image codecs ([HLD-11](11-api-and-kits.md)).
 | R-07.10 | sRGB by default; every surface carries its colour space | §5.3 rule 4 |
 | R-07.11 | `app_server`, `input_server` and display drivers run and are tested on the host | G-7, KD-16 |
 | R-07.12 | Accessibility: every view can expose a role, name, value and state to an assistive tool holding a capability | §5.3 rule 4 |
+| R-07.13 | No input event is lost without the window being told, and the user can always see that a window has stopped responding, move it aside and end it | G-4, Charter §5.3 rule 3 |
 
 ## 3. BeOS, and what changes
 
@@ -124,6 +126,22 @@ renders through AGG.
 4. Each window has **one surface** (its content plus, at the client's choice, nothing of
    the decorator) and may have **sub-surfaces** for video and 3D, positioned relative to
    it (§4.10).
+
+**When a window falls behind** (R-07.13, HLD-07-D22). The app_server never waits for a
+window, so it must decide what to do with events that do not fit its ring. BeOS could lose
+an update message, after which the window never drew again. KaOS sorts events by kind:
+
+| Kind | Events | When the ring is full |
+|---|---|---|
+| **State** | Frame, resized, moved, screen changed, workspace changed, activated | Never queued twice. The server keeps the newest value of each per window and writes it when a slot frees, so the window always reaches the true state |
+| **Motion** | Pointer moves, wheel, touch moves | A move is merged into the event before it if that is a move of the same pointer; wheel deltas are added up. Nothing is merged across a key or button event, so a click lands where it was made |
+| **Discrete** | Key and button presses and releases, touch began and ended | Kept in order in a bounded queue in the server. If that fills, further **presses** are refused until the window drains it. A release always follows a press that was delivered: its place is reserved with the press |
+| **Quit requested** | | Has a slot of its own and always fits |
+
+After refusing any press, the server sends **`B_INPUT_LOST`** (new) with the current
+modifiers and buttons, so the program and the Kit do not act on a stale state. Motion is
+merged only when the ring is full or the window's thread is behind; a view that asked for
+`B_FULL_POINTER_HISTORY` gets every move until the ring is full.
 
 Ring messages are fixed-size slots with a tag and a 64-bit `user_data`; a large request (a
 title, a region of many rectangles) goes in a data area after the slots (Athanor 02 §4).
@@ -354,6 +372,25 @@ driver (§4.11).
   Deskbar occupies is excluded, and the user can turn edge-drag tiling off. Overlapping
   windows stay the default, and a tiled window is an ordinary window with a frame
   (HIG H-4.20).
+- **Windows that do not respond** (R-07.13, HLD-07-D23). The app_server needs no "ping": a
+  window's ring shows whether its thread takes events. A window that has had input waiting
+  and has taken nothing for a set time (2 s to begin with, Q-07.13) is **not responding**.
+  A program stopped by a debugger is not counted.
+  - *What the user sees.* The title says so, in words and with a symbol, not by colour
+    alone. The wait pointer shows over that window only (HIG H-7.8). Its last frame stays
+    on the screen, because the app_server holds the buffer.
+  - *What still works.* Moving, stacking, hiding, changing workspace and the window menu,
+    because the app_server does them. A resize shows the old frame at its old size until
+    the program draws again. New key and button presses in the window's content are
+    refused, so that blind clicks do not all act at once when it recovers.
+  - *Closing it.* The close gadget sends `B_QUIT_REQUESTED` as always. If the window is not
+    responding, the user is then offered **Force quit** or **Cancel**, in the shutdown
+    alert's form ([HLD-03](03-system-services.md) §4.5.4). The alert names the program and
+    says that **all** its windows will close. The registrar ends the team: the app_server
+    asks, and holds no right to kill.
+  - *Recovery.* The state clears as soon as the window takes an event. The system **never
+    ends a program for being slow**; only the user does. HIG H-12.1's draft limits what
+    is lost.
 - **Workspaces**: up to 32, each with its own screen mode and desktop colour, as in BeOS.
 - **Focus**: click to focus by default; focus follows mouse and "warp" as options, as in
   BeOS's Mouse preferences. Focus moves only by user action or by the focused program,
@@ -562,7 +599,7 @@ too). Hot-plug and EDID come from the HDMI TX's DDC on the K1 and from DP AUX on
 
 | Level | What |
 |---|---|
-| **Host** | KRender conformance suite: each BeBook drawing call and mode rendered and compared with reference images (tolerance per antialiased pixel); fuzzing of the window ring and BPicture decoder; app_server, input_server and a display driver stand-in running on libsys-host (KD-16), with a host window (SDL2, zlib licence, host-only test dependency) as the "screen"; scripted clients that open, resize, kill themselves mid-frame and stall, checking R-07.4 (other windows still present on time) |
+| **Host** | KRender conformance suite: each BeBook drawing call and mode rendered and compared with reference images (tolerance per antialiased pixel); fuzzing of the window ring and BPicture decoder; app_server, input_server and a display driver stand-in running on libsys-host (KD-16), with a host window (SDL2, zlib licence, host-only test dependency) as the "screen"; scripted clients that open, resize, kill themselves mid-frame and stall, checking R-07.4 (other windows still present on time); a client that stalls under a flood of input and then recovers, checking R-07.13 (final size, workspace and a redraw always arrive; presses and releases pair; order kept across merges; `B_INPUT_LOST` after any refusal; quit always delivered) |
 | **QEMU** | Boot to a desktop on virtio-gpu; QEMU's `screendump` compared with reference images; input injected through QEMU's monitor with timestamps; a client killed during commit; capture refused without the capability |
 | **Board** | Mode set and hot-plug on HDMI (K1) and DP (K3); frame pacing (no missed vblanks while idle; jitter histogram under load); the input latency trace from driver stamp to `KeyDown()` and to the flip's `DONE` (R-07.5) |
 | **Spikes** | **SG-1**: Blend2D (no JIT) against ThorVG on the RV2 — conformance and a benchmark of UI scenes (text, rounded rectangles, gradients, bitmaps); pass rule in §4.5. **SG-2**: software composition of a 1920 × 1080 desktop with 10 windows at 60 Hz on the RV2 with vector code: under 30 % of one X60 core for typical damage, full-screen damage within 8 ms. If it fails, use DPU layers for the top windows and reduce full-screen effects |
@@ -592,17 +629,19 @@ too). Hot-plug and EDID come from the HDMI TX's DDC on the K1 and from DP AUX on
 | **HLD-07-D19** | Theme packages are parsed by an importer in its own domain, which writes a canonical record; the app_server reads only that record | The app_server parses packages | Rule 1: a shared package is untrusted, and the app_server has every window's authority |
 | **HLD-07-D20** | Blur, translucency and motion are separate opt-in switches, dropped under Reduce transparency or Reduce motion, and dropped for a frame rather than missing the composition deadline | One "effects" switch; effects on by default | HIG-D13 (RS-5), R-07.4. Effects must never cost legibility or latency |
 | **HLD-07-D21** | Each keymap has a shortcut layer that resolves Command+key to a Latin letter on every layout | Shortcuts follow the layout's letters (localised, as on the Amiga); shortcuts by physical position | HIG-D9. The letters printed in menus and documentation stay true on every layout |
+| **HLD-07-D22** | Events are sorted into state, motion, discrete and quit, each with its own rule for a full ring; a refusal is always announced | Drop the newest or oldest; close the connection of a slow client (some Wayland compositors); an unbounded queue | A lost frame or quit event breaks a window for good, a lost move does not. Bounded, as 01 §1.6 requires |
+| **HLD-07-D23** | A window is not responding when it leaves waiting input untaken; the user may end it, the system never does | A ping message (X11 `_NET_WM_PING`, Wayland `xdg_wm_base.ping`); ending slow programs automatically | The ring already shows it, at no cost and with no cooperation from the program |
 
 ## 9. LLDs needed
 
 | LLD | Must settle |
 |---|---|
-| LLD-G1 Window protocol | Ring slot layouts, request and event tags, buffer lifecycle, damage encoding, frame/presented timing, resize protocol, capture streams |
+| LLD-G1 Window protocol | Ring slot layouts, request and event tags, event kinds and merging, the size of the discrete queue, `B_INPUT_LOST`, buffer lifecycle, damage encoding, frame/presented timing, resize protocol, capture streams |
 | LLD-G2 KRender | Interface to the coverage library; drawing-mode equations bit-exact with BeOS; patterns; clipping; the BPicture format; RVV kernels |
 | LLD-G3 Display protocol | Discovery records, atomic commit, plane and format lists, vblank events, hot-plug, EDID handling, power (DPMS) |
 | LLD-G4 Text | Font catalogue, fallback chains, glyph cache, `BFont` metrics at fractional scale, `BTextLayout` API |
 | LLD-G5 Input | Event records, keymap format and its shortcut layer, HID usage table, acceleration curve, touch messages, filter and method hosting |
-| LLD-G6 Window management | Looks, feels, Z-order rules, workspaces, focus model, decorator theme data in both chrome forms, the global menu-bar model protocol, density steps, the usable area and strip reservation, window memory (key, record, clamping), the window menu and tile presets |
+| LLD-G6 Window management | Looks, feels, Z-order rules, workspaces, focus model, decorator theme data in both chrome forms, the global menu-bar model protocol, density steps, the usable area and strip reservation, window memory (key, record, clamping), the window menu and tile presets, the not-responding state and its force-quit request to the registrar |
 | LLD-G8 Theme data | The role schema and its versioning, the canonical theme record and its reader, derived depth, the symbol set and its names, effect switches, the package format, the importer and palette mappings, the contrast checks |
 | LLD-G7 GPU (later) | Slice layout, PowerVR firmware interface over the KaOS driver model, Mesa window-system layer |
 | Driver LLDs | virtio-gpu, K1 DPU + HDMI TX, K3 DPU + DP (owned with [HLD-05](05-drivers.md)) |
@@ -623,12 +662,16 @@ too). Hot-plug and EDID come from the HDMI TX's DDC on the K1 and from DP AUX on
 | Q-07.10 | Does the on-demand global menu bar (the Amiga's, summoned by a held key) earn a place beside the always-visible Mac-style bar, which may work better? | P6 prototypes |
 | Q-07.11 | The window key for window memory: is the window's name enough, or do programs with several windows of one kind (documents, inspectors) need the Kit to add a per-document key? Leaning: the name, plus the document's entry_ref when the window has one | LLD-G6 |
 | Q-07.12 | Can the software compositor afford blur on the RV2 at 1080p, or is blur GPU-only, with translucency alone on the software path? | SG-2 |
+| Q-07.13 | How long before a window counts as not responding, and should the title change at once or only when the user next acts on the window? | P6 user tests; 2 s until then |
 
 ## 11. References
 
 - Be Inc., *The Be Book*: Interface Kit (`BView`, `BWindow`, `BBitmap`, `BPicture`, `BRegion`,
   `BFont`, `BScreen`, `BDirectWindow`, `BGLView`), and the input_server add-on chapter.
 - Haiku project: app_server and input_server sources and documentation (MIT).
+- E. Loli, "Interview with the AtheOS creator, Kurt Skauen", OSNews, August 2001, reader
+  comments: a BeOS window that lost its update message never drew again (a developer's
+  account).
 - K. Packard, the X Composite and Damage extensions (X.Org).
 - K. Høgsberg, the Wayland protocol, and its `wp_fractional_scale_v1` and presentation-time
   protocols (freedesktop.org).

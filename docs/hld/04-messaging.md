@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-04 — Messaging and the Application Kit
 
-> **Status:** Accepted (2026-12-21). **Implements:** G-1, G-4, KD-7, KD-8, KD-11, KD-16.
+> **Status:** Accepted, version 2 (2026-12-21). Version 2 adds posts that never block,
+> deadlock detection and the shared-document pattern (R-04.10, R-04.11, HLD-04-D9 to D12).
+> **Implements:** G-1, G-4, KD-7, KD-8, KD-11, KD-16.
 > **Depends on:** [01-architecture](../01-architecture.md) §5, [HLD-02](02-kernel.md),
 > [HLD-03](03-system-services.md). **Used by:** every kit and server.
 
@@ -33,12 +35,15 @@ the ring protocol themselves ([HLD-02](02-kernel.md), Athanor 02, 03).
 | R-04.7 | Busy message streams make no system call per message | Athanor `R.6`, G-4 |
 | R-04.8 | Capabilities (messengers, file refs, memory) travel inside messages | KD-8 |
 | R-04.9 | Everything here runs in host tests over libsys-host | G-7, KD-16 |
+| R-04.10 | A message posted within a team is never lost, and never blocks its poster, because a queue is full | G-4, Charter §5.3 rule 3 |
+| R-04.11 | A deadlock between loopers of one team is reported with the names of the loopers in it, not left as a silent hang | Charter §5.3 rule 3 |
 
 ## 3. BeOS, and what changes
 
 | BeOS | KaOS | Rule (Charter §5.3) |
 |---|---|---|
-| Each looper owns a **kernel port** with a capacity (200 by default); `write_port` blocks when full | Each team has one **message endpoint**; each looper an in-memory queue fed by calls and by **rings**; the capacity is kept | 1, 4 |
+| Each looper owns a **kernel port** with a capacity (100 by default in the BeBook, 200 in Haiku), drained into a `BMessageQueue` with no limit. A full port blocks a sender or fails its send, by timeout | Each team has one **message endpoint**; each looper an in-memory queue fed by calls and by **rings**; the capacity bounds only what other teams send (§4.7) | 1, 3, 4 |
+| Locking one window from another can deadlock, with nothing to report it | Lock-order and wait-cycle checks, and one documented pattern for shared documents (§4.14) | 3 |
 | A `BMessenger` is `(port_id, token, team)`: three integers anyone can fill in | A badge capability bound to one looper and handler, plus local tokens | 1 |
 | The flat format (R5 and Haiku's) is packed, unaligned, 32-bit-sized, with a `B_POINTER_TYPE` that leaks addresses | A versioned, aligned, little-endian format, validated in one pass, with capability fields (§4.2) | 2, 4 |
 | Synchronous replies go to a temporary reply port | Replies return on the connection's completion ring (§4.6) | 1 |
@@ -277,18 +282,45 @@ message to it.
 
 ### 4.7 Flow control
 
-A looper's **capacity** keeps its BeOS meaning and default (200 messages,
-`B_LOOPER_PORT_DEFAULT_CAPACITY`): the number of messages queued but not yet handled.
+BeOS programmers' most repeated complaint was of **lost messages**: a full port or an
+exhausted kernel pool failed the send, and few programs checked. Haiku's `PostMessage()`
+sends with a timeout of 0, so it still fails on a full port. Blocking instead is no cure:
+two windows with full queues that post to each other would hang. KaOS separates the two
+cases.
 
-- When the queue is at capacity the looper **stops draining its rings**. Their SQs fill,
+**Within a team, a post always succeeds** (R-04.10, HLD-04-D9). `PostMessage()`, and an
+asynchronous `BMessenger::SendMessage()` to a local looper, append to the looper's queue
+whatever its length and whatever the timeout. They never block and never return
+`B_WOULD_BLOCK`. This matches the BeBook, whose `BMessageQueue` is "virtually unlimited".
+
+- The bound is the **team's memory budget** (HLD-03 §4.8): a post fails, with
+  `B_NO_MEMORY`, only when the team is out of memory. No other team is affected.
+- A debug build reports a looper whose queue passes its capacity, and again at each
+  doubling, with the looper's name and the commonest `what` code in the queue.
+- **Pulses do not pile up.** `B_PULSE`, and a `BMessageRunner` firing whose predecessor is
+  still queued at a local looper, are skipped, not queued. A skipped firing does not count
+  against the runner's count. A runner aimed at another team sends with a timeout of 0, so
+  that one full peer never delays the timer thread; a firing that does not fit is skipped
+  by the same rule.
+
+**Between teams, the receiver limits the sender.** A looper's **capacity**
+(`B_LOOPER_PORT_DEFAULT_CAPACITY`, 200 as in Haiku) is the number of messages **from other
+teams** queued but not yet handled. Local messages do not count, so a busy team cannot
+shut out its peers.
+
+- At capacity the looper **stops draining its rings**. Their SQs fill,
   and senders wait for space (Athanor `R.7`, with a deadline) or get `B_WOULD_BLOCK` /
   `B_TIMED_OUT` for a timeout of 0 or a finite one, as `write_port` behaved.
 - The **cold path** cannot block the dispatcher. A cold message to a full looper is
   answered `B_WOULD_BLOCK`; the kit then opens a connection and waits on its ring
   according to the caller's timeout.
-- `PostMessage()` from within the team to a full looper blocks, as in BeOS, unless the
-  poster is the looper's own thread (BeOS deadlocked there; KaOS lets the queue exceed
-  capacity by the looper's own posts).
+- A send that fails returns its status, as in BeOS. The Kit's own code checks every one.
+- Two teams whose loopers each wait without a timeout on the other's full queue can still
+  hang each other. Neither team can see the whole cycle. The rule for programs is a finite
+  delivery timeout on any send to another team from a looper's thread; whether the Kit
+  should enforce one is Q-04.6.
+
+**Ports** (§4.11) keep their BeOS capacity and blocking, because their callers choose both.
 
 ### 4.8 Dead peers
 
@@ -439,6 +471,44 @@ The BeBook's scripting protocol is kept whole `[Be]`:
   minted for the asker, so a scripting client never gains more than a messenger to what it
   could already reach.
 
+### 4.14 Deadlocks, and sharing a document between windows
+
+A thread per window (G-1) makes every program with two windows a concurrent program.
+BeOS's porters and its larger applications suffered most from one thing: windows that lock
+each other. KaOS keeps the model and adds a check and a pattern.
+
+**Wait cycles** (HLD-04-D10). A thread that must wait for a looper's lock, or for a
+synchronous reply from a local looper, first records what it waits for in a table of its
+team. It then follows the chain: the lock's owner, or the looper's thread, and what that
+waits for. This runs only when the thread is about to sleep, so an uncontended lock pays
+nothing.
+
+| Cycle | Every build | Debug build, also |
+|---|---|---|
+| A synchronous send whose reply can never come, because every wait in the cycle has no timeout. Includes a looper that sends to itself and waits | The send fails with **`B_WOULD_DEADLOCK`** (new; the value of `EDEADLK`) | A report naming each looper and what it waits for |
+| Looper locks only, with no timeout | The wait goes on, since `Lock()` fails only when the looper is gone and callers rely on that. One syslog record names the loopers | `debugger()` with the same report |
+| Any wait in the cycle has a timeout | Nothing; it resolves itself | A report |
+
+**Lock order.** Debug builds also record the order in which looper locks are taken, and
+report the first time two loopers are locked in opposite orders, **even if no hang
+happened**. This finds the deadlock that appears once a month on a user's machine. The
+technique is that of FreeBSD's `WITNESS`. A synchronous send made while holding another
+looper's lock is reported too.
+
+**The shared-document pattern** (HLD-04-D11). The KaOS Book documents one way for several
+windows to show one document, and the system's own applications use it:
+
+1. The document is a **`BLooper` with no window**. It alone changes the data.
+2. A window asks for a change by **posting a command** to the document.
+3. The document tells its windows with `SendNotices()`; they watch with `StartWatching()`.
+4. For drawing, a window holds an **immutable snapshot** (`std::shared_ptr<const T>`) that
+   arrives with, or is fetched after, the notice. `Draw()` takes no lock but its window's.
+5. A window **never locks another window** and never waits for one.
+
+It needs no new class. A program ported from a one-thread toolkit cannot easily take this
+shape; one lock around the whole program is what BeOS's ports used. Several
+windows may not share one looper thread (HLD-04-D12).
+
 ## 5. Interfaces
 
 | This HLD provides | To |
@@ -468,6 +538,8 @@ QEMU's TCG does not reorder memory, so ordering bugs show only on the boards (§
 | Host | Flat format: round trips, a fuzzer feeding random and mutated bytes to the validator (no read outside the buffer, no crash), compatibility of type codes |
 | Host | Transport over libsys-host: cold and hot paths, the switch between them, ordering per thread, flow control at capacity, timeouts, `B_NO_REPLY`, deposits, idle close, every dead-peer case of §4.8 |
 | Host | The ring and benaphore under the interleaving checker carried over from Athanor's S1 (re-run in C++, [HLD-02](02-kernel.md) §8) |
+| Host | R-04.10: two loopers that post 10⁵ messages to each other while neither handles any; every message arrives, in order, and neither poster waits. The same with a runner and with `B_PULSE`, whose queues stay bounded |
+| Host | R-04.11: each row of §4.14's table for cycles of one, two and three loopers; opposite lock orders that never collide are still reported; a correct program is never reported. The wait table itself runs under the interleaving checker, with a control that records the wait after sleeping |
 | QEMU | Cross-team messaging between real domains; a looper with 500 connections; `hey` against a test application |
 | Board | Spike M-1 (§4.12); weak-ordering stress of rings and benaphores on the X60's real memory model |
 
@@ -483,6 +555,10 @@ QEMU's TCG does not reorder memory, so ordering bugs show only on the boards (§
 | HLD-04-D6 | **Benaphores on `addr_wait` are the native lock**; semaphores and ports are libroot objects | Kernel semaphores and ports | KD-7; the uncontended path makes no system call |
 | HLD-04-D7 | **One connection per (sending team, looper)**, lazily made, idle-closed; measured by M-1 | One ring per team pair with a dispatcher hop | Lowest latency to a window; memory bounded by laziness |
 | HLD-04-D8 | **One dispatcher thread per team receives all calls on the team endpoint** | An endpoint per looper received by the looper | A cold send never waits for a busy looper's handler; one endpoint per team keeps badges and setup in one place |
+| HLD-04-D9 | **A post within a team never blocks and never fails for a full queue**; capacity bounds only other teams' messages | Block when full (version 1): mutual posts deadlock. Fail when full (Haiku, `PostMessage()` with timeout 0): messages are lost | BeOS's most repeated complaint. The team's own memory is the honest bound on its own posts |
+| HLD-04-D10 | **Wait cycles are found at the moment of sleeping**, in every build; lock order is checked in debug builds | Documentation only (BeOS); a watchdog that guesses from time | Exact, free when uncontended, and names the culprits |
+| HLD-04-D11 | **One documented pattern for shared documents**: a windowless looper owns the data, windows hold snapshots | Leave it to each program (BeOS); a document framework class | The complaint was that no obvious correct way existed; a pattern shows it without a framework |
+| HLD-04-D12 | **Every window has its own looper thread; windows cannot share one** (the owner, 2026-12-21). Reopened only when a real port needs it | Sharing by the program's choice, to ease ports from one-thread toolkits | G-1; one slow window would stall its siblings |
 
 ## 9. LLDs needed
 
@@ -490,7 +566,7 @@ QEMU's TCG does not reorder memory, so ordering bugs show only on the boards (§
 |---|---|
 | Flat `BMessage` v1 | Byte-exact layout, the validator, the field index, archive compatibility rules, how `BArchivable` instantiation finds add-ons |
 | libbe transport | Team endpoint protocol tags and payloads, connection ring layout (slot and arena), deposit table, reply ids, idle close, the hot/cold heuristics' constants |
-| Looper internals | Queue structure, wait set use, signal-bit allocation for fan-in, draining policy, lock ordering with `BWindow` |
+| Looper internals | Queue structure, wait set use, signal-bit allocation for fan-in, draining policy, lock ordering with `BWindow`, the wait table and its cycle walk, the lock-order record, pulse and runner skipping |
 | libroot sync objects | Benaphore, `BLocker`, semaphores (local and shared), ports, their interaction with POSIX threads |
 | Scripting | `BPropertyInfo` layout, the standard suites' property lists, `hey`'s grammar |
 
@@ -503,6 +579,8 @@ QEMU's TCG does not reorder memory, so ordering bugs show only on the boards (§
 | Q-04.3 | Can the app_server's event delivery (mouse moves at 1 kHz) use the same connections, or does it need its own ring ([HLD-07](07-graphics.md))? |
 | Q-04.4 | `B_POINTER_TYPE` within a team: keep, or remove and break the few programs that use it? |
 | Q-04.5 | Shared `Signal` bits beyond 64 connections cost a scan; is a per-looper "ready list" in shared memory (written by senders) worth it for the registrar? |
+| Q-04.6 | Two teams' loopers that wait on each other's full queues (§4.7): should an asynchronous send from a looper's thread to another team wait at most a fixed time, whatever the caller asked, or spill to an outbox charged to the sender's budget? Lean: the outbox, if a real program meets this |
+| Q-04.7 | **Answered (HLD-04-D12, the owner, 2026-12-21):** windows of one team may not share a looper thread, until a port needs it |
 
 ## 11. References
 
@@ -519,3 +597,11 @@ QEMU's TCG does not reorder memory, so ordering bugs show only on the boards (§
   completion queues).
 - Haiku's `BMessage` and app kit reimplementation (MIT), for the behaviours BeOS left
   undocumented.
+- Haiku, `src/kits/app/Looper.cpp` (`_PostMessage()` sends with a timeout of 0) and
+  `headers/os/app/Looper.h` (a default capacity of 200).
+- E. Loli, "Interview with the AtheOS creator, Kurt Skauen" (August 2001) and "Making the
+  Case for BeOS's Pervasive Multithreading" (October 2001), OSNews, with their comments:
+  lost messages, pool exhaustion, large applications. Developers' accounts, not measured,
+  and disputed by other developers in the same threads.
+- OpenBeOS Newsletter 18 (May 2002): Larsson on deadlocks in the Opera port.
+- FreeBSD, *witness(4)* (lock-order checking).
