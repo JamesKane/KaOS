@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-regimes (LLD-12.6 §3.2, §4.6; HLD-12 §4.2):
+#   1. every source file has an effective regime: its directory's REGIME, or an `inherit` chain
+#      up to one that names it;
+#   2. in K and K-core, every `#include <...>` is on the allow-list (tools/kernel-headers.txt,
+#      HLD-02 §4.5, with the C spelling <stdint.h> of an allowed <cstdint>) or resolves, through
+#      the kernel's include roots, to a K or K-core file; every `#include "..."` resolves to a K
+#      or K-core file inside kernel/ or lib/;
+#   3. K-core includes nothing under kernel/crucible/rv64/ and has no inline assembly;
+#   4. each object of a cross sub-build is compiled under its regime's toolchain: the kernel's
+#      (kernel-rv64) K or K-core with -ffreestanding -fno-exceptions -fno-rtti, the P1 user
+#      programs' (user-p1) S with -ffreestanding.
+# Rule 5, the header probe, is check-header-probe.
+#
+#   check-regimes [--root <dir>] [--compile-commands <sub-build>=<compile_commands.json>]...
+# --root checks another tree (the control: tools/fixtures/check-regimes). Exit 0 pass, 1 fail,
+# 2 error; one line per violation, `path:line: rule: text`.
+
+import argparse
+import json
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+SOURCE = {".cpp", ".hpp", ".h", ".c", ".S", ".s", ".inc"}
+EXCLUDED = ("third_party/", "ports/", "tools/fixtures/", "build/")
+REGIMES = {"K", "K-core", "S", "H", "T"}
+KERNEL_REGIMES = {"K", "K-core"}
+C_SPELLING = {"stdint.h": "cstdint", "stddef.h": "cstddef", "limits.h": "climits"}
+INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
+
+
+class Tree:
+    def __init__(self, root):
+        self.root = root
+        self.regime_cache = {}
+        self.bad = []
+
+    def rel(self, p):
+        return p.relative_to(self.root).as_posix()
+
+    def read_regime_file(self, d):
+        f = d / "REGIME"
+        if not f.exists():
+            return None
+        regime, inherit, extra = None, False, []
+        for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            word, _, arg = line.partition(" ")
+            arg = arg.strip()
+            if word == "regime":
+                if regime is not None or arg not in REGIMES:
+                    self.bad.append(f"{self.rel(f)}:{n}: rule 1: `regime` must appear once, one of {sorted(REGIMES)}")
+                regime = arg
+            elif word == "inherit":
+                inherit = True
+            elif word == "headers-extra":
+                extra.append(arg)
+            else:
+                self.bad.append(f"{self.rel(f)}:{n}: rule 1: unknown directive `{word}`")
+        if regime and inherit:
+            self.bad.append(f"{self.rel(f)}:1: rule 1: a REGIME names a regime or says `inherit`, not both")
+        return regime, inherit, extra
+
+    def regime(self, d):
+        """(regime, extra roots, REGIME path) for directory d, or (None, [], None)."""
+        if d in self.regime_cache:
+            return self.regime_cache[d]
+        got = self.read_regime_file(d)
+        if got is None:
+            res = (None, [], None)
+        else:
+            regime, inherit, extra = got
+            if inherit:
+                a = d.parent   # the nearest ancestor with a REGIME (§3.2)
+                while a != self.root and not (a / "REGIME").exists():
+                    a = a.parent
+                if d == self.root or not (a / "REGIME").exists():
+                    res = (None, [], None)
+                else:
+                    pr, pextra, pf = self.regime(a)
+                    if pr is not None and pr not in ("K", "K-core", "H"):
+                        self.bad.append(f"{self.rel(d / 'REGIME')}:1: rule 1: `inherit` only in K and H trees, not {pr}")
+                    res = (pr, pextra + extra, pf)
+            else:
+                res = (regime, extra, d / "REGIME")
+        self.regime_cache[d] = res
+        return res
+
+
+def source_files(root, fixture):
+    if fixture:
+        return sorted(p for p in root.rglob("*") if p.is_file() and p.suffix in SOURCE)
+    # Tracked files and new ones not yet added, so a new directory is checked before its commit.
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                         capture_output=True, check=True)
+    names = [p for p in out.stdout.decode().split("\0") if p and not p.startswith(EXCLUDED)]
+    return sorted(root / p for p in names if Path(p).suffix in SOURCE)
+
+
+def strip_comments(text):
+    """C and C++ comments and string literals replaced by spaces, line structure kept."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append("".join(ch if ch == "\n" else " " for ch in text[i:j]))
+            i = j
+        elif c in "\"'":
+            j = i + 1
+            while j < n and text[j] != c and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            out.append(c + " " * (min(j, n) - i - 1) + (c if j < n else ""))
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root")
+    ap.add_argument("--compile-commands", action="append", default=[])
+    args = ap.parse_args()
+    fixture = args.root is not None
+    root = Path(args.root).resolve() if fixture else ROOT
+    t = Tree(root)
+    allowed = set()
+    for line in (ROOT / "tools" / "kernel-headers.txt").read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        allowed.update(line.split())
+    lib_roots = sorted(root.glob("lib/*/include"))
+    kernel_roots = [root / "kernel" / "include", root / "kernel" / "core", root / "kernel",
+                    root / "kernel" / "crucible" / "rv64"] + lib_roots
+    rv64 = root / "kernel" / "crucible" / "rv64"
+
+    try:
+        files = source_files(root, fixture)
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"check-regimes: cannot list {root}: {e}", file=sys.stderr)
+        return 2
+
+    def resolve(f, quote, name, extra):
+        bases = ([f.parent] if quote else []) + kernel_roots + [root / x for x in extra]
+        for b in bases:
+            p = (b / name).resolve()
+            if p.is_file():
+                return p
+        return None
+
+    for f in files:
+        rel = t.rel(f)
+        regime, extra, _ = t.regime(f.parent)
+        if regime is None:
+            t.bad.append(f"{rel}:1: rule 1: no regime (no REGIME in {t.rel(f.parent) or '.'} and no inherit chain)")
+            continue
+        if regime not in KERNEL_REGIMES:
+            continue
+        text = f.read_text(encoding="utf-8", errors="replace")
+        for n, line in enumerate(text.splitlines(), 1):
+            m = INCLUDE.match(line)
+            if not m:
+                continue
+            quote, name = m.group(1) == '"', m.group(2)
+            if not quote and (name in allowed or C_SPELLING.get(name) in allowed):
+                continue
+            p = resolve(f, quote, name, extra)
+            if p is None:
+                what = f'"{name}"' if quote else f"<{name}>"
+                t.bad.append(f"{rel}:{n}: rule 2: {what} is not on the allow-list and is not a kernel header")
+                continue
+            try:
+                prel = p.relative_to(root).as_posix()
+            except ValueError:
+                t.bad.append(f"{rel}:{n}: rule 2: {name} resolves outside the tree ({p})")
+                continue
+            if not prel.startswith(("kernel/", "lib/")):
+                t.bad.append(f"{rel}:{n}: rule 2: {name} resolves outside kernel/ and lib/ ({prel})")
+                continue
+            target, _, _ = t.regime(p.parent)
+            if target not in KERNEL_REGIMES:
+                t.bad.append(f"{rel}:{n}: rule 2: {name} is {prel}, regime {target}, not K")
+                continue
+            if regime == "K-core" and rv64 in p.parents:
+                t.bad.append(f"{rel}:{n}: rule 3: K-core includes {prel}, under kernel/crucible/rv64/")
+        if regime == "K-core" and f.suffix not in (".S", ".s"):
+            code = strip_comments(text)
+            for n, line in enumerate(code.splitlines(), 1):
+                if re.search(r"\b(asm|__asm__|__asm)\b", line):
+                    t.bad.append(f"{rel}:{n}: rule 3: inline assembly in K-core")
+        elif regime == "K-core":
+            t.bad.append(f"{rel}:1: rule 3: an assembly file in K-core")
+
+    # Rule 4: the cross sub-builds' compile commands.
+    want = {"kernel-rv64": (KERNEL_REGIMES, ["-ffreestanding", "-fno-exceptions", "-fno-rtti"]),
+            "user-p1": ({"S"}, ["-ffreestanding"])}
+    for spec in args.compile_commands:
+        build, _, path = spec.partition("=")
+        if build not in want:
+            print(f"check-regimes: unknown sub-build {build}", file=sys.stderr)
+            return 2
+        try:
+            entries = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            print(f"check-regimes: cannot read {path}: {e}", file=sys.stderr)
+            return 2
+        regimes, flags = want[build]
+        for e in entries:
+            src = Path(e["file"]).resolve()
+            try:
+                srel = src.relative_to(root).as_posix()
+            except ValueError:
+                continue
+            if srel.startswith(EXCLUDED):
+                continue   # the checks' own fixtures, built under the kernel's flags on purpose
+            r, _, _ = t.regime(src.parent)
+            argv = e.get("arguments") or shlex.split(e["command"])
+            if r not in regimes:
+                t.bad.append(f"{srel}:1: rule 4: regime {r} compiled in {build}, which builds {sorted(regimes)}")
+            # -fno-exceptions and -fno-rtti are C++'s; assembly takes none of these
+            need = [] if src.suffix in (".S", ".s") else [x for x in flags if src.suffix == ".cpp" or x == "-ffreestanding"]
+            missing = [x for x in need if x not in argv]
+            if missing or "-fexceptions" in argv or "-frtti" in argv:
+                t.bad.append(f"{srel}:1: rule 4: {build}'s flags wrong: missing {missing}"
+                             + (", has -fexceptions/-frtti" if "-fexceptions" in argv or "-frtti" in argv else ""))
+
+    seen = set()
+    bad = [b for b in t.bad if not (b in seen or seen.add(b))]
+    for line in bad:
+        print(line)
+    if bad:
+        print(f"check-regimes: {len(bad)} violation(s) in {len(files)} source files")
+        return 1
+    print(f"check-regimes: {len(files)} source files, every regime kept")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

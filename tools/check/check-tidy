@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-tidy (LLD-12.6 §4.6): clang-tidy with the project's .clang-tidy, warnings as errors,
+# over the C++ translation units of the sub-builds' compile_commands.json. By default only the
+# units changed since HEAD (tracked or new); every unit when a header changed, with --all, or
+# with KAOS_CHECK_ALL=1. The KaOS check kaos-atomic-explicit-order (LLD-01.3 rule A-2) runs on K
+# and K-core units only: host tests and tools are not under A-2.
+#
+#   check-tidy --clang-tidy <path> --compile-commands <dir>... [--all] [--jobs N]
+#   check-tidy --clang-tidy <path> --control
+# --control runs on tools/fixtures/check-tidy/ignored-status/a.cpp, which must fail.
+# Exit 0 pass, 1 fail, 2 error.
+
+import argparse
+import concurrent.futures
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+HEADERS = {".hpp", ".h", ".inc"}
+KERNEL_REGIMES = {"K", "K-core"}
+
+
+def regime_of(d):
+    """The effective regime of directory d (LLD-12.6 §3.2), or None."""
+    while True:
+        f = d / "REGIME"
+        if f.exists():
+            for line in f.read_text(encoding="utf-8").splitlines():
+                line = line.split("#", 1)[0].strip()
+                if line.startswith("regime "):
+                    return line.split()[1]
+                if line == "inherit":
+                    break
+            else:
+                return None
+        if d == ROOT or d.parent == d:
+            return None
+        d = d.parent
+
+
+def changed():
+    def git(*a):
+        out = subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True, check=True)
+        return [p for p in out.stdout.splitlines() if p]
+    return {(ROOT / p).resolve() for p in git("diff", "--name-only", "HEAD") + git("ls-files", "--others", "--exclude-standard")}
+
+
+def run(tidy, cdb_dir, unit, kernel):
+    cmd = [tidy, "--quiet", "--experimental-custom-checks", "-p", str(cdb_dir)]
+    if not kernel:
+        cmd.append("--checks=-custom-kaos-atomic-explicit-order")
+    cmd.append(str(unit))
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    lines = [l for l in (p.stdout + p.stderr).splitlines()
+             if ("warning:" in l or "error:" in l) and "warnings generated" not in l]
+    return unit, p.returncode, lines
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--clang-tidy", required=True)
+    ap.add_argument("--compile-commands", nargs="*", default=[])
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--control", action="store_true")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
+    args = ap.parse_args()
+
+    if args.control:
+        unit = ROOT / "tools" / "fixtures" / "check-tidy" / "ignored-status" / "a.cpp"
+        p = subprocess.run([args.clang_tidy, "--quiet", "--experimental-custom-checks", str(unit), "--",
+                            "-std=c++23"], capture_output=True, text=True)
+        sys.stdout.write(p.stdout + p.stderr)
+        return 1 if p.returncode != 0 else 0
+
+    units = {}   # file -> compile_commands dir; the first sub-build that compiles it wins
+    for d in args.compile_commands:
+        path = Path(d) / "compile_commands.json"
+        try:
+            entries = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            print(f"check-tidy: cannot read {path}: {e}", file=sys.stderr)
+            return 2
+        for e in entries:
+            f = Path(e["file"]).resolve()
+            if f.suffix != ".cpp" or ROOT not in f.parents:
+                continue
+            rel = f.relative_to(ROOT).as_posix()
+            if rel.startswith(("tools/fixtures/", "build/", "third_party/")):
+                continue
+            units.setdefault(f, Path(d))
+
+    if not (args.all or os.environ.get("KAOS_CHECK_ALL") == "1"):
+        ch = changed()
+        if not any(p.suffix in HEADERS for p in ch):
+            units = {f: d for f, d in units.items() if f in ch}
+    if not units:
+        print("check-tidy: no changed translation units")
+        return 0
+
+    bad = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
+        futs = [ex.submit(run, args.clang_tidy, d, f, regime_of(f.parent) in KERNEL_REGIMES)
+                for f, d in sorted(units.items())]
+        seen = set()
+        for fut in futs:
+            unit, rc, lines = fut.result()
+            if rc != 0:
+                bad += 1
+            for l in lines:
+                if l not in seen:
+                    seen.add(l)
+                    print(l.replace(str(ROOT) + "/", ""))
+    if bad:
+        print(f"check-tidy: {bad} of {len(units)} translation units fail")
+        return 1
+    print(f"check-tidy: {len(units)} translation units clean")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -18,25 +18,27 @@ namespace kstd {
 template <class T>
 [[gnu::noinline]] bool cas(std::atomic<T>& a, T& expected, T desired, std::memory_order o)
 {
-    static_assert(std::is_same_v<T, std::uint32_t> || std::is_same_v<T, std::uint64_t>,
-                  "kstd::cas is 32- or 64-bit only (rule A-1)");
-    switch (o) {
-    case std::memory_order_relaxed:
-        return a.compare_exchange_strong(expected, desired, std::memory_order_relaxed,
-                                         std::memory_order_relaxed);
-    case std::memory_order_release:
-        return a.compare_exchange_strong(expected, desired, std::memory_order_release,
-                                         std::memory_order_relaxed);
-    case std::memory_order_acq_rel:
-        return a.compare_exchange_strong(expected, desired, std::memory_order_acq_rel,
-                                         std::memory_order_acquire);
-    case std::memory_order_seq_cst:   // kept correct, though rule A-2 forbids asking for it
-        return a.compare_exchange_strong(expected, desired, std::memory_order_seq_cst,
-                                         std::memory_order_seq_cst);
-    default:   // acquire, and consume, which is acquire
-        return a.compare_exchange_strong(expected, desired, std::memory_order_acquire,
-                                         std::memory_order_acquire);
-    }
+	static_assert(std::is_same_v<T, std::uint32_t> || std::is_same_v<T, std::uint64_t>,
+	              "kstd::cas is 32- or 64-bit only (rule A-1)");
+	switch (o) {
+	case std::memory_order_relaxed:
+		return a.compare_exchange_strong(expected, desired, std::memory_order_relaxed,
+		                                 std::memory_order_relaxed);
+	case std::memory_order_release:
+		return a.compare_exchange_strong(expected, desired, std::memory_order_release,
+		                                 std::memory_order_relaxed);
+	case std::memory_order_acq_rel:
+		return a.compare_exchange_strong(expected, desired, std::memory_order_acq_rel,
+		                                 std::memory_order_acquire);
+	// NOLINTNEXTLINE(custom-kaos-atomic-explicit-order): kept correct, though A-2 forbids asking
+	case std::memory_order_seq_cst:
+		// NOLINTNEXTLINE(custom-kaos-atomic-explicit-order)
+		return a.compare_exchange_strong(expected, desired, std::memory_order_seq_cst,
+		                                 std::memory_order_seq_cst);
+	default: // acquire, and consume, which is acquire
+		return a.compare_exchange_strong(expected, desired, std::memory_order_acquire,
+		                                 std::memory_order_acquire);
+	}
 }
 
-}  // namespace kstd
+} // namespace kstd

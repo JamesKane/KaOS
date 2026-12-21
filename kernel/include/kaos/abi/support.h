@@ -128,18 +128,18 @@ struct kaos_support_page {
 	uint32_t core_to_hart[64];  /* 0x080 */
 	uint8_t reserved2[128];     /* 0x180 */
 	/* Sequence protocol. utc_* is written by Trap CLOCK_SET; all zero: UTC unknown. */
-	uint64_t utc_seq;           /* 0x200 */
-	uint64_t utc_seconds;       /* 0x208 */
-	uint64_t utc_nanoseconds;   /* 0x210 */
-	uint64_t utc_ticks_at;      /* 0x218 rdtime at that instant */
-	uint64_t mem_seq;           /* 0x220 core 0, at most every 250 ms */
-	uint64_t frames_total;      /* 0x228 */
-	uint64_t frames_free;       /* 0x230 */
-	uint64_t frames_counted_ns; /* 0x238 */
-	uint8_t reserved3[192];     /* 0x240 */
+	uint64_t utc_seq;                     /* 0x200 */
+	uint64_t utc_seconds;                 /* 0x208 */
+	uint64_t utc_nanoseconds;             /* 0x210 */
+	uint64_t utc_ticks_at;                /* 0x218 rdtime at that instant */
+	uint64_t mem_seq;                     /* 0x220 core 0, at most every 250 ms */
+	uint64_t frames_total;                /* 0x228 */
+	uint64_t frames_free;                 /* 0x230 */
+	uint64_t frames_counted_ns;           /* 0x238 */
+	uint8_t reserved3[192];               /* 0x240 */
 	struct kaos_core_class core_class[8]; /* 0x300 class 0 filled at boot (P4 for more) */
 	struct kaos_core_load core_load[64];  /* 0x400 per core; cores past 64 unreported */
-	uint8_t reserved4[1024];    /* 0xC00 */
+	uint8_t reserved4[1024];              /* 0xC00 */
 };
 KAOS_ABI_SIZE(struct kaos_support_page, 4096);
 KAOS_ABI_OFFSET(struct kaos_support_page, magic, 0x000);
@@ -197,8 +197,9 @@ static inline uint64_t kaos_seq_begin(const uint64_t* seq)
 {
 	for (;;) {
 		uint64_t s = __atomic_load_n(seq, __ATOMIC_ACQUIRE);
-		if ((s & 1) == 0)
+		if ((s & 1) == 0) {
 			return s;
+		}
 #if defined(__riscv)
 		__asm__ volatile(".insn i 0x0F, 0, x0, x0, 0x010"); /* pause */
 #endif
@@ -231,6 +232,7 @@ struct kaos_load {
 
 static inline struct kaos_utc kaos_support_utc(const struct kaos_support_page* sp)
 {
+	/* NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): the loop sets every field */
 	struct kaos_utc u;
 	uint64_t s;
 	do {
@@ -244,6 +246,7 @@ static inline struct kaos_utc kaos_support_utc(const struct kaos_support_page* s
 
 static inline struct kaos_mem_counts kaos_support_mem(const struct kaos_support_page* sp)
 {
+	/* NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): the loop sets every field */
 	struct kaos_mem_counts m;
 	uint64_t s;
 	do {
@@ -258,6 +261,7 @@ static inline struct kaos_mem_counts kaos_support_mem(const struct kaos_support_
 static inline struct kaos_load kaos_support_load(const struct kaos_support_page* sp, unsigned core)
 {
 	const struct kaos_core_load* c = &sp->core_load[core];
+	/* NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): the loop sets every field */
 	struct kaos_load l;
 	uint64_t s;
 	do {

@@ -18,9 +18,10 @@
 #endif
 
 /* A field's offset and a structure's size, the two forms every layout check takes. */
-#define KAOS_ABI_OFFSET(type, field, off) \
+#define KAOS_ABI_OFFSET(type, field, off)                                                          \
 	KAOS_ABI_ASSERT(offsetof(type, field) == (off), #type "." #field " is at " #off)
-#define KAOS_ABI_SIZE(type, size) KAOS_ABI_ASSERT(sizeof(type) == (size), #type " is " #size " bytes")
+#define KAOS_ABI_SIZE(type, size)                                                                  \
+	KAOS_ABI_ASSERT(sizeof(type) == (size), #type " is " #size " bytes")
 
 typedef uint64_t kaos_handle_t;   /* slot in bits 0-23, generation in bits 24-63 (§3.1) */
 typedef uint64_t kaos_koid_t;     /* never reused, never 0; grants nothing */

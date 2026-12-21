@@ -10,28 +10,34 @@
 // allow) came with M3.tables.
 #pragma once
 
+#include "config.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include "config.hpp"
-
 namespace kaos::crucible::host {
 
 inline constexpr std::uint64_t PTE_V = 1, PTE_R = 2, PTE_W = 4, PTE_X = 8, PTE_U = 16, PTE_G = 32,
                                PTE_A = 64, PTE_D = 128;
-constexpr std::uint64_t pte_pa(std::uint64_t pte) { return (pte >> 10 & ((1ull << 44) - 1)) << 12; }
-constexpr std::uint64_t make_pte(std::uint64_t pa, std::uint64_t flags) { return (pa >> 12) << 10 | flags; }
+constexpr std::uint64_t pte_pa(std::uint64_t pte)
+{
+	return (pte >> 10 & ((1ull << 44) - 1)) << 12;
+}
+constexpr std::uint64_t make_pte(std::uint64_t pa, std::uint64_t flags)
+{
+	return (pa >> 12) << 10 | flags;
+}
 
 struct Walk {
-    bool ok;                      // a valid leaf
-    std::uint64_t pa;             // the translated address
-    std::uint8_t level;           // 0: 4 KiB, 1: 2 MiB, 2: 1 GiB, 3: 512 GiB
-    std::uint64_t pte;
-    std::uint64_t tables[4];      // the table pages the walk read, root first
-    std::uint8_t ntables;
+	bool ok;            // a valid leaf
+	std::uint64_t pa;   // the translated address
+	std::uint8_t level; // 0: 4 KiB, 1: 2 MiB, 2: 1 GiB, 3: 512 GiB
+	std::uint64_t pte;
+	std::uint64_t tables[4]; // the table pages the walk read, root first
+	std::uint8_t ntables;
 };
 
 // Reads one PTE: false if the address is not RAM (the walk fails, as an access fault would).
@@ -41,32 +47,35 @@ Walk walk(const PteReader& read, Paging paging, PhysAddr root, VirtAddr va);
 // Every valid leaf reachable from `root`, in address order (for prefetch).
 void for_each_leaf(const PteReader& read, Paging paging, PhysAddr root,
                    const std::function<void(VirtAddr, const Walk&)>& f);
-constexpr std::uint64_t leaf_bytes(std::uint8_t level) { return 4096ull << (9 * level); }
+constexpr std::uint64_t leaf_bytes(std::uint8_t level)
+{
+	return 4096ull << (9u * level);
+}
 
 struct TlbEntry {
-    std::uint16_t asid;
-    bool global;
-    VirtAddr page;                // aligned to the leaf size
-    std::uint8_t level;
-    std::uint64_t pte;
-    PhysAddr root;                // the space it was filled from
-    std::uint64_t fill_seq;
+	std::uint16_t asid;
+	bool global;
+	VirtAddr page; // aligned to the leaf size
+	std::uint8_t level;
+	std::uint64_t pte;
+	PhysAddr root; // the space it was filled from
+	std::uint64_t fill_seq;
 };
 
 struct Tlb {
-    std::vector<TlbEntry> entries;
-    struct NonLeaf {
-        std::uint16_t asid;
-        PhysAddr table;           // a table page the walker read
-    };
-    std::vector<NonLeaf> cached_nonleaf;
+	std::vector<TlbEntry> entries;
+	struct NonLeaf {
+		std::uint16_t asid;
+		PhysAddr table; // a table page the walker read
+	};
+	std::vector<NonLeaf> cached_nonleaf;
 
-    void insert(const TlbEntry& e);
-    const TlbEntry* lookup(std::uint16_t asid, VirtAddr va) const;
-    // sfence.vma: `va` and `asid` both optional (nullopt = all). An address fence removes leaves
-    // only; a fence of all addresses removes the non-leaf entries too. Global entries go only
-    // when no ASID is given.
-    void flush(std::optional<std::uint16_t> asid, std::optional<VirtAddr> va);
+	void insert(const TlbEntry& e);
+	const TlbEntry* lookup(std::uint16_t asid, VirtAddr va) const;
+	// sfence.vma: `va` and `asid` both optional (nullopt = all). An address fence removes leaves
+	// only; a fence of all addresses removes the non-leaf entries too. Global entries go only
+	// when no ASID is given.
+	void flush(std::optional<std::uint16_t> asid, std::optional<VirtAddr> va);
 };
 
-}  // namespace kaos::crucible::host
+} // namespace kaos::crucible::host

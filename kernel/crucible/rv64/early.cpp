@@ -23,33 +23,36 @@ namespace {
 
 // The MMU is off: a physical address is a pointer.
 struct DirectPhys {
-    [[gnu::always_inline]] u32 read_be32(u64 pa)
-    {
-        return __builtin_bswap32(*reinterpret_cast<const volatile u32*>(pa));
-    }
+	[[gnu::always_inline]] u32 read_be32(u64 pa)
+	{
+		return __builtin_bswap32(*reinterpret_cast<const volatile u32*>(pa));
+	}
 };
 
-[[gnu::always_inline]] inline u64 pa_of(const void* p) { return reinterpret_cast<u64>(p); }
+[[gnu::always_inline]] inline u64 pa_of(const void* p)
+{
+	return reinterpret_cast<u64>(p);
+}
 
-}  // namespace
+} // namespace
 
 extern "C" [[gnu::section(".text.boot")]] u64 early_map(u64 load_pa, u64 dtb_pa, EarlyResult* out)
 {
-    const early::Image img{
-        .load_pa = load_pa,
-        .size = pa_of(__image_end) - pa_of(__image_start),
-        .text_end = pa_of(__text_end) - pa_of(__image_start),
-        .rodata_end = pa_of(__rodata_end) - pa_of(__image_start),
-    };
-    const early::Tables t{
-        .root = g_kernel_root,
-        .image_l1 = g_image_l1,
-        .image_l0 = g_image_l0,
-        .trampoline = g_trampoline_root,
-        .root_pa = pa_of(g_kernel_root),
-        .image_l1_pa = pa_of(g_image_l1),
-        .image_l0_pa = pa_of(g_image_l0),
-    };
-    DirectPhys phys;
-    return early::map(img, t, dtb_pa, out, phys, KAOS_DEBUG != 0);
+	const early::Image img{
+	    .load_pa = load_pa,
+	    .size = pa_of(__image_end) - pa_of(__image_start),
+	    .text_end = pa_of(__text_end) - pa_of(__image_start),
+	    .rodata_end = pa_of(__rodata_end) - pa_of(__image_start),
+	};
+	const early::Tables t{
+	    .root = g_kernel_root,
+	    .image_l1 = g_image_l1,
+	    .image_l0 = g_image_l0,
+	    .trampoline = g_trampoline_root,
+	    .root_pa = pa_of(g_kernel_root),
+	    .image_l1_pa = pa_of(g_image_l1),
+	    .image_l0_pa = pa_of(g_image_l0),
+	};
+	DirectPhys phys;
+	return early::map(img, t, dtb_pa, out, phys, KAOS_DEBUG != 0);
 }

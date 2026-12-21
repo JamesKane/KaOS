@@ -13,20 +13,19 @@
 namespace kaos::object {
 
 struct KoidSource {
-    alignas(64) u64 next = 1;
+	alignas(64) u64 next = 1;
 };
-struct KoidBlock {   // per core
-    u64 next = 0, end = 0;
+struct KoidBlock { // per core
+	u64 next = 0, end = 0;
 };
 
-template <sync::World W>
-u64 next_koid(KoidSource& src, KoidBlock& b)
+template <sync::World W> u64 next_koid(KoidSource& src, KoidBlock& b)
 {
-    if (b.next == b.end) {
-        b.next = W::fetch_add(&src.next, kKoidBlock, sync::Order::relaxed);
-        b.end = b.next + kKoidBlock;
-    }
-    return b.next++;
+	if (b.next == b.end) {
+		b.next = W::fetch_add(&src.next, kKoidBlock, sync::Order::relaxed);
+		b.end = b.next + kKoidBlock;
+	}
+	return b.next++;
 }
 
-}  // namespace kaos::object
+} // namespace kaos::object

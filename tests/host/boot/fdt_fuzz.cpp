@@ -29,34 +29,34 @@ constexpr long SLOW_NS = 100'000'000;
 
 long cpu_ns()
 {
-    timespec t;
-    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
-    return t.tv_sec * 1'000'000'000L + t.tv_nsec;
+	timespec t{};
+	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+	return t.tv_sec * 1'000'000'000L + t.tv_nsec;
 }
 
-}  // namespace
+} // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size)
 {
-    const long t0 = cpu_ns();
-    static auto* facts = new BootFacts;
-    static auto* report = new Report;
-    // An exactly-sized heap copy, so any read past the input is an ASan report.
-    std::unique_ptr<std::uint8_t[]> copy(new std::uint8_t[size ? size : 1]);
-    std::memcpy(copy.get(), data, size);
-    const std::span<const std::uint8_t> in(copy.get(), size);
-    *report = Report{};
-    const ParseResult r = parse(in, 0, *facts, report);
-    if (r.error == Error::Ok) {
-        apply_span(*facts, 39, report);
-        report_facts(*facts, *report);
-    }
-    wipe_rng_seed(std::span<std::uint8_t>(copy.get(), size));
-    const long spent = cpu_ns() - t0;
-    if (size <= SLOW_CHECK_MAX_LEN && spent > SLOW_NS) {
-        std::fprintf(stderr, "fdt_fuzz: slow input: %zu bytes took %ld us of CPU (limit %ld us)\n", size,
-                     spent / 1000, SLOW_NS / 1000);
-        std::abort();
-    }
-    return 0;
+	const long t0 = cpu_ns();
+	static auto* facts = new BootFacts;
+	static auto* report = new Report;
+	// An exactly-sized heap copy, so any read past the input is an ASan report.
+	std::unique_ptr<std::uint8_t[]> copy(new std::uint8_t[size ? size : 1]);
+	std::memcpy(copy.get(), data, size);
+	const std::span<const std::uint8_t> in(copy.get(), size);
+	*report = Report{};
+	const ParseResult r = parse(in, 0, *facts, report);
+	if (r.error == Error::Ok) {
+		apply_span(*facts, 39, report);
+		report_facts(*facts, *report);
+	}
+	wipe_rng_seed(std::span<std::uint8_t>(copy.get(), size));
+	const long spent = cpu_ns() - t0;
+	if (size <= SLOW_CHECK_MAX_LEN && spent > SLOW_NS) {
+		std::fprintf(stderr, "fdt_fuzz: slow input: %zu bytes took %ld us of CPU (limit %ld us)\n",
+		             size, spent / 1000, SLOW_NS / 1000);
+		std::abort();
+	}
+	return 0;
 }

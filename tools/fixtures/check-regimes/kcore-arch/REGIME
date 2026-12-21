@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# The control: K-core code that names the RV64 Crucible.
+regime K-core

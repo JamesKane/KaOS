@@ -11,10 +11,10 @@
 
 /* §3.2 the meta word. */
 enum {
-	KAOS_META_WORDS_MASK = 0x3F,     /* bits 0-5: 0-32 words */
-	KAOS_META_CAPS_SHIFT = 8,        /* bits 8-9: caps sent, the last n words */
+	KAOS_META_WORDS_MASK = 0x3F, /* bits 0-5: 0-32 words */
+	KAOS_META_CAPS_SHIFT = 8,    /* bits 8-9: caps sent, the last n words */
 	KAOS_META_CAPS_MASK = 0x3,
-	KAOS_META_RECV_CAPS_SHIFT = 32,  /* bits 32-33: caps received */
+	KAOS_META_RECV_CAPS_SHIFT = 32, /* bits 32-33: caps received */
 };
 
 #define KAOS_META_KERNEL 0x8000000000000000ull /* bit 63: set only by the kernel */

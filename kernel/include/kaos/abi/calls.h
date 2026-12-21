@@ -25,8 +25,8 @@ enum {
 	KAOS_SYS_THREAD_INFO = 13,
 	KAOS_SYS_ADDR_WAIT = 14,
 	KAOS_SYS_ADDR_WAKE = 15,
-	KAOS_SYS_IPC_CALL = 16,       /* short frame */
-	KAOS_SYS_IPC_RECV = 17,       /* short frame */
+	KAOS_SYS_IPC_CALL = 16, /* short frame */
+	KAOS_SYS_IPC_RECV = 17, /* short frame */
 	KAOS_SYS_IPC_REPLY = 18,
 	KAOS_SYS_IPC_REPLY_RECV = 19, /* short frame */
 	KAOS_SYS_ENDPOINT_CREATE = 20,
@@ -47,8 +47,8 @@ enum {
 	KAOS_SYS_DEBUG = 35,
 	KAOS_SYS_SCHED = 36,
 	KAOS_SYS_DOORBELL = 37,
-	KAOS_SYS_SUPPLY = 38,     /* P2 */
-	KAOS_SYS_SIGNAL_CTL = 39, /* P2 */
+	KAOS_SYS_SUPPLY = 38,       /* P2 */
+	KAOS_SYS_SIGNAL_CTL = 39,   /* P2 */
 	KAOS_SYS_BADGE_REVOKE = 40, /* P2 */
 	KAOS_SYS_THREAD_CTL = 41,
 };
@@ -73,8 +73,8 @@ enum {
 enum {
 	KAOS_PROT_READ = 1 << 0,
 	KAOS_PROT_WRITE = 1 << 1,
-	KAOS_PROT_EXEC = 1 << 2,   /* never with WRITE */
-	KAOS_MAP_FIXED = 1 << 16,  /* vm_map only */
+	KAOS_PROT_EXEC = 1 << 2,  /* never with WRITE */
+	KAOS_MAP_FIXED = 1 << 16, /* vm_map only */
 };
 
 /* signal_create a0; sched_create a0 and kaos_sched_config.kind. */
@@ -121,26 +121,26 @@ enum {
 	KAOS_LEASE_OP_TRAP_CALL = 13,
 	KAOS_LEASE_OP_DESTROY_DERIVED = 14,
 	KAOS_LEASE_OP_STREAM_SYNC = 15,
-	KAOS_LEASE_OP_MSI = 16,         /* P2, AIA only */
-	KAOS_LEASE_OP_DIVIDE = 17,      /* P2 */
-	KAOS_LEASE_OP_PART_OFFER = 18,  /* P2 */
-	KAOS_LEASE_OP_PART_CLAIM = 19,  /* P2 */
-	KAOS_LEASE_OP_LINE_MASK = 20,   /* P2 */
+	KAOS_LEASE_OP_MSI = 16,           /* P2, AIA only */
+	KAOS_LEASE_OP_DIVIDE = 17,        /* P2 */
+	KAOS_LEASE_OP_PART_OFFER = 18,    /* P2 */
+	KAOS_LEASE_OP_PART_CLAIM = 19,    /* P2 */
+	KAOS_LEASE_OP_LINE_MASK = 20,     /* P2 */
 	KAOS_LEASE_OP_LINE_MODERATE = 21, /* P2 */
-	KAOS_LEASE_OP_UNCONFINED = 22,  /* P2 */
-	KAOS_LEASE_OP_SLICE = 23,       /* P3+ */
-	KAOS_LEASE_OP_STOP_BEGIN = 24,  /* P2 */
-	KAOS_LEASE_OP_STOP_PROVED = 25, /* P2 */
+	KAOS_LEASE_OP_UNCONFINED = 22,    /* P2 */
+	KAOS_LEASE_OP_SLICE = 23,         /* P3+ */
+	KAOS_LEASE_OP_STOP_BEGIN = 24,    /* P2 */
+	KAOS_LEASE_OP_STOP_PROVED = 25,   /* P2 */
 
-	KAOS_LEASE_WINDOW_WC = 1 << 0,   /* WINDOW a4 (P2) */
-	KAOS_LEASE_END_GONE = 1 << 0,    /* END a2 */
-	KAOS_LEASE_HELD = 0,             /* STATE a1 */
+	KAOS_LEASE_WINDOW_WC = 1 << 0, /* WINDOW a4 (P2) */
+	KAOS_LEASE_END_GONE = 1 << 0,  /* END a2 */
+	KAOS_LEASE_HELD = 0,           /* STATE a1 */
 	KAOS_LEASE_QUIESCING = 1,
 	KAOS_LEASE_CLEAR = 2,
-	KAOS_SYNC_TO_DEVICE = 1,         /* STREAM_SYNC a5: clean */
-	KAOS_SYNC_BEFORE_DEVICE_WRITE = 2, /* flush */
-	KAOS_SYNC_AFTER_DEVICE_WRITE = 3,  /* flush, never cbo.inval */
-	KAOS_STREAM_SYNC_MAX = 2 << 20,  /* bytes per STREAM_SYNC */
+	KAOS_SYNC_TO_DEVICE = 1,                    /* STREAM_SYNC a5: clean */
+	KAOS_SYNC_BEFORE_DEVICE_WRITE = 2,          /* flush */
+	KAOS_SYNC_AFTER_DEVICE_WRITE = 3,           /* flush, never cbo.inval */
+	KAOS_STREAM_SYNC_MAX = 2 << 20,             /* bytes per STREAM_SYNC */
 	KAOS_LEASE_DIVIDE_PASS_DMA_DIRECT = 1 << 0, /* DIVIDE, PART_OFFER a3/a5 */
 	KAOS_LEASE_DIVIDE_PASS_DIVIDE = 1 << 1,
 	KAOS_PART_OFFER_MAX_SUPPLIES = 4,
@@ -168,8 +168,8 @@ enum {
 enum {
 	KAOS_MEM_OP_RESIZE = 0,
 	KAOS_MEM_OP_SUPPLY = 1,
-	KAOS_MEM_OP_SCAN = 2,      /* P2 */
-	KAOS_MEM_OP_DISCARD = 3,   /* P2 */
+	KAOS_MEM_OP_SCAN = 2,    /* P2 */
+	KAOS_MEM_OP_DISCARD = 3, /* P2 */
 	KAOS_MEM_OP_SEAL = 4,
 	KAOS_MEM_OP_CLONE_COW = 5, /* P2 */
 	KAOS_MEM_OP_SYNC_ICACHE = 6,
@@ -196,7 +196,7 @@ enum {
 	KAOS_DEBUG_OP_MEM_WRITE = 7,
 	KAOS_DEBUG_OP_INTERPOSE = 8, /* P2 */
 
-	KAOS_DEBUG_FRAME_SHORT = 1 << 1,   /* REGS_GET a3 */
+	KAOS_DEBUG_FRAME_SHORT = 1 << 1, /* REGS_GET a3 */
 	KAOS_DEBUG_FRAME_REWOUND = 1 << 2,
 };
 

@@ -5,10 +5,9 @@
 // machine description, which the real reader (LLD-01.6) parses at the host's boot.
 #pragma once
 
+#include <crucible/host/config.hpp>
 #include <cstdint>
 #include <vector>
-
-#include <crucible/host/config.hpp>
 
 namespace kaos::test {
 
@@ -17,4 +16,4 @@ namespace kaos::test {
 // an MSI-mode APLIC), the UART and /chosen/stdout-path. Hart ids are Config::hartid(core).
 std::vector<std::uint8_t> write_fdt(const kaos::crucible::host::Config& c);
 
-}  // namespace kaos::test
+} // namespace kaos::test

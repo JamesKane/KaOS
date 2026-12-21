@@ -9,9 +9,12 @@
 #pragma once
 
 #ifndef KAOS_CRUCIBLE_DIR
-#error "KAOS_CRUCIBLE_DIR is not defined: the build names the Crucible (crucible/rv64 or crucible/host)"
+#error                                                                                             \
+    "KAOS_CRUCIBLE_DIR is not defined: the build names the Crucible (crucible/rv64 or crucible/host)"
 #endif
 
 #define KAOS_CRUCIBLE_STR2(x) #x
 #define KAOS_CRUCIBLE_STR(x) KAOS_CRUCIBLE_STR2(x)
+// clang-format off: the path is pasted from tokens, so no spaces around the slash
 #define KAOS_CRUCIBLE_INCLUDE(name) KAOS_CRUCIBLE_STR(KAOS_CRUCIBLE_DIR/name)
+// clang-format on

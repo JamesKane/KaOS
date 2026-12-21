@@ -10,45 +10,46 @@
 
 namespace kaos::check {
 
-class Fiber {
-public:
-    static constexpr std::size_t kStackSize = 256 * 1024;
+class Fiber
+{
+  public:
+	static constexpr std::size_t kStackSize = std::size_t{256} * 1024;
 
-    Fiber() = default;
-    ~Fiber();
-    Fiber(const Fiber&) = delete;
-    Fiber& operator=(const Fiber&) = delete;
+	Fiber() = default;
+	~Fiber();
+	Fiber(const Fiber&) = delete;
+	Fiber& operator=(const Fiber&) = delete;
 
-    // Prepares a fresh context that will run entry(arg) on the first resume. An unfinished
-    // previous run is dropped as it stands (no unwinding: model code holds no resources);
-    // under ASan it is first resumed once more, to leave and free its fake stack.
-    void start(void (*entry)(void*), void* arg);
-    // Runs the fiber until it yields or finishes. True once it has finished.
-    bool resume();
-    // From inside a fiber: back to whoever resumed it.
-    static void yield();
+	// Prepares a fresh context that will run entry(arg) on the first resume. An unfinished
+	// previous run is dropped as it stands (no unwinding: model code holds no resources);
+	// under ASan it is first resumed once more, to leave and free its fake stack.
+	void start(void (*entry)(void*), void* arg);
+	// Runs the fiber until it yields or finishes. True once it has finished.
+	bool resume();
+	// From inside a fiber: back to whoever resumed it.
+	static void yield();
 
-    void run_entry();  // the trampoline's target; not for callers
+	void run_entry(); // the trampoline's target; not for callers
 
-private:
-    void abandon();
-    [[noreturn]] void leave();
+  private:
+	void abandon();
+	[[noreturn]] void leave();
 
-    void* stack_ = nullptr;  // the mapping, guard page first
-    std::size_t mapped_ = 0;
-    void* sp_ = nullptr;         // the fiber's saved stack pointer
-    void* caller_sp_ = nullptr;  // the resumer's
-    void (*entry_)(void*) = nullptr;
-    void* arg_ = nullptr;
-    bool finished_ = false;
-    // AddressSanitizer's fiber bookkeeping (unused otherwise). live_: entered and not yet
-    // finished, so ASan may hold a fake stack for it; abandon_: its next return from yield()
-    // leaves the fiber for good instead (see abandon()).
-    [[maybe_unused]] bool live_ = false;
-    [[maybe_unused]] bool abandon_ = false;
-    [[maybe_unused]] void* fake_stack_ = nullptr;
-    [[maybe_unused]] const void* caller_bottom_ = nullptr;
-    [[maybe_unused]] std::size_t caller_size_ = 0;
+	void* stack_ = nullptr; // the mapping, guard page first
+	std::size_t mapped_ = 0;
+	void* sp_ = nullptr;        // the fiber's saved stack pointer
+	void* caller_sp_ = nullptr; // the resumer's
+	void (*entry_)(void*) = nullptr;
+	void* arg_ = nullptr;
+	bool finished_ = false;
+	// AddressSanitizer's fiber bookkeeping (unused otherwise). live_: entered and not yet
+	// finished, so ASan may hold a fake stack for it; abandon_: its next return from yield()
+	// leaves the fiber for good instead (see abandon()).
+	[[maybe_unused]] bool live_ = false;
+	[[maybe_unused]] bool abandon_ = false;
+	[[maybe_unused]] void* fake_stack_ = nullptr;
+	[[maybe_unused]] const void* caller_bottom_ = nullptr;
+	[[maybe_unused]] std::size_t caller_size_ = 0;
 };
 
-}  // namespace kaos::check
+} // namespace kaos::check

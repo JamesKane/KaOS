@@ -12,22 +12,23 @@
 namespace kaos::check {
 
 struct Fingerprint {
-    std::uint64_t a;
-    std::uint64_t b;  // never 0: {_, 0} marks an empty slot
+	std::uint64_t a;
+	std::uint64_t b; // never 0: {_, 0} marks an empty slot
 };
 
-class FingerprintSet {
-public:
-    FingerprintSet();
-    // True if `f` was not in the set (and is now).
-    bool insert(Fingerprint f);
-    std::uint64_t size() const { return count_; }
+class FingerprintSet
+{
+  public:
+	FingerprintSet();
+	// True if `f` was not in the set (and is now).
+	bool insert(Fingerprint f);
+	std::uint64_t size() const { return count_; }
 
-private:
-    void grow();
-    std::vector<Fingerprint> slots_;
-    std::uint64_t count_ = 0;
-    std::size_t mask_ = 0;
+  private:
+	void grow();
+	std::vector<Fingerprint> slots_;
+	std::uint64_t count_ = 0;
+	std::size_t mask_ = 0;
 };
 
-}  // namespace kaos::check
+} // namespace kaos::check

@@ -31,6 +31,41 @@ kaos_add_check(check-versions
   CONTROL ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check/check-versions --control
   CONTROL_REASON "llvm-version-string: .*swiftlang")
 
+# The source checks (LLD-12.6 §4.6). Each has a control on a fixture it must reject, for the
+# reason given. check-format and check-tidy look at changed files only unless KAOS_CHECK_ALL=1.
+find_program(KAOS_CLANG_FORMAT clang-format HINTS ${KAOS_LLVM_ROOT}/bin REQUIRED)
+find_program(KAOS_CLANG_TIDY clang-tidy HINTS ${KAOS_LLVM_ROOT}/bin REQUIRED)
+set(check_dir ${CMAKE_SOURCE_DIR}/tools/check)
+kaos_add_check(check-spdx
+  COMMAND ${Python3_EXECUTABLE} ${check_dir}/check-spdx
+  CONTROL ${Python3_EXECUTABLE} ${check_dir}/check-spdx --root ${CMAKE_SOURCE_DIR}/tools/fixtures/check-spdx
+  CONTROL_REASON "licence is not BSD-2-Clause")
+set(regime_cc "")
+set(tidy_cc "")
+if("host" IN_LIST KAOS_SUBBUILDS)
+  list(APPEND tidy_cc ${CMAKE_BINARY_DIR}/host)
+endif()
+if("kernel-rv64" IN_LIST KAOS_SUBBUILDS)
+  list(APPEND regime_cc --compile-commands kernel-rv64=${CMAKE_BINARY_DIR}/kernel-rv64/compile_commands.json)
+  list(APPEND tidy_cc ${CMAKE_BINARY_DIR}/kernel-rv64)
+endif()
+kaos_add_check(check-regimes
+  COMMAND ${Python3_EXECUTABLE} ${check_dir}/check-regimes ${regime_cc}
+  CONTROL ${Python3_EXECUTABLE} ${check_dir}/check-regimes --root ${CMAKE_SOURCE_DIR}/tools/fixtures/check-regimes
+  CONTROL_REASON "rule 3: K-core includes")
+kaos_add_check(check-format
+  COMMAND ${Python3_EXECUTABLE} ${check_dir}/check-format --clang-format ${KAOS_CLANG_FORMAT}
+  CONTROL ${Python3_EXECUTABLE} ${check_dir}/check-format --clang-format ${KAOS_CLANG_FORMAT}
+          --root ${CMAKE_SOURCE_DIR}/tools/fixtures/check-format
+  CONTROL_REASON "misformatted/a.cpp: not formatted")
+kaos_add_check(check-tidy
+  COMMAND ${Python3_EXECUTABLE} ${check_dir}/check-tidy --clang-tidy ${KAOS_CLANG_TIDY}
+          --compile-commands ${tidy_cc}
+  CONTROL ${Python3_EXECUTABLE} ${check_dir}/check-tidy --clang-tidy ${KAOS_CLANG_TIDY} --control
+  CONTROL_REASON "custom-kaos-status-ignored")
+# A changed header sends every unit through clang-tidy, which takes minutes.
+set_tests_properties(check-tidy PROPERTIES TIMEOUT 1800)
+
 # The QEMU runner against recorded logs (LLD-12.6 §8); needs no QEMU.
 add_test(NAME qemu-run-selftest COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check/qemu-run-selftest)
 set_tests_properties(qemu-run-selftest PROPERTIES LABELS check)

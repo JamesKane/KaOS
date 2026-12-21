@@ -26,7 +26,7 @@ enum {
 	KAOS_BOOTFS_MAX_ATTR_VALUE = 65536,
 	KAOS_BOOTFS_DIGEST_SIZE = 32, /* BLAKE3-256 */
 
-	KAOS_BOOTFS_EXEC = 1 << 0,   /* entry flags; bits 2-15 zero */
+	KAOS_BOOTFS_EXEC = 1 << 0, /* entry flags; bits 2-15 zero */
 	KAOS_BOOTFS_CONFIG = 1 << 1,
 
 	/* Attribute type codes (BeOS's; HLD-11 owns the list). */

@@ -48,7 +48,7 @@ ticked.
 | [x] | B.super | Superbuild: host and kernel sub-builds, RV64 cross toolchain, `tools/versions.txt` check | M | P0.exit | LLD-12.6 §2–3 |
 | [x] | B.qemu | `tools/qemu-run`, machine configurations, `ktest` line matching | M | B.super | LLD-12.6 |
 | [x] | B.abi | `kaos/abi/` headers and the golden-file check | M | P0.exit | LLD-02.1 |
-| [ ] | B.checks | Text checks: `check-spdx`, regime rules, format, tidy | S | B.super | LLD-12.6, LLD-01.3 |
+| [x] | B.checks | Text checks: `check-spdx`, regime rules, format, tidy | S | B.super | LLD-12.6, LLD-01.3 |
 | [ ] | B.ci | `tools/ci`: check, then H1, H2, QEMU | S | B.qemu, B.checks | HLD-12 §4 |
 | [ ] | B.model | `kaos_add_model` as LLD-02.8 §5.4 specifies: `.smoke` runs at bound 2, `FLAWS`, `TIMEOUT` | S | P0.exit | LLD-02.8 §5.4, §8.4 |
 | [ ] | B.genmc | GenMC cross-check harness for the libraries | M | B.model | HLD-02-D9, LLD-02.8 §4.9 |
@@ -275,7 +275,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-10 | open | M2.barriers | The non-coherent virtio handover recorder and its test (LLD-01.3 §8.4) | M9.streams |
 | D-11 | open | M2.barriers | The board tests: PDMA copy and the weaker fence (LLD-01.3 §8.4, Q-LLD-01.3.1), and the litmus runner's board results | P2.k1 |
 | D-12 | open | M2.barriers | Instruction-fetch sync across harts: the shootdown's `ICACHE` flag, `mem SYNC_ICACHE`, and the cross-hart code patch test (LLD-01.3 §4.9, §8.5) | M6.objects |
-| D-13 | open | M2.barriers | Rule A-2 (every atomic names its order, no `seq_cst`) at the source level: the clang-tidy check `kaos-atomic-explicit-order` (LLD-01.3 §4.4) | B.checks |
+| D-13 | closed | M2.barriers | Rule A-2 (every atomic names its order, no `seq_cst`) at the source level: the clang-tidy check `kaos-atomic-explicit-order` (LLD-01.3 §4.4) | B.checks |
 | D-14 | closed | M1.frames | The kernel's frame world (records through `KVA_FRAMES`, frames through the direct map); `boot_alloc_init` with the exclusion list from the boot facts; `frame_table_map` through the kernel mapping, `frame_table_fill`, closing the boot allocator; `g_mags` and the panicking wrappers (LLD-02.4 §4.1, §5.2) | M1.ktables |
 | D-15 | open | M1.frames | `frames_total` and `frames_free` in the support page with `K.60`'s sequence protocol (LLD-02.4 §4.1 step 4) | M5.calls |
 | D-16 | open | M1.frames | The holding units of LLD-02.4 §4.2 (`hold`, `drop`, `map_ref`, `map_unref`, `free_frame` with `note_frame_free`, and `note_frame_alloc` on reuse), their overflow refusal and its test, and `set_alloc_fault` | M6.objects |
@@ -320,3 +320,5 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-55 | open | M1.console | The panic path's console: SBI DBCN if present, else the UART's registers directly, ignoring the console lock and leases (HLD-01 §4.11); `kpanic` still writes through the legacy SBI console | M10.panic |
 | D-56 | open | M1.console | The console lease: once the console driver holds the UART, the kernel stops its UART writes and keeps only the log ring (HLD-01 §4.11, R-01.12) | M9.leases |
 | D-57 | open | M1.console | The K1 UART: the unit-enable bit and the 4-byte stride checked on the RV2 (HLD-01 §4.11, K1 spec 11); the console line's `KaOS` banner seen on the board | P2.k1 |
+| D-58 | open | B.checks | The TSan tree green: `lib/check`'s fibers switch stacks without `__tsan_create_fiber`/`__tsan_switch_to_fiber`, so `check.fiber.drop-no-leak` and the `model-short` cases `s1.early-timeouts`, `s2.counted.flaw.drain-in-part1`, `s2.counted.flaw.skip-part2-on-last-unpin`, `s2.d8-retire.counted` and `s2.weak.counted` crash under TSan (they did before B.checks) | B.ci |
+| D-59 | open | B.checks | `check-regimes` rule 4 on `user-p1`'s compile commands (`-ffreestanding` on regime S), registered once `user-p1` builds an object (LLD-12.6 §4.14) | M5.first |

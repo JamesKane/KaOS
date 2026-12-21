@@ -14,7 +14,7 @@ enum {
 	KAOS_START_MAGIC = 0x4954534B,   /* "KSTI" in memory order */
 	KAOS_ENTROPY_MAGIC = 0x544E454B, /* "KENT" */
 	KAOS_ENTROPY_SEED_MAX = 4032,
-	KAOS_ENTROPY_ZKR = 1 << 0,       /* kaos_entropy_page.sources */
+	KAOS_ENTROPY_ZKR = 1 << 0, /* kaos_entropy_page.sources */
 	KAOS_ENTROPY_RNG_SEED = 1 << 1,
 	KAOS_ENTROPY_JITTER = 1 << 2,
 	KAOS_INIT_STACK_SIZE = 256 * 1024,
@@ -59,12 +59,12 @@ KAOS_ABI_OFFSET(struct kaos_start_info, reserved, 112);
 
 /* init overwrites the page once it has taken the seed; the kernel keeps no copy. */
 struct kaos_entropy_page {
-	uint32_t magic;        /* +0  KAOS_ENTROPY_MAGIC */
-	uint32_t length;       /* +4  bytes of seed, <= 4032 */
-	uint32_t credited;     /* +8  1 if from a credited source */
-	uint32_t sources;      /* +12 KAOS_ENTROPY_ZKR, _RNG_SEED, _JITTER */
-	uint8_t reserved[48];  /* +16 */
-	uint8_t seed[4032];    /* +64 */
+	uint32_t magic;       /* +0  KAOS_ENTROPY_MAGIC */
+	uint32_t length;      /* +4  bytes of seed, <= 4032 */
+	uint32_t credited;    /* +8  1 if from a credited source */
+	uint32_t sources;     /* +12 KAOS_ENTROPY_ZKR, _RNG_SEED, _JITTER */
+	uint8_t reserved[48]; /* +16 */
+	uint8_t seed[4032];   /* +64 */
 };
 KAOS_ABI_SIZE(struct kaos_entropy_page, 4096);
 KAOS_ABI_OFFSET(struct kaos_entropy_page, magic, 0);

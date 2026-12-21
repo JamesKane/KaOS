@@ -17,9 +17,9 @@ enum class Sink : u8 { Legacy, Dbcn, Uart, None };
 
 // The SBI base extension (LLD-01.6 §3.4 entries SBI and SBI_EXT_ABSENT).
 struct SbiFacts {
-    u32 spec_major, spec_minor;
-    u64 impl_id, impl_version;
-    bool hsm, time, ipi, rfence, srst, dbcn;
+	u32 spec_major, spec_minor;
+	u64 impl_id, impl_version;
+	bool hsm, time, ipi, rfence, srst, dbcn;
 };
 const SbiFacts& sbi();
 
@@ -41,4 +41,4 @@ void line_sink(const char* line, u32 len, void* ctx);
 // The SBI facts as report entries (SBI, SBI_EXT_ABSENT), and LOTTERY when several harts entered.
 void report_boot(boot::Report& r, u32 lottery);
 
-}  // namespace kaos::crucible::console
+} // namespace kaos::crucible::console

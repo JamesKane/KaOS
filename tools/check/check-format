@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-format (LLD-12.6 §4.6): every C and C++ file is as .clang-format would write it.
+#
+#   check-format --clang-format <path> [--all] [--root <dir>]
+# By default only the files changed against HEAD (tracked or new); --all or KAOS_CHECK_ALL=1
+# checks every file. With --root (the control: tools/fixtures/check-format) every C or C++ file
+# under that tree, against the source tree's .clang-format. tools/fixtures/ and third_party/ are
+# not checked otherwise. Exit 0 pass, 1 fail, 2 error.
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+EXTS = {".cpp", ".hpp", ".h", ".c"}
+EXCLUDED = ("tools/fixtures/", "third_party/", "ports/", "build/")
+
+
+def git(*a):
+    p = subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True, check=True)
+    return [l for l in p.stdout.splitlines() if l]
+
+
+def files(all_files):
+    if all_files:
+        names = git("ls-files", "--cached", "--others", "--exclude-standard")
+    else:
+        names = git("diff", "--name-only", "HEAD") + git("ls-files", "--others", "--exclude-standard")
+    out = []
+    for n in sorted(set(names)):
+        p = ROOT / n
+        if p.suffix in EXTS and not n.startswith(EXCLUDED) and p.is_file():
+            out.append(p)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--clang-format", required=True)
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--root")
+    args = ap.parse_args()
+
+    if args.root:
+        todo = sorted(p for p in Path(args.root).rglob("*") if p.suffix in EXTS and p.is_file())
+        style = ["--style=file:" + str(ROOT / ".clang-format")]
+    else:
+        try:
+            todo = files(args.all or os.environ.get("KAOS_CHECK_ALL") == "1")
+        except (OSError, subprocess.CalledProcessError) as e:
+            print(f"check-format: git: {e}", file=sys.stderr)
+            return 2
+        style = []
+    if not todo:
+        print("check-format: no changed C or C++ files")
+        return 0
+    p = subprocess.run([args.clang_format, "--dry-run", "-Werror", *style, *map(str, todo)],
+                       capture_output=True, text=True)
+    bad = sorted({l.split(":", 1)[0] for l in p.stderr.splitlines() if "clang-format-violations" in l})
+    for b in bad:
+        print(f"{b.replace(str(ROOT) + '/', '')}: not formatted (run clang-format -i)")
+    if p.returncode != 0 and not bad:
+        sys.stderr.write(p.stderr)
+        return 2
+    if bad:
+        print(f"check-format: {len(bad)} of {len(todo)} files misformatted")
+        return 1
+    print(f"check-format: {len(todo)} files formatted")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

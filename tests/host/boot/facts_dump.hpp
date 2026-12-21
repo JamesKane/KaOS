@@ -14,4 +14,4 @@ namespace kaos::test {
 std::string dump_facts(const boot::BootFacts& f, boot::ParseResult r);
 std::string ext_list(boot::ExtSet s);
 
-}  // namespace kaos::test
+} // namespace kaos::test

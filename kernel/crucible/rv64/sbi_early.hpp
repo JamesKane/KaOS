@@ -11,24 +11,25 @@ namespace kaos::crucible::sbi_early {
 
 inline void putc(char c)
 {
-    register long a0 asm("a0") = static_cast<unsigned char>(c);
-    register long a7 asm("a7") = 1;
-    asm volatile("ecall" : "+r"(a0) : "r"(a7) : "a1", "memory");
+	register long a0 asm("a0") = static_cast<unsigned char>(c);
+	register long a7 asm("a7") = 1;
+	asm volatile("ecall" : "+r"(a0) : "r"(a7) : "a1", "memory");
 }
 
 inline void puts(const char* s)
 {
-    while (*s != '\0')
-        putc(*s++);
+	while (*s != '\0') {
+		putc(*s++);
+	}
 }
 
 inline void puthex(u64 v)
 {
-    puts("0x");
-    for (int shift = 60; shift >= 0; shift -= 4) {
-        const unsigned d = unsigned(v >> shift) & 15;
-        putc(static_cast<char>(d < 10 ? '0' + d : 'a' + d - 10));
-    }
+	puts("0x");
+	for (unsigned i = 0; i < 16; i++) {
+		const unsigned d = unsigned(v >> (60 - 4 * i)) & 15;
+		putc(static_cast<char>(d < 10 ? '0' + d : 'a' + d - 10));
+	}
 }
 
-}  // namespace kaos::crucible::sbi_early
+} // namespace kaos::crucible::sbi_early

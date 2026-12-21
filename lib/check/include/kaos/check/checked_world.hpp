@@ -7,56 +7,86 @@
 // the access is the hardware's.
 #pragma once
 
-#include <cstddef>
-#include <cstdint>
-
 #include "kaos/check/checker.hpp"
 #include "kaos/sync/world.hpp"
+
+#include <cstddef>
+#include <cstdint>
 
 namespace kaos::check {
 
 namespace detail {
 std::uint64_t world_load(const void* p, Order o);
 void world_store(void* p, std::uint64_t v, Order o);
-std::uint64_t world_rmw(void* p, int kind, std::uint64_t v, Order o);  // 0 add, 1 exchange, 2 max
+std::uint64_t world_rmw(void* p, int kind, std::uint64_t v, Order o); // 0 add, 1 exchange, 2 max
 void world_fence(Order o);
 void world_lock(void* p, Order o);
 void world_copy(void* to, const void* from, std::size_t n);
 [[noreturn]] void world_assert_failed(const char* file, int line, const char* what);
-}  // namespace detail
+} // namespace detail
 
 // The orders the code names.
 struct CheckedWorld {
-    static std::uint64_t load(const void* p, Order o) { return detail::world_load(p, o); }
-    static void store(void* p, std::uint64_t v, Order o) { detail::world_store(p, v, o); }
-    static std::uint64_t fetch_add(void* p, std::uint64_t v, Order o) { return detail::world_rmw(p, 0, v, o); }
-    static std::uint64_t exchange(void* p, std::uint64_t v, Order o) { return detail::world_rmw(p, 1, v, o); }
-    static std::uint64_t fetch_max(void* p, std::uint64_t v, Order o) { return detail::world_rmw(p, 2, v, o); }
-    static void fence(Order o) { detail::world_fence(o); }
-    static void lock(void* p) { detail::world_lock(p, Order::acquire); }
-    static void unlock(void* p) { store(p, 0, Order::release); }
-    static void signal(unsigned n) { kernel_add(static_cast<int>(n)); }
-    [[noreturn]] static void assert_failed(const char* f, int l, const char* w) { detail::world_assert_failed(f, l, w); }
-    static void copy(void* to, const void* from, std::size_t n) { detail::world_copy(to, from, n); }
+	static std::uint64_t load(const void* p, Order o) { return detail::world_load(p, o); }
+	static void store(void* p, std::uint64_t v, Order o) { detail::world_store(p, v, o); }
+	static std::uint64_t fetch_add(void* p, std::uint64_t v, Order o)
+	{
+		return detail::world_rmw(p, 0, v, o);
+	}
+	static std::uint64_t exchange(void* p, std::uint64_t v, Order o)
+	{
+		return detail::world_rmw(p, 1, v, o);
+	}
+	static std::uint64_t fetch_max(void* p, std::uint64_t v, Order o)
+	{
+		return detail::world_rmw(p, 2, v, o);
+	}
+	static void fence(Order o) { detail::world_fence(o); }
+	static void lock(void* p) { detail::world_lock(p, Order::acquire); }
+	static void unlock(void* p) { store(p, 0, Order::release); }
+	static void signal(unsigned n) { kernel_add(static_cast<int>(n)); }
+	[[noreturn]] static void assert_failed(const char* f, int l, const char* w)
+	{
+		detail::world_assert_failed(f, l, w);
+	}
+	static void copy(void* to, const void* from, std::size_t n) { detail::world_copy(to, from, n); }
 };
 
 // Every access sequentially consistent, whatever order the code names: lifetime models with no
 // ordering question (S2's first model).
 struct SCWorld {
-    static std::uint64_t load(const void* p, Order) { return detail::world_load(p, Order::seq_cst); }
-    static void store(void* p, std::uint64_t v, Order) { detail::world_store(p, v, Order::seq_cst); }
-    static std::uint64_t fetch_add(void* p, std::uint64_t v, Order) { return detail::world_rmw(p, 0, v, Order::seq_cst); }
-    static std::uint64_t exchange(void* p, std::uint64_t v, Order) { return detail::world_rmw(p, 1, v, Order::seq_cst); }
-    static std::uint64_t fetch_max(void* p, std::uint64_t v, Order) { return detail::world_rmw(p, 2, v, Order::seq_cst); }
-    static void fence(Order) { detail::world_fence(Order::seq_cst); }
-    static void lock(void* p) { detail::world_lock(p, Order::seq_cst); }
-    static void unlock(void* p) { detail::world_store(p, 0, Order::seq_cst); }
-    static void signal(unsigned n) { kernel_add(static_cast<int>(n)); }
-    [[noreturn]] static void assert_failed(const char* f, int l, const char* w) { detail::world_assert_failed(f, l, w); }
-    static void copy(void* to, const void* from, std::size_t n) { detail::world_copy(to, from, n); }
+	static std::uint64_t load(const void* p, Order)
+	{
+		return detail::world_load(p, Order::seq_cst);
+	}
+	static void store(void* p, std::uint64_t v, Order)
+	{
+		detail::world_store(p, v, Order::seq_cst);
+	}
+	static std::uint64_t fetch_add(void* p, std::uint64_t v, Order)
+	{
+		return detail::world_rmw(p, 0, v, Order::seq_cst);
+	}
+	static std::uint64_t exchange(void* p, std::uint64_t v, Order)
+	{
+		return detail::world_rmw(p, 1, v, Order::seq_cst);
+	}
+	static std::uint64_t fetch_max(void* p, std::uint64_t v, Order)
+	{
+		return detail::world_rmw(p, 2, v, Order::seq_cst);
+	}
+	static void fence(Order) { detail::world_fence(Order::seq_cst); }
+	static void lock(void* p) { detail::world_lock(p, Order::seq_cst); }
+	static void unlock(void* p) { detail::world_store(p, 0, Order::seq_cst); }
+	static void signal(unsigned n) { kernel_add(static_cast<int>(n)); }
+	[[noreturn]] static void assert_failed(const char* f, int l, const char* w)
+	{
+		detail::world_assert_failed(f, l, w);
+	}
+	static void copy(void* to, const void* from, std::size_t n) { detail::world_copy(to, from, n); }
 };
 
 static_assert(sync::RingWorld<CheckedWorld>);
 static_assert(sync::RingWorld<SCWorld>);
 
-}  // namespace kaos::check
+} // namespace kaos::check

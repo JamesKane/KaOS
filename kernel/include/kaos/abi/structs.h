@@ -113,7 +113,7 @@ struct kaos_cap_info {
 	uint8_t kind;         /* +12 KAOS_KIND_* */
 	uint8_t reserved0[3]; /* +13 */
 	uint64_t aux0;        /* +16 Memory: pages; Domain, Lease: state */
-	uint64_t aux1;        /* +24 Memory: KAOS_MEM_* flags; Signal: mode; Stream: KAOS_STREAM_AUX1_* */
+	uint64_t aux1; /* +24 Memory: KAOS_MEM_* flags; Signal: mode; Stream: KAOS_STREAM_AUX1_* */
 };
 KAOS_ABI_SIZE(struct kaos_cap_info, 32);
 KAOS_ABI_OFFSET(struct kaos_cap_info, koid, 0);

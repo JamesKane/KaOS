@@ -9,12 +9,13 @@
 // probes and the platform report's console summary. Then the trap self-test (M2.trap), which
 // prints its own lines and parks.
 #include "boot.hpp"
+
 #include "console.hpp"
-#include "facts/report.hpp"
 #include "facts/facts.hpp"
+#include "facts/report.hpp"
 #include "kmem.hpp"
-#include "sbi_early.hpp"
 #include "kspace.hpp"
+#include "sbi_early.hpp"
 #include "trap_kernel.hpp"
 #include "trap_selftest.hpp"
 
@@ -25,7 +26,7 @@ using namespace kaos::crucible;
 namespace {
 
 constinit kaos::boot::BootFacts g_facts{};
-constinit kaos::boot::Report g_report{};   // LLD-01.6 §3.4: frozen when init starts
+constinit kaos::boot::Report g_report{}; // LLD-01.6 §3.4: frozen when init starts
 
 #ifndef KAOS_VERSION_STR
 #define KAOS_VERSION_STR "dev"
@@ -37,41 +38,56 @@ using ull = unsigned long long;
 // controller, the timer, the console.
 void platform_line(const BootMemory& bm, bool sstc)
 {
-    using kaos::boot::IntcKind;
-    const char* intc = g_facts.intc.kind == IntcKind::Plic     ? "plic"
-                       : g_facts.intc.kind == IntcKind::AiaMsi ? "aia"
-                                                               : "none";
-    console::printf("platform: %s ram %llu MiB cores %u/%u intc %s timer %s %llu Hz console %s\n",
-                    g_vm_mode == VmMode::Sv48 ? "sv48" : "sv39", ull((bm.frames_total * 4096) >> 20),
-                    g_facts.cores, g_facts.hart_count, intc, sstc ? "sstc" : "sbi", ull(g_facts.timebase_hz),
-                    console::sink_name(console::sink()));
+	using kaos::boot::IntcKind;
+	const char* intc = g_facts.intc.kind == IntcKind::Plic     ? "plic"
+	                   : g_facts.intc.kind == IntcKind::AiaMsi ? "aia"
+	                                                           : "none";
+	console::printf("platform: %s ram %llu MiB cores %u/%u intc %s timer %s %llu Hz console %s\n",
+	                g_vm_mode == VmMode::Sv48 ? "sv48" : "sv39",
+	                ull((bm.frames_total * 4096) >> 20), g_facts.cores, g_facts.hart_count, intc,
+	                sstc ? "sstc" : "sbi", ull(g_facts.timebase_hz),
+	                console::sink_name(console::sink()));
 }
 
 // The memory self-test: the direct map translates and holds, a frame goes round the allocator,
 // and the blob's copy is readable through the direct map.
 const char* memory_selftest(const BootMemory& bm)
 {
-    struct Ph {
-        u64* table(u64 pa) { return static_cast<u64*>(phys_to_virt(pa)); }
-        u64 take_table() { return 0; }
-    } ph;
-    const auto t = sv::ktranslate(kernel_root(), ph, dmap_va(bm.load_pa));
-    if (!t.ok || t.pa != bm.load_pa || (t.pte & (PTE_W | PTE_G)) != (PTE_W | PTE_G) || (t.pte & PTE_X))
-        return "dmap-translate";
-    if (sv::ktranslate(kernel_root(), ph, layout::KVA_EARLY).ok) return "early-window";
-    const u32 p = frame_alloc(true);
-    if (p == 0) return "frame-alloc";
-    auto* w = reinterpret_cast<volatile u64*>(dmap_va(u64(p) << 12));
-    for (u32 i = 0; i < 512; i++)
-        if (w[i] != 0) return "frame-zero";
-    for (u32 i = 0; i < 512; i++) w[i] = 0x9e3779b97f4a7c15ull * (i + p);
-    for (u32 i = 0; i < 512; i++)
-        if (w[i] != 0x9e3779b97f4a7c15ull * (i + p)) return "frame-pattern";
-    frame_free(p);
-    return "ok";
+	struct Ph {
+		u64* table(u64 pa) { return static_cast<u64*>(phys_to_virt(pa)); }
+		u64 take_table() { return 0; }
+	} ph;
+	const auto t = sv::ktranslate(kernel_root(), ph, dmap_va(bm.load_pa));
+	if (!t.ok || t.pa != bm.load_pa || (t.pte & (PTE_W | PTE_G)) != (PTE_W | PTE_G) ||
+	    (t.pte & PTE_X)) {
+		return "dmap-translate";
+	}
+	if (sv::ktranslate(kernel_root(), ph, layout::KVA_EARLY).ok) {
+		return "early-window";
+	}
+	const u32 p = frame_alloc(true);
+	if (p == 0) {
+		return "frame-alloc";
+	}
+	auto* w = reinterpret_cast<volatile u64*>(dmap_va(u64(p) << 12));
+	for (u32 i = 0; i < 512; i++) {
+		if (w[i] != 0) {
+			return "frame-zero";
+		}
+	}
+	for (u32 i = 0; i < 512; i++) {
+		w[i] = 0x9e3779b97f4a7c15ull * (i + p);
+	}
+	for (u32 i = 0; i < 512; i++) {
+		if (w[i] != 0x9e3779b97f4a7c15ull * (i + p)) {
+			return "frame-pattern";
+		}
+	}
+	frame_free(p);
+	return "ok";
 }
 
-}  // namespace
+} // namespace
 
 extern "C" {
 
@@ -82,78 +98,86 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 
 [[noreturn]] void __stack_chk_fail()
 {
-    sbi_early::puts("\r\nPANIC stack smashed pc=");
-    sbi_early::puthex(reinterpret_cast<uptr>(__builtin_return_address(0)));
-    sbi_early::puts("\r\n");
-    park_forever();
+	sbi_early::puts("\r\nPANIC stack smashed pc=");
+	sbi_early::puthex(reinterpret_cast<uptr>(__builtin_return_address(0)));
+	sbi_early::puts("\r\n");
+	park_forever();
 }
 
 [[noreturn]] void kernel_main(u64 boot_hart, u64 dtb_pa, u64 load_pa)
 {
-    g_core0.self = reinterpret_cast<uptr>(&g_core0);
-    g_core0.index = 0;
-    g_core0.hartid = boot_hart;
-    // Step 1: the early console and the banner.
-    console::early_init();
-    console::printf("\nKaOS %s boot hart %llu console %s\n", KAOS_VERSION_STR, ull(boot_hart),
-                    console::sink_name(console::sink()));
-    console::printf("KaOS entry: upper half pc=0x%016llx hart=0x%016llx load_pa=0x%016llx dtb_pa=0x%016llx dtb_va=0x%016llx "
-                    "dtb_magic=0x%016llx lottery=0x%016llx\n",
-                    ull(reinterpret_cast<uptr>(&kernel_main)), ull(boot_hart), ull(load_pa), ull(dtb_pa),
-                    ull(g_early_result.dtb_va),
-                    ull(__builtin_bswap32(*reinterpret_cast<const volatile u32*>(g_early_result.dtb_va))),
-                    ull(g_hart_lottery));
+	g_core0.self = reinterpret_cast<uptr>(&g_core0);
+	g_core0.index = 0;
+	g_core0.hartid = boot_hart;
+	// Step 1: the early console and the banner.
+	console::early_init();
+	console::printf("\nKaOS %s boot hart %llu console %s\n", KAOS_VERSION_STR, ull(boot_hart),
+	                console::sink_name(console::sink()));
+	console::printf(
+	    "KaOS entry: upper half pc=0x%016llx hart=0x%016llx load_pa=0x%016llx dtb_pa=0x%016llx "
+	    "dtb_va=0x%016llx "
+	    "dtb_magic=0x%016llx lottery=0x%016llx\n",
+	    ull(reinterpret_cast<uptr>(&kernel_main)), ull(boot_hart), ull(load_pa), ull(dtb_pa),
+	    ull(g_early_result.dtb_va),
+	    ull(__builtin_bswap32(*reinterpret_cast<const volatile u32*>(g_early_result.dtb_va))),
+	    ull(g_hart_lottery));
 
-    // Steps 2 and 3: the devicetree, through the early window, and the command line.
-    const auto* dtb = reinterpret_cast<const u8*>(g_early_result.dtb_va);
-    const u32 dtb_size = __builtin_bswap32(*reinterpret_cast<const u32*>(dtb + 4));
-    const auto pr = kaos::boot::parse(std::span<const u8>(dtb, dtb_size), boot_hart, g_facts, &g_report);
-    if (pr.error != kaos::boot::Error::Ok) kpanic(kaos::boot::error_name(pr.error), pr.detail);
-    g_facts.dtb_pa = dtb_pa;
-    g_facts.dtb_size = dtb_size;
-    kaos::boot::parse_options(kstd::StrView(g_facts.cmdline, g_facts.cmdline_len), g_facts.opt);
+	// Steps 2 and 3: the devicetree, through the early window, and the command line.
+	const auto* dtb = reinterpret_cast<const u8*>(g_early_result.dtb_va);
+	const u32 dtb_size = __builtin_bswap32(*reinterpret_cast<const u32*>(dtb + 4));
+	const auto pr =
+	    kaos::boot::parse(std::span<const u8>(dtb, dtb_size), boot_hart, g_facts, &g_report);
+	if (pr.error != kaos::boot::Error::Ok) {
+		kpanic(kaos::boot::error_name(pr.error), pr.detail);
+	}
+	g_facts.dtb_pa = dtb_pa;
+	g_facts.dtb_size = dtb_size;
+	kaos::boot::parse_options(kstd::StrView(g_facts.cmdline, g_facts.cmdline_len), g_facts.opt);
 
-    // Steps 4 to 9.
-    const u64 image_size = u64(__image_end - __image_start);
-    const BootMemory bm = boot_memory(g_facts, load_pa, image_size, &g_report);
-    const u32 copy_magic =
-        __builtin_bswap32(*reinterpret_cast<const volatile u32*>(dmap_va(g_facts.dtb_copy_pa)));
-    console::printf("KaOS memory: %s dmap=0x%016llx dmap_pa=0x%016llx ranges=0x%016llx dmap_bytes=0x%016llx tables=0x%016llx "
-                    "window=0x%016llx boot_pages=0x%016llx frames=0x%016llx free=0x%016llx copy_magic=0x%016llx selftest=%s\n",
-                    g_vm_mode == VmMode::Sv48 ? "sv48" : "sv39", ull(g_dmap_va_base), ull(g_dmap_pa_base),
-                    ull(bm.dmap_ranges), ull(bm.dmap_bytes), ull(bm.boot_tables), ull(bm.window_slots),
-                    ull(bm.boot_pages), ull(bm.frames_total), ull(bm.frames_free), ull(copy_magic),
-                    memory_selftest(bm));
+	// Steps 4 to 9.
+	const u64 image_size =
+	    u64(reinterpret_cast<uptr>(__image_end) - reinterpret_cast<uptr>(__image_start));
+	const BootMemory bm = boot_memory(g_facts, load_pa, image_size, &g_report);
+	const u32 copy_magic =
+	    __builtin_bswap32(*reinterpret_cast<const volatile u32*>(dmap_va(g_facts.dtb_copy_pa)));
+	console::printf("KaOS memory: %s dmap=0x%016llx dmap_pa=0x%016llx ranges=0x%016llx "
+	                "dmap_bytes=0x%016llx tables=0x%016llx "
+	                "window=0x%016llx boot_pages=0x%016llx frames=0x%016llx free=0x%016llx "
+	                "copy_magic=0x%016llx selftest=%s\n",
+	                g_vm_mode == VmMode::Sv48 ? "sv48" : "sv39", ull(g_dmap_va_base),
+	                ull(g_dmap_pa_base), ull(bm.dmap_ranges), ull(bm.dmap_bytes),
+	                ull(bm.boot_tables), ull(bm.window_slots), ull(bm.boot_pages),
+	                ull(bm.frames_total), ull(bm.frames_free), ull(copy_magic),
+	                memory_selftest(bm));
 
-    // Step 10: the kernel console.
-    const auto& hart = g_facts.harts[g_facts.boot_index];
-    console::kernel_init(g_facts, hart.ext.has(kaos::boot::Ext::svpbmt));
+	// Step 10: the kernel console.
+	const auto& hart = g_facts.harts[g_facts.boot_index];
+	console::kernel_init(g_facts, hart.ext.has(kaos::boot::Ext::svpbmt));
 
-    // M2.trap: the trap path's stack words, the CMO and Svpbmt probes, vlenb, then the trap
-    // self-test in U-mode (it prints its line and parks).
-    trap_init(g_core0);
-    const CacheFacts cache = cache_probe(g_facts);
-    cache::set_facts(cache);
-    probe_vlenb(hart.ext.has(kaos::boot::Ext::v));
+	// M2.trap: the trap path's stack words, the CMO and Svpbmt probes, vlenb, then the trap
+	// self-test in U-mode (it prints its line and parks).
+	trap_init(g_core0);
+	const CacheFacts cache = cache_probe(g_facts);
+	cache::set_facts(cache);
+	probe_vlenb(hart.ext.has(kaos::boot::Ext::v));
 
-    // M3.tables: the ASID probe and allocator; the upper half is sealed before the first user
-    // space (LLD-01.5 §4.6, §4.8; boot step 13's place).
-    g_svinval = hart.ext.has(kaos::boot::Ext::svinval);
-    tlb_init(1);
+	// M3.tables: the ASID probe and allocator; the upper half is sealed before the first user
+	// space (LLD-01.5 §4.6, §4.8; boot step 13's place).
+	g_svinval = hart.ext.has(kaos::boot::Ext::svinval);
+	tlb_init(1);
 
-    // Step 11's report: the facts, the SBI, the probes; the console summary.
-    kaos::boot::report_facts(g_facts, g_report);
-    console::report_boot(g_report, g_hart_lottery);
-    g_report.add(kaos::boot::ReportKind::Vlenb, kaos::boot::Severity::Info, 0, 0, g_vlenb, "vlenb %llu",
-                 ull(g_vlenb));
-    g_report.add(kaos::boot::ReportKind::AsidBits, g_tlb.asid_bits() ? kaos::boot::Severity::Info
-                                                                      : kaos::boot::Severity::Degraded,
-                 0, g_tlb.asid_bits(), 0, "%u ASID bits", g_tlb.asid_bits());
-    platform_line(bm, hart.ext.has(kaos::boot::Ext::sstc));
-    g_report.summary(console::line_sink, nullptr);
+	// Step 11's report: the facts, the SBI, the probes; the console summary.
+	kaos::boot::report_facts(g_facts, g_report);
+	console::report_boot(g_report, g_hart_lottery);
+	g_report.add(kaos::boot::ReportKind::Vlenb, kaos::boot::Severity::Info, 0, 0, g_vlenb,
+	             "vlenb %llu", ull(g_vlenb));
+	g_report.add(kaos::boot::ReportKind::AsidBits,
+	             g_tlb.asid_bits() ? kaos::boot::Severity::Info : kaos::boot::Severity::Degraded, 0,
+	             g_tlb.asid_bits(), 0, "%u ASID bits", g_tlb.asid_bits());
+	platform_line(bm, hart.ext.has(kaos::boot::Ext::sstc));
+	g_report.summary(console::line_sink, nullptr);
 
-    seal_upper_half();
-    trap_selftest(g_core0, g_facts, cache);
+	seal_upper_half();
+	trap_selftest(g_core0, g_facts, cache);
 }
-
 }

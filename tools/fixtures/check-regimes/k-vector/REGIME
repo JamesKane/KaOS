@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# The control of check-regimes (LLD-12.6 §4.6): K code that includes <vector>.
+regime K

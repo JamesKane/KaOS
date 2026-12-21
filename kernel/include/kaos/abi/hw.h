@@ -12,7 +12,7 @@
 enum {
 	KAOS_DMA_COHERENT = 1 << 0, /* kaos_dma_id.flags */
 	KAOS_DMA_OWN_MMU = 1 << 1,
-	KAOS_LEASE_SPEC_PINNED = 1 << 0, /* kaos_lease_spec.flags */
+	KAOS_LEASE_SPEC_PINNED = 1 << 0,      /* kaos_lease_spec.flags */
 	KAOS_UNCONFINED_QUARANTINED = 1 << 0, /* kaos_unconfined.flags */
 	KAOS_UNCONFINED_NONCOHERENT = 1 << 1,
 	KAOS_UNCONFINED_OWN_MMU = 1 << 2,
@@ -37,12 +37,12 @@ KAOS_ABI_OFFSET(struct kaos_reach_win, phys_hi, 8);
 KAOS_ABI_OFFSET(struct kaos_reach_win, bus_offset, 16);
 
 struct kaos_dma_id {
-	uint16_t unit;               /* +0  0: Direct; n >= 1: IOMMU unit n (P4) */
-	uint16_t flags;              /* +2  KAOS_DMA_* */
-	uint32_t first;              /* +4  first id */
-	uint32_t count;              /* +8  0: unused */
-	uint8_t nwin;                /* +12 1..2 */
-	uint8_t reserved[3];         /* +13 */
+	uint16_t unit;                /* +0  0: Direct; n >= 1: IOMMU unit n (P4) */
+	uint16_t flags;               /* +2  KAOS_DMA_* */
+	uint32_t first;               /* +4  first id */
+	uint32_t count;               /* +8  0: unused */
+	uint8_t nwin;                 /* +12 1..2 */
+	uint8_t reserved[3];          /* +13 */
 	struct kaos_reach_win win[2]; /* +16 */
 };
 KAOS_ABI_SIZE(struct kaos_dma_id, 64);
@@ -63,16 +63,16 @@ KAOS_ABI_OFFSET(struct kaos_wire, first, 0);
 KAOS_ABI_OFFSET(struct kaos_wire, count, 4);
 
 struct kaos_lease_spec {
-	struct kaos_range mmio[8];  /* +0 */
-	struct kaos_dma_id dma[4];  /* +128 */
-	struct kaos_wire wires[4];  /* +384 */
-	uint16_t msi;               /* +416 */
-	uint16_t contexts;          /* +418 */
-	uint16_t bus_segment;       /* +420 */
-	uint8_t bus_lo;             /* +422 lo > hi: no bus */
-	uint8_t bus_hi;             /* +423 */
-	uint32_t trap_mask;         /* +424 */
-	uint32_t flags;             /* +428 KAOS_LEASE_SPEC_PINNED */
+	struct kaos_range mmio[8]; /* +0 */
+	struct kaos_dma_id dma[4]; /* +128 */
+	struct kaos_wire wires[4]; /* +384 */
+	uint16_t msi;              /* +416 */
+	uint16_t contexts;         /* +418 */
+	uint16_t bus_segment;      /* +420 */
+	uint8_t bus_lo;            /* +422 lo > hi: no bus */
+	uint8_t bus_hi;            /* +423 */
+	uint32_t trap_mask;        /* +424 */
+	uint32_t flags;            /* +428 KAOS_LEASE_SPEC_PINNED */
 };
 KAOS_ABI_SIZE(struct kaos_lease_spec, 432);
 KAOS_ABI_OFFSET(struct kaos_lease_spec, mmio, 0);

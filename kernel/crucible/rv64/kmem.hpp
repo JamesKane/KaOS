@@ -6,12 +6,14 @@
 // the frame table, and the frame allocator's per-core magazines.
 #pragma once
 
-namespace kaos::boot { class Report; }
-
-#include <cstdint>
+namespace kaos::boot {
+class Report;
+}
 
 #include "layout.hpp"
 #include "sv/ktables.hpp"
+
+#include <cstdint>
 
 namespace kaos::boot {
 struct BootFacts;
@@ -20,15 +22,21 @@ struct BootFacts;
 namespace kaos::crucible {
 
 // ---- the direct map (LLD-01.1 §2.2) ----------------------------------------------------------
-extern u64 g_dmap_pa_base;    // lowest RAM, rounded down to 1 GiB
-extern u64 g_dmap_va_base;    // DMAP_BASE_SV39 or DMAP_BASE_SV48
+extern u64 g_dmap_pa_base; // lowest RAM, rounded down to 1 GiB
+extern u64 g_dmap_va_base; // DMAP_BASE_SV39 or DMAP_BASE_SV48
 extern VmMode g_vm_mode;
-extern bool g_dmap_ready;     // set at the end of step 6
-extern bool g_upper_sealed;   // LLD-01.5 §4.8: set before the first space_create (step 13)
-extern u32 g_first_pfn;       // the frame table's first record
+extern bool g_dmap_ready;   // set at the end of step 6
+extern bool g_upper_sealed; // LLD-01.5 §4.8: set before the first space_create (step 13)
+extern u32 g_first_pfn;     // the frame table's first record
 
-inline uptr dmap_va(u64 pa) { return g_dmap_va_base + (pa - g_dmap_pa_base); }
-inline u64 dmap_pa(uptr va) { return va - g_dmap_va_base + g_dmap_pa_base; }
+inline uptr dmap_va(u64 pa)
+{
+	return g_dmap_va_base + (pa - g_dmap_pa_base);
+}
+inline u64 dmap_pa(uptr va)
+{
+	return va - g_dmap_va_base + g_dmap_pa_base;
+}
 
 // LLD-01.5 §5.1: a table or frame by physical address. Before the direct map exists, only the
 // image and the boot window's frames are reachable.
@@ -43,13 +51,13 @@ sv::KRoot kernel_root();
 
 // What steps 4-9 did, for the boot line and the self-test.
 struct BootMemory {
-    u64 load_pa, image_size;
-    u64 boot_tables;          // table frames taken for the kernel's mappings
-    u64 window_slots;         // of them, reached through the boot window before the direct map
-    u64 dmap_bytes;           // mapped by the direct map
-    u32 dmap_ranges;
-    u64 boot_pages;           // frames the boot allocator handed out
-    u64 frames_total, frames_free;
+	u64 load_pa, image_size;
+	u64 boot_tables;  // table frames taken for the kernel's mappings
+	u64 window_slots; // of them, reached through the boot window before the direct map
+	u64 dmap_bytes;   // mapped by the direct map
+	u32 dmap_ranges;
+	u64 boot_pages; // frames the boot allocator handed out
+	u64 frames_total, frames_free;
 };
 
 // Steps 4-9 of LLD-01.1 §4.6, after the devicetree is parsed into `f` (step 2) and the command
@@ -61,7 +69,7 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 // LLD-02.4 §5.2. boot_alloc panics if it cannot give the frames, or after the frame table closed
 // it. frame_alloc and frame_free are order-0 frames through this core's magazine.
 u32 boot_alloc(u64 pages, u64 align = 1);
-u32 frame_alloc(bool zero);   // 0: none left
+u32 frame_alloc(bool zero); // 0: none left
 void frame_free(u32 pfn);
 
 // One page at KVA_BOOT_WINDOW's last slot with the leaf bits `perm` (the boot probes' scratch
@@ -73,4 +81,4 @@ uptr kmap_device(u64 pa, u64 len, u64 perm);
 uptr scratch_map(u64 pa, u64 perm);
 void scratch_unmap();
 
-}  // namespace kaos::crucible
+} // namespace kaos::crucible

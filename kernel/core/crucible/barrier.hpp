@@ -39,15 +39,15 @@ namespace kaos::crucible {
 
 // LLD-01.3 §3: the machine's cache facts, filled at boot (LLD-01.6, then the §4.7 probe).
 struct CacheFacts {
-    std::uint16_t cbom_block = 0;    // 0 = no Zicbom usable in S-mode
-    std::uint16_t cboz_block = 0;    // 0 = no Zicboz usable in S-mode
-    bool user_clean_flush = false;   // senvcfg.CBCFE took effect
-    bool user_zero = false;          // senvcfg.CBZE took effect
-    bool svpbmt = false;             // PBMT bits accepted
-    bool coherent_dma = true;        // the devicetree's dma-coherent / dma-noncoherent
+	std::uint16_t cbom_block = 0;  // 0 = no Zicbom usable in S-mode
+	std::uint16_t cboz_block = 0;  // 0 = no Zicboz usable in S-mode
+	bool user_clean_flush = false; // senvcfg.CBCFE took effect
+	bool user_zero = false;        // senvcfg.CBZE took effect
+	bool svpbmt = false;           // PBMT bits accepted
+	bool coherent_dma = true;      // the devicetree's dma-coherent / dma-noncoherent
 };
 
-}  // namespace kaos::crucible
+} // namespace kaos::crucible
 
 #include "arch.hpp"
 #include KAOS_CRUCIBLE_INCLUDE(barrier.hpp)

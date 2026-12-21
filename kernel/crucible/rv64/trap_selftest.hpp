@@ -4,9 +4,9 @@
 // The trap self-test (trap_selftest.cpp): runs utest.S in U-mode, prints one line, parks.
 #pragma once
 
-#include <crucible/barrier.hpp>
-
 #include "core_offsets.hpp"
+
+#include <crucible/barrier.hpp>
 
 namespace kaos::boot {
 struct BootFacts;

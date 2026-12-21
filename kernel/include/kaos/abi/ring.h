@@ -35,10 +35,10 @@ enum {
 
 /* Header words (producer region, offset 0). */
 struct kaos_ring_header {
-	uint64_t magic_version;   /* +0  KAOS_RING_MAGIC | KAOS_RING_VERSION << 32 */
-	uint64_t features_slot;   /* +8  required features (low 32, must be 0) | slot size << 32 */
-	uint64_t slot_count;      /* +16 a power of two, <= KAOS_RING_MAX_SLOTS */
-	uint64_t format;          /* +24 */
+	uint64_t magic_version; /* +0  KAOS_RING_MAGIC | KAOS_RING_VERSION << 32 */
+	uint64_t features_slot; /* +8  required features (low 32, must be 0) | slot size << 32 */
+	uint64_t slot_count;    /* +16 a power of two, <= KAOS_RING_MAX_SLOTS */
+	uint64_t format;        /* +24 */
 };
 KAOS_ABI_SIZE(struct kaos_ring_header, 32);
 KAOS_ABI_OFFSET(struct kaos_ring_header, magic_version, 0);
@@ -55,7 +55,7 @@ enum {
 	KAOS_LOG_KIND_TEXT = 0, /* others reserved for trace points */
 };
 
-#define KAOS_LOG_MAGIC 0x31474F4C534F414Bull /* "KAOSLOG1" read as a little-endian u64 */
+#define KAOS_LOG_MAGIC 0x31474F4C534F414Bull       /* "KAOSLOG1" read as a little-endian u64 */
 #define KAOS_LOG_SEQ_WRITING 0xFFFFFFFFFFFFFFFFull /* a slot being written; 0: never written */
 
 struct kaos_log_header {

@@ -16,7 +16,7 @@ extern char __rodata_start[], __rodata_end[];
 extern char __data_start[], __bss_start[], __bss_end[];
 
 // entry.S.
-extern kaos::crucible::u32 g_hart_lottery;   // harts that entered _start (.data)
+extern kaos::crucible::u32 g_hart_lottery; // harts that entered _start (.data)
 extern char g_boot_stack[], g_boot_stack_top[];
 [[noreturn]] void switch_stack(kaos::crucible::uptr top, void (*fn)());
 [[noreturn]] void park_forever();

@@ -48,50 +48,61 @@
 namespace kaos::crucible::rv64 {
 
 struct alignas(16) Frame {
-    std::uint64_t x[31];   // x[i] holds register x(i+1)
-    std::uint64_t pc;
-    std::uint64_t sstatus;
-    std::uint64_t stval;
-    std::uint64_t scause;
-    std::uint64_t flags;
+	std::uint64_t x[31]; // x[i] holds register x(i+1)
+	std::uint64_t pc;
+	std::uint64_t sstatus;
+	std::uint64_t stval;
+	std::uint64_t scause;
+	std::uint64_t flags;
 };
 static_assert(sizeof(Frame) == FRAME_SIZE && FRAME_SIZE % 16 == 0);
+// NOLINTNEXTLINE(bugprone-implicit-widening-of-multiplication-result): F_X is the assembler's
 static_assert(offsetof(Frame, x) == F_X(1) && offsetof(Frame, pc) == F_PC);
 static_assert(offsetof(Frame, sstatus) == F_SSTATUS && offsetof(Frame, stval) == F_STVAL);
 static_assert(offsetof(Frame, scause) == F_SCAUSE && offsetof(Frame, flags) == F_FLAGS);
 static_assert(F_X(31) + 8 == F_PC);
-constexpr unsigned reg(unsigned n) { return n - 1; }   // x[reg(10)] is a0
+constexpr unsigned reg(unsigned n)
+{
+	return n - 1;
+} // x[reg(10)] is a0
 
 // sstatus.FS and .VS encodings.
 enum class XState : std::uint8_t { Off = 0, Initial = 1, Clean = 2, Dirty = 3 };
-constexpr XState field_fs(std::uint64_t s) { return XState((s >> SSTATUS_FS_SHIFT) & 3); }
-constexpr XState field_vs(std::uint64_t s) { return XState((s >> SSTATUS_VS_SHIFT) & 3); }
+constexpr XState field_fs(std::uint64_t s)
+{
+	return XState((s >> SSTATUS_FS_SHIFT) & 3);
+}
+constexpr XState field_vs(std::uint64_t s)
+{
+	return XState((s >> SSTATUS_VS_SHIFT) & 3);
+}
 
 struct FpArea {
-    std::uint64_t f[32];   // the D view
-    std::uint64_t fcsr;
+	std::uint64_t f[32]; // the D view
+	std::uint64_t fcsr;
 };
 static_assert(sizeof(FpArea) == 264);
 struct VecCsrs {
-    std::uint64_t vstart, vl, vtype, vcsr;
+	std::uint64_t vstart, vl, vtype, vcsr;
 };
 
 struct alignas(64) ThreadContext {
-    Frame frame;
-    FpArea fp;
-    VecCsrs vcsr;
-    XState fs, vs;
-    std::uint8_t pad_[6];
-    std::uint64_t fp_serial;
-    std::uint64_t vec_serial;
-    std::uint64_t vec_ext;   // frame number of the external vector area, or 0 (§3.4)
-    std::uint8_t reserved_[408];
-    std::uint8_t vec_inline[1024];
+	Frame frame;
+	FpArea fp;
+	VecCsrs vcsr;
+	XState fs, vs;
+	std::uint8_t pad_[6];
+	std::uint64_t fp_serial;
+	std::uint64_t vec_serial;
+	std::uint64_t vec_ext; // frame number of the external vector area, or 0 (§3.4)
+	std::uint8_t reserved_[408];
+	std::uint8_t vec_inline[1024];
 };
 static_assert(offsetof(ThreadContext, fp) == CTX_FP && offsetof(ThreadContext, vcsr) == CTX_VCSR);
 static_assert(offsetof(ThreadContext, fs) == 584 && offsetof(ThreadContext, fp_serial) == 592);
 static_assert(offsetof(ThreadContext, vec_ext) == 608);
-static_assert(offsetof(ThreadContext, vec_inline) == CTX_VEC_INLINE && sizeof(ThreadContext) == CONTEXT_SIZE);
+static_assert(offsetof(ThreadContext, vec_inline) == CTX_VEC_INLINE &&
+              sizeof(ThreadContext) == CONTEXT_SIZE);
 
 inline constexpr std::uint32_t VEC_INLINE_MAX_VLENB = 32;
 
@@ -101,12 +112,12 @@ inline constexpr std::uint64_t OWNER_ZERO = 1;
 
 // §3.6. The kernel's linker script gathers them in .ex_table (__ex_table_start/_end).
 struct UfixRecord {
-    std::uintptr_t start;     // first instruction that may fault
-    std::uintptr_t end;       // one past the last
-    std::uintptr_t landing;   // where to resume
+	std::uintptr_t start;   // first instruction that may fault
+	std::uintptr_t end;     // one past the last
+	std::uintptr_t landing; // where to resume
 };
 static_assert(sizeof(UfixRecord) == 24);
 
-}  // namespace kaos::crucible::rv64
+} // namespace kaos::crucible::rv64
 
 #endif

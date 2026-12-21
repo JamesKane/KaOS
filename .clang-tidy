@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# clang-tidy for check-tidy (LLD-12.6 §4.6). The two KaOS checks are clang-query custom checks
+# (clang-tidy --experimental-custom-checks), standing in for §4.6's plugin: kaos-atomic-explicit-order
+# (LLD-01.3 rule A-2: every atomic names its order, no seq_cst; the __atomic builtins are
+# check-atomics' on the code) and kaos-status-ignored (a Status, KStatus, Outcome or StepResult
+# discarded without a (void) cast). check-tidy turns the first off for H and T code (host tests
+# and tools), which A-2 does not govern.
+#
+# Off, and why:
+#   bugprone-dynamic-static-initializers  reports every `extern` declaration in a header; that
+#       the kernel has no dynamic initialisation is check-kernel-symbols' rule (no .init_array)
+#   performance-no-int-to-ptr  the kernel turns addresses into pointers by design: the direct
+#       map, MMIO and the boot window
+#   performance-enum-size  enum widths are layout: ABI fields, bit sets and report entries
+#   clang-analyzer-optin.performance.Padding  field order is layout too: cache lines, ABI
+#   bugprone-macro-parentheses  KAOS_CRUCIBLE_DIR is a path pasted into an #include
+#       (crucible/arch.hpp); a path cannot be parenthesised
+Checks: >-
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-dynamic-static-initializers,
+  -bugprone-macro-parentheses,
+  concurrency-*,
+  performance-*,
+  -performance-no-int-to-ptr,
+  -performance-enum-size,
+  misc-unused-*,
+  readability-braces-around-statements,
+  cppcoreguidelines-pro-type-member-init,
+  clang-analyzer-*,
+  -clang-analyzer-optin.performance.Padding,
+  custom-*
+WarningsAsErrors: '*'
+HeaderFilterRegex: '/(kernel|lib|tests|tools)/'
+CheckOptions:
+  # `x & 1` and `1 << n` are not the signed bit-twiddling the check is for
+  bugprone-signed-bitwise.IgnorePositiveIntegerLiterals: true
+  # names the linker script, the toolchain's stack protector or the section scheme define
+  bugprone-reserved-identifier.AllowedIdentifiers: '^__(image|text|rodata|data|bss|ex_table|ex_guard)_(start|end)$;^__stack_chk_(guard|fail)$;^__(start|stop)_kaos_[a-z_]+$;^__(asan|tsan)_default_options$'
+CustomChecks:
+  - Name: kaos-atomic-explicit-order
+    Query: |
+      match callExpr(hasAnyArgument(cxxDefaultArgExpr(hasType(enumDecl(hasName("::std::memory_order")))))).bind("default")
+      match declRefExpr(to(varDecl(hasName("::std::memory_order_seq_cst")))).bind("seq")
+      match declRefExpr(to(enumConstantDecl(hasName("::std::memory_order::seq_cst")))).bind("seq")
+      match cxxOperatorCallExpr(callee(cxxMethodDecl(ofClass(cxxRecordDecl(matchesName("^::std::(__1::)?(atomic|atomic_ref|__atomic_base|__atomic_ref_base|__atomic_ref_.*|__atomic_impl)$")))))).bind("op")
+      match cxxMemberCallExpr(callee(cxxConversionDecl(ofClass(cxxRecordDecl(matchesName("^::std::(__1::)?(atomic|atomic_ref|__atomic_base|__atomic_ref_base|__atomic_ref_.*|__atomic_impl)$")))))).bind("op")
+    Diagnostic:
+      - BindName: default
+        Message: "atomic operation without an explicit memory order (LLD-01.3 rule A-2)"
+        Level: Warning
+      - BindName: seq
+        Message: "seq_cst named: name the order the protocol needs (LLD-01.3 rule A-2)"
+        Level: Warning
+      - BindName: op
+        Message: "atomic operator or conversion is seq_cst: call load, store or fetch_* with an order (LLD-01.3 rule A-2)"
+        Level: Warning
+  - Name: kaos-status-ignored
+    Query: |
+      match callExpr(hasType(qualType(hasUnqualifiedDesugaredType(anyOf(enumType(hasDeclaration(enumDecl(matchesName("(Status|KStatus)$")))), recordType(hasDeclaration(cxxRecordDecl(matchesName("(Status|Outcome|StepResult)$")))))))), hasParent(compoundStmt())).bind("c")
+    Diagnostic:
+      - BindName: c
+        Message: "a status result is discarded: handle it or cast it to (void) (LLD-12.6 kaos-status-ignored)"
+        Level: Warning

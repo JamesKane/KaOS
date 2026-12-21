@@ -53,25 +53,25 @@
 namespace kaos::crucible {
 
 struct alignas(64) Core {
-    std::uint64_t cur_frame;            // LLD-01.2
-    std::uint64_t kstack_top;           // VA
-    std::uint64_t kstack_limit;         // lowest usable address, above the guard
-    std::uint64_t scratch;              // trap entry's spill word, LLD-01.2
-    std::uint64_t emergency_top;        // VA, top of the emergency stack
-    std::uint64_t fp_owner;             // LLD-01.2 §4.9
-    std::uint64_t fp_owner_serial;
-    std::uint64_t vec_owner;
-    std::uint64_t vec_owner_serial;
-    std::uint64_t self;                 // VA of this record
-    std::uint64_t index;                // dense core number
-    std::uint64_t hartid;
-    std::uint64_t current;              // thread record VA, or 0 (LLD-02.5)
-    std::uint8_t head_pad_[CORE_SCHED - 104];
-    std::uint8_t sched_[CORE_INTC - CORE_SCHED];        // LLD-02.5 §3.5
-    std::uint8_t intc_[CORE_TLB - CORE_INTC];           // CoreIntc, LLD-01.4 §3.2
-    std::uint8_t tlb_[CORE_REQ - CORE_TLB];             // CoreTlb, LLD-01.5 §3.2
-    std::uint8_t req_[CORE_RESERVED - CORE_REQ];        // ShootReq, LLD-01.5 §3.3
-    std::uint8_t reserved_[CORE_SIZE - CORE_RESERVED];
+	std::uint64_t cur_frame;     // LLD-01.2
+	std::uint64_t kstack_top;    // VA
+	std::uint64_t kstack_limit;  // lowest usable address, above the guard
+	std::uint64_t scratch;       // trap entry's spill word, LLD-01.2
+	std::uint64_t emergency_top; // VA, top of the emergency stack
+	std::uint64_t fp_owner;      // LLD-01.2 §4.9
+	std::uint64_t fp_owner_serial;
+	std::uint64_t vec_owner;
+	std::uint64_t vec_owner_serial;
+	std::uint64_t self;  // VA of this record
+	std::uint64_t index; // dense core number
+	std::uint64_t hartid;
+	std::uint64_t current; // thread record VA, or 0 (LLD-02.5)
+	std::uint8_t head_pad_[CORE_SCHED - 104];
+	std::uint8_t sched_[CORE_INTC - CORE_SCHED]; // LLD-02.5 §3.5
+	std::uint8_t intc_[CORE_TLB - CORE_INTC];    // CoreIntc, LLD-01.4 §3.2
+	std::uint8_t tlb_[CORE_REQ - CORE_TLB];      // CoreTlb, LLD-01.5 §3.2
+	std::uint8_t req_[CORE_RESERVED - CORE_REQ]; // ShootReq, LLD-01.5 §3.3
+	std::uint8_t reserved_[CORE_SIZE - CORE_RESERVED];
 };
 
 static_assert(offsetof(Core, cur_frame) == CORE_CUR_FRAME);
@@ -96,11 +96,11 @@ static_assert(sizeof(Core) == CORE_SIZE);
 
 // What early_map hands the entry assembly (LLD-01.1 §4.2). In .bss.
 struct EarlyResult {
-    std::uint64_t satp;      // Sv39 | root PPN, ASID 0
-    std::uint64_t offset;    // KERNEL_LINK_BASE - load_pa
-    std::uint64_t ident0;    // root indices of the identity gigapages (EARLY_IDENT_NONE = none)
-    std::uint64_t ident1;
-    std::uint64_t dtb_va;    // the devicetree in the early window
+	std::uint64_t satp;   // Sv39 | root PPN, ASID 0
+	std::uint64_t offset; // KERNEL_LINK_BASE - load_pa
+	std::uint64_t ident0; // root indices of the identity gigapages (EARLY_IDENT_NONE = none)
+	std::uint64_t ident1;
+	std::uint64_t dtb_va; // the devicetree in the early window
 };
 
 static_assert(offsetof(EarlyResult, satp) == EARLY_SATP);
@@ -110,6 +110,6 @@ static_assert(offsetof(EarlyResult, ident1) == EARLY_IDENT1);
 static_assert(offsetof(EarlyResult, dtb_va) == EARLY_DTB_VA);
 static_assert(sizeof(EarlyResult) == EARLY_SIZE);
 
-}  // namespace kaos::crucible
+} // namespace kaos::crucible
 
-#endif  // __ASSEMBLER__
+#endif // __ASSEMBLER__

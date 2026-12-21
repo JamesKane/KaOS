@@ -15,12 +15,14 @@ namespace kaos::crucible::cache {
 template <class Op>
 inline void for_each_block(const void* p, std::size_t n, std::uint32_t block, Op op)
 {
-    if (n == 0)
-        return;
-    const std::uintptr_t start = reinterpret_cast<std::uintptr_t>(p);
-    const std::uintptr_t end = start + n;   // one past the last byte
-    for (std::uintptr_t a = start & ~std::uintptr_t(block - 1); a < end; a += block)
-        op(a);
+	if (n == 0) {
+		return;
+	}
+	const std::uintptr_t start = reinterpret_cast<std::uintptr_t>(p);
+	const std::uintptr_t end = start + n; // one past the last byte
+	for (std::uintptr_t a = start & ~std::uintptr_t(block - 1); a < end; a += block) {
+		op(a);
+	}
 }
 
-}  // namespace kaos::crucible::cache
+} // namespace kaos::crucible::cache

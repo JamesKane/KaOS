@@ -104,6 +104,7 @@ KAOS_ABI_OFFSET(struct kaos_report_entry, subject, 4);
 KAOS_ABI_OFFSET(struct kaos_report_entry, a, 8);
 KAOS_ABI_OFFSET(struct kaos_report_entry, b, 16);
 KAOS_ABI_OFFSET(struct kaos_report_entry, text, 24);
-KAOS_ABI_ASSERT(64 + KAOS_REPORT_MAX_ENTRIES * 64 <= KAOS_REPORT_PAGES * 4096, "the report fits its pages");
+KAOS_ABI_ASSERT(64 + KAOS_REPORT_MAX_ENTRIES * 64 <= KAOS_REPORT_PAGES * 4096,
+                "the report fits its pages");
 
 #endif /* KAOS_ABI_REPORT_H */

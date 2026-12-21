@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-spdx (LLD-12.6 §4.6): every text file of the kinds below, and every executable script,
+# says `SPDX-License-Identifier: BSD-2-Clause` in its first five lines; every binary file is
+# listed in tools/spdx-binary.txt with a licence, and every listed file exists.
+#
+#   check-spdx [--root <dir>]
+# Without --root: `git ls-files` of the source tree minus third_party/, ports/ and
+# tools/fixtures/. With --root (the control: tools/fixtures/check-spdx): a walk of that tree,
+# with no binary list. Exit 0 pass, 1 fail, 2 error; one line per violation, `path:line: text`.
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+TAG = "SPDX-License-Identifier: BSD-2-Clause"
+EXTS = {".cpp", ".hpp", ".h", ".c", ".S", ".s", ".ld", ".cmake", ".py", ".sh", ".md", ".toml",
+        ".qtest", ".manifest"}
+NAMES = {"CMakeLists.txt", "REGIME", ".clang-format", ".clang-tidy"}
+EXCLUDED = ("third_party/", "ports/", "tools/fixtures/")
+BINARY_LIST = "tools/spdx-binary.txt"
+
+
+def tracked(root):
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True)
+    return [p for p in out.stdout.decode().split("\0") if p and not p.startswith(EXCLUDED)]
+
+
+def walked(root):
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
+
+
+def kind(path):
+    """'text' when the rule applies by name, else None. A `.in` template counts as what it makes."""
+    name = os.path.basename(path)
+    if name.endswith(".in"):
+        name = name[:-3]
+    if name in NAMES or os.path.splitext(name)[1] in EXTS:
+        return "text"
+    return None
+
+
+def is_binary(data):
+    if b"\0" in data:
+        return True
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return True
+    return False
+
+
+def read_binary_list(root):
+    listed = {}
+    p = root / BINARY_LIST
+    if not p.exists():
+        return listed
+    for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        listed[parts[0]] = (n, parts[1] if len(parts) > 1 else "")
+    return listed
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root")
+    args = ap.parse_args()
+    fixture = args.root is not None
+    root = Path(args.root).resolve() if fixture else ROOT
+    try:
+        files = walked(root) if fixture else tracked(root)
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"check-spdx: cannot list {root}: {e}", file=sys.stderr)
+        return 2
+    listed = {} if fixture else read_binary_list(root)
+    bad = []
+    for rel in files:
+        path = root / rel
+        try:
+            data = path.read_bytes()
+        except OSError as e:
+            bad.append(f"{rel}:1: unreadable: {e}")
+            continue
+        if is_binary(data):
+            if not fixture and rel not in listed:
+                bad.append(f"{rel}:1: binary file not listed in {BINARY_LIST}")
+            continue
+        executable = os.access(path, os.X_OK) and data.startswith(b"#!")
+        if kind(rel) is None and not executable:
+            continue
+        head = data.decode("utf-8").splitlines()[:5]
+        if any(TAG in line for line in head):
+            continue
+        other = next((i for i, line in enumerate(head, 1) if "SPDX-License-Identifier:" in line), None)
+        if other:
+            bad.append(f"{rel}:{other}: licence is not BSD-2-Clause: {head[other - 1].strip()}")
+        else:
+            bad.append(f"{rel}:1: no `{TAG}` in the first five lines")
+    for rel, (n, licence) in sorted(listed.items()):
+        if rel not in files:
+            bad.append(f"{BINARY_LIST}:{n}: {rel} is listed but not in the tree")
+        elif not licence:
+            bad.append(f"{BINARY_LIST}:{n}: {rel} has no licence")
+    for line in bad:
+        print(line)
+    if bad:
+        print(f"check-spdx: {len(bad)} violation(s) in {len(files)} files")
+        return 1
+    print(f"check-spdx: {len(files)} files, {len(listed)} binary, all licensed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

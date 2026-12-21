@@ -4,11 +4,10 @@
 // The inline helpers of kaos/abi (LLD-02.1 §3.1, §3.2, §4.9): handle fields, the meta word,
 // ticks to nanoseconds, and the support page's sequence readers against a writer at full rate.
 // Layouts are checked at compile time (check-abi-layout) and numbers by the golden file.
-#include <kaos/abi/abi.h>
-#include <kaos/ktest/ktest.hpp>
-
 #include <atomic>
 #include <cstdint>
+#include <kaos/abi/abi.h>
+#include <kaos/ktest/ktest.hpp>
 #include <memory>
 #include <thread>
 
@@ -68,13 +67,15 @@ KTEST_CASE(abi_helpers, ticks_to_ns)
 }
 
 // The writer's side of the sequence protocol (§4.9), as the kernel does it.
-static void seq_write(std::uint64_t* seq, std::uint64_t* f, std::uint64_t v)
+// The three fields a reader must see untorn, each through its own pointer.
+static void seq_write(std::uint64_t* seq, std::uint64_t* const (&f)[3], std::uint64_t v)
 {
 	const std::uint64_t s = __atomic_load_n(seq, __ATOMIC_RELAXED);
 	__atomic_store_n(seq, s + 1, __ATOMIC_RELAXED);
 	__atomic_thread_fence(__ATOMIC_RELEASE); // fence w,w (and r)
-	for (int i = 0; i < 3; ++i)
-		__atomic_store_n(&f[i], v, __ATOMIC_RELAXED);
+	for (int i = 0; i < 3; ++i) {
+		__atomic_store_n(f[i], v, __ATOMIC_RELAXED);
+	}
 	__atomic_store_n(seq, s + 2, __ATOMIC_RELEASE);
 }
 
@@ -86,9 +87,13 @@ KTEST_CASE(abi_helpers, seq_readers_untorn)
 		std::uint64_t v = 0;
 		while (!stop.load(std::memory_order_relaxed)) {
 			++v;
-			seq_write(&sp->utc_seq, &sp->utc_seconds, v);
-			seq_write(&sp->mem_seq, &sp->frames_total, v);
-			seq_write(&sp->core_load[63].seq, &sp->core_load[63].busy_ns, v);
+			seq_write(&sp->utc_seq, {&sp->utc_seconds, &sp->utc_nanoseconds, &sp->utc_ticks_at}, v);
+			seq_write(&sp->mem_seq, {&sp->frames_total, &sp->frames_free, &sp->frames_counted_ns},
+			          v);
+			seq_write(&sp->core_load[63].seq,
+			          {&sp->core_load[63].busy_ns, &sp->core_load[63].since_ns,
+			           &sp->core_load[63].running},
+			          v);
 		}
 	});
 	int torn = 0;

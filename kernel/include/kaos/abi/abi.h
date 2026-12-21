@@ -4,20 +4,20 @@
 #ifndef KAOS_ABI_ABI_H
 #define KAOS_ABI_ABI_H
 
-#include "version.h"
-#include "types.h"
-#include "status.h"
-#include "kinds.h"
-#include "rights.h"
-#include "calls.h"
-#include "ipc.h"
-#include "structs.h"
-#include "hw.h"
-#include "start.h"
-#include "support.h"
-#include "ring.h"
 #include "bootfs.h"
+#include "calls.h"
+#include "hw.h"
+#include "ipc.h"
+#include "kinds.h"
 #include "report.h"
+#include "rights.h"
+#include "ring.h"
+#include "start.h"
+#include "status.h"
+#include "structs.h"
+#include "support.h"
 #include "syscall.h"
+#include "types.h"
+#include "version.h"
 
 #endif /* KAOS_ABI_ABI_H */
