@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# The ABI golden file (LLD-02.1 §8): data, written by tools/check/check-abi-golden.
+regime T

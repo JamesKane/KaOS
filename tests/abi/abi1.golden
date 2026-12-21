@@ -1,0 +1,737 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# ABI 1, append-only (LLD-02.1 §4.10): written by check-abi-golden --update from
+# tools/abi_dump. A line here may never change or go; new lines are added.
+const KAOS_BOOTFS_MAGIC 0x544F4F42534F414B
+const KAOS_BOOTFS_MAX_META 0x400000
+const KAOS_BOOTFS_MAX_IMAGE 0x40000000
+const KAOS_BOOTFS_VERSION 1
+const KAOS_BOOTFS_PAGE 4096
+const KAOS_BOOTFS_HEADER_SIZE 128
+const KAOS_BOOTFS_ENTRY_SIZE 64
+const KAOS_BOOTFS_ATTR_SIZE 32
+const KAOS_BOOTFS_MAX_ENTRIES 16384
+const KAOS_BOOTFS_MAX_ATTRS 0x10000
+const KAOS_BOOTFS_MAX_PATH 255
+const KAOS_BOOTFS_MAX_ATTR_NAME 255
+const KAOS_BOOTFS_MAX_ATTR_VALUE 0x10000
+const KAOS_BOOTFS_DIGEST_SIZE 32
+const KAOS_BOOTFS_EXEC 1
+const KAOS_BOOTFS_CONFIG 2
+const KAOS_BOOTFS_TYPE_MIME_STRING 0x4D494D53
+const KAOS_BOOTFS_TYPE_STRING 0x43535452
+const KAOS_BOOTFS_TYPE_INT32 0x4C4F4E47
+const KAOS_BOOTFS_TYPE_INT64 0x4C4C4E47
+const KAOS_BOOTFS_TYPE_RAW 0x52415754
+size kaos_bootfs_header 128
+field kaos_bootfs_header.magic 0 8
+field kaos_bootfs_header.version 8 4
+field kaos_bootfs_header.header_size 12 4
+field kaos_bootfs_header.page_size 16 4
+field kaos_bootfs_header.flags 20 4
+field kaos_bootfs_header.entry_count 24 4
+field kaos_bootfs_header.attr_count 28 4
+field kaos_bootfs_header.dir_offset 32 8
+field kaos_bootfs_header.attr_offset 40 8
+field kaos_bootfs_header.blob_offset 48 8
+field kaos_bootfs_header.blob_size 56 8
+field kaos_bootfs_header.data_offset 64 8
+field kaos_bootfs_header.total_size 72 8
+field kaos_bootfs_header.meta_checksum 80 8
+field kaos_bootfs_header.build_id 88 16
+field kaos_bootfs_header.reserved 104 24
+size kaos_bootfs_entry 64
+field kaos_bootfs_entry.data_offset 0 8
+field kaos_bootfs_entry.size 8 8
+field kaos_bootfs_entry.name_offset 16 4
+field kaos_bootfs_entry.name_len 20 2
+field kaos_bootfs_entry.flags 22 2
+field kaos_bootfs_entry.attr_first 24 4
+field kaos_bootfs_entry.attr_count 28 2
+field kaos_bootfs_entry.reserved 30 2
+field kaos_bootfs_entry.digest 32 32
+size kaos_bootfs_attr 32
+field kaos_bootfs_attr.name_offset 0 4
+field kaos_bootfs_attr.name_len 4 2
+field kaos_bootfs_attr.reserved 6 2
+field kaos_bootfs_attr.type 8 4
+field kaos_bootfs_attr.value_size 12 4
+field kaos_bootfs_attr.value_offset 16 8
+field kaos_bootfs_attr.reserved2 24 8
+const KAOS_SYS_CAP_CLOSE 1
+const KAOS_SYS_CAP_ATTENUATE 2
+const KAOS_SYS_CAP_COPY 3
+const KAOS_SYS_CAP_INFO 4
+const KAOS_SYS_MEM_CREATE 5
+const KAOS_SYS_VM_MAP 6
+const KAOS_SYS_VM_UNMAP 7
+const KAOS_SYS_VM_PROTECT 8
+const KAOS_SYS_SCHED_CREATE 9
+const KAOS_SYS_THREAD_CREATE 10
+const KAOS_SYS_THREAD_START 11
+const KAOS_SYS_THREAD_EXIT 12
+const KAOS_SYS_THREAD_INFO 13
+const KAOS_SYS_ADDR_WAIT 14
+const KAOS_SYS_ADDR_WAKE 15
+const KAOS_SYS_IPC_CALL 16
+const KAOS_SYS_IPC_RECV 17
+const KAOS_SYS_IPC_REPLY 18
+const KAOS_SYS_IPC_REPLY_RECV 19
+const KAOS_SYS_ENDPOINT_CREATE 20
+const KAOS_SYS_BADGE_MINT 21
+const KAOS_SYS_SIGNAL_CREATE 22
+const KAOS_SYS_SIGNAL_RAISE 23
+const KAOS_SYS_SIGNAL_WAIT 24
+const KAOS_SYS_WAITSET_CREATE 25
+const KAOS_SYS_WAITSET_WATCH 26
+const KAOS_SYS_WAITSET_WAIT 27
+const KAOS_SYS_DOMAIN_CREATE 28
+const KAOS_SYS_DOMAIN_KILL 29
+const KAOS_SYS_FAULT_BIND 30
+const KAOS_SYS_DOMAIN_INFO 31
+const KAOS_SYS_LOG_WRITE 32
+const KAOS_SYS_LEASE 33
+const KAOS_SYS_MEM 34
+const KAOS_SYS_DEBUG 35
+const KAOS_SYS_SCHED 36
+const KAOS_SYS_DOORBELL 37
+const KAOS_SYS_SUPPLY 38
+const KAOS_SYS_SIGNAL_CTL 39
+const KAOS_SYS_BADGE_REVOKE 40
+const KAOS_SYS_THREAD_CTL 41
+const KAOS_MEM_EAGER 1
+const KAOS_MEM_EXEC 2
+const KAOS_MEM_RESIZABLE 4
+const KAOS_MEM_PAGED 8
+const KAOS_MEM_CONTIGUOUS 16
+const KAOS_MEM_SEALED 32
+const KAOS_MEM_WITHIN_REACH 64
+const KAOS_MEM_ATTR_SHIFT 7
+const KAOS_MEM_ATTR_MASK 384
+const KAOS_MEM_ATTR_CACHED 0
+const KAOS_MEM_ATTR_WRITE_COMBINE 128
+const KAOS_MEM_ATTR_UNCACHED 256
+const KAOS_PROT_READ 1
+const KAOS_PROT_WRITE 2
+const KAOS_PROT_EXEC 4
+const KAOS_MAP_FIXED 0x10000
+const KAOS_SIGNAL_TIMELINE 1
+const KAOS_SCHED_FIXED 0
+const KAOS_SCHED_TIMESHARE 1
+const KAOS_SCHED_DEADLINE 2
+const KAOS_SCHED_HINT_BALANCED 0
+const KAOS_SCHED_HINT_PERFORMANCE 1
+const KAOS_SCHED_HINT_EFFICIENCY 2
+const KAOS_WS_REACHED 1
+const KAOS_WS_READABLE 1
+const KAOS_WS_ENDED 1
+const KAOS_WS_FIRED 1
+const KAOS_WS_PEER_GONE 1
+const KAOS_WS_STOPPED 1
+const KAOS_WS_EXITED 2
+const KAOS_WS_QUIESCING 1
+const KAOS_WS_CLEAR 2
+const KAOS_WS_ENDING 1
+const KAOS_WS_PINNED 4
+const KAOS_LEASE_OP_ROOT 0
+const KAOS_LEASE_OP_WINDOW 1
+const KAOS_LEASE_OP_LINE 2
+const KAOS_LEASE_OP_ACK 3
+const KAOS_LEASE_OP_INFO 4
+const KAOS_LEASE_OP_STREAM 5
+const KAOS_LEASE_OP_ATTACH 6
+const KAOS_LEASE_OP_DETACH 7
+const KAOS_LEASE_OP_PLATFORM 8
+const KAOS_LEASE_OP_END 9
+const KAOS_LEASE_OP_DONE 10
+const KAOS_LEASE_OP_STATE 11
+const KAOS_LEASE_OP_TRAP 12
+const KAOS_LEASE_OP_TRAP_CALL 13
+const KAOS_LEASE_OP_DESTROY_DERIVED 14
+const KAOS_LEASE_OP_STREAM_SYNC 15
+const KAOS_LEASE_OP_MSI 16
+const KAOS_LEASE_OP_DIVIDE 17
+const KAOS_LEASE_OP_PART_OFFER 18
+const KAOS_LEASE_OP_PART_CLAIM 19
+const KAOS_LEASE_OP_LINE_MASK 20
+const KAOS_LEASE_OP_LINE_MODERATE 21
+const KAOS_LEASE_OP_UNCONFINED 22
+const KAOS_LEASE_OP_SLICE 23
+const KAOS_LEASE_OP_STOP_BEGIN 24
+const KAOS_LEASE_OP_STOP_PROVED 25
+const KAOS_LEASE_WINDOW_WC 1
+const KAOS_LEASE_END_GONE 1
+const KAOS_LEASE_HELD 0
+const KAOS_LEASE_QUIESCING 1
+const KAOS_LEASE_CLEAR 2
+const KAOS_SYNC_TO_DEVICE 1
+const KAOS_SYNC_BEFORE_DEVICE_WRITE 2
+const KAOS_SYNC_AFTER_DEVICE_WRITE 3
+const KAOS_STREAM_SYNC_MAX 0x200000
+const KAOS_LEASE_DIVIDE_PASS_DMA_DIRECT 1
+const KAOS_LEASE_DIVIDE_PASS_DIVIDE 2
+const KAOS_PART_OFFER_MAX_SUPPLIES 4
+const KAOS_STREAM_AUX1_COHERENT 1
+const KAOS_STREAM_AUX1_DIRECT 2
+const KAOS_LEASE_MSI_THIS_CORE 0xFFFFFFFFFFFFFFFF
+const KAOS_TRAP_FN_PROBE 0
+const KAOS_TRAP_FN_SYSTEM_RESET 1
+const KAOS_TRAP_FN_SYSTEM_OFF 2
+const KAOS_TRAP_FN_WARM_BOOT 3
+const KAOS_TRAP_FN_TRACE 4
+const KAOS_TRAP_FN_CLOCK_SET 5
+const KAOS_TRAP_FN_FW_REG 6
+const KAOS_RESET_COLD 0
+const KAOS_RESET_WARM 1
+const KAOS_MEM_OP_RESIZE 0
+const KAOS_MEM_OP_SUPPLY 1
+const KAOS_MEM_OP_SCAN 2
+const KAOS_MEM_OP_DISCARD 3
+const KAOS_MEM_OP_SEAL 4
+const KAOS_MEM_OP_CLONE_COW 5
+const KAOS_MEM_OP_SYNC_ICACHE 6
+const KAOS_MEM_OP_SLICE 7
+const KAOS_MEM_SCAN_ACCESSED 1
+const KAOS_MEM_SCAN_DIRTY 2
+const KAOS_MEM_SCAN_CLEAR 256
+const KAOS_MEM_SCAN_MAX 4096
+const KAOS_MEM_SUPPLY_MOVE 0x8000000000000000
+const KAOS_DEBUG_OP_THREADS 0
+const KAOS_DEBUG_OP_OPEN 1
+const KAOS_DEBUG_OP_STOP 2
+const KAOS_DEBUG_OP_RESUME 3
+const KAOS_DEBUG_OP_REGS_GET 4
+const KAOS_DEBUG_OP_REGS_SET 5
+const KAOS_DEBUG_OP_MEM_READ 6
+const KAOS_DEBUG_OP_MEM_WRITE 7
+const KAOS_DEBUG_OP_INTERPOSE 8
+const KAOS_DEBUG_FRAME_SHORT 2
+const KAOS_DEBUG_FRAME_REWOUND 4
+const KAOS_SCHED_OP_CONFIGURE 0
+const KAOS_SCHED_OP_INFO 1
+const KAOS_SCHED_OP_BIND 2
+const KAOS_SCHED_OP_YIELD 3
+const KAOS_SCHED_OP_CORE_INFO 4
+const KAOS_DOORBELL_OP_CREATE 0
+const KAOS_DOORBELL_OP_RING 1
+const KAOS_SUPPLY_OP_CREATE 0
+const KAOS_SUPPLY_OP_BIND 1
+const KAOS_SUPPLY_OP_END 2
+const KAOS_SUPPLY_OP_DONE 3
+const KAOS_SUPPLY_MAX_PARENTS 4
+const KAOS_SUPPLY_END_BEGUN 0
+const KAOS_SUPPLY_END_CLEAR 1
+const KAOS_SUPPLY_END_PINNED 2
+const KAOS_SIGNAL_OP_ADVANCE 0
+const KAOS_SIGNAL_OP_POISON 1
+const KAOS_THREAD_OP_SET_NAME 0
+const KAOS_THREAD_OP_KILL 1
+const KAOS_DMA_COHERENT 1
+const KAOS_DMA_OWN_MMU 2
+const KAOS_LEASE_SPEC_PINNED 1
+const KAOS_UNCONFINED_QUARANTINED 1
+const KAOS_UNCONFINED_NONCOHERENT 2
+const KAOS_UNCONFINED_OWN_MMU 4
+size kaos_range 16
+field kaos_range.base 0 8
+field kaos_range.pages 8 8
+size kaos_reach_win 24
+field kaos_reach_win.phys_lo 0 8
+field kaos_reach_win.phys_hi 8 8
+field kaos_reach_win.bus_offset 16 8
+size kaos_dma_id 64
+field kaos_dma_id.unit 0 2
+field kaos_dma_id.flags 2 2
+field kaos_dma_id.first 4 4
+field kaos_dma_id.count 8 4
+field kaos_dma_id.nwin 12 1
+field kaos_dma_id.reserved 13 3
+field kaos_dma_id.win 16 48
+size kaos_wire 8
+field kaos_wire.first 0 4
+field kaos_wire.count 4 4
+size kaos_lease_spec 432
+field kaos_lease_spec.mmio 0 128
+field kaos_lease_spec.dma 128 256
+field kaos_lease_spec.wires 384 32
+field kaos_lease_spec.msi 416 2
+field kaos_lease_spec.contexts 418 2
+field kaos_lease_spec.bus_segment 420 2
+field kaos_lease_spec.bus_lo 422 1
+field kaos_lease_spec.bus_hi 423 1
+field kaos_lease_spec.trap_mask 424 4
+field kaos_lease_spec.flags 428 4
+size kaos_unconfined 48
+field kaos_unconfined.device_id 0 8
+field kaos_unconfined.stream_koid 8 8
+field kaos_unconfined.lease_koid 16 8
+field kaos_unconfined.domain_koid 24 8
+field kaos_unconfined.pages 32 8
+field kaos_unconfined.flags 40 4
+field kaos_unconfined.reserved 44 4
+const KAOS_META_WORDS_MASK 63
+const KAOS_META_CAPS_SHIFT 8
+const KAOS_META_CAPS_MASK 3
+const KAOS_META_RECV_CAPS_SHIFT 32
+const KAOS_META_KERNEL 0x8000000000000000
+const KAOS_META_SEND_RESERVED 0xFFFFFFFFFFFFFCC0
+const KAOS_KMSG_FAULT 0
+const KAOS_KMSG_BADGE_GONE 1
+const KAOS_KMSG_PAGE 2
+const KAOS_KMSG_RESIZED 3
+const KAOS_KMSG_FAULT_WORDS 8
+const KAOS_KMSG_PAGE_WORDS 3
+const KAOS_KMSG_PAGE_WRITE 1
+const KAOS_KMSG_RESIZED_WORDS 1
+const KAOS_PAGE_RESUME 0
+const KAOS_FAULT_W_KOID 0
+const KAOS_FAULT_W_KIND 1
+const KAOS_FAULT_W_ADDRESS 2
+const KAOS_FAULT_W_PC 3
+const KAOS_FAULT_W_SP 4
+const KAOS_FAULT_W_SYNDROME0 5
+const KAOS_FAULT_W_SYNDROME1 6
+const KAOS_FAULT_W_FLAGS 7
+const KAOS_FAULT_UNMAPPED 0
+const KAOS_FAULT_PERMISSION 1
+const KAOS_FAULT_BUS 2
+const KAOS_FAULT_ILLEGAL 3
+const KAOS_FAULT_BREAKPOINT 4
+const KAOS_FAULT_MISALIGNED 5
+const KAOS_FAULT_ISA 6
+const KAOS_FAULT_F_WRITE 1
+const KAOS_FAULT_F_FETCH 2
+const KAOS_FAULT_F_USER_WINDOW 4
+const KAOS_FAULT_F_OOM 8
+const KAOS_FAULT_F_LIMIT 16
+const KAOS_VERDICT_RESUME 0
+const KAOS_VERDICT_RESUME_AT 1
+const KAOS_VERDICT_KILL_THREAD 2
+const KAOS_VERDICT_KILL_DOMAIN 3
+const KAOS_VERDICT_PASS 4
+const KAOS_EXIT_BAD_VERDICT 0xFFFFFFFF00000004
+size kaos_msg_page 4096
+field kaos_msg_page.words 0 256
+field kaos_msg_page.reserved 256 3840
+const KAOS_KIND_NONE 0
+const KAOS_KIND_DOMAIN 1
+const KAOS_KIND_THREAD 2
+const KAOS_KIND_SCHED_CONTEXT 3
+const KAOS_KIND_MEMORY 4
+const KAOS_KIND_ENDPOINT 5
+const KAOS_KIND_SIGNAL 6
+const KAOS_KIND_WAIT_SET 7
+const KAOS_KIND_DOORBELL 8
+const KAOS_KIND_WINDOW 9
+const KAOS_KIND_LINE 10
+const KAOS_KIND_STREAM 11
+const KAOS_KIND_TRAP 12
+const KAOS_KIND_LEASE 13
+const KAOS_KIND_SUPPLY 14
+const KAOS_KIND_SUBMIT_RING 15
+const KAOS_KIND_PART 16
+const KAOS_KIND_REPLY_TOKEN 17
+const KAOS_KIND_BADGE 18
+const KAOS_KIND_STOP 19
+const KAOS_REPORT_MAGIC 0x31545052534F414B
+const KAOS_REPORT_VERSION 1
+const KAOS_REPORT_PAGES 4
+const KAOS_REPORT_MAX_ENTRIES 255
+const KAOS_REPORT_TRUNCATED 65535
+const KAOS_REPORT_TEXT 40
+const KAOS_REPORT_INFO 0
+const KAOS_REPORT_DEGRADED 1
+const KAOS_REPORT_UNSUPPORTED 2
+const KAOS_REPORT_ERROR 3
+const KAOS_REPORT_VM_MODE 1
+const KAOS_REPORT_RAM 2
+const KAOS_REPORT_RAM_DROPPED 3
+const KAOS_REPORT_RESERVED_IGNORED 4
+const KAOS_REPORT_HART 5
+const KAOS_REPORT_HART_EXCLUDED 6
+const KAOS_REPORT_HART_OVER_LIMIT 7
+const KAOS_REPORT_EXT_ABSENT 8
+const KAOS_REPORT_EXT_PROBED 9
+const KAOS_REPORT_EXT_ASSUMED 10
+const KAOS_REPORT_CBO_BLOCK 11
+const KAOS_REPORT_VLENB 12
+const KAOS_REPORT_ASID_BITS 13
+const KAOS_REPORT_INTC 14
+const KAOS_REPORT_INTC_REJECTED 15
+const KAOS_REPORT_TIMER 16
+const KAOS_REPORT_SBI 17
+const KAOS_REPORT_SBI_EXT_ABSENT 18
+const KAOS_REPORT_IOMMU 19
+const KAOS_REPORT_ENTROPY 20
+const KAOS_REPORT_CONSOLE 21
+const KAOS_REPORT_CMDLINE_TRUNCATED 22
+const KAOS_REPORT_INITRD 23
+const KAOS_REPORT_LOTTERY 24
+const KAOS_REPORT_HART_START_FAILED 25
+const KAOS_REPORT_PANIC_RECORD 26
+const KAOS_REPORT_IRQ_TYPE_CONFLICT 27
+const KAOS_REPORT_IRQ_SPECS_DROPPED 28
+const KAOS_REPORT_PROP_IGNORED 29
+size kaos_report_header 64
+field kaos_report_header.magic 0 8
+field kaos_report_header.version 8 4
+field kaos_report_header.header_size 12 4
+field kaos_report_header.entry_size 16 4
+field kaos_report_header.entry_count 20 4
+field kaos_report_header.boot_ns 24 8
+field kaos_report_header.vm_mode 32 1
+field kaos_report_header.intc 33 1
+field kaos_report_header.credited_entropy 34 1
+field kaos_report_header.pad 35 5
+field kaos_report_header.cores_started 40 4
+field kaos_report_header.harts_seen 44 4
+field kaos_report_header.reserved 48 16
+size kaos_report_entry 64
+field kaos_report_entry.kind 0 2
+field kaos_report_entry.severity 2 1
+field kaos_report_entry.pad 3 1
+field kaos_report_entry.subject 4 4
+field kaos_report_entry.a 8 8
+field kaos_report_entry.b 16 8
+field kaos_report_entry.text 24 40
+const KAOS_RIGHT_GRANT 1
+const KAOS_RIGHT_DESTROY 2
+const KAOS_RIGHT_INSPECT 4
+const KAOS_RIGHT_DEBUG 8
+const KAOS_RIGHT_MANAGE 16
+const KAOS_RIGHTS_COMMON 31
+const KAOS_RIGHTS_RESERVED 224
+const KAOS_RIGHT_KILL 256
+const KAOS_RIGHT_START 256
+const KAOS_RIGHT_BIND 256
+const KAOS_RIGHT_CONFIGURE 512
+const KAOS_RIGHT_MAP_READ 256
+const KAOS_RIGHT_MAP_WRITE 512
+const KAOS_RIGHT_MAP_EXEC 1024
+const KAOS_RIGHT_RESIZE 2048
+const KAOS_RIGHT_CALL 256
+const KAOS_RIGHT_REPLY 512
+const KAOS_RIGHT_RAISE 256
+const KAOS_RIGHT_WATCH 256
+const KAOS_RIGHT_WAIT 512
+const KAOS_RIGHT_SIGNAL 256
+const KAOS_RIGHT_LINE_WAIT 256
+const KAOS_RIGHT_ACK 512
+const KAOS_RIGHT_ATTACH 256
+const KAOS_RIGHT_DMA_DIRECT 256
+const KAOS_RIGHT_DIVIDE 512
+const KAOS_RIGHT_END 512
+const KAOS_RIGHT_CLAIM 256
+const KAOS_AUTH_MINT_EXEC 1
+const KAOS_AUTH_RESERVE 4
+const KAOS_AUTH_LOG 8
+const KAOS_AUTH_HARDWARE 16
+const KAOS_AUTH_REALTIME 32
+const KAOS_AUTH_RESERVED 0xFFFFFFC2
+const KAOS_RING_LINE 128
+const KAOS_RING_OFF_HEADER 0
+const KAOS_RING_OFF_TAIL 128
+const KAOS_RING_OFF_PWAKE 256
+const KAOS_RING_OFF_HEAD 384
+const KAOS_RING_OFF_CWAKE 512
+const KAOS_RING_OFF_SLOTS 640
+const KAOS_RING_MAX_SLOT 0x10000
+const KAOS_RING_MAX_SLOTS 0x100000
+const KAOS_RING_NEVER 0xFFFFFFFFFFFFFFFF
+const KAOS_RING_MAGIC 0x52485441
+const KAOS_RING_VERSION 1
+const KAOS_LOG_PAGES 9
+const KAOS_LOG_SLOTS 512
+const KAOS_LOG_SLOT_SIZE 64
+const KAOS_LOG_TEXT_MAX 40
+const KAOS_LOG_KIND_TEXT 0
+const KAOS_LOG_MAGIC 0x31474F4C534F414B
+const KAOS_LOG_SEQ_WRITING 0xFFFFFFFFFFFFFFFF
+size kaos_ring_header 32
+field kaos_ring_header.magic_version 0 8
+field kaos_ring_header.features_slot 8 8
+field kaos_ring_header.slot_count 16 8
+field kaos_ring_header.format 24 8
+size kaos_log_header 32
+field kaos_log_header.magic 0 8
+field kaos_log_header.nslots 8 4
+field kaos_log_header.slot_size 12 4
+field kaos_log_header.next_seq 16 8
+field kaos_log_header.boot_ns 24 8
+size kaos_log_slot 64
+field kaos_log_slot.seq 0 8
+field kaos_log_slot.time_ns 8 8
+field kaos_log_slot.core 16 2
+field kaos_log_slot.len 18 1
+field kaos_log_slot.kind 19 1
+field kaos_log_slot.reserved 20 4
+field kaos_log_slot.text 24 40
+const KAOS_START_MAGIC 0x4954534B
+const KAOS_ENTROPY_MAGIC 0x544E454B
+const KAOS_ENTROPY_SEED_MAX 4032
+const KAOS_ENTROPY_ZKR 1
+const KAOS_ENTROPY_RNG_SEED 2
+const KAOS_ENTROPY_JITTER 4
+const KAOS_INIT_STACK_SIZE 0x40000
+const KAOS_INIT_PRIORITY 128
+size kaos_start_info 128
+field kaos_start_info.magic 0 4
+field kaos_start_info.abi_version 4 4
+field kaos_start_info.domain 8 8
+field kaos_start_info.thread 16 8
+field kaos_start_info.sched 24 8
+field kaos_start_info.bootfs 32 8
+field kaos_start_info.log_ring 40 8
+field kaos_start_info.devicetree 48 8
+field kaos_start_info.platform_report 56 8
+field kaos_start_info.entropy 64 8
+field kaos_start_info.msg_page 72 8
+field kaos_start_info.stack_base 80 8
+field kaos_start_info.stack_size 88 8
+field kaos_start_info.bootfs_address 96 8
+field kaos_start_info.pressure 104 8
+field kaos_start_info.reserved 112 16
+size kaos_entropy_page 4096
+field kaos_entropy_page.magic 0 4
+field kaos_entropy_page.length 4 4
+field kaos_entropy_page.credited 8 4
+field kaos_entropy_page.sources 12 4
+field kaos_entropy_page.reserved 16 48
+field kaos_entropy_page.seed 64 4032
+const KAOS_OK 0
+const KAOS_BAD_HANDLE 1
+const KAOS_REVOKED 2
+const KAOS_NO_RIGHTS 3
+const KAOS_INVALID 4
+const KAOS_NO_MEMORY 5
+const KAOS_BUSY 6
+const KAOS_WOULD_BLOCK 7
+const KAOS_TIMED_OUT 8
+const KAOS_CANCELED 9
+const KAOS_DEAD 10
+const KAOS_STALE 11
+const KAOS_POISONED 12
+const KAOS_LIMIT 13
+const KAOS_OUT_OF_RANGE 14
+const KAOS_CONFLICT 15
+const KAOS_UNSUPPORTED 16
+const KAOS_NOT_STOPPED 17
+const KAOS_BAD_ADDRESS 18
+const KAOS_THREAD_CREATED 0
+const KAOS_THREAD_READY 1
+const KAOS_THREAD_RUNNING 2
+const KAOS_THREAD_BLOCKED 3
+const KAOS_THREAD_PARKED 4
+const KAOS_THREAD_EXITED 5
+const KAOS_WAIT_NONE 0
+const KAOS_WAIT_RESTARTABLE 1
+const KAOS_WAIT_COMMITTED 2
+const KAOS_DOMAIN_LIVE 0
+const KAOS_DOMAIN_DYING 1
+const KAOS_DOMAIN_DEAD 2
+const KAOS_WAIT_EVENT_DEAD 1
+const KAOS_ATTACH_DEVICE_READS 1
+const KAOS_ATTACH_DEVICE_WRITES 2
+size kaos_thread_args 112
+field kaos_thread_args.sched 0 8
+field kaos_thread_args.pc 8 8
+field kaos_thread_args.sp 16 8
+field kaos_thread_args.tp 24 8
+field kaos_thread_args.arg0 32 8
+field kaos_thread_args.arg1 40 8
+field kaos_thread_args.msg_memory 48 8
+field kaos_thread_args.msg_page 56 8
+field kaos_thread_args.flags 64 4
+field kaos_thread_args.reserved0 68 4
+field kaos_thread_args.name 72 32
+field kaos_thread_args.exit_word 104 8
+size kaos_thread_info 88
+field kaos_thread_info.koid 0 8
+field kaos_thread_info.domain_koid 8 8
+field kaos_thread_info.exit_code 16 8
+field kaos_thread_info.cpu_time_ns 24 8
+field kaos_thread_info.wait_serial 32 8
+field kaos_thread_info.state 40 4
+field kaos_thread_info.wait_kind 44 4
+field kaos_thread_info.stop_count 48 4
+field kaos_thread_info.priority 52 1
+field kaos_thread_info.effective_priority 53 1
+field kaos_thread_info.last_core 54 2
+field kaos_thread_info.name 56 32
+size kaos_domain_info 64
+field kaos_domain_info.koid 0 8
+field kaos_domain_info.exit_code 8 8
+field kaos_domain_info.state 16 4
+field kaos_domain_info.live_threads 20 4
+field kaos_domain_info.authorities 24 4
+field kaos_domain_info.stop_count 28 4
+field kaos_domain_info.frames_used 32 8
+field kaos_domain_info.frames_reserve 40 8
+field kaos_domain_info.frames_limit 48 8
+field kaos_domain_info.has_interposer 56 4
+field kaos_domain_info.reserved 60 4
+size kaos_cap_info 32
+field kaos_cap_info.koid 0 8
+field kaos_cap_info.rights 8 4
+field kaos_cap_info.kind 12 1
+field kaos_cap_info.reserved0 13 3
+field kaos_cap_info.aux0 16 8
+field kaos_cap_info.aux1 24 8
+size kaos_sched_config 64
+field kaos_sched_config.kind 0 1
+field kaos_sched_config.priority 1 1
+field kaos_sched_config.hint 2 1
+field kaos_sched_config.reserved0 3 1
+field kaos_sched_config.class_mask 4 4
+field kaos_sched_config.quantum_ns 8 8
+field kaos_sched_config.budget_ns 16 8
+field kaos_sched_config.period_ns 24 8
+field kaos_sched_config.deadline_ns 32 8
+field kaos_sched_config.isa_need 40 8
+field kaos_sched_config.reserved1 48 16
+size kaos_wait_event 32
+field kaos_wait_event.cookie 0 8
+field kaos_wait_event.bits 8 8
+field kaos_wait_event.kind 16 4
+field kaos_wait_event.flags 20 4
+field kaos_wait_event.timestamp_ns 24 8
+size kaos_attach_req 32
+field kaos_attach_req.memory 0 8
+field kaos_attach_req.first_page 8 8
+field kaos_attach_req.page_count 16 8
+field kaos_attach_req.direction 24 4
+field kaos_attach_req.reserved 28 4
+size kaos_platform_fb 48
+field kaos_platform_fb.phys 0 8
+field kaos_platform_fb.size 8 8
+field kaos_platform_fb.width 16 4
+field kaos_platform_fb.height 20 4
+field kaos_platform_fb.stride 24 4
+field kaos_platform_fb.format 28 4
+field kaos_platform_fb.reserved 32 16
+size kaos_regs 256
+field kaos_regs.pc 0 8
+field kaos_regs.x 8 248
+const KAOS_SUPPORT_MAGIC 0x5055534B
+const KAOS_USER_VA_MIN 0x10000
+const KAOS_TICKS_TO_NS_SHIFT 32
+const KAOS_USER_CBO_CLEAN 1
+const KAOS_USER_CBO_FLUSH 2
+const KAOS_USER_CBO_ZERO 4
+const KAOS_USER_CBO_INVAL 8
+const KAOS_DMA_FENCE_COHERENT 0
+const KAOS_DMA_FENCE_CBO_CLEAN 1
+const KAOS_DMA_FENCE_SYSCALL 2
+const KAOS_ISA_RV64GC 1
+const KAOS_ISA_ZBA 2
+const KAOS_ISA_ZBB 4
+const KAOS_ISA_ZBS 8
+const KAOS_ISA_V 16
+const KAOS_ISA_ZICBOM 32
+const KAOS_ISA_ZICBOZ 64
+const KAOS_ISA_ZICBOP 128
+const KAOS_ISA_ZICOND 256
+const KAOS_ISA_ZIHINTPAUSE 512
+const KAOS_ISA_ZAWRS 1024
+const KAOS_ISA_ZFH 2048
+const KAOS_ISA_ZVFH 4096
+const KAOS_ISA_ZVBB 8192
+const KAOS_ISA_ZKT 16384
+const KAOS_ISA_ZFA 32768
+const KAOS_ISA_ZACAS 0x10000
+const KAOS_ISA_ZALASR 0x20000
+const KAOS_ISA_ZKR 0x40000
+const KAOS_ISA_ZBC 0x80000
+const KAOS_ISA_ZVKT 0x100000
+const KAOS_PLAT_SV48 1
+const KAOS_PLAT_SVPBMT 2
+const KAOS_PLAT_SVINVAL 4
+const KAOS_PLAT_SVADU 8
+const KAOS_PLAT_SSTC 16
+const KAOS_PLAT_AIA 32
+const KAOS_PLAT_IOMMU 64
+const KAOS_PLAT_DMA_COHERENT 128
+const KAOS_PLAT_USER_RDTIME 256
+const KAOS_PLAT_FW_REGISTERS 512
+const KAOS_SUPPORT_VA_SV39 0x3FFFFFE000
+const KAOS_SUPPORT_VA_SV48 0x7FFFFFFFE000
+size kaos_core_class 32
+field kaos_core_class.isa 0 8
+field kaos_core_class.vlenb 8 4
+field kaos_core_class.capacity 12 2
+field kaos_core_class.efficiency 14 2
+field kaos_core_class.node 16 2
+field kaos_core_class.cache_group 18 2
+field kaos_core_class.cbom_block_size 20 4
+field kaos_core_class.id 24 1
+field kaos_core_class.reserved 25 7
+size kaos_core_load 32
+field kaos_core_load.seq 0 8
+field kaos_core_load.busy_ns 8 8
+field kaos_core_load.since_ns 16 8
+field kaos_core_load.running 24 8
+size kaos_support_page 4096
+field kaos_support_page.magic 0 4
+field kaos_support_page.abi_version 4 4
+field kaos_support_page.page_size 8 4
+field kaos_support_page.paging_mode 12 4
+field kaos_support_page.user_va_min 16 8
+field kaos_support_page.user_va_end 24 8
+field kaos_support_page.support_page_va 32 8
+field kaos_support_page.timebase_hz 40 8
+field kaos_support_page.ticks_to_ns_mult 48 8
+field kaos_support_page.ticks_to_ns_shift 56 4
+field kaos_support_page.cores_online 60 4
+field kaos_support_page.isa_common 64 8
+field kaos_support_page.platform_flags 72 8
+field kaos_support_page.cbom_block_size 80 4
+field kaos_support_page.cboz_block_size 84 4
+field kaos_support_page.user_cbo 88 4
+field kaos_support_page.dma_fence 92 4
+field kaos_support_page.vlenb_min 96 4
+field kaos_support_page.core_class_count 100 4
+field kaos_support_page.entropy_credited 104 4
+field kaos_support_page.reserved0 108 4
+field kaos_support_page.reserved1 112 16
+field kaos_support_page.core_to_hart 128 256
+field kaos_support_page.reserved2 384 128
+field kaos_support_page.utc_seq 512 8
+field kaos_support_page.utc_seconds 520 8
+field kaos_support_page.utc_nanoseconds 528 8
+field kaos_support_page.utc_ticks_at 536 8
+field kaos_support_page.mem_seq 544 8
+field kaos_support_page.frames_total 552 8
+field kaos_support_page.frames_free 560 8
+field kaos_support_page.frames_counted_ns 568 8
+field kaos_support_page.reserved3 576 192
+field kaos_support_page.core_class 768 256
+field kaos_support_page.core_load 1024 2048
+field kaos_support_page.reserved4 3072 1024
+const KAOS_HANDLE_NULL 0
+const KAOS_HANDLE_SLOT_BITS 24
+const KAOS_HANDLE_GEN_BITS 40
+const KAOS_DEADLINE_NEVER 0
+const KAOS_DEADLINE_POLL 1
+const KAOS_PRIO_MAX 255
+const KAOS_PRIO_REALTIME_MIN 192
+const KAOS_PRIO_LEND_MAX 191
+const KAOS_HANDLE_SLOT_MASK 0xFFFFFF
+const KAOS_HANDLE_GEN_MAX 0xFFFFFFFFFF
+const KAOS_ABI_MAJOR 1
+const KAOS_ABI_MINOR 0
+const KAOS_ABI_VERSION 0x10000
+const KAOS_CALL_MAX 64
+const KAOS_PAGE_SIZE 4096
+const KAOS_IPC_MAX_WORDS 32
+const KAOS_IPC_MAX_CAPS 3
+const KAOS_IPC_QUEUE_MAX 4096
+const KAOS_IPC_QUEUE_DEFAULT 64
+const KAOS_IPC_RESERVE 4
+const KAOS_WAITSET_MAX_EVENTS 8
+const KAOS_ATTACH_MAX_PAGES 512
+const KAOS_SUPPLY_MAX_PAGES 512
+const KAOS_DEBUG_MAX_WORDS 32
+const KAOS_DEBUG_MAX_THREADS 32
+const KAOS_LOG_WRITE_MAX 4096
+const KAOS_THREAD_NAME_MAX 32
+const KAOS_MAX_CORES 64
+const KAOS_MAX_CORE_CLASSES 8

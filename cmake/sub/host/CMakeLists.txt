@@ -33,6 +33,7 @@ if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
 endif()
 
 enable_testing()
+include(${KAOS_SRC}/cmake/KaosCommon.cmake)
 include(${KAOS_SRC}/cmake/KaosModel.cmake)
 set(S ${KAOS_SRC})
 
@@ -137,3 +138,22 @@ if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
   set_tests_properties(fdt_fuzz.control PROPERTIES LABELS "fuzz;h1"
     PASS_REGULAR_EXPRESSION "ERROR: AddressSanitizer")
 endif()
+
+# The ABI headers (LLD-02.1 §5.1, §8; LLD-12.6 §4.6): each compiles alone four ways with every
+# layout assert; the numbers are append-only against tests/abi/abi1.golden; LLD-02.1's tables
+# match the headers. Then the inline helpers, run.
+kaos_add_check(check-abi-layout
+  COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-abi-layout --clang ${CMAKE_C_COMPILER}
+  CONTROL ${Python3_EXECUTABLE} ${S}/tools/check/check-abi-layout --clang ${CMAKE_C_COMPILER} --control
+  CONTROL_REASON "FAIL bad.h .*static assertion failed")
+kaos_add_check(check-abi-golden
+  COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-abi-golden --cxx ${CMAKE_CXX_COMPILER}
+          --work ${CMAKE_BINARY_DIR}/abi-golden
+  CONTROL ${Python3_EXECUTABLE} ${S}/tools/check/check-abi-golden --cxx ${CMAKE_CXX_COMPILER} --control
+  CONTROL_REASON "FAIL changed or vanished: const KAOS_BAD_HANDLE 1")
+kaos_add_check(check-abi-doc
+  COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-abi-doc --cxx ${CMAKE_CXX_COMPILER}
+  CONTROL ${Python3_EXECUTABLE} ${S}/tools/check/check-abi-doc --cxx ${CMAKE_CXX_COMPILER} --control
+  CONTROL_REASON "FAIL in the headers, not in the document: KAOS_SYS_IPC_CALL = 16")
+
+kaos_add_ktest(abi_test SOURCES ${S}/tests/host/abi/abi_test.cpp LIBS kaos_abi LABELS h1)

@@ -42,7 +42,7 @@ unique, `Needs` a comma-separated list of ids or `—`.
 |---|---|---|---|---|---|
 | [x] | B.super | Superbuild: host and kernel sub-builds, RV64 cross toolchain, `tools/versions.txt` check | M | P0.exit | LLD-12.6 §2–3 |
 | [ ] | B.qemu | `tools/qemu-run`, machine configurations, `ktest` line matching | M | B.super | LLD-12.6 |
-| [ ] | B.abi | `kaos/abi/` headers and the golden-file check | M | P0.exit | LLD-02.1 |
+| [x] | B.abi | `kaos/abi/` headers and the golden-file check | M | P0.exit | LLD-02.1 |
 | [ ] | B.checks | Text checks: `check-spdx`, `check-atomics`, regime rules, format | S | B.super | LLD-12.6, LLD-01.3 |
 | [ ] | B.ci | `tools/ci`: check, then H1, H2, QEMU | S | B.qemu, B.checks | HLD-12 §4 |
 | [ ] | B.model | `kaos_add_model` as LLD-02.8 §5.4 specifies: `.smoke` runs at bound 2, `FLAWS`, `TIMEOUT` | S | P0.exit | LLD-02.8 §5.4, §8.4 |

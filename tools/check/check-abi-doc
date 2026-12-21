@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-abi-doc (LLD-12.6 §4.6; LLD-02.1 §8): LLD-02.1's tables and the headers agree, both
+# ways, in name and number: the statuses (§2.3), the kinds (§2.4), the call table (§4.2), and
+# every operation word and Trap function (§4.5). The header side comes from abi_dump, so it is
+# what the compiler sees.
+#
+#   check-abi-doc --cxx <clang++> [--doc <02.1-abi.md>] [--dir <kaos/abi>] [--control]
+# --control removes one call row (ipc_call) from a scratch copy of the document, which must fail.
+# Exit 0 pass, 1 fail, 2 error.
+
+import argparse
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+
+# §4.5's sub-tables: the bold heading's name -> the header's prefix.
+OPS = {
+    "lease": "KAOS_LEASE_OP_",
+    "Trap": "KAOS_TRAP_FN_",
+    "mem": "KAOS_MEM_OP_",
+    "debug": "KAOS_DEBUG_OP_",
+    "sched": "KAOS_SCHED_OP_",
+    "doorbell": "KAOS_DOORBELL_OP_",
+    "supply": "KAOS_SUPPLY_OP_",
+    "signal_ctl": "KAOS_SIGNAL_OP_",
+    "thread_ctl": "KAOS_THREAD_OP_",
+}
+
+
+def section(text: str, num: str) -> str:
+    m = re.search(rf"^### {re.escape(num)} .*?$(.*?)(?=^##)", text, re.S | re.M)
+    if not m:
+        raise SystemExit(f"check-abi-doc: no section {num} in the document")
+    return m.group(1)
+
+
+def snake(name: str) -> str:
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", "_", name).upper()
+
+
+def doc_entries(text: str) -> dict[str, int]:
+    want: dict[str, int] = {}
+
+    def add(name: str, num: int):
+        if name in want and want[name] != num:
+            raise SystemExit(f"check-abi-doc: the document gives {name} two numbers")
+        want[name] = num
+
+    for num, name in re.findall(r"^\| (\d+) \| `(KAOS_\w+)` \|", section(text, "2.3"), re.M):
+        add(name, int(num))
+    for row in re.findall(r"^\|(.*)\|\s*$", section(text, "2.4"), re.M):
+        cells = [c.strip() for c in row.split("|")]
+        for i in range(0, len(cells) - 1, 2):
+            if cells[i].isdigit():
+                name = cells[i + 1].split()[0].strip("`")  # "`Supply` (P2)" -> Supply
+                add("KAOS_KIND_" + snake(name), int(cells[i]))
+    for num, name in re.findall(r"^\| (\d+) \| `(\w+)` \|", section(text, "4.2"), re.M):
+        add("KAOS_SYS_" + name.upper(), int(num))
+    ops = section(text, "4.5")
+    parts = re.split(r"^\*\*`(\w+)`([^\n]*)$", ops, flags=re.M)
+    for i in range(1, len(parts), 3):
+        prefix = OPS.get(parts[i])
+        if not prefix:
+            continue
+        heading, body = parts[i + 1], parts[i + 2]
+        rows = re.findall(r"^\| (\d+) \| `(\w+)` \|", body, re.M)
+        if not rows:  # prose after the heading: "0 `ADVANCE` (...), 1 `POISON` (...)"
+            rows = re.findall(r"(\d+) `([A-Z_]+)`", heading + body.split("\n\n")[0])
+        for num, name in rows:
+            add(prefix + name, int(num))
+    return want
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cxx", required=True)
+    ap.add_argument("--doc", default=str(ROOT / "docs/lld/02.1-abi.md"))
+    ap.add_argument("--dir", default=str(ROOT / "kernel/include/kaos/abi"))
+    ap.add_argument("--control", action="store_true")
+    a = ap.parse_args()
+
+    text = Path(a.doc).read_text()
+    if a.control:
+        text, n = re.subn(r"^\| 16 \| `ipc_call` \|.*\n", "", text, flags=re.M)
+        if n != 1:
+            print("check-abi-doc: control could not remove the ipc_call row", file=sys.stderr)
+            return 2
+    want = doc_entries(text)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        r = subprocess.run([sys.executable, str(ROOT / "tools/abi_dump"), a.dir, "--cxx", a.cxx,
+                            "--work", tmp, "--annotate"], capture_output=True, text=True)
+    if r.returncode != 0:
+        print(r.stderr, end="", file=sys.stderr)
+        return 2
+    have: dict[str, int] = {}
+    for line in r.stdout.splitlines():
+        f = line.split()
+        if f[0] != "const":
+            continue
+        name, value, header = f[1], int(f[2], 0), f[3]
+        if (header == "status.h" or name.startswith(("KAOS_KIND_", "KAOS_SYS_"))
+                or any(name.startswith(p) for p in OPS.values())):
+            have[name] = value
+
+    fails = []
+    for name, num in sorted(want.items()):
+        if name not in have:
+            fails.append(f"in the document, not in the headers: {name} = {num}")
+        elif have[name] != num:
+            fails.append(f"{name}: the document says {num}, the headers {have[name]}")
+    for name, num in sorted(have.items()):
+        if name not in want:
+            fails.append(f"in the headers, not in the document: {name} = {num}")
+    for f in fails:
+        print(f"check-abi-doc: FAIL {f}")
+    print(f"check-abi-doc: {len(want)} names in the document, {len(have)} in the headers, "
+          f"{len(fails)} disagreements")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

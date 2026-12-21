@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-abi-golden (LLD-12.6 §4.6; LLD-02.1 §4.10, §8): the ABI is append-only. abi_dump over
+# kaos/abi must contain every line of tests/abi/abi1.golden unchanged; a line that changed or
+# vanished fails. New lines are allowed and printed, to be added to the golden in the same
+# commit (--update does that, and refuses while any line is missing).
+#
+#   check-abi-golden --cxx <clang++> [--dir <kaos/abi>] [--golden <file>] [--work <dir>]
+#                    [--update | --control]
+# --control renumbers KAOS_BAD_HANDLE in a scratch copy of the headers, which must fail.
+# Exit 0 pass, 1 fail, 2 error.
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+HEADER = ("# SPDX-License-Identifier: BSD-2-Clause\n"
+          "# ABI 1, append-only (LLD-02.1 §4.10): written by check-abi-golden --update from\n"
+          "# tools/abi_dump. A line here may never change or go; new lines are added.\n")
+
+
+def dump(cxx: str, d: Path, work: Path) -> list[str] | None:
+    r = subprocess.run([sys.executable, str(ROOT / "tools/abi_dump"), str(d), "--cxx", cxx,
+                        "--work", str(work)], capture_output=True, text=True)
+    if r.returncode != 0:
+        print(r.stderr, end="", file=sys.stderr)
+        return None
+    return r.stdout.splitlines()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cxx", required=True)
+    ap.add_argument("--dir", default=str(ROOT / "kernel/include/kaos/abi"))
+    ap.add_argument("--golden", default=str(ROOT / "tests/abi/abi1.golden"))
+    ap.add_argument("--work")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--update", action="store_true")
+    g.add_argument("--control", action="store_true")
+    a = ap.parse_args()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(a.dir)
+        work = Path(a.work) if a.work else Path(tmp) / "work"
+        if a.control:
+            d = Path(tmp) / "abi"
+            shutil.copytree(a.dir, d)
+            status = d / "status.h"
+            text, n = re.subn(r"KAOS_BAD_HANDLE = 1,", "KAOS_BAD_HANDLE = 99,", status.read_text())
+            if n != 1:
+                print("check-abi-golden: control could not renumber KAOS_BAD_HANDLE", file=sys.stderr)
+                return 2
+            status.write_text(text)
+        current = dump(a.cxx, d, work)
+    if current is None:
+        return 2
+
+    gpath = Path(a.golden)
+    golden = []
+    if gpath.exists():
+        golden = [l for l in gpath.read_text().splitlines() if l and not l.startswith("#")]
+    cur = set(current)
+    missing = [l for l in golden if l not in cur]
+    gold = set(golden)
+    new = [l for l in current if l not in gold]
+
+    for l in missing:
+        name = l.split()[1]
+        now = [c for c in current if c.split()[1] == name]
+        print(f"check-abi-golden: FAIL changed or vanished: {l}" + (f"  (now: {now[0]})" if now else ""))
+    for l in new:
+        print(f"check-abi-golden: new: {l}")
+    if a.update:
+        if missing:
+            print("check-abi-golden: not updated: lines are missing (ABI 2 needs the owner, §4.10)")
+            return 1
+        gpath.parent.mkdir(parents=True, exist_ok=True)
+        gpath.write_text(HEADER + "\n".join(current) + "\n")
+        print(f"check-abi-golden: wrote {gpath} ({len(current)} lines, {len(new)} new)")
+        return 0
+    print(f"check-abi-golden: {len(golden)} golden lines, {len(missing)} changed or vanished, "
+          f"{len(new)} new" + (" (add them: check-abi-golden --update)" if new else ""))
+    return 1 if missing else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

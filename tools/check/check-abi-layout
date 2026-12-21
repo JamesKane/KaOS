@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-abi-layout (LLD-12.6 §4.6; LLD-02.1 §5.1, §8): every header in kaos/abi compiles alone
+# as C17 and as C++23, for riscv64-unknown-none-elf (freestanding) and for the host, with
+# -Wall -Wextra -Wpedantic -Werror, so every KAOS_ABI_ASSERT holds on both targets and the
+# header needs nothing but <stdint.h>, <stddef.h> and its siblings. Each header is also
+# compiled with a plain include (no -I to its own directory) to catch a missing sibling, and
+# every field of a sized structure must have its KAOS_ABI_OFFSET.
+#
+#   check-abi-layout --clang <clang> [--dir <kaos/abi dir>] [--control]
+# --control checks tools/fixtures/check-abi-layout/bad-size/kaos/abi instead, which must fail.
+# Exit 0 pass, 1 fail, 2 error.
+
+import argparse
+import importlib.machinery
+import importlib.util
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+ALLOWED_SYSTEM = {"stdint.h", "stddef.h"}
+
+TARGETS = {
+    "host": [],
+    "rv64": ["--target=riscv64-unknown-none-elf", "-march=rv64gc", "-mabi=lp64d", "-ffreestanding"],
+}
+LANGS = {
+    "c17": ["-x", "c", "-std=c17"],
+    "c++23": ["-x", "c++", "-std=c++23"],
+}
+# Freestanding RV64 C++ takes <stdint.h> from Clang's resource directory, as the kernel does,
+# not from the host libc++'s wrapper (which wants a thread API).
+EXTRA = {("rv64", "c++23"): ["-nostdinc++"]}
+WARN = ["-Wall", "-Wextra", "-Wpedantic", "-Werror"]
+
+
+def check_includes(h: Path) -> list[str]:
+    bad = []
+    for n, line in enumerate(h.read_text().splitlines(), 1):
+        m = re.match(r'\s*#\s*include\s*([<"])([^>"]+)[>"]', line)
+        if not m:
+            continue
+        kind, name = m.groups()
+        if kind == "<" and name not in ALLOWED_SYSTEM:
+            bad.append(f"{h.name}:{n}: includes <{name}>; only <stdint.h> and <stddef.h> are allowed")
+        if kind == '"' and not (h.parent / name).is_file():
+            bad.append(f'{h.name}:{n}: includes "{name}", not a sibling header')
+    return bad
+
+
+def load_abi_dump():
+    sys.dont_write_bytecode = True  # no __pycache__ in tools/
+    path = str(ROOT / "tools/abi_dump")
+    loader = importlib.machinery.SourceFileLoader("abi_dump", path)
+    spec = importlib.util.spec_from_loader("abi_dump", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def check_offsets(h: Path, abi_dump) -> list[str]:
+    """Every field of every sized structure has its KAOS_ABI_OFFSET (§5.1)."""
+    text = h.read_text()
+    bad = []
+    for s, fields in abi_dump.scan(h)[1]:
+        for f in fields:
+            if not re.search(rf"KAOS_ABI_OFFSET\(\s*struct\s+{s}\s*,\s*{f}\s*,", text):
+                bad.append(f"{h.name}: struct {s} field {f} has no KAOS_ABI_OFFSET")
+    return bad
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--clang", required=True)
+    ap.add_argument("--dir", default=str(ROOT / "kernel/include/kaos/abi"))
+    ap.add_argument("--control", action="store_true")
+    a = ap.parse_args()
+    d = Path(ROOT / "tools/fixtures/check-abi-layout/bad-size/kaos/abi" if a.control else a.dir)
+    headers = sorted(d.glob("*.h"))
+    if not headers:
+        print(f"check-abi-layout: no headers in {d}", file=sys.stderr)
+        return 2
+    fails = []
+    abi_dump = load_abi_dump()
+    for h in headers:
+        fails += check_includes(h)
+        fails += check_offsets(h, abi_dump)
+        for tname, tflags in TARGETS.items():
+            for lname, lflags in LANGS.items():
+                src = f'#include "{h.name}"\nint kaos_abi_layout_probe;\n'
+                cmd = [a.clang, *lflags, *tflags, *EXTRA.get((tname, lname), []), *WARN, "-fsyntax-only", "-iquote", str(d), "-"]
+                r = subprocess.run(cmd, input=src, capture_output=True, text=True)
+                if r.returncode != 0:
+                    first = next((l for l in r.stderr.splitlines() if "error" in l), r.stderr.strip())
+                    fails.append(f"{h.name} [{lname}, {tname}]: {first}")
+    for f in fails:
+        print(f"check-abi-layout: FAIL {f}")
+    print(f"check-abi-layout: {len(headers)} headers x {len(TARGETS) * len(LANGS)} builds, "
+          f"{len(fails)} failures")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
