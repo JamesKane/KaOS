@@ -6,10 +6,10 @@ KaOS is a BeOS-workalike for 64-bit RISC-V. These documents come before the code
 
 | Document | Subject | Status |
 |---|---|---|
-| [00-charter.md](00-charter.md) | Why the project exists, its goals, scope, constraints and process | Draft 1 |
-| [01-architecture.md](01-architecture.md) | The whole system: layers, components, key decisions (KD-n), the BeOS mapping | Draft 1 |
-| [hld/](hld/README.md) | One high-level design per subsystem | Draft 1 |
-| `lld/` | Low-level designs, written when an HLD names one (none yet) | — |
+| [00-charter.md](00-charter.md) | Why the project exists, its goals, scope, constraints and process | Accepted |
+| [01-architecture.md](01-architecture.md) | The whole system: layers, components, key decisions (KD-n), the BeOS mapping | Accepted |
+| [hld/](hld/README.md) | One high-level design per subsystem | Accepted |
+| [lld/](lld/README.md) | Low-level designs, written when an HLD names one: the 18 for P1 | Accepted |
 | [hig/00-survey.md](hig/00-survey.md) | Desktop HIG survey: the classic guidelines, the evidence, and post-2012 practice. Research base for the P6 HIG and visual design (Charter §5.5). Notes in [hig/survey-notes/](hig/survey-notes/) | Draft 1 |
 
 The kernel's base design is **Athanor draft 4**

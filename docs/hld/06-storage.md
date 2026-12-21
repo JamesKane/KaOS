@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-06 — Storage
 
-> **Status:** Draft 1 (2026-12-21). **Implements:** G-1, G-5, G-7; KD-7, KD-8, KD-9,
+> **Status:** Accepted (2026-12-21). **Implements:** G-1, G-5, G-7; KD-7, KD-8, KD-9,
 > KD-12, KD-14, KD-16. **Depends on:** [01-architecture](../01-architecture.md),
 > [HLD-02](02-kernel.md) (Paged memory, rings), [HLD-03](03-system-services.md)
 > (namespaces, registrar), [HLD-04](04-messaging.md) (messages, capabilities in

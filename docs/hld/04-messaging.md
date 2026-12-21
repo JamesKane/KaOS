@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-04 — Messaging and the Application Kit
 
-> **Status:** Draft 1 (2026-12-21). **Implements:** G-1, G-4, KD-7, KD-8, KD-11, KD-16.
+> **Status:** Accepted (2026-12-21). **Implements:** G-1, G-4, KD-7, KD-8, KD-11, KD-16.
 > **Depends on:** [01-architecture](../01-architecture.md) §5, [HLD-02](02-kernel.md),
 > [HLD-03](03-system-services.md). **Used by:** every kit and server.
 

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-03 — Processes, Security and System Services
 
-> **Status:** Draft 1 (2026-12-21). **Implements:** G-1, G-3, G-4, KD-1, KD-7, KD-8,
+> **Status:** Accepted (2026-12-21). **Implements:** G-1, G-3, G-4, KD-1, KD-7, KD-8,
 > KD-12, KD-13, KD-16. **Depends on:** [00-charter](../00-charter.md),
 > [01-architecture](../01-architecture.md) §3, §4, §8, [HLD-02](02-kernel.md).
 > **Used by:** HLD-04 to HLD-11.

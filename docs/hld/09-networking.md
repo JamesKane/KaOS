@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-09 — Networking
 
-> **Status:** Draft 1 (2026-12-21). **Implements:** G-1, G-3, G-6, G-7, KD-7, KD-8,
+> **Status:** Accepted (2026-12-21). **Implements:** G-1, G-3, G-6, G-7, KD-7, KD-8,
 > KD-12, KD-16, KD-17; answers architecture Q-2. **Depends on:**
 > [01-architecture.md](../01-architecture.md) §5, §8; [HLD-03](03-system-services.md)
 > (manifests, launch); [HLD-04](04-messaging.md); [HLD-05](05-drivers.md) §4.8

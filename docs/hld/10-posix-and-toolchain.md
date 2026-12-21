@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-10 — POSIX Subset and the Toolchain Port
 
-> **Status:** Draft 1 (2026-12-21). **Implements:** G-6, C-3, C-5, KD-3, KD-12, KD-13,
+> **Status:** Accepted (2026-12-21). **Implements:** G-6, C-3, C-5, KD-3, KD-12, KD-13,
 > KD-17, KD-18. **Depends on:** [01-architecture](../01-architecture.md),
 > [HLD-02](02-kernel.md), [HLD-03](03-system-services.md), [HLD-06](06-storage.md),
 > [HLD-11](11-api-and-kits.md). **Answers:** architecture Q-3.

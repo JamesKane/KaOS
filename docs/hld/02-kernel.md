@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-02 — Kernel
 
-> **Status:** Draft 1 (2026-12-21). **Implements:** G-2, G-3, G-7, KD-1, KD-3, KD-5, KD-7,
+> **Status:** Accepted (2026-12-21). **Implements:** G-2, G-3, G-7, KD-1, KD-3, KD-5, KD-7,
 > KD-16. **Depends on:** [00-charter](../00-charter.md), [01-architecture](../01-architecture.md),
 > [HLD-01](01-boot-and-platform.md), Athanor draft 4 (all files; cited `Ath-NN §n`).
 > **Detailed by:** the LLDs in §9.

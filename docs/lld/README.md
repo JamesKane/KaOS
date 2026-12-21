@@ -18,24 +18,24 @@ LLD-02.8.
 
 | LLD | Subject | Milestones | Wave | Status |
 |---|---|---|---|---|
-| [01.1](01.1-early-boot-and-layout.md) | Early boot and the kernel's layout | M1 | 1 | Draft 1 |
-| [01.2](01.2-trap-and-context.md) | Trap entry and exit, the saved frame, FP and vector state | M2, M5 | 1 | Draft 1 |
-| [01.3](01.3-barriers-and-cache.md) | Barriers, atomics and cache maintenance on RVWMO | M2, M8, M9 | 1 | Draft 1 |
-| [01.6](01.6-devicetree-and-boot-facts.md) | Devicetree reader, boot facts, the platform report | M1, M3 | 1 | Draft 1 |
-| [01.7](01.7-bootfs.md) | `bootfs`, the boot image format and its builder | M5 | 1 | Draft 1 |
-| [01.8](01.8-crucible-host.md) | Crucible-Host | M2 | 1 | Draft 1 |
-| [02.1](02.1-abi.md) | The ABI: calls, registers, statuses, rights, the support page | M5–M12 | 1 | Draft 1 |
-| [02.3](02.3-objects-and-handles.md) | Objects, arenas, handles, pins, destroy, the reclaim context | M4, M11 | 1 | Draft 1 |
-| [02.8](02.8-model-checker.md) | `lib/check`, the C++ interleaving checker (also LLD-12.1) | M4, M8 | 1 | Draft 1 |
-| [01.4](01.4-interrupt-controllers.md) | Interrupt controllers: PLIC, APLIC/IMSIC, IPIs | M3, M9 | 2 | Draft 1 |
-| [01.5](01.5-translation-and-tlb.md) | Translation and TLB: Sv39/48, ASIDs, shootdown | M1, M3, M6 | 2 | Draft 1 |
-| [02.2](02.2-ipc-path.md) | The IPC path | M7 | 2 | Draft 1 |
-| [02.4](02.4-memory.md) | Memory | M6 | 2 | Draft 1 |
-| [02.5](02.5-scheduler.md) | Scheduler | M5, M11 | 2 | Draft 1 |
-| [02.6](02.6-hardware-objects.md) | Hardware objects: leases, windows, lines, streams, traps | M9 | 2 | Draft 1 |
-| [02.7](02.7-debug.md) | Debug | M10 | 2 | Draft 1 |
-| [02.9](02.9-signals-and-waits.md) | Signals, wait sets, address waits, doorbells, `lib/ring` | M8 | 2 | Draft 1 |
-| [12.6](12.6-build-and-qemu-runner.md) | P1 build, checks and QEMU runner | M1 | 2 | Draft 1 |
+| [01.1](01.1-early-boot-and-layout.md) | Early boot and the kernel's layout | M1 | 1 | Accepted |
+| [01.2](01.2-trap-and-context.md) | Trap entry and exit, the saved frame, FP and vector state | M2, M5 | 1 | Accepted |
+| [01.3](01.3-barriers-and-cache.md) | Barriers, atomics and cache maintenance on RVWMO | M2, M8, M9 | 1 | Accepted |
+| [01.6](01.6-devicetree-and-boot-facts.md) | Devicetree reader, boot facts, the platform report | M1, M3 | 1 | Accepted |
+| [01.7](01.7-bootfs.md) | `bootfs`, the boot image format and its builder | M5 | 1 | Accepted |
+| [01.8](01.8-crucible-host.md) | Crucible-Host | M2 | 1 | Accepted |
+| [02.1](02.1-abi.md) | The ABI: calls, registers, statuses, rights, the support page | M5–M12 | 1 | Accepted |
+| [02.3](02.3-objects-and-handles.md) | Objects, arenas, handles, pins, destroy, the reclaim context | M4, M11 | 1 | Accepted |
+| [02.8](02.8-model-checker.md) | `lib/check`, the C++ interleaving checker (also LLD-12.1) | M4, M8 | 1 | Accepted |
+| [01.4](01.4-interrupt-controllers.md) | Interrupt controllers: PLIC, APLIC/IMSIC, IPIs | M3, M9 | 2 | Accepted |
+| [01.5](01.5-translation-and-tlb.md) | Translation and TLB: Sv39/48, ASIDs, shootdown | M1, M3, M6 | 2 | Accepted |
+| [02.2](02.2-ipc-path.md) | The IPC path | M7 | 2 | Accepted |
+| [02.4](02.4-memory.md) | Memory | M6 | 2 | Accepted |
+| [02.5](02.5-scheduler.md) | Scheduler | M5, M11 | 2 | Accepted |
+| [02.6](02.6-hardware-objects.md) | Hardware objects: leases, windows, lines, streams, traps | M9 | 2 | Accepted |
+| [02.7](02.7-debug.md) | Debug | M10 | 2 | Accepted |
+| [02.9](02.9-signals-and-waits.md) | Signals, wait sets, address waits, doorbells, `lib/ring` | M8 | 2 | Accepted |
+| [12.6](12.6-build-and-qemu-runner.md) | P1 build, checks and QEMU runner | M1 | 2 | Accepted |
 
 Not needed for P1: LLD-01.4's AIA paths may follow the PLIC ones within the wave;
 LLD-12.2 (libsys-host), LLD-12.3 (SD images) and LLD-12.4 (board harness) belong to P2.

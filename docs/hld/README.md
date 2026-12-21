@@ -6,18 +6,18 @@ decisions ([01](../01-architecture.md) §10) and says which LLDs it needs.
 
 | HLD | Subject | Status |
 |---|---|---|
-| [01](01-boot-and-platform.md) | Boot and platform: firmware, boot protocol, Crucible-RV64, QEMU, K1, K3 | Draft 1 |
-| [02](02-kernel.md) | Kernel: Athanor in C++, departures, the RV64 ABI | Draft 1 |
-| [03](03-system-services.md) | Processes, security and system services: init, registrar, launch, authority | Draft 1 |
-| [04](04-messaging.md) | Messaging and the Application Kit: `BMessage`, loopers, connections, scripting | Draft 1 |
-| [05](05-drivers.md) | Drivers and devices: device manager, driver library, buses, power, device plan | Draft 1 |
-| [06](06-storage.md) | Storage: VFS, KFS, attributes, indexes, queries, Storage Kit | Draft 1 |
-| [07](07-graphics.md) | Graphics, windows and input: app_server, Interface Kit, fonts, input_server | Draft 1 |
-| [08](08-media.md) | Media: media_server, Media Kit, audio | Draft 1 |
-| [09](09-networking.md) | Networking: net_server, sockets, Network Kit | Draft 1 |
-| [10](10-posix-and-toolchain.md) | POSIX subset and the toolchain port | Draft 1 |
-| [11](11-api-and-kits.md) | API, ABI and the kits: the BeBook map, C++ policy | Draft 1 |
-| [12](12-build-and-test.md) | Build and test: CMake, host tests, QEMU, boards, checks | Draft 1 |
+| [01](01-boot-and-platform.md) | Boot and platform: firmware, boot protocol, Crucible-RV64, QEMU, K1, K3 | Accepted |
+| [02](02-kernel.md) | Kernel: Athanor in C++, departures, the RV64 ABI | Accepted |
+| [03](03-system-services.md) | Processes, security and system services: init, registrar, launch, authority | Accepted |
+| [04](04-messaging.md) | Messaging and the Application Kit: `BMessage`, loopers, connections, scripting | Accepted |
+| [05](05-drivers.md) | Drivers and devices: device manager, driver library, buses, power, device plan | Accepted |
+| [06](06-storage.md) | Storage: VFS, KFS, attributes, indexes, queries, Storage Kit | Accepted |
+| [07](07-graphics.md) | Graphics, windows and input: app_server, Interface Kit, fonts, input_server | Accepted |
+| [08](08-media.md) | Media: media_server, Media Kit, audio | Accepted |
+| [09](09-networking.md) | Networking: net_server, sockets, Network Kit | Accepted |
+| [10](10-posix-and-toolchain.md) | POSIX subset and the toolchain port | Accepted |
+| [11](11-api-and-kits.md) | API, ABI and the kits: the BeBook map, C++ policy | Accepted |
+| [12](12-build-and-test.md) | Build and test: CMake, host tests, QEMU, boards, checks | Accepted |
 
 ## Template
 

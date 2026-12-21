@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # 01 — KaOS Architecture
 
-> **Status:** Draft 1 (2026-12-21). **Depends on:** [00-charter.md](00-charter.md).
+> **Status:** Accepted (2026-12-21). **Depends on:** [00-charter.md](00-charter.md).
 > **Detailed by:** the HLDs in [hld/](hld/README.md).
 
 This document describes the whole system at one level of detail: its layers, its
@@ -278,7 +278,7 @@ budgets are Athanor 07 §9's, adjusted for RISC-V's slower cross-core line trans
 | **KD-19** | **On the K3, the A100 harts stay off** until core classes with per-class vector length are built (Athanor `K.45`); **both boards run Sv39** | Use all 16 harts at once | The A100's 1024-bit vectors cannot share state with the X100's 256-bit; the K3 firmware walks only Sv39 tables |
 | **KD-20** | **No BeOS visual style.** Appearance (decorators, controls, icons, metrics, fonts, colours) is theme data drawn by the app_server and the Interface Kit; an interim plain theme serves until P6's research and prototyping produce a contemporary design and the KaOS HIG, keeping pre-tablet desktop conventions (Charter §5.5) | Recreate BeOS's look; adopt a current tablet-influenced style | The 1990s look is dated; tablet-era desktops traded density, menus and discoverability for touch |
 | **KD-21** | **Cryptographic agility, post-quantum first.** TLS uses hybrid post-quantum key exchange (`X25519MLKEM768`) by default; post-quantum signatures (ML-DSA, SLH-DSA) are adopted as the PKI issues them; KaOS's own signatures are hybrid (Ed25519 + ML-DSA) from the start; algorithms come from one system policy, and every stored algorithm choice is named in its data ([HLD-09](hld/09-networking.md) §4.9.1) | Classical algorithms until PQ is mandatory; PQ-only | Recorded traffic is at risk now and classical cryptanalysis keeps improving; hybrids hold if either half does; policy makes the next migration a settings change |
-| **KD-22** | **The user owns the presentation.** (1) Menu placement is a user preference: the per-window menu bar (BeOS), one global menu bar at the screen's top edge (Mac), or the on-demand global bar shown while a key is held (Amiga), all drawn from the same `BMenuBar`. The mouse buttons keep their BeOS roles: the secondary button opens context menus, and the middle button (a wheel press) belongs to scrolling. (2) Window chrome is a user option: a full title bar or a BeOS-style tab, both theme data; tab sliding and Stack & Tile work with both. (3) Alerts and dialogs use the Amiga button order: the positive choice at the lower left, Cancel at the lower right; Return never activates a button, the system modifier does; an alert the user did not cause takes no keystrokes; settings use Use, Save and Cancel. (4) Density follows display scaling, with a comfort step chosen per screen. (5) The user's theme reaches every application, third-party ones included, globally or per application, within the HIG's fixed structure (metrics, signifiers, contrast); no application may opt out ([HIG-D1–D8](hig/00-survey.md#owner-decisions-2026-12-21); the owner, 2026-12-21: where the Amiga and another classic convention disagree, take the Amiga's) | One placement and one chrome form for everyone; per-application theming opt-outs (GNOME's "don't theme our apps"); a fixed density mode | Either menu placement is wrong for about half the users. The Amiga's conventions were the best of the late 1980s and early 1990s. BeOS itself shipped alternative decors. The display landscape is too varied for one fixed density. The desktop belongs to its user, not to application vendors; the fixed structure keeps a theme from breaking an application |
+| **KD-22** | **The user owns the presentation.** (1) Menu placement is a user preference: the per-window menu bar (BeOS), or one global menu bar at the screen's top edge (Mac), both drawn from the same `BMenuBar`; an on-demand form of the global bar (Amiga) is unsettled until prototyped (HLD-07 Q-07.10). The mouse buttons keep their BeOS roles: the secondary button opens context menus, and the middle button (a wheel press) belongs to scrolling. (2) Window chrome is a user option: a full title bar or a BeOS-style tab, both theme data; tab sliding and Stack & Tile work with both. (3) Alerts and dialogs use the Amiga button order: the positive choice at the lower left, Cancel at the lower right; Return never activates a button, the system modifier does; an alert the user did not cause takes no keystrokes; settings use Use, Save and Cancel. (4) Density follows display scaling, with a comfort step chosen per screen. (5) The user's theme reaches every application, third-party ones included, globally or per application, within the HIG's fixed structure (metrics, signifiers, contrast); no application may opt out ([HIG-D1–D8](hig/00-survey.md#owner-decisions-2026-12-21); the owner, 2026-12-21: where the Amiga and another classic convention disagree, take the Amiga's) | One placement and one chrome form for everyone; per-application theming opt-outs (GNOME's "don't theme our apps"); a fixed density mode | Either menu placement is wrong for about half the users. The Amiga's conventions were the best of the late 1980s and early 1990s. BeOS itself shipped alternative decors. The display landscape is too varied for one fixed density. The desktop belongs to its user, not to application vendors; the fixed structure keeps a theme from breaking an application |
 
 ## 11. Source tree
 
@@ -315,10 +315,10 @@ kernel, shared with the kernel, host only, user space); the build checks them
 
 ## 12. Open questions
 
-The HLDs have answered the first six; the answers stand until the owner accepts or
-overturns them.
+The HLDs have answered the first six, and the owner accepted the answers with this document
+(2026-12-21). Where an answer leaves the choice to a spike or a measurement, that still decides.
 
-| # | Question | Answer (draft) |
+| # | Question | Answer |
 |---|---|---|
 | Q-1 | Does a per-team message connection scale? | One connection per sending team and looper, opened only once traffic is busy; a measurement on the board decides ([HLD-04](hld/04-messaging.md)) |
 | Q-2 | Which TCP/IP stack? | FreeBSD's `netinet`/`netinet6` in net_server behind a shim; lwIP the fallback; a spike decides ([HLD-09](hld/09-networking.md)) |

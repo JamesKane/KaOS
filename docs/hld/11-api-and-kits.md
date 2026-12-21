@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-11 — API, ABI and the Kits
 
-> **Status:** Draft 1 (2026-12-21). **Implements:** G-1, C-2, C-4, KD-3, KD-7, KD-11,
+> **Status:** Accepted (2026-12-21). **Implements:** G-1, C-2, C-4, KD-3, KD-7, KD-11,
 > KD-13, KD-14, KD-15. **Depends on:** [00-charter](../00-charter.md),
 > [01-architecture](../01-architecture.md); every kit's own HLD (03–10).
 

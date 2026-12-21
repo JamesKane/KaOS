@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-01 — Boot and Platform
 
-> **Status:** Draft 1 (2026-12-21). **Implements:** G-2, G-7, KD-2, KD-4, KD-5, KD-19.
+> **Status:** Accepted (2026-12-21). **Implements:** G-2, G-7, KD-2, KD-4, KD-5, KD-19.
 > **Depends on:** [00-charter](../00-charter.md), [01-architecture](../01-architecture.md),
 > Athanor 07 (platform), 04 §3 and §5 (layout, attributes), 05 §2 (wired and message
 > interrupts), 10 §11 (panic record). **Detailed by:** the LLDs in §9.

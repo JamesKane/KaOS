@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # 00 — KaOS Project Charter
 
-> **Status:** Draft 1 (2026-12-21). **Owner:** the project lead.
+> **Status:** Accepted (2026-12-21). **Owner:** the project lead.
 > **Supersedes:** nothing. **Next:** [01-architecture.md](01-architecture.md).
 
 ## 1. Purpose

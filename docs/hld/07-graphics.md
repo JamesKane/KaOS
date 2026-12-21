@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-07 — Graphics, Windows and Input
 
-> **Status:** Draft 1 (2026-12-21). **Implements:** G-1, G-4, KD-7, KD-8, KD-10, KD-14,
+> **Status:** Accepted (2026-12-21). **Implements:** G-1, G-4, KD-7, KD-8, KD-10, KD-14,
 > KD-16, KD-17. **Depends on:** [01-architecture](../01-architecture.md),
 > [HLD-02](02-kernel.md) (sealed memory, timelines, doorbells, slices),
 > [HLD-04](04-messaging.md) (loopers, connections), [HLD-05](05-drivers.md) (display,
@@ -268,7 +268,7 @@ driver (§4.11).
   tab sliding (shift-drag) and window stacking (Stack & Tile) work with both
   (HLD-07-D14). Controls in the Interface Kit (`BButton`, `BMenuBar`, `BScrollBar` and the rest) draw
   through the same theme data, so P6 changes data and drawing code, not the API.
-- **Menu placement is a user preference** (KD-22, HLD-07-D13), in three forms. In **per-window** mode a
+- **Menu placement is a user preference** (KD-22, HLD-07-D13). In **per-window** mode a
   `BMenuBar` draws inside its window, as in BeOS. In **global** mode the app_server
   owns one menu-bar surface along the top edge of each screen and shows the menus of
   the window that has focus. The Interface Kit sends the key menu bar's **model** (items,
@@ -276,8 +276,9 @@ driver (§4.11).
   session and keeps it current; the app_server draws it with the theme and sends an
   invocation back as the item's `BMessage`. The window keeps its `BMenuBar` view
   hidden, so programs need no change. A program cannot draw into the global bar,
-  only describe menus, so the bar cannot impersonate another program. The **on-demand**
-  form (the Amiga's) is the global mode with the bar hidden until a key is held, not a
+  only describe menus, so the bar cannot impersonate another program. An **on-demand**
+  form (the Amiga's), unsettled until prototyped against the always-visible bar
+  (Q-07.10), would be the global mode with the bar hidden until a key is held, not a
   mouse button: the secondary button keeps BeOS's context menus and the middle button
   (a wheel press) belongs to scrolling. Sticky menus and menus at the pointer are
   options, and an open menu never stops other programs drawing. Shortcuts, menu search
@@ -512,7 +513,7 @@ too). Hot-plug and EDID come from the HDMI TX's DDC on the K1 and from DP AUX on
 | **HLD-07-D10** | Software composition and drawing is the product on every target; the GPU path is later and starts on the K3 | GPU first | Q-5's assessment (§4.11) |
 | **HLD-07-D11** | `BDirectWindow` describes the window's own buffers; direct scan-out gives the zero-copy path | Frame-buffer access | Rule 1 |
 | **HLD-07-D12** | Display drivers take atomic commits of output, mode and planes | Separate mode-set and flip calls | Avoids half-applied states and tearing; one protocol for all three targets |
-| **HLD-07-D13** | Per-window, global or on-demand global menu bar, by user preference; in global mode the client sends a menu model and the app_server draws the bar | One placement for everyone; the client draws into a shared bar surface | KD-22. A model keeps the bar in the theme and stops a program drawing over another's menus |
+| **HLD-07-D13** | Per-window or global menu bar, by user preference (an on-demand global form is Q-07.10); in global mode the client sends a menu model and the app_server draws the bar | One placement for everyone; the client draws into a shared bar surface | KD-22. A model keeps the bar in the theme and stops a program drawing over another's menus |
 | **HLD-07-D14** | Title bar or tab, by user option, for every look; stacking works with both | Tab only (BeOS); title bar only | KD-22; BeOS shipped alternative decors |
 | **HLD-07-D15** | A per-screen density step (standard or comfort) beside the scale factor; metrics derive from the font size | One fixed density; a touch mode | KD-22; displays now range from HiDPI laptops to large external screens |
 
@@ -542,6 +543,7 @@ too). Hot-plug and EDID come from the HDMI TX's DDC on the K1 and from DP AUX on
 | Q-07.7 | Can a K1 or K3 DPU layer be used as a cursor plane, and how many layers can carry RGBA and YUV at once? | Driver LLDs |
 | Q-07.8 | Font data licences (SIL OFL, Bitstream Vera) are not in KD-17's list; KD-17 should name permitted font and data licences | Owner |
 | Q-07.9 | Defaults on a fresh install for menu placement and chrome form: fixed defaults, or a first-run choice? | P6 |
+| Q-07.10 | Does the on-demand global menu bar (the Amiga's, summoned by a held key) earn a place beside the always-visible Mac-style bar, which may work better? | P6 prototypes |
 
 ## 11. References
 

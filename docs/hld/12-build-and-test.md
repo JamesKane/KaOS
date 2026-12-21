@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-12 — Build and Test
 
-> **Status:** Draft 1 (2026-12-21). **Implements:** G-7, G-8, C-3, C-6, C-7, C-9, KD-5,
+> **Status:** Accepted (2026-12-21). **Implements:** G-7, G-8, C-3, C-6, C-7, C-9, KD-5,
 > KD-16, KD-17, KD-18; Charter §6 rules 4–6. **Depends on:**
 > [01-architecture](../01-architecture.md), [HLD-01](01-boot-and-platform.md),
 > [HLD-02](02-kernel.md), [HLD-10](10-posix-and-toolchain.md), [HLD-11](11-api-and-kits.md).
