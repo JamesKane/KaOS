@@ -51,6 +51,27 @@ struct TableFlaws {
     bool no_reuse_delay = false;          // an arena hands a freed slot straight back
 };
 
+// Deliberate flaws in references, destroy and the capability operations (LLD-02.3 §8.2 O-5,
+// O-6, O-8, O-9), read from the world the same way.
+struct LifeFlaws {
+    bool add_ref_revives = false;          // O-5: add_ref takes a count from 0 (a dying object lives)
+    bool release_ref_relaxed = false;      // O-5: release_ref without acquire-release
+    bool no_kill_claim = false;            // O-6: every destroyer adds dead + one generation
+    bool equality_kill_claim = false;      // O-6: part 1 claimed by exchange-and-compare
+    bool kill_claim_after_add = false;     // O-6: part 1 claimed after the state add
+    bool close_releases_unpinned = false;  // O-8: close releases the reference without a pin
+    bool side_kept_on_attenuate = false;   // O-9: attenuate drops a counted right, keeps its count
+};
+
+template <class W>
+consteval LifeFlaws life_flaws_of()
+{
+    if constexpr (requires { W::life_flaws; })
+        return W::life_flaws;
+    else
+        return LifeFlaws{};
+}
+
 template <class W>
 consteval TableFlaws table_flaws_of() {
     if constexpr (requires { W::table_flaws; })

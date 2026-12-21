@@ -55,6 +55,9 @@ inline std::atomic_ref<std::uint64_t> ref(const void* p) {
     // atomic_ref<T> needs a non-const T before C++26; a load does not write.
     return std::atomic_ref<std::uint64_t>(*static_cast<std::uint64_t*>(const_cast<void*>(p)));
 }
+inline std::atomic_ref<std::uint32_t> ref32(const std::uint32_t* p) {
+    return std::atomic_ref<std::uint32_t>(*const_cast<std::uint32_t*>(p));
+}
 }  // namespace detail
 
 struct NativeWorld {
@@ -71,6 +74,11 @@ struct NativeWorld {
     static std::uint64_t fetch_max(void* p, std::uint64_t v, Order o) {
         // Run-time order: Clang lowers a non-constant order to a switch over the five.
         return __atomic_fetch_max(static_cast<std::uint64_t*>(p), v, detail::gnu_order(o));
+    }
+    static std::uint32_t load32(const std::uint32_t* p, Order o) { return detail::ref32(p).load(detail::load_order(o)); }
+    static void store32(std::uint32_t* p, std::uint32_t v, Order o) { detail::ref32(p).store(v, detail::store_order(o)); }
+    static std::uint32_t fetch_add32(std::uint32_t* p, std::uint32_t v, Order o) {
+        return detail::ref32(p).fetch_add(v, detail::rmw_order(o));
     }
     static void fence(Order o) {
         std::atomic_thread_fence(o == Order::seq_cst ? std::memory_order_seq_cst : detail::rmw_order(o));
@@ -93,7 +101,7 @@ struct NativeWorld {
     static void copy(void* to, const void* from, std::size_t n) { std::memcpy(to, from, n); }
 };
 
-static_assert(RingWorld<NativeWorld>);
+static_assert(RingWorld<NativeWorld> && World32<NativeWorld>);
 static_assert(sizeof(Word<NativeWorld>) == 8 && std::is_standard_layout_v<Word<NativeWorld>>);
 
 }  // namespace kaos::sync

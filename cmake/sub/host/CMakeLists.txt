@@ -250,3 +250,23 @@ set_tests_properties(objects_test.control-generation PROPERTIES LABELS "ktest;h1
 add_test(NAME objects_test.control-reuse COMMAND $<TARGET_FILE:objects_test_flaw2> --suite objects --case arena_fifo)
 set_tests_properties(objects_test.control-reuse PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "a freed slot was reused early")
+
+# ---- M4.pins: pins, references, destroy and the capability operations (LLD-02.3 §8.1) ----
+kaos_add_ktest(pins_test SOURCES ${S}/tests/host/object/pins_test.cpp LIBS kaos_object LABELS h1)
+foreach(flaw 1 2 3 4 5)
+  add_executable(pins_test_flaw${flaw} ${S}/tests/host/object/pins_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(pins_test_flaw${flaw} PRIVATE kaos_object kaos_ktest)
+  target_compile_definitions(pins_test_flaw${flaw} PRIVATE KAOS_PINS_FLAW=${flaw})
+endforeach()
+foreach(c "1;kill-claim;destroyers;the generation moved twice for one death"
+          "2;stale-close;stale_close;a stale close released the next incarnation's reference"
+          "3;revival;add_ref_from_zero;a dying object was revived"
+          "4;pin-guard;limits;a pin was counted past the limit"
+          "5;side-count;counted_rights;attenuate kept a dropped counted right")
+  list(GET c 0 flaw)
+  list(GET c 1 name)
+  list(GET c 2 case)
+  list(GET c 3 msg)
+  add_test(NAME pins_test.control-${name} COMMAND $<TARGET_FILE:pins_test_flaw${flaw}> --suite pins --case ${case})
+  set_tests_properties(pins_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${msg}")
+endforeach()

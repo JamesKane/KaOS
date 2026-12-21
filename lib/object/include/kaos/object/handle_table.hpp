@@ -13,8 +13,8 @@
 // under the same w0: a reader sees the old or the new rights, both the handle's at some instant.
 //
 // What is not here: the pin that ends a lookup, the references and counted rights of install
-// and close, destroy (M4.pins composes them: lookup = resolve + try_pin; cap_close = close, then
-// pin, release and destroy after the unlock).
+// and close, destroy. kernel.hpp composes them: lookup = resolve + try_pin; cap_close = close,
+// then pin, release and destroy after the unlock.
 #pragma once
 
 #include <concepts>
@@ -287,9 +287,9 @@ Status table_close(CapTable& t, u64 h, bool destroy, Resolved& closed)
 
 // cap_attenuate's table half: the rights become `rights & mask`; a mask that asks for a right
 // the handle lacks is refused no_rights. `dropped` gets the rights given up (for a counted
-// right's side_release, after the unlock).
+// right's side_release, after the unlock); `named`, if given, what the slot names.
 template <TableWorld W>
-Status table_attenuate(CapTable& t, u64 h, u32 mask, u32& dropped)
+Status table_attenuate(CapTable& t, u64 h, u32 mask, u32& dropped, Resolved* named = nullptr)
 {
     W::lock(&t.lock);
     TableSlot* p;
@@ -305,6 +305,9 @@ Status table_attenuate(CapTable& t, u64 h, u32 mask, u32& dropped)
         return Status::no_rights;
     }
     dropped = rights & ~mask;
+    if (named)
+        *named = {w0_kind(w0), u32(w2), W::load(&p->w1, Order::relaxed) & kObjGenMask, mask,
+                  W::load(&p->w3, Order::relaxed)};
     W::store(&p->w2, u64{mask} << 32 | u32(w2), Order::relaxed);
     W::unlock(&t.lock);
     return Status::ok;

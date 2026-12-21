@@ -89,7 +89,7 @@ void arena_give(ArenaDesc& a, u32 i)
 }
 
 // A slot whose death reached kGenMax: never given back, counted for the platform report.
-// (The header's `retired` flag is part 2's to set, M4.pins.)
+// (The header's `retired` flag is set by finish, in kernel.hpp.)
 template <sync::World W>
 void arena_retire(ArenaDesc& a)
 {

@@ -35,6 +35,15 @@ concept RingWorld = World<W> && requires(void* to, const void* from, std::size_t
     { W::copy(to, from, n) } -> std::same_as<void>;
 };
 
+// 32-bit words, for the counts packed into layouts with other fields (LLD-02.3 §5.1: an object
+// header's `refs` and `owner`). A location is accessed at one width only.
+template <class W>
+concept World32 = World<W> && requires(std::uint32_t* p, const std::uint32_t* cp, std::uint32_t v, Order o) {
+    { W::load32(cp, o) } -> std::same_as<std::uint32_t>;
+    { W::store32(p, v, o) } -> std::same_as<void>;
+    { W::fetch_add32(p, v, o) } -> std::same_as<std::uint32_t>;  // wrapping; one AMO (amoadd.w)
+};
+
 // A shared 64-bit word, so library code reads naturally and every access names its order.
 // Standard layout, one uint64_t: ABI-visible layouts may hold it.
 template <class W>

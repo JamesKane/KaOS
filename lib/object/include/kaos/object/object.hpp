@@ -105,9 +105,7 @@ struct alignas(64) ObjectHeader {
     u32 refs;
     u32 lock;
     u32 owner;       // the charged Domain's arena index; 0: the kernel
-    u8 kind;
-    u8 flags;
-    u16 max_pins;
+    u32 meta;        // kind (bits 0-7), flags (8-15), max_pins (16-31): one world word
     u64 link;        // free list, or reclaim queue
     u64 cursor;      // teardown progress
 };
@@ -115,9 +113,15 @@ static_assert(sizeof(ObjectHeader) == kHeaderBytes && alignof(ObjectHeader) == 6
 static_assert(offsetof(ObjectHeader, state) == 0 && offsetof(ObjectHeader, claim) == 8 &&
               offsetof(ObjectHeader, kill_claim) == 16 && offsetof(ObjectHeader, koid) == 24 &&
               offsetof(ObjectHeader, refs) == 32 && offsetof(ObjectHeader, lock) == 36 &&
-              offsetof(ObjectHeader, owner) == 40 && offsetof(ObjectHeader, kind) == 44 &&
-              offsetof(ObjectHeader, flags) == 45 && offsetof(ObjectHeader, max_pins) == 46 &&
+              offsetof(ObjectHeader, owner) == 40 && offsetof(ObjectHeader, meta) == 44 &&
               offsetof(ObjectHeader, link) == 48 && offsetof(ObjectHeader, cursor) == 56);
+
+// §3.2's kind, flags and max_pins share the 32-bit word at offset 44, read and written whole
+// through the world (the world has no byte accesses). Little-endian, so the bytes are where §3.2
+// puts them. Flags are written only by the party that holds a death's part 2 claim.
+constexpr u32 make_meta(u8 kind, u8 flags) { return u32{kind} | u32{flags} << 8; }
+constexpr u8 meta_kind(u32 m) { return u8(m); }
+constexpr u8 meta_flags(u32 m) { return u8(m >> 8); }
 
 // ---- §3.8 ------------------------------------------------------------------------------------
 struct Cursor {
