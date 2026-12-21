@@ -2,7 +2,7 @@
 # 03 — Desktop customisation survey: what rice and restoration culture says about the HIG
 
 > **Status:** Draft 1 (2026-12-21).
-> **Feeds from:** [00-survey.md](00-survey.md) (CP-1 to CP-30, HIG-D1 to D12), [01-hig.md](01-hig.md) (rules, HP-n, J-n) and [02-candidates.md](02-candidates.md) (the round-1 candidates).
+> **Feeds from:** [00-survey.md](00-survey.md) (CP-1 to CP-30, HIG-D1 to D13), [01-hig.md](01-hig.md) (rules, HP-n, J-n) and [02-candidates.md](02-candidates.md) (the round-1 candidates).
 > **Notes:** [rice-notes/](rice-notes/): [linux_unixporn.md](rice-notes/linux_unixporn.md), [mainstream_distros.md](rice-notes/mainstream_distros.md), [retro_and_character.md](rice-notes/retro_and_character.md), [windows_macos_customisation.md](rice-notes/windows_macos_customisation.md).
 
 When people are free to change their desktops, the largest measured effort goes to two
@@ -497,9 +497,23 @@ platform vendors block (1). KaOS's fixed structure, vector theme data and all-re
 theme engine (CP-23, HIG-D5) supply (1) and (2) by construction. RS-1 to RS-3 and RS-7
 would supply the rest.
 
-## 5. Proposed HIG changes (candidates, not decisions)
+## 5. Proposed HIG changes
 
-Each item is a candidate for the owner. RFC 2119 verbs are used here only.
+**Decided 2026-12-21 (HIG-D13): all nine adopted** into [01-hig.md](01-hig.md) as follows. RS-3 is strengthened to MUST, and RS-9's edge drag excludes the edge the Deskbar occupies.
+
+| RS | HIG rule |
+|---|---|
+| RS-1 | H-15.16 |
+| RS-2 | H-15.17 |
+| RS-3 | H-15.18 |
+| RS-4 | H-3.11, H-3.11a |
+| RS-5 | H-15.19 |
+| RS-6 | H-15.21 |
+| RS-7 | H-15.20 |
+| RS-8 | H-7.6 |
+| RS-9 | H-4.20 |
+
+The proposals as written, kept for the record. RFC 2119 verbs are used here only.
 
 | # | Proposal | Touches | Evidence |
 |---|---|---|---|

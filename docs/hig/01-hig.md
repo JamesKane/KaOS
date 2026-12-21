@@ -89,10 +89,11 @@ The desktop is BeOS's: Tracker, the Deskbar, workspaces and replicants (Charter 
 
 ### 3.2 Deskbar
 
-- **H-3.8** The Deskbar MUST be movable to any screen corner or along the top or bottom edge, by dragging and by a setting, and MUST be able to fold to a strip that full-screen windows do not cover. Along an edge it MUST offer two layouts of the same Deskbar: a taskbar (one labelled entry per program) and a dock layout (larger icons, centred). KaOS MUST NOT provide a separate dock beside it (HIG-D12). *Why:* frequent direct manipulation stays; Windows 11 lost and regained this. (CP-19) [Haiku]
+- **H-3.8** The Deskbar MUST be movable to any screen corner or along any edge (top, bottom, left or right), by dragging and by a setting, and MUST be able to fold to a strip that full-screen windows do not cover. Along an edge it MUST offer two layouts of the same Deskbar: a taskbar (one labelled entry per program) and a dock layout (larger icons, centred). The dock layout MUST be available on the bottom, left and right edges; on a side edge its entries stack vertically and keep their labels at rest. KaOS MUST NOT provide a separate dock beside it (HIG-D12). *Why:* frequent direct manipulation stays; Windows 11 lost and regained this. (CP-19) [Haiku]
 - **H-3.9** The Deskbar's application list MUST show each running program and, on demand, its windows, with text labels in every form and layout; an icon-only form MUST NOT be offered. The user MUST be able to pin programs to the list, in an order they choose, and launch a pinned program with one click; running programs not pinned follow after a separator. A running entry MUST differ from a pinned one that is not running by more than a dot (for example an edge bar, label weight and a window count). It MUST accept a dropped file on a program's entry and offer it to that program. *Why:* Microsoft removed both and restored both. (CP-19) [Be] [New]
 - **H-3.10** The Deskbar menu MUST be a folder the user can edit by dragging files and queries into it. [Haiku]
-- **H-3.11** A program SHOULD put an item on the Deskbar shelf only for information that changes often or a function used several times a session. Anything on the shelf MUST also be reachable from the program's own window or menus. (CP-4) [Haiku]
+- **H-3.11** A program SHOULD put an item on the Deskbar shelf only for information that changes often or a function used several times a session, and SHOULD NOT add more than one. Anything on the shelf MUST also be reachable from the program's own window or menus. (CP-4) [Haiku]
+- **H-3.11a** Status items MUST live on the Deskbar shelf, or in the status state of the on-demand strip if that form is adopted (Q-07.10). They MUST NOT share a strip with a program's menus at the same moment, and the always-visible global menu bar (HIG-D1) MUST NOT carry third-party status items. The shelf MUST have a capacity the user sets; items beyond it MUST go to a visible overflow control and never vanish. The user MUST be able to reorder and hide shelf items by dragging. *Why:* macOS users pay for tools (Bartender, Ice) because status icons crowd out program menus ([03](03-rice-survey.md) RS-4). [New]
 
 ### 3.3 Workspaces
 
@@ -164,7 +165,7 @@ The BeBook's looks and feels keep their meaning. Programs choose them by purpose
 
 ### 4.6 Stacking and tiling
 
-- **H-4.20** Overlapping windows MUST be the default. Stack & Tile MUST be available beside them, through both a drag gesture and the window menu. A program MUST NOT assume it is tiled or that it is not. *Why:* tiling helps some tasks; overlapping wins where windows must be manipulated. (CP-24) [Haiku] **Kit**
+- **H-4.20** Overlapping windows MUST be the default. Stack & Tile MUST be available beside them, through both a drag gesture and the window menu. The window menu's Tile ▸ MUST offer halves, thirds and quarters of the screen. Dragging a window to a screen edge or corner SHOULD offer the same presets, with a visible preview before release; the user MAY turn this off, and the edge the Deskbar occupies is excluded. A program MUST NOT assume it is tiled or that it is not. *Why:* tiling helps some tasks; overlapping wins where windows must be manipulated. (CP-24) [Haiku] **Kit**
 
 ### 4.7 Responsiveness
 
@@ -344,7 +345,7 @@ KaOS keeps BeOS's modifier model and adds the Amiga's split between system and p
 ### 7.2 Scrolling
 
 - **H-7.5** Scroll bars MUST be visible at rest whenever content can scroll. Overlay scroll bars that appear only on movement MUST NOT be the default, and no theme may make them so. (CP-8) [New] **Kit**
-- **H-7.6** The wheel MUST scroll. With Option it SHOULD scroll by a page, with Command zoom, and with Control change the text size. [Haiku] **Kit**
+- **H-7.6** The wheel MUST scroll. With Option it SHOULD scroll by a page, with Command zoom, and with Control change the text size. Over a Deskbar status item that shows a value (volume, brightness), the wheel SHOULD adjust that value, with the same modifiers. The middle button gains no new role (H-7.1). [Haiku] **Kit**
 - **H-7.7** A click in the scroll track MUST move one viewful, leaving one line of overlap. Dragging the thumb MUST update the view live. [Amiga] **Kit**
 
 ### 7.3 Pointer shapes
@@ -669,6 +670,17 @@ A theme is a set of roles, extending BeOS's `ui_color` constants. The full list 
 - **H-15.14** Translucency behind text SHOULD NOT be used in the default theme. Where any theme uses it, H-15.8 still applies. *Why:* Tahoe needed a contrast slider within months. (CP-20) [New]
 - **H-15.15** The default theme and the themes KaOS ships MUST NOT recreate BeOS's 1990s look. The user may make any theme they like. (NG-8, KD-20) [New]
 
+### 15.6 Theme data, packages and effects
+
+These rules come from the customisation survey ([03-rice-survey.md](03-rice-survey.md) §5, RS-1 to RS-7; HIG-D13).
+
+- **H-15.16** Theme data MUST declare the version of the role schema it targets. The schema MUST name every role in §15.3, plus focused and unfocused window borders, a 16-slot terminal (ANSI) palette and the symbol ink (H-15.21). A theme SHOULD supply light, dark and high-contrast flavours from one role map. A newer schema MUST load an older theme, filling new roles from documented defaults. *Why:* Catppuccin reached 457 ports because it names roles, not colours. (RS-1) [New] **Kit**
+- **H-15.17** The theme tool SHOULD import base16 (tinted-theming), Catppuccin and iTerm2 palettes, and SHOULD export KaOS roles to the same formats. Import MUST map source colours to roles through a mapping the user can edit, not by hue alone, and MUST flag any mapping that breaches H-15.8 or H-15.9, naming the role pairs that fail. The user MAY then override any single role. (RS-2) [New]
+- **H-15.18** Where a theme does not specify bevel highlight and shadow, the theme engine MUST derive them from each surface role, so that a flat palette still draws all five depth states of §8.1 distinguishably (H-8.2). A theme MAY override the derivation. *Why:* rice palettes are flat colour fields; imported, they must not make KaOS flat. (RS-3) [New] **Kit**
+- **H-15.19** Blur, translucency and motion MUST each be a separate switch, in theme data and in Appearance, and MUST obey Reduce motion and Reduce transparency (H-17.5). The contrast floor MUST be measured over the worst region of the backdrop an effect can show (CP-20). Motion MUST show where something came from or went, MUST NOT delay input or the first frame of feedback (H-4.21, H-13.1), and SHOULD be interruptible. (RS-5) [New] **Kit**
+- **H-15.20** A theme package SHOULD be able to cover chrome, controls, icons, pointers, sounds, the symbol set, the terminal palette, the boot and login screens and the desktop backdrop. It MUST be data only (H-15.2) and MUST carry its schema version (H-15.16). Applying one MUST follow Use, Save, Cancel (HIG-D7), so a bad package is one Cancel from undone. A package SHOULD be shareable as a single document. *Why:* Chicago95's following rests on completeness. (RS-7) [New]
+- **H-15.21** A theme SHOULD supply a vector symbol set (window gadgets, Deskbar status, toolbar and alert glyphs), sized from the system font and coloured from roles. Programs MUST request symbols by name, not by code point. A symbol MUST NOT be a control's only signifier where H-4.8, H-4.22 or H-8.9 requires a label, tooltip or accessible name. (RS-6) [New] **Kit**
+
 ## 16. Scripting and automation
 
 BeOS scripting is kept whole ([HLD-04 §4.13](../hld/04-messaging.md#413-scripting)). The Amiga adds policy: every program scriptable, with one standard vocabulary. Whether the HIG *requires* this is open ([survey §9](00-survey.md#questions-still-open)), so these rules are SHOULD and MAY.
@@ -831,7 +843,8 @@ No candidate principle is rejected. CP-25 is adopted as process, not as a rule. 
 | HIG-D9 Shared shortcut letters: Command+A Select all, Command+Shift+S Save as; letters the same in every locale | §6.2 (H-6.6) |
 | HIG-D10 Menu names File and Delete; Undo first in Edit | §5.2 (H-5.6, H-5.7) |
 | HIG-D11 Window positions persist automatically | §4.3 (H-4.14) |
-| HIG-D12 The Deskbar stays; pinned programs; corner, taskbar and dock layouts; labels always; no separate dock | §3.2 (H-3.8, H-3.9) |
+| HIG-D12 The Deskbar stays; pinned programs; corner, taskbar and dock layouts (dock on the bottom or either side); labels always; no separate dock | §3.2 (H-3.8, H-3.9) |
+| HIG-D13 The customisation survey's RS-1 to RS-9 adopted | H-3.11, H-3.11a, H-4.20, H-7.6, §15.6 (H-15.16 to H-15.21) |
 
 ### A.3 Architecture and HLD decisions
 
