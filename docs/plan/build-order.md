@@ -60,7 +60,7 @@ ticked.
 | [x] | M1.entry | Entry assembly, linker script, early tables, the upper half | L | B.super | LLD-01.1 |
 | [ ] | M1.console | Early console and boot lines; `kernel_main`'s steps 1–3 (banner, devicetree through the early window, command line) | S | M1.entry | LLD-01.1 |
 | [x] | M1.dt | Devicetree reader, boot facts, the platform report | M | B.super | LLD-01.6 |
-| [ ] | M1.frames | Frame table | M | M1.dt | LLD-02.4 |
+| [x] | M1.frames | Frame table | M | M1.dt | LLD-02.4 |
 | [ ] | M1.ktables | Permanent kernel page tables and the direct map | M | M1.entry, M1.frames | LLD-01.5 |
 | [ ] | M1.bootfs | `bootfs` format and its builder (`mkimage bootfs`) | M | B.super | LLD-01.7 |
 | [ ] | M1.qtest | `boot-qemu-1` and its `KAOS E3` control through `tools/qemu-run`, retiring `kernel.entry-qemu.*` | S | M1.console, M1.ktables, B.qemu | LLD-01.1 §8 |
@@ -273,3 +273,9 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-11 | open | M2.barriers | The board tests: PDMA copy and the weaker fence (LLD-01.3 §8.4, Q-LLD-01.3.1), and the litmus runner's board results | P2.k1 |
 | D-12 | open | M2.barriers | Instruction-fetch sync across harts: the shootdown's `ICACHE` flag, `mem SYNC_ICACHE`, and the cross-hart code patch test (LLD-01.3 §4.9, §8.5) | M6.objects |
 | D-13 | open | M2.barriers | Rule A-2 (every atomic names its order, no `seq_cst`) at the source level: the clang-tidy check `kaos-atomic-explicit-order` (LLD-01.3 §4.4) | B.checks |
+| D-14 | open | M1.frames | The kernel's frame world (records through `KVA_FRAMES`, frames through the direct map); `boot_alloc_init` with the exclusion list from the boot facts; `frame_table_map` through the kernel mapping, `frame_table_fill`, closing the boot allocator; `g_mags` and the panicking wrappers (LLD-02.4 §4.1, §5.2) | M1.ktables |
+| D-15 | open | M1.frames | `frames_total` and `frames_free` in the support page with `K.60`'s sequence protocol (LLD-02.4 §4.1 step 4) | M5.calls |
+| D-16 | open | M1.frames | The holding units of LLD-02.4 §4.2 (`hold`, `drop`, `map_ref`, `map_unref`, `free_frame` with `note_frame_free`), their overflow refusal and its test, and `set_alloc_fault` | M6.objects |
+| D-17 | open | M1.frames | Scenario M-7 (magazine flush against merge against another core's refill) with a checked frame world (LLD-02.4 §8.2) | M6.objects |
+| D-18 | open | M1.frames | `dma_low_limit` in the boot facts from the buses' `dma-ranges`, so the K1 gets its `Low` zone (LLD-02.4 §4.4; LLD-01.6 has no such fact yet) | P2.k1 |
+| D-19 | open | M1.frames | The QEMU boot frame accounting test (LLD-02.4 §8.3): `frames_total` against the devicetree less the reservations, `frames_free` after boot; 1 hart, 512 MiB and 4 GiB, Sv39 here, the other variants with M12.variants | M1.qtest |

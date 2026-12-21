@@ -190,3 +190,21 @@ kaos_add_check(check-litmus
   COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-litmus --herd7 ${KAOS_HERD7}
   CONTROL ${Python3_EXECUTABLE} ${S}/tools/check/check-litmus --herd7 ${KAOS_HERD7} --control
   CONTROL_REASON "FAIL MP\\+rel\\+acq: herd7 says Never, EXPECTED says Sometimes")
+
+# ---- M1.frames: the frame table and the frame allocator (LLD-02.4 §8.1) ----
+add_library(kaos_memory INTERFACE)
+target_include_directories(kaos_memory INTERFACE ${S}/lib/memory/include)
+target_link_libraries(kaos_memory INTERFACE kaos_sync)
+kaos_add_ktest(frames_test SOURCES ${S}/tests/host/memory/frames_test.cpp LIBS kaos_memory LABELS h1)
+# The controls: a merge across the zone boundary, and a flush that drops its batch's last frame.
+foreach(flaw 1 2)
+  add_executable(frames_test_flaw${flaw} ${S}/tests/host/memory/frames_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(frames_test_flaw${flaw} PRIVATE kaos_ktest kaos_memory)
+  target_compile_definitions(frames_test_flaw${flaw} PRIVATE KAOS_FRAMES_FLAW=${flaw})
+endforeach()
+add_test(NAME frames_test.control-zones COMMAND $<TARGET_FILE:frames_test_flaw1> --suite frames --case buddy_oracle)
+set_tests_properties(frames_test.control-zones PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "a free block outside its zone|zones mixed")
+add_test(NAME frames_test.control-flush COMMAND $<TARGET_FILE:frames_test_flaw2> --suite frames --case magazines)
+set_tests_properties(frames_test.control-flush PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "a frame was lost")
