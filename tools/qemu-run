@@ -470,7 +470,7 @@ def describe(path):
         if c not in configs:
             raise RunnerError(f"{path}: unknown configuration {c!r}")
         long = q.long or configs[c].long
-        print(f"config {c} {'qemu-long' if long else 'qemu'}")
+        print(f"config {c} {'qemu-long' if long else 'qemu'} {configs[c].harts}")
     for cid in q.controls:
         print(f"control {cid}")
     print(f"timeout {int(q.timeout)}")

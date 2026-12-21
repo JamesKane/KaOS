@@ -50,6 +50,9 @@ class Fiber
 	[[maybe_unused]] void* fake_stack_ = nullptr;
 	[[maybe_unused]] const void* caller_bottom_ = nullptr;
 	[[maybe_unused]] std::size_t caller_size_ = 0;
+	// ThreadSanitizer's: this fiber's, and the resumer's to switch back to.
+	[[maybe_unused]] void* tsan_fiber_ = nullptr;
+	[[maybe_unused]] void* tsan_caller_ = nullptr;
 };
 
 } // namespace kaos::check

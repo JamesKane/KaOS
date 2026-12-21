@@ -49,7 +49,7 @@ ticked.
 | [x] | B.qemu | `tools/qemu-run`, machine configurations, `ktest` line matching | M | B.super | LLD-12.6 |
 | [x] | B.abi | `kaos/abi/` headers and the golden-file check | M | P0.exit | LLD-02.1 |
 | [x] | B.checks | Text checks: `check-spdx`, regime rules, format, tidy | S | B.super | LLD-12.6, LLD-01.3 |
-| [ ] | B.ci | `tools/ci`: check, then H1, H2, QEMU | S | B.qemu, B.checks | HLD-12 §4 |
+| [x] | B.ci | `tools/ci`: check, then H1, H2, QEMU | S | B.qemu, B.checks | HLD-12 §4 |
 | [x] | B.model | `kaos_add_model` as LLD-02.8 §5.4 specifies: `.smoke` runs at bound 2, `FLAWS`, `TIMEOUT` | S | P0.exit | LLD-02.8 §5.4, §8.4 |
 | [ ] | B.genmc | GenMC cross-check harness for the libraries | M | B.model | HLD-02-D9, LLD-02.8 §4.9 |
 
@@ -308,7 +308,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-43 | open | M2.trap | The fault message's words from the frame and `Cause` (§4.11), `REGS_GET`/`REGS_SET` over `frame_user_view_*`, and FP and vector writes bumping the save serial (§4.9) | M10.debug |
 | D-44 | open | M2.trap | The restart test: a thread in `addr_wait` stopped and resumed re-issues the call (LLD-01.2 §4.6, §8) | M8.addr |
 | D-45 | closed | M2.trap | `kernel.trap-qemu.*` and their controls move to `tools/qemu-run` beside `boot-qemu-1` | M1.qtest |
-| D-46 | open | B.qemu | The CTest resource spec (`tests/ctest-resources.json`, `KAOS_QEMU_JOBS`, `harts / 2` slots a test) and the `qemu-long` nightly run (LLD-12.6 §4.9, §7) | B.ci |
+| D-46 | closed | B.qemu | The CTest resource spec (`tests/ctest-resources.json`, `KAOS_QEMU_JOBS`, `harts / 2` slots a test) and the `qemu-long` nightly run (LLD-12.6 §4.9, §7). Done: the superbuild writes `<build>/ctest-resources.json` (`qemu_slots`, `KAOS_QEMU_JOBS`, at least 4) and sets `CTEST_RESOURCE_SPEC_FILE`; each QEMU test takes `harts / 2` slots; `tools/ci --nightly` runs `qemu-long` (LLD-12.6 §4.16) | B.ci |
 | D-47 | open | B.qemu | The `images` sub-build makes `bootfs-<stem>.img` for each manifest a `.qtest` names, and `kaos_add_qemu_test` passes it as `--bootfs` (LLD-12.6 §4.5) | M1.bootfs |
 | D-48 | open | B.qemu | `tools/lldb/kaos.py` and `tools/gdb/kaos.gdb`: `kaos-early`, `kaos-late`, `kaos-cores`, `kaos-threads`, `kaos-log` (LLD-12.6 §4.11) | M10.debug |
 | D-49 | closed | B.qemu | `tests/qemu/selftest.qtest` (`KTEST-END kernel … fail=0`, control `kaos.test.inject_failure=1`) and `release-boot.qtest` once the kernel runs its `ktest` cases at boot (LLD-12.6 §4.7, §8) | M1.qtest |
@@ -320,7 +320,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-55 | open | M1.console | The panic path's console: SBI DBCN if present, else the UART's registers directly, ignoring the console lock and leases (HLD-01 §4.11); `kpanic` still writes through the legacy SBI console | M10.panic |
 | D-56 | open | M1.console | The console lease: once the console driver holds the UART, the kernel stops its UART writes and keeps only the log ring (HLD-01 §4.11, R-01.12) | M9.leases |
 | D-57 | open | M1.console | The K1 UART: the unit-enable bit and the 4-byte stride checked on the RV2 (HLD-01 §4.11, K1 spec 11); the console line's `KaOS` banner seen on the board | P2.k1 |
-| D-58 | open | B.checks | The TSan tree green: `lib/check`'s fibers switch stacks without `__tsan_create_fiber`/`__tsan_switch_to_fiber`, so `check.fiber.drop-no-leak` and the `model-short` cases `s1.early-timeouts`, `s2.counted.flaw.drain-in-part1`, `s2.counted.flaw.skip-part2-on-last-unpin`, `s2.d8-retire.counted` and `s2.weak.counted` crash under TSan (they did before B.checks) | B.ci |
+| D-58 | closed | B.checks | The TSan tree green: `lib/check`'s fibers switch stacks without `__tsan_create_fiber`/`__tsan_switch_to_fiber`, so `check.fiber.drop-no-leak` and the `model-short` cases `s1.early-timeouts`, `s2.counted.flaw.drain-in-part1`, `s2.counted.flaw.skip-part2-on-last-unpin`, `s2.d8-retire.counted` and `s2.weak.counted` crash under TSan (they did before B.checks). Done: `__tsan_create_fiber` per run and `__tsan_switch_to_fiber` at every switch; the TSan tree passes, `model-full` included (LLD-12.6 §4.16) | B.ci |
 | D-59 | open | B.checks | `check-regimes` rule 4 on `user-p1`'s compile commands (`-ffreestanding` on regime S), registered once `user-p1` builds an object (LLD-12.6 §4.14) | M5.first |
 | D-60 | open | M1.qtest | `tests/qemu/release-boot.qtest`: the release kernel boots `init` and reaches `KAOS DONE status=0` on every configuration, with its `debug-kernel` control (LLD-12.6 §8, §4.15); `release.qtest` holds the no-`KTEST` half until then | M5.first |
 | D-61 | open | M2.timer | Each core's `CoreClock` in its core record (LLD-02.5 §3.5's `armed`), with `timer_init` and `sie.STIE` on every hart; core 0's is a static until then (LLD-01.2 §4.14) | M3.harts |

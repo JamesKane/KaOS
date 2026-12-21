@@ -43,7 +43,7 @@ CASES = [
     ("done", "virt-plic-1", "good", ["--control", "panic"], 0, "PASS"),
 ]
 
-DESCRIBE = ("config virt-plic-1 qemu\nconfig virt-plic-4 qemu\ncontrol more\ncontrol panic\n"
+DESCRIBE = ("config virt-plic-1 qemu 1\nconfig virt-plic-4 qemu 4\ncontrol more\ncontrol panic\n"
             "control other\ntimeout 10\n")
 
 

@@ -6,6 +6,8 @@
 # (qemu.<name>.<config>.control.<id>), which passes only when tools/qemu-run reports FAIL (a
 # runner error, exit 2, fails it too). TIMEOUT is the .qtest's timeout + 30 s. The runner's
 # files land in <build>/qemu-runs/<test>. KAOS_QEMU_CONFIGS (a list) restricts configurations.
+# Each test takes harts / 2 (at least 1) `qemu_slots` of the superbuild's resource spec (§7):
+# TCG gives every hart a host thread.
 include_guard(GLOBAL)
 find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
 get_filename_component(KAOS_QEMU_SRC_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
@@ -36,8 +38,9 @@ function(kaos_add_qemu_test qtest)
     list(GET w 1 value)
     if(kind STREQUAL "config")
       list(GET w 2 label)
+      list(GET w 3 harts)
       if(NOT KAOS_QEMU_CONFIGS OR value IN_LIST KAOS_QEMU_CONFIGS)
-        list(APPEND configs "${value}:${label}")
+        list(APPEND configs "${value}:${label}:${harts}")
       endif()
     elseif(kind STREQUAL "control")
       list(APPEND controls ${value})
@@ -50,17 +53,23 @@ function(kaos_add_qemu_test qtest)
     string(REPLACE ":" ";" e "${entry}")
     list(GET e 0 config)
     list(GET e 1 label)
+    list(GET e 2 harts)
+    math(EXPR slots "${harts} / 2")
+    if(slots LESS 1)
+      set(slots 1)
+    endif()
     set(test qemu.${name}.${config})
     add_test(NAME ${test}
       COMMAND ${Python3_EXECUTABLE} ${runner} --config ${config} --kernel-dir ${Q_KERNEL_DIR}
               --qtest ${qtest} --workdir ${CMAKE_BINARY_DIR}/qemu-runs/${test})
-    set_tests_properties(${test} PROPERTIES LABELS ${label} TIMEOUT ${ctest_timeout})
+    set_tests_properties(${test} PROPERTIES LABELS ${label} TIMEOUT ${ctest_timeout}
+      RESOURCE_GROUPS "qemu_slots:${slots}")
     foreach(id IN LISTS controls)
       add_test(NAME ${test}.control.${id}
         COMMAND ${Python3_EXECUTABLE} ${runner} --config ${config} --kernel-dir ${Q_KERNEL_DIR}
                 --qtest ${qtest} --control ${id} --workdir ${CMAKE_BINARY_DIR}/qemu-runs/${test}.control.${id})
       set_tests_properties(${test}.control.${id} PROPERTIES LABELS qemu-control TIMEOUT ${ctest_timeout}
-        PASS_REGULAR_EXPRESSION "^FAIL ")
+        PASS_REGULAR_EXPRESSION "^FAIL " RESOURCE_GROUPS "qemu_slots:${slots}")
     endforeach()
   endforeach()
 endfunction()

@@ -18,9 +18,24 @@
 #define KAOS_FIBER_ASAN 1
 #endif
 
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define KAOS_FIBER_TSAN 1
+#endif
+#endif
+#if defined(__SANITIZE_THREAD__)
+#define KAOS_FIBER_TSAN 1
+#endif
+
 #ifdef KAOS_FIBER_ASAN
 #include <sanitizer/asan_interface.h>
 #include <sanitizer/common_interface_defs.h>
+#endif
+#ifdef KAOS_FIBER_TSAN
+// ThreadSanitizer keeps a shadow stack and clocks per thread; a stack switch it does not know
+// of corrupts them (the crashes of D-58). Each fiber is a TSan fiber, entered and left with
+// __tsan_switch_to_fiber, which also orders the two sides as the cooperative switch does.
+#include <sanitizer/tsan_interface.h>
 #endif
 
 extern "C" void kaos_fiber_switch(void** save_sp, void* load_sp);
@@ -41,6 +56,11 @@ std::size_t page_size()
 Fiber::~Fiber()
 {
 	abandon();
+#ifdef KAOS_FIBER_TSAN
+	if (tsan_fiber_ != nullptr) {
+		__tsan_destroy_fiber(tsan_fiber_);
+	}
+#endif
 	if (stack_ != nullptr) {
 		munmap(stack_, mapped_);
 	}
@@ -69,6 +89,9 @@ void Fiber::leave()
 	live_ = false;
 	__sanitizer_start_switch_fiber(nullptr, caller_bottom_, caller_size_); // this stack is done
 #endif
+#ifdef KAOS_FIBER_TSAN
+	__tsan_switch_to_fiber(tsan_caller_, 0);
+#endif
 	// Save into sp_, never a local: this frame may sit on the fake stack just released. A left
 	// fiber is never resumed, and start() rewrites sp_.
 	kaos_fiber_switch(&sp_, caller_sp_);
@@ -91,6 +114,13 @@ void Fiber::start(void (*entry)(void*), void* arg)
 #ifdef KAOS_FIBER_ASAN
 	// A dropped run leaves its frames' redzones poisoned on this stack.
 	__asan_unpoison_memory_region(static_cast<char*>(stack_) + page_size(), kStackSize);
+#endif
+#ifdef KAOS_FIBER_TSAN
+	// A fresh TSan fiber per run: a dropped run's shadow stack goes with the old one.
+	if (tsan_fiber_ != nullptr) {
+		__tsan_destroy_fiber(tsan_fiber_);
+	}
+	tsan_fiber_ = __tsan_create_fiber(0);
 #endif
 	entry_ = entry;
 	arg_ = arg;
@@ -129,6 +159,10 @@ bool Fiber::resume()
 	void* fake = nullptr;
 	__sanitizer_start_switch_fiber(&fake, static_cast<char*>(stack_) + page_size(), kStackSize);
 #endif
+#ifdef KAOS_FIBER_TSAN
+	tsan_caller_ = __tsan_get_current_fiber();
+	__tsan_switch_to_fiber(tsan_fiber_, 0);
+#endif
 	kaos_fiber_switch(&caller_sp_, sp_);
 #ifdef KAOS_FIBER_ASAN
 	__sanitizer_finish_switch_fiber(fake, nullptr, nullptr);
@@ -142,6 +176,9 @@ void Fiber::yield()
 	Fiber* self = current;
 #ifdef KAOS_FIBER_ASAN
 	__sanitizer_start_switch_fiber(&self->fake_stack_, self->caller_bottom_, self->caller_size_);
+#endif
+#ifdef KAOS_FIBER_TSAN
+	__tsan_switch_to_fiber(self->tsan_caller_, 0);
 #endif
 	kaos_fiber_switch(&self->sp_, self->caller_sp_);
 #ifdef KAOS_FIBER_ASAN

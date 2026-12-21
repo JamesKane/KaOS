@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The local CI run (HLD-12 §4.12, LLD-12.6 §4.16; regime H, Python standard library only).
+# Builds the trees, then runs the stages in order, stopping at the first that fails:
+#
+#   check   the source checks and their controls                  qemu tree
+#   h1      host unit tests, the checker's own tests               qemu, host-asan, host-tsan
+#   h2      model checking at the short bounds (nightly: full)     qemu, host-asan, host-tsan
+#   h3      the libsys-host integration tests: none yet (M6)
+#   h4      the fuzz targets' short runs (nightly: the long ones)  qemu, host-asan
+#   qemu    the QEMU tests and their controls (nightly: qemu-long) qemu
+#   board   the board tier: none yet
+#
+# The same script is what any runner invokes (HLD-12-D4). Before the stages it checks that every
+# registered test belongs to one, so a test with a new label cannot drop out of CI unseen.
+#
+#   tools/ci                 every stage, the per-change bounds
+#   tools/ci --nightly       the long bounds too, and every file through check-format/check-tidy
+#   tools/ci --stage h1,h2   only these stages (the build and the coverage check still run)
+#   tools/ci --no-build      use the trees as they stand
+#   tools/ci --plan          print the commands and run nothing
+#   tools/ci --coverage DIR  only the coverage check, on one configured tree
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TREES = ("qemu", "host-asan", "host-tsan")
+
+
+@dataclass
+class Stage:
+    name: str
+    trees: tuple
+    labels: str          # ctest -L, per change
+    nightly: str         # ctest -L, nightly
+    exclude: str = ""    # ctest -LE
+
+
+STAGES = [
+    Stage("check", ("qemu",), "^check$", "^check$"),
+    Stage("h1", TREES, "^(h1|check-unit)$", "^(h1|check-unit)$", exclude="^fuzz"),
+    Stage("h2", TREES, "^model-short$", "^(model-short|model-full)$"),
+    Stage("h3", (), "", ""),
+    Stage("h4", ("qemu", "host-asan"), "^fuzz$", "^(fuzz|fuzz-full)$"),
+    Stage("qemu", ("qemu",), "^(qemu|qemu-control)$", "^(qemu|qemu-control|qemu-long)$"),
+    Stage("board", (), "", ""),
+]
+# Labels that mark a test's kind but not its stage: a test needs one stage label besides these.
+SIDE_LABELS = {"ktest"}
+# Every label some stage runs, nightly or per change.
+STAGE_LABELS = {"check", "h1", "check-unit", "model-short", "model-full", "fuzz", "fuzz-full",
+                "qemu", "qemu-control", "qemu-long"}
+
+
+def tests_of(tree: Path):
+    out = subprocess.run(["ctest", "--test-dir", str(tree), "--show-only=json-v1"],
+                         capture_output=True, text=True, check=True).stdout
+    for t in json.loads(out)["tests"]:
+        labels = []
+        for p in t.get("properties", []):
+            if p["name"] == "LABELS":
+                labels = p["value"]
+        yield t["name"], set(labels)
+
+
+def coverage(tree: Path, extra=()):
+    """Names of the tests in `tree` no stage runs."""
+    lost = []
+    for name, labels in list(tests_of(tree)) + list(extra):
+        if not (labels - SIDE_LABELS) & STAGE_LABELS:
+            lost.append(f"{name} (labels: {', '.join(sorted(labels)) or 'none'})")
+    return lost
+
+
+def run(cmd, plan, env=None):
+    print("+ " + " ".join(cmd), flush=True)
+    if plan:
+        return 0
+    return subprocess.run(cmd, cwd=ROOT, env=env).returncode
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="ci")
+    ap.add_argument("--nightly", action="store_true")
+    ap.add_argument("--stage", help="comma-separated stages to run")
+    ap.add_argument("--no-build", action="store_true")
+    ap.add_argument("--plan", action="store_true")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
+    ap.add_argument("--coverage", metavar="DIR")
+    ap.add_argument("--control", action="store_true",
+                    help="with --coverage: add a test whose label no stage runs (must fail)")
+    a = ap.parse_args()
+
+    if a.coverage:
+        extra = [("ci.control.unstaged", {"ktest", "nowhere"})] if a.control else []
+        lost = coverage(Path(a.coverage), extra)
+        for t in lost:
+            print(f"unstaged: {t}")
+        print(f"ci coverage: {'FAIL' if lost else 'OK'}")
+        return 1 if lost else 0
+
+    names = [s.name for s in STAGES]
+    chosen = names if not a.stage else a.stage.split(",")
+    for c in chosen:
+        if c not in names:
+            ap.error(f"unknown stage {c!r}; stages: {', '.join(names)}")
+
+    env = dict(os.environ)
+    if a.nightly:
+        env["KAOS_CHECK_ALL"] = "1"
+
+    trees = sorted({t for s in STAGES if s.name in chosen for t in s.trees} | {"qemu"},
+                   key=TREES.index)
+    if not a.no_build:
+        for t in trees:
+            if not (ROOT / "build" / t / "CMakeCache.txt").exists():
+                if run(["cmake", "--preset", t], a.plan) != 0:
+                    return fail(f"configure {t}")
+            if run(["cmake", "--build", "--preset", t], a.plan) != 0:
+                return fail(f"build {t}")
+
+    if not a.plan:
+        lost = coverage(ROOT / "build" / "qemu")
+        if lost:
+            for t in lost:
+                print(f"unstaged: {t}")
+            return fail("coverage: tests no stage runs")
+
+    summary = []
+    for s in STAGES:
+        if s.name not in chosen:
+            continue
+        if not s.trees:
+            summary.append((s.name, "-", "none yet", 0.0))
+            continue
+        for t in s.trees:
+            cmd = ["ctest", "--test-dir", f"build/{t}", "-j", str(a.jobs), "--output-on-failure",
+                   "--no-tests=ignore", "-L", s.nightly if a.nightly else s.labels]
+            if s.exclude:
+                cmd += ["-LE", s.exclude]
+            start = time.monotonic()
+            rc = run(cmd, a.plan, env)
+            summary.append((s.name, t, "ok" if rc == 0 else "FAIL", time.monotonic() - start))
+            if rc != 0:
+                report(summary)
+                return fail(f"stage {s.name} on {t}")
+    report(summary)
+    print("ci: OK" + (" (plan only)" if a.plan else ""))
+    return 0
+
+
+def report(summary):
+    print("\nstage   tree       result    seconds")
+    for name, tree, result, secs in summary:
+        print(f"{name:<7} {tree:<10} {result:<9} {secs:7.1f}")
+
+
+def fail(what):
+    print(f"ci: FAIL {what}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -25,6 +25,21 @@ kaos_version(KAOS_VERSION)
 message(STATUS "KaOS ${KAOS_VERSION}, SOURCE_DATE_EPOCH ${KAOS_SOURCE_DATE_EPOCH}, sub-builds: ${KAOS_SUBBUILDS}")
 
 enable_testing()
+
+# The QEMU tests' resource spec (LLD-12.6 §7): KAOS_QEMU_JOBS slots, by default half the host's
+# logical cores, and never fewer than the 8-hart configurations' 4, or CTest could not run them.
+# ctest reads it from CTEST_RESOURCE_SPEC_FILE, so `ctest -j` needs no extra option.
+cmake_host_system_information(RESULT kaos_host_cores QUERY NUMBER_OF_LOGICAL_CORES)
+math(EXPR kaos_default_qemu_jobs "${kaos_host_cores} / 2")
+set(KAOS_QEMU_JOBS ${kaos_default_qemu_jobs} CACHE STRING "QEMU slots for ctest (host cores / 2)")
+set(kaos_qemu_slots ${KAOS_QEMU_JOBS})
+if(kaos_qemu_slots LESS 4)
+  set(kaos_qemu_slots 4)
+endif()
+file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/ctest-resources.json CONTENT
+  "{\"version\": {\"major\": 1, \"minor\": 0}, \"local\": [{\"qemu_slots\": [{\"id\": \"0\", \"slots\": @kaos_qemu_slots@}]}]}\n"
+  @ONLY)
+set(CTEST_RESOURCE_SPEC_FILE ${CMAKE_BINARY_DIR}/ctest-resources.json)
 kaos_add_check(check-versions
   COMMAND ${CMAKE_COMMAND} -E env "KAOS_LLVM_ROOT=${KAOS_LLVM_ROOT}" "KAOS_LLVM_SRC=${KAOS_LLVM_SRC}"
           ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check/check-versions
@@ -67,6 +82,11 @@ kaos_add_check(check-tidy
 set_tests_properties(check-tidy PROPERTIES TIMEOUT 1800)
 
 # The QEMU runner against recorded logs (LLD-12.6 §8); needs no QEMU.
+# tools/ci's stages run every registered test (HLD-12 §4.12); the control adds one they miss.
+kaos_add_check(check-ci-stages
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/ci --coverage ${CMAKE_BINARY_DIR}
+  CONTROL ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/ci --coverage ${CMAKE_BINARY_DIR} --control
+  CONTROL_REASON "unstaged: ci.control.unstaged")
 add_test(NAME qemu-run-selftest COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check/qemu-run-selftest)
 set_tests_properties(qemu-run-selftest PROPERTIES LABELS check)
 
