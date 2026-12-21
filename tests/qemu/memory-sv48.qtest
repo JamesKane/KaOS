@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Steps 2-9 under Sv48 (M1.ktables): the direct map at 3000 MiB and the kernel's cases.
+configs   virt-3g-1
+kernel    debug
+timeout   30
+cmdline   kaos.vm=sv48
+expect    ^KaOS memory: sv48 dmap=0x[0-9a-f]+ dmap_pa=0x0+80000000 ranges=0x0+1 dmap_bytes=0x0+bb7a0000 .* copy_magic=0x0+d00dfeed selftest=ok$   within 10
+expect    ^MS vm mode=sv48$
+expect    ^KTEST-END kernel pass=[1-9][0-9]* fail=0 skip=0$
+forbid    ^PANIC
+forbid    ^KAOS E[0-9]+
+forbid    ^KTEST \S+ FAIL

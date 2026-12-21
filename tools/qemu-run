@@ -102,9 +102,50 @@ class Qtest:
     counts: list = field(default_factory=list)      # (n, regex, text)
     forbids: list = field(default_factory=list)     # (regex, text)
     done: int | None = None
-    controls: dict = field(default_factory=dict)    # id -> (kind, words)
+    controls: dict = field(default_factory=dict)    # id -> Control
     long: bool = False
     extra: list = field(default_factory=list)
+
+
+@dataclass
+class Control:
+    """A variant that must fail: its changes, and the regex its failure must show, if any."""
+    kernel: str | None = None
+    bootfs: str | None = None
+    cmdline: list = field(default_factory=list)
+    because: re.Pattern | None = None
+    because_text: str | None = None
+
+
+CONTROL_WORDS = ("kernel", "bootfs", "cmdline+", "because")
+
+
+def parse_control(rest, where):
+    """`<id> <change>... [because <regex>]`, each change `kernel <f>`, `bootfs <m>` or
+    `cmdline+ <words>...` (its words run to the next keyword)."""
+    head, sep, because = rest.partition(" because ")
+    words = head.split()
+    if len(words) < 3 or words[1] not in CONTROL_WORDS[:3]:
+        raise RunnerError(f"{where}: control <id> kernel|bootfs|cmdline+ <value>... [because <regex>]")
+    c = Control()
+    i = 1
+    while i < len(words):
+        kind = words[i]
+        if kind not in CONTROL_WORDS[:3] or i + 1 >= len(words):
+            raise RunnerError(f"{where}: control: expected kernel|bootfs|cmdline+ <value>, got {kind!r}")
+        if kind == "cmdline+":
+            j = i + 1
+            while j < len(words) and words[j] not in CONTROL_WORDS:
+                c.cmdline.append(words[j])
+                j += 1
+            i = j
+        else:
+            setattr(c, kind, words[i + 1])
+            i += 2
+    if sep:
+        c.because_text = because.strip()
+        c.because = _regex(c.because_text, where)
+    return words[0], c
 
 
 def _strip_comment(line):
@@ -164,10 +205,8 @@ def parse_qtest(path, config=None):
         elif word == "done":
             q.done = int(rest)
         elif word == "control":
-            parts = rest.split(None, 2)
-            if len(parts) < 3 or parts[1] not in ("cmdline+", "kernel", "bootfs"):
-                raise RunnerError(f"{where}: control <id> cmdline+|kernel|bootfs <value>")
-            q.controls[parts[0]] = (parts[1], parts[2])
+            cid, c = parse_control(rest, where)
+            q.controls[cid] = c
         elif word == "long":
             q.long = True
         elif word == "extra":
@@ -182,13 +221,13 @@ def parse_qtest(path, config=None):
 def apply_control(q, cid):
     if cid not in q.controls:
         raise RunnerError(f"{q.path}: no control {cid!r}")
-    kind, value = q.controls[cid]
-    if kind == "cmdline+":
-        q.cmdline += value.split()
-    elif kind == "kernel":
-        q.kernel = value
-    else:
-        q.bootfs = value
+    c = q.controls[cid]
+    q.cmdline += c.cmdline
+    if c.kernel:
+        q.kernel = c.kernel
+    if c.bootfs:
+        q.bootfs = c.bootfs
+    return c
 
 
 # ---- Matching (§4.9 steps 4-8) ------------------------------------------------------------------
@@ -206,11 +245,15 @@ class Matcher:
         self.all_expected_at = 0.0 if not q.expects else None
         self.tail = []
         self.opensbi = None
+        self.because = None      # a control's reason: seen on a console line?
+        self.because_seen = False
 
     def line(self, t, text):
         self.tail = (self.tail + [text])[-TAIL_LINES:]
         if self.opensbi is None and text.startswith("OpenSBI v"):
             self.opensbi = text
+        if self.because is not None and self.because.search(text):
+            self.because_seen = True
         if self.failure:
             return
         self.check_within(t)
@@ -403,6 +446,23 @@ def write_result(workdir, verdict, matcher, cmd):
     (workdir / "result.txt").write_text("\n".join(lines) + "\n")
 
 
+def report(verdict, m, control):
+    """Prints the verdict. A control with a reason that failed for another reason is an error
+    (exit 2, no FAIL line), so it does not count as the control failing."""
+    if (verdict is not None and control is not None and control.because is not None
+            and not m.because_seen and not control.because.search(verdict)):
+        print(f"qemu-run: the control failed, but not because /{control.because_text}/: {verdict}",
+              file=sys.stderr)
+        for line in m.tail[-10:]:
+            print(f"  | {line}", file=sys.stderr)
+        return 2
+    print("PASS" if verdict is None else f"FAIL {verdict}")
+    if verdict is not None:
+        for line in m.tail[-10:]:
+            print(f"  | {line}")
+    return 0 if verdict is None else 1
+
+
 def describe(path):
     q = parse_qtest(path)
     configs = load_configs()
@@ -443,12 +503,12 @@ def main():
             raise RunnerError(f"unknown configuration {args.config!r} (tools/qemu-configs.toml)")
         cfg = configs[args.config]
         q = None
+        control = None
         if args.qtest:
             q = parse_qtest(args.qtest, cfg)
             if args.config not in q.configs:
                 raise RunnerError(f"{args.qtest}: configuration {args.config!r} is not in its configs")
-            if args.control:
-                apply_control(q, args.control)
+            control = apply_control(q, args.control) if args.control else None
             if args.timeout:
                 q.timeout = args.timeout
         cmdline = cfg.cmdline.split() + (q.cmdline if q else []) + args.cmdline.split()
@@ -456,9 +516,10 @@ def main():
 
         if q and args.replay:
             m = Matcher(q)
+            if control:
+                m.because = control.because
             verdict = replay(args.replay, m)
-            print("PASS" if verdict is None else f"FAIL {verdict}")
-            return 0 if verdict is None else 1
+            return report(verdict, m, control)
 
         image = resolve_image(args, q)
         if not Path(image).exists():
@@ -478,6 +539,8 @@ def main():
         if args.gdb is not None:
             print(f"attach: lldb kernel.elf -o 'gdb-remote {args.gdb}'", file=sys.stderr)
         m = Matcher(q)
+        if control:
+            m.because = control.because
         logpath = Path(args.log) if args.log else workdir / "console.log"
         try:
             with open(logpath, "w") as log:
@@ -485,11 +548,7 @@ def main():
         except FileNotFoundError:
             raise RunnerError(f"QEMU not found: {cmd[0]}")
         write_result(workdir, verdict, m, cmd)
-        print("PASS" if verdict is None else f"FAIL {verdict}")
-        if verdict is not None:
-            for line in m.tail[-10:]:
-                print(f"  | {line}")
-        return 0 if verdict is None else 1
+        return report(verdict, m, control)
     except RunnerError as e:
         print(f"qemu-run: {e}", file=sys.stderr)
         return 2

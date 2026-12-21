@@ -15,6 +15,7 @@
 #include "facts/report.hpp"
 #include "kmem.hpp"
 #include "kspace.hpp"
+#include "ktest_kernel.hpp"
 #include "sbi_early.hpp"
 #include "trap_kernel.hpp"
 #include "trap_selftest.hpp"
@@ -149,6 +150,7 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 	                ull(bm.boot_tables), ull(bm.window_slots), ull(bm.boot_pages),
 	                ull(bm.frames_total), ull(bm.frames_free), ull(copy_magic),
 	                memory_selftest(bm));
+	console::printf("MS vm mode=%s\n", g_vm_mode == VmMode::Sv48 ? "sv48" : "sv39");
 
 	// Step 10: the kernel console.
 	const auto& hart = g_facts.harts[g_facts.boot_index];
@@ -178,6 +180,8 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 	g_report.summary(console::line_sink, nullptr);
 
 	seal_upper_half();
+	// The debug kernel's ktest cases (LLD-12.6 §4.7): after step 13, before step 14.
+	ktest_run(g_facts, bm);
 	trap_selftest(g_core0, g_facts, cache);
 }
 }

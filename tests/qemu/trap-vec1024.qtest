@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The trap path with V at VLEN 1024, in the release kernel: the vector area outgrows the
+# in-frame one (LLD-01.2 §8).
+configs   virt-vec1024-1
+kernel    release
+timeout   30
+expect    ^KaOS trap: user=ok fp=ok vec=ok copy=ok guard=ok vlenb=0x0+80 cbom=0x0+40 cboz=0x0+40 ucbo=11 svpbmt=0 selftest=ok$   within 20
+forbid    ^PANIC
+forbid    ^KAOS E[0-9]+
+forbid    selftest=FAIL

@@ -10,6 +10,10 @@
 FULL = "rv64,sv48=off,sv57=off,v=on,vlen=256,zba=on,zbb=on,zicbom=on,zicboz=on,cbom_blocksize=64,cboz_blocksize=64,svpbmt=on,sstc=on,svinval=on"
 FULL_SV48 = "rv64,sv57=off,v=on,vlen=256,zba=on,zbb=on,zicbom=on,zicboz=on,cbom_blocksize=64,cboz_blocksize=64,svpbmt=on,sstc=on,svinval=on"
 NOEXT = "rv64,sv48=off,sv57=off,zicbom=off,zicboz=off,svpbmt=off,sstc=off,v=off,zba=on,zbb=on"
+# QEMU's own rv64 (no V, no Svpbmt), Sv48 allowed: the plain machine of the 1-hart tests.
+BASE = "rv64,sv57=off"
+VEC256 = "rv64,sv57=off,v=on,vlen=256,svpbmt=on"
+VEC1024 = "rv64,sv57=off,v=on,vlen=1024"
 
 [config.virt-plic-1]
 cpu = "FULL"
@@ -43,3 +47,30 @@ cpu = "FULL"
 harts = 8
 mem = "4G"
 long = true
+
+# The 1-hart machines of the boot, memory and trap tests (M1.qtest): the RAM sizes of the frame
+# accounting and direct-map cases, and the vector lengths of the trap path's areas.
+[config.virt-base-1]
+cpu = "BASE"
+harts = 1
+mem = "512M"
+
+[config.virt-3g-1]
+cpu = "BASE"
+harts = 1
+mem = "3000M"
+
+[config.virt-4g-1]
+cpu = "BASE"
+harts = 1
+mem = "4G"
+
+[config.virt-vec256-1]
+cpu = "VEC256"
+harts = 1
+mem = "512M"
+
+[config.virt-vec1024-1]
+cpu = "VEC1024"
+harts = 1
+mem = "512M"

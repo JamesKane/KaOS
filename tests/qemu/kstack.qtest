@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# A kernel stack overflow is caught by the guard page and named (LLD-01.2 §8). The flaw image
+# takes kaos.test=kstack; the control's flaw 5 hides the overflow behind another trap.
+configs   virt-base-1
+kernel    flaw
+timeout   30
+cmdline   kaos.test=kstack
+expect    ^PANIC kernel stack overflow sepc=0xffffffff8[0-9a-f]+   within 20
+forbid    ^KAOS E[0-9]+
+control   flaw-5 cmdline+ kaos.flaw=5 because PANIC kernel trap scause=0x0+3\b

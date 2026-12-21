@@ -8,3 +8,5 @@ count     2 ^C
 forbid    ^PANIC
 done      0
 control   more cmdline+ x=1
+control   panic kernel flaw cmdline+ x=1 y=2 because PANIC kernel
+control   other cmdline+ z=3 kernel release because never said

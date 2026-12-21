@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The release kernel on the boot-qemu-1 machine: the same entry, memory and trap lines, and no
+# KTEST line, even with kaos.test.inject_failure=1 (release ignores kaos.test.*). The control
+# boots the debug kernel, whose KTEST lines must fail it.
+configs   virt-3g-1
+kernel    release
+timeout   30
+cmdline   kaos.test.inject_failure=1
+expect    ^KaOS [0-9a-z.+-]+ boot hart 0 console sbi-(dbcn|legacy)$   within 10
+expect    ^KaOS entry: upper half pc=0xffffffff8[0-9a-f]+ hart=0x0+ load_pa=0x0+80200000 .* dtb_magic=0x0+d00dfeed lottery=0x0+1$   within 10
+expect    ^KaOS memory: sv39 .* dmap_bytes=0x0+bb7a0000 .* selftest=ok$
+expect    ^MS vm mode=sv39$
+expect    ^KaOS trap: user=ok fp=ok vec=none copy=ok guard=ok .* selftest=ok$
+forbid    ^PANIC
+forbid    ^KAOS E[0-9]+
+forbid    ^KTEST
+forbid    selftest=FAIL
+control   debug-kernel kernel debug because forbid '\^KTEST' matched

@@ -5,7 +5,8 @@
 # qemu-run-selftest (LLD-12.6 §8): tools/qemu-run fed recorded console logs through --replay
 # instead of QEMU. A good log passes; each bad one fails for its own reason: a missing expect, a
 # `within` passed, a forbid hit, a wrong count, KAOS DONE status=1, no shutdown, the timeout.
-# Also --describe, the ${harts} expansion, a control, the no-`done` mode and a bad .qtest.
+# Also --describe, the ${harts} expansion, controls and their reasons, the no-`done` mode and a
+# bad .qtest.
 # It is its own control set. Exit 0 pass, 1 fail; one line per wrong case.
 
 import subprocess
@@ -35,9 +36,15 @@ CASES = [
     ("done", "virt-plic-8", "good", [], 2, "configuration 'virt-plic-8' is not in its configs"),
     ("done", "virt-plic-1", "good", ["--control", "nope"], 2, "no control 'nope'"),
     ("bad", "virt-plic-1", "good", [], 2, "unknown directive 'frobnicate'"),
+    # A control's reason: its failure shows it (1, FAIL), or another failure is an error (2).
+    ("done", "virt-plic-1", "forbid", ["--control", "panic"], 1, "FAIL forbid '^PANIC' matched"),
+    ("done", "virt-plic-1", "forbid", ["--control", "other"], 2,
+     "the control failed, but not because /never said/: forbid '^PANIC' matched"),
+    ("done", "virt-plic-1", "good", ["--control", "panic"], 0, "PASS"),
 ]
 
-DESCRIBE = "config virt-plic-1 qemu\nconfig virt-plic-4 qemu\ncontrol more\ntimeout 10\n"
+DESCRIBE = ("config virt-plic-1 qemu\nconfig virt-plic-4 qemu\ncontrol more\ncontrol panic\n"
+            "control other\ntimeout 10\n")
 
 
 def main():

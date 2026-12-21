@@ -20,6 +20,8 @@ set(KAOS_KERNEL_SOURCES
   ${R}/kspace.cpp
   ${R}/console.cpp
   ${R}/trap_selftest.cpp
+  ${R}/ktest_kernel.cpp
+  ${R}/ktest_cases.cpp
   ${R}/utest.S
   ${KAOS_SRC}/kernel/core/libc/string.cpp)
 
@@ -37,7 +39,8 @@ find_program(KAOS_READELF llvm-readelf HINTS ${KAOS_LLVM_ROOT}/bin REQUIRED)
 find_program(KAOS_NM llvm-nm HINTS ${KAOS_LLVM_ROOT}/bin REQUIRED)
 find_program(KAOS_OBJDUMP llvm-objdump HINTS ${KAOS_LLVM_ROOT}/bin REQUIRED)
 
-# kaos_kernel_flavour(<target> <elf stem> <image name> <debug 0|1> <-O> <trap flaws 0|1>)
+# kaos_kernel_flavour(<target> <elf stem> <image name> <debug 0|1> <-O> <trap flaws 0|1>
+#                     [<definition>...])
 function(kaos_kernel_flavour target stem image debug opt flaws)
   set(ld ${CMAKE_CURRENT_BINARY_DIR}/${stem}.ld)
   add_custom_command(OUTPUT ${ld}
@@ -52,10 +55,11 @@ function(kaos_kernel_flavour target stem image debug opt flaws)
   set_target_properties(${target} PROPERTIES OUTPUT_NAME ${stem} SUFFIX ".elf" LINK_DEPENDS ${ld})
   target_include_directories(${target} PRIVATE
     ${KAOS_SRC}/kernel/include ${KAOS_SRC}/kernel/core ${KAOS_SRC}/kernel ${R}
-    ${KAOS_SRC}/lib/memory/include ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/fdt/include)
+    ${KAOS_SRC}/lib/memory/include ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/fdt/include
+    ${KAOS_SRC}/lib/ktest/include)
   target_link_libraries(${target} PRIVATE kaos_boot_facts)
   target_compile_definitions(${target} PRIVATE KAOS_DEBUG=${debug} KAOS_CRUCIBLE_DIR=crucible/rv64
-    KAOS_TRAP_FLAWS=${flaws} KAOS_VERSION_STR="${KAOS_VERSION}")
+    KAOS_TRAP_FLAWS=${flaws} KAOS_VERSION_STR="${KAOS_VERSION}" ${ARGN})
   target_compile_options(${target} PRIVATE ${opt})
   target_link_options(${target} PRIVATE
     -Wl,-T,${ld} -Wl,--gc-sections -Wl,--no-undefined -Wl,--error-unresolved-symbols
@@ -77,6 +81,9 @@ kaos_kernel_flavour(kaos_kernel_release kernel-release Image-release 0 -O2 0)
 # The trap test's controls (LLD-01.2 §8): the debug kernel with flaw points that `kaos.flaw=<n>`
 # turns on. Never shipped, never checked as an image.
 kaos_kernel_flavour(kaos_kernel_flaw kernel-flaw Image-flaw 1 -O1 1)
+# boot-qemu-1's E3 control (LLD-01.1 §8): the entry passes early_map a devicetree pointer with
+# no FDT magic behind it. QEMU refuses a -dtb without the magic, so the image does it.
+kaos_kernel_flavour(kaos_kernel_flaw_e3 kernel-flaw-e3 Image-flaw-e3 1 -O1 0 KAOS_ENTRY_FLAW_E3=1)
 
 # ---- The checks on the images (LLD-01.1 §8, LLD-12.6 §4.6) ----
 set(F ${KAOS_SRC}/tools/fixtures)
@@ -120,75 +127,7 @@ add_test(NAME check-kernel-symbols.control-ctor
 set_tests_properties(check-kernel-symbols.control-ctor PROPERTIES LABELS check
   PASS_REGULAR_EXPRESSION "FAIL a.cpp.obj: has forbidden section .init_array")
 
-# ---- The entry on QEMU, until M1.done's boot-qemu-1 (LLD-01.1 §8) through tools/qemu-run ----
-# kernel_main prints where it runs and parks; the test stops QEMU after a few seconds.
-find_program(KAOS_QEMU qemu-system-riscv64)
-find_program(KAOS_TIMEOUT timeout)
-file(STRINGS ${KAOS_SRC}/tools/versions.txt opensbi REGEX "^opensbi-qemu-path ")
-string(REGEX REPLACE "^opensbi-qemu-path +" "" opensbi "${opensbi}")
-if(KAOS_QEMU AND KAOS_TIMEOUT)
-  foreach(flavour IN ITEMS "debug;Image" "release;Image-release")
-    list(GET flavour 0 name)
-    list(GET flavour 1 image)
-    add_test(NAME kernel.entry-qemu.${name}
-      COMMAND ${KAOS_TIMEOUT} 5 ${KAOS_QEMU} -M virt -smp 1 -m 256M -nographic -bios ${opensbi}
-              -kernel ${K}/${image})
-    set_tests_properties(kernel.entry-qemu.${name} PROPERTIES LABELS qemu
-      PASS_REGULAR_EXPRESSION "KaOS entry: upper half pc=0xffffffff8[0-9a-f]+ hart=0x0+ load_pa=0x0+80200000 dtb_pa=0x[0-9a-f]+ dtb_va=0xffffffff[0-9a-f]+ dtb_magic=0x00000000d00dfeed lottery=0x0+1")
-  endforeach()
-  # Boot steps 2-9 (M1.ktables): the direct map, the blob copy and the frame table, checked by
-  # kernel_main's self-test, under Sv39 at 3000 MiB (whole and partial gigabytes) and Sv48.
-  foreach(run IN ITEMS "debug;Image;sv39;-m;3000M" "release;Image-release;sv39;-m;3000M"
-                       "debug-sv48;Image;sv48;-m;3000M;-append;kaos.vm=sv48")
-    list(POP_FRONT run name image mode)
-    add_test(NAME kernel.memory-qemu.${name}
-      COMMAND ${KAOS_TIMEOUT} 8 ${KAOS_QEMU} -M virt -smp 1 -nographic -bios ${opensbi}
-              -kernel ${K}/${image} ${run})
-    set_tests_properties(kernel.memory-qemu.${name} PROPERTIES LABELS qemu
-      PASS_REGULAR_EXPRESSION "KaOS memory: ${mode} dmap=0x[0-9a-f]+ dmap_pa=0x0+80000000 ranges=0x0+1 dmap_bytes=0x0+bb7a0000 .* copy_magic=0x0+d00dfeed selftest=ok"
-      FAIL_REGULAR_EXPRESSION "PANIC")
-  endforeach()
-  # The trap path (M2.trap): utest.S in U-mode, FP, vector at VLEN 256 and 1024 (one external
-  # area), Svpbmt on, then the kernel stack overflow (LLD-01.2 §8).
-  set(vec256 -cpu rv64,v=true,vlen=256,svpbmt=true)
-  set(vec1024 -cpu rv64,v=true,vlen=1024)
-  foreach(run IN ITEMS "debug;Image;none;0x0+;0" "release;Image-release;none;0x0+;0"
-                       "vec256;Image;ok;0x0+20;1;${vec256}" "vec1024;Image-release;ok;0x0+80;0;${vec1024}")
-    list(POP_FRONT run name image vec vlenb svpbmt)
-    add_test(NAME kernel.trap-qemu.${name}
-      COMMAND ${KAOS_TIMEOUT} 8 ${KAOS_QEMU} -M virt -smp 1 -m 256M -nographic -bios ${opensbi}
-              -kernel ${K}/${image} ${run})
-    set_tests_properties(kernel.trap-qemu.${name} PROPERTIES LABELS qemu
-      PASS_REGULAR_EXPRESSION "KaOS trap: user=ok fp=ok vec=${vec} copy=ok guard=ok vlenb=${vlenb} cbom=0x0+40 cboz=0x0+40 ucbo=11 svpbmt=${svpbmt} selftest=ok"
-      FAIL_REGULAR_EXPRESSION "PANIC|FAIL")
-  endforeach()
-  add_test(NAME kernel.trap-qemu.kstack
-    COMMAND ${KAOS_TIMEOUT} 8 ${KAOS_QEMU} -M virt -smp 1 -m 256M -nographic -bios ${opensbi}
-            -kernel ${K}/Image-flaw -append kaos.test=kstack)
-  set_tests_properties(kernel.trap-qemu.kstack PROPERTIES LABELS qemu
-    PASS_REGULAR_EXPRESSION "PANIC kernel stack overflow sepc=0xffffffff8[0-9a-f]+")
-  # The controls: each flaw must produce its named failure. Fields: flaw, reason, more of the
-  # command line ("-" for none), then QEMU's extra arguments.
-  foreach(ctl IN ITEMS
-      "1;selftest=FAIL full-exit-x 0x0+9;-"
-      "2;selftest=FAIL short-exit-x 0x0+9;-"
-      "3;selftest=FAIL fp-initial-f 0x0+;-"
-      "4;PANIC kernel trap scause=0x0+d;-"
-      "5;PANIC kernel trap scause=0x0+3;kaos.test=kstack"
-      "6;selftest=FAIL vec-restore-vl 0x0000000000000000;-;${vec256}"
-      "7;selftest=FAIL save-on-dirty 0x0+3e8;-")
-    list(POP_FRONT ctl n reason extra)
-    set(append "kaos.flaw=${n}")
-    if(NOT extra STREQUAL "-")
-      string(APPEND append " ${extra}")
-    endif()
-    add_test(NAME kernel.trap-qemu.control-${n}
-      COMMAND ${KAOS_TIMEOUT} 8 ${KAOS_QEMU} -M virt -smp 1 -m 256M -nographic -bios ${opensbi}
-              -kernel ${K}/Image-flaw -append ${append} ${ctl})
-    set_tests_properties(kernel.trap-qemu.control-${n} PROPERTIES LABELS qemu
-      PASS_REGULAR_EXPRESSION "${reason}")
-  endforeach()
-endif()
+# ---- The QEMU tests are .qtest files in tests/qemu, run by tools/qemu-run (M1.qtest) ----
 
 # ---- Atomics and barriers (LLD-01.3 §4.4, §8.3) ----
 # check-atomics on the images and the RV64 lib/ archive; its controls are the three fixtures.

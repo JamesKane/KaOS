@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# boot-qemu-1 (LLD-01.1 §8): one hart, Sv39, the debug kernel. The banner, the entry at the
+# load address, the memory line at 3000 MiB (whole and partial gigabytes in the direct map),
+# the VM mode, the kernel's ktest cases, then the trap path's self-test. The controls: E3 from
+# a devicetree pointer with no magic (Image-flaw-e3; QEMU refuses such a -dtb), and the trap
+# path's flaws (LLD-01.2 §8), each failing for its own reason.
+configs   virt-3g-1
+kernel    debug
+timeout   30
+expect    ^KaOS [0-9a-z.+-]+ boot hart 0 console sbi-(dbcn|legacy)$   within 10
+expect    ^KaOS entry: upper half pc=0xffffffff8[0-9a-f]+ hart=0x0+ load_pa=0x0+80200000 dtb_pa=0x[0-9a-f]+ dtb_va=0xffffffff[0-9a-f]+ dtb_magic=0x0+d00dfeed lottery=0x0+1$   within 10
+expect    ^KaOS memory: sv39 dmap=0x[0-9a-f]+ dmap_pa=0x0+80000000 ranges=0x0+1 dmap_bytes=0x0+bb7a0000 .* copy_magic=0x0+d00dfeed selftest=ok$
+expect    ^MS vm mode=sv39$
+expect    ^KTEST-END kernel pass=[1-9][0-9]* fail=0 skip=0$
+expect    ^KaOS space: .* switch=ok unmap=ok$
+expect    ^KaOS trap: user=ok fp=ok vec=none copy=ok guard=ok vlenb=0x0+ cbom=0x0+40 cboz=0x0+40 ucbo=11 svpbmt=0 selftest=ok$
+forbid    ^PANIC
+forbid    ^KAOS E[0-9]+
+forbid    ^KTEST \S+ FAIL
+forbid    selftest=FAIL
+control   e3 kernel flaw-e3 because ^KAOS E3$
+control   flaw-1 kernel flaw cmdline+ kaos.flaw=1 because selftest=FAIL full-exit-x 0x0+9\b
+control   flaw-2 kernel flaw cmdline+ kaos.flaw=2 because selftest=FAIL short-exit-x 0x0+9\b
+control   flaw-3 kernel flaw cmdline+ kaos.flaw=3 because selftest=FAIL fp-initial-f 0x0+\b
+control   flaw-4 kernel flaw cmdline+ kaos.flaw=4 because PANIC kernel trap scause=0x0+d\b
+control   flaw-7 kernel flaw cmdline+ kaos.flaw=7 because selftest=FAIL save-on-dirty 0x0+3e8\b

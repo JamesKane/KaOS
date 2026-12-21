@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The trap path with V at VLEN 256 and Svpbmt (LLD-01.2 §8). The control: flaw 6 restores vl
+# wrongly.
+configs   virt-vec256-1
+kernel    debug
+timeout   30
+expect    ^KaOS trap: user=ok fp=ok vec=ok copy=ok guard=ok vlenb=0x0+20 cbom=0x0+40 cboz=0x0+40 ucbo=11 svpbmt=1 selftest=ok$   within 20
+forbid    ^PANIC
+forbid    ^KAOS E[0-9]+
+forbid    selftest=FAIL
+control   flaw-6 kernel flaw cmdline+ kaos.flaw=6 because selftest=FAIL vec-restore-vl 0x0000000000000000

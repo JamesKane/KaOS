@@ -213,6 +213,16 @@ u32 boot_alloc(u64 pages, u64 align)
 	return p;
 }
 
+u64 frames_total()
+{
+	return g_node.frames_total;
+}
+
+u64 frames_free()
+{
+	return FW::load(&g_node.frames_free, sync::Order::relaxed);
+}
+
 u32 frame_alloc(bool zero)
 {
 	Core* c;

@@ -71,6 +71,8 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 u32 boot_alloc(u64 pages, u64 align = 1);
 u32 frame_alloc(bool zero); // 0: none left
 void frame_free(u32 pfn);
+u64 frames_total(); // the node's counts now (LLD-02.4 §4.1)
+u64 frames_free();
 
 // One page at KVA_BOOT_WINDOW's last slot with the leaf bits `perm` (the boot probes' scratch
 // translation, LLD-01.3 §4.8), and its removal. One at a time.

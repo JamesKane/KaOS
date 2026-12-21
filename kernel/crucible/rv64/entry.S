@@ -57,6 +57,11 @@ _start:
 
 	lla	t0, __image_start		/* s2 = load PA */
 	mv	s2, t0
+#if KAOS_ENTRY_FLAW_E3
+	/* boot-qemu-1's E3 control (LLD-01.1 §8): the devicetree pointer names the image, which is
+	 * aligned and in RAM but holds no FDT magic. Only Image-flaw-e3 has this. */
+	mv	s1, s2
+#endif
 	slli	t1, t0, 52			/* the low 12 bits (andi's immediate is signed) */
 	bnez	t1, fail_E1			/* not 4 KiB aligned */
 
