@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-2-Clause
-# Generates the HIG-D12 board: the Deskbar in its corner form, taskbar and dock layout.
+# Generates the HIG-D12 board: the Deskbar in its corner form, taskbar, and dock layout on the bottom and left edges.
 # Usage: python3 gen-deskbar.py OUTPUT_FILE
 import sys
 out=sys.argv[1]
@@ -75,16 +75,36 @@ items=''.join(tb(*a) for a in pinned)+'<span style="width: 1px; height: 22px; ba
 B=screen(win(60,24,420,200,'Query: design')+win(520,50,360,170,'Writer: HIG draft')+f'''<div style="box-sizing: border-box; position: absolute; left: 0; right: 0; bottom: 0; height: 40px; display: flex; align-items: center; gap: 4px; padding: 0 6px; background: #f3f3f1; border-top: 1px solid #5d6168">
 {kmenu()}<span style="width: 4px"></span>{items}<span style="flex: 1"></span>{pager()}{shelf(0)}</div>''',1200,290)
 # C dock
-def dk(name,k,pinned,w,a):
+def dk(name,k,pinned,w,a,side=False):
     run=w>0
     tile=f'<span style="box-sizing: border-box; position: relative; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: {TILE[k]}; box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 2px 3px rgba(0,0,0,.3); opacity: {1 if run else .8}">{ic(k,22,"#ffffff",1.5)}'
     if w>1: tile+=f'<span style="position: absolute; right: -6px; top: -6px">{count(w)}</span>'
     if a: tile+=f'<span style="position: absolute; left: -6px; top: -6px">{att()}</span>'
     tile+='</span>'
-    return f'<button aria-label="{name}" style="box-sizing: border-box; width: 62px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 0 3px; border: 0; border-bottom: 4px solid {ACC if run else "transparent"}; background: transparent; font-family: inherit; font-size: 11px; font-weight: {600 if run else 400}; color: {INK if run else MUTED}">{tile}<span>{name}</span></button>'
+    return f'<button aria-label="{name}" style="box-sizing: border-box; width: 62px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 0 3px; border: 0; {'border-left' if side else 'border-bottom'}: 4px solid {ACC if run else "transparent"}; background: transparent; font-family: inherit; font-size: 11px; font-weight: {600 if run else 400}; color: {INK if run else MUTED}">{tile}<span>{name}</span></button>'
 ditems=''.join(dk(*a) for a in pinned)+'<span style="width: 1px; height: 52px; background: #b9bcc2"></span>'+''.join(dk(*a) for a in extra)
 C=screen(win(60,20,420,180,'Query: design')+win(700,36,360,160,'Writer: HIG draft')+f'''<div style="box-sizing: border-box; position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; align-items: flex-end; gap: 2px; padding: 4px 8px; background: rgba(243,243,241,.96); border: 1px solid #5d6168; border-radius: 10px; box-shadow: 0 8px 20px rgba(0,0,0,.35)">
 <span style="display: flex; flex-direction: column; gap: 4px; align-items: center; padding: 0 6px 4px 0">{kmenu()}{pager()}</span>{ditems}<span style="display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 0 6px 6px">{shelf(0)}</span></div>''',1200,290)
+def pager2():
+    cells=''.join(f'<button aria-label="Workspace {i}" style="box-sizing: border-box; width: 22px; height: 18px; padding: 0; border: 1px solid #8f9196; background: {ACC if i==1 else "#ffffff"}; color: {"#ffffff" if i==1 else INK}; font-family: inherit; font-size: 11px; font-weight: 600">{i}</button>' for i in range(1,5))
+    return f'<span style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px">{cells}</span>'
+sb='box-sizing: border-box; width: 24px; height: 22px; padding: 0; display: flex; align-items: center; justify-content: center; border: 0; background: transparent; color: #1f2328;'
+vshelf=f'<span style="display: flex; flex-direction: column; align-items: center; gap: 2px"><span style="display: flex"><button aria-label="Volume" title="Volume" style="{sb}">{ic("speaker")}</button><button aria-label="Network" title="Network" style="{sb}">{ic("wifi")}</button></span><span style="font-family: \'IBM Plex Mono\', monospace; font-size: 12px">10:42</span></span>'
+HSEP='<span style="width: 52px; height: 1px; background: #b9bcc2"></span>'
+eitems=''.join(dk(*a,side=True) for a in pinned)+HSEP+''.join(dk(*a,side=True) for a in extra)
+E=screen(win(130,40,400,230,'Query: design')+win(170,300,360,200,'Writer: HIG draft')+f'''<div style="box-sizing: border-box; position: absolute; left: 8px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; background: rgba(243,243,241,.96); border: 1px solid #5d6168; border-radius: 10px; box-shadow: 0 8px 20px rgba(0,0,0,.35)">
+{kmenu()}<span style="height: 4px"></span>{pager2()}<span style="height: 4px"></span>{HSEP}{eitems}{HSEP}<span style="height: 2px"></span>{vshelf}</div>''',590,620)
+side_notes='''<div style="box-sizing: border-box; width: 590px; height: 620px; padding: 18px 20px; background: #ffffff; border: 1px solid #c9ccd2; display: flex; flex-direction: column; gap: 10px">
+<div style="font-family: 'Space Grotesk', sans-serif; font-size: 18px; font-weight: 700">On a side edge (H-3.8)</div>
+<ul style="margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #333a44">
+<li>The dock layout is offered on the bottom, left and right edges. This board shows the left; the right is its mirror.</li>
+<li>Entries stack vertically and keep their labels under the icon at rest. A side dock costs width, not height, which suits wide screens where height is the scarce dimension.</li>
+<li>The running bar moves to the screen-edge side of each entry, so it still reads as the same state as on the bottom dock.</li>
+<li>The KaOS menu, the workspaces (as a 2 × 2 grid) and the shelf stay in the column, so it is still the Deskbar, not a second piece of furniture.</li>
+<li>Tile presets dragged to an edge exclude the edge the Deskbar is on (H-4.20), so the side dock and edge snapping do not fight.</li>
+<li>Zoom fits a window beside the dock, never under it (H-4.12).</li>
+</ul>
+</div>'''
 legend_rows=[('Running','accent bar on the entry\'s edge, bold label, window count when more than one',row('Writer','writer',True,1,False)),
  ('Pinned, not running','no bar, regular weight, "not running" in words (corner form)',row('Terminal','terminal',True,0,False)),
  ('Needs attention','amber tint and a NEW tag (H-4.19)',row('Mail','mail',True,1,True))]
@@ -113,21 +133,23 @@ body=f'''<!doctype html>
 body{{margin:0}}
 </style>
 </helmet>
-<div style="box-sizing: border-box; width: 1280px; height: 1360px; padding: 40px; background: #eef0f3; font-family: 'Inter', sans-serif; color: #14171c; display: flex; flex-direction: column; gap: 20px">
+<div style="box-sizing: border-box; width: 1280px; height: 2020px; padding: 40px; background: #eef0f3; font-family: 'Inter', sans-serif; color: #14171c; display: flex; flex-direction: column; gap: 20px">
 <div style="display: flex; flex-direction: column; gap: 8px">
 <div style="font-family: 'Space Grotesk', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #4a5260">KaOS · HIG-D12 · Deskbar</div>
 <h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 34px; line-height: 1.1">One Deskbar, three forms</h1>
-<p style="margin: 0; max-width: 1160px; font-size: 15px; line-height: 1.5; color: #333a44">The same Deskbar, with the same entries and state, in BeOS's corner form, as a labelled taskbar along an edge, and in a dock layout with larger icons. It gains pinned programs, the one thing docks do that the Deskbar did not. Same programs on every screen: Tracker with two windows, Writer, Mail needing attention, Media running unpinned; Terminal and Web pinned but not running.</p>
+<p style="margin: 0; max-width: 1160px; font-size: 15px; line-height: 1.5; color: #333a44">The same Deskbar, with the same entries and state, in BeOS's corner form, as a labelled taskbar along an edge, and in a dock layout with larger icons on the bottom or a side edge. It gains pinned programs, the one thing docks do that the Deskbar did not. Same programs on every screen: Tracker with two windows, Writer, Mail needing attention, Media running unpinned; Terminal and Web pinned but not running.</p>
 </div>
 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px">
 {cell(A,"<b>Corner form</b> (BeOS's default). Tracker expanded to its windows (H-3.9). The shelf and clock share the top strip.")}
 <div style="display: flex; flex-direction: column; gap: 8px">{D}</div>
 {cell(B,"<b>Taskbar form</b>, along the bottom edge: a labelled entry per program, never grouped behind one icon; window counts where there is more than one.",True)}
 {cell(C,"<b>Dock layout</b>: larger icons, labels still at rest, centred on an edge. The KaOS menu, workspaces and shelf stay in it, so it is still the Deskbar.",True)}
+{cell(E,"<b>Dock layout on the left edge.</b> The same entries and states, stacked vertically.")}
+<div style="display: flex; flex-direction: column; gap: 8px">{side_notes}</div>
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{{"$preview":{{"width":1280,"height":1360}}}}'>
+<script type="text/x-dc" data-dc-script data-props='{{"$preview":{{"width":1280,"height":2020}}}}'>
 class Component extends DCLogic {{
   renderVals() {{
     return {{}};
