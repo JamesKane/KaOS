@@ -1,0 +1,521 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+# HLD-04 — Messaging and the Application Kit
+
+> **Status:** Draft 1 (2026-12-21). **Implements:** G-1, G-4, KD-7, KD-8, KD-11, KD-16.
+> **Depends on:** [01-architecture](../01-architecture.md) §5, [HLD-02](02-kernel.md),
+> [HLD-03](03-system-services.md). **Used by:** every kit and server.
+
+## 1. Scope
+
+**In:** `BMessage` and its flat format; `BLooper`, `BHandler`, `BMessageFilter`,
+`BMessageQueue`; `BMessenger` as a capability; the transport between teams (the
+team's message endpoint, message connections on rings, capability deposits);
+synchronous sends, replies and timeouts; ordering and flow control; dead-peer
+detection; `BApplication`'s life and its handshake with the registrar; the client side
+of `BRoster`; `BInvoker`, `BMessageRunner`; the scripting protocol; BeOS ports and
+semaphores as libroot objects, and benaphores; the cost of a looper.
+
+**Out:** the registrar's side of `BRoster` ([HLD-03](03-system-services.md) §4.5); the
+app_server's drawing protocol, which is not `BMessage`-based ([HLD-07](07-graphics.md));
+what an `entry_ref` capability names ([HLD-06](06-storage.md)); the kernel calls and
+the ring protocol themselves ([HLD-02](02-kernel.md), Athanor 02, 03).
+
+## 2. Requirements
+
+| # | Requirement | Traces to |
+|---|---|---|
+| R-04.1 | The BeBook's messaging API keeps its meaning: `PostMessage`, `SendMessage` with and without a reply, `DetachCurrentMessage`, `SendReply`, `B_NO_REPLY`, filters, handler chains, scripting | G-1 |
+| R-04.2 | No kernel port object and no data queued in the kernel; messages between teams flow on rings | KD-7, Athanor 03 |
+| R-04.3 | A `BMessenger` to another team is a capability: it cannot be forged from integers, and it can target only the looper and handler it was minted for | KD-8, R-03.2 |
+| R-04.4 | Messages from one thread to one looper arrive in the order sent | G-1 |
+| R-04.5 | A sender learns of the receiver's death and a receiver of the sender's, without polling | Athanor `R.9`, 03 §2 |
+| R-04.6 | A message received from another team is copied once and validated before any field is read | Athanor `R.8` |
+| R-04.7 | Busy message streams make no system call per message | Athanor `R.6`, G-4 |
+| R-04.8 | Capabilities (messengers, file refs, memory) travel inside messages | KD-8 |
+| R-04.9 | Everything here runs in host tests over libsys-host | G-7, KD-16 |
+
+## 3. BeOS, and what changes
+
+| BeOS | KaOS | Rule (Charter §5.3) |
+|---|---|---|
+| Each looper owns a **kernel port** with a capacity (200 by default); `write_port` blocks when full | Each team has one **message endpoint**; each looper an in-memory queue fed by calls and by **rings**; the capacity is kept | 1, 4 |
+| A `BMessenger` is `(port_id, token, team)`: three integers anyone can fill in | A badge capability bound to one looper and handler, plus local tokens | 1 |
+| The flat format (R5 and Haiku's) is packed, unaligned, 32-bit-sized, with a `B_POINTER_TYPE` that leaks addresses | A versioned, aligned, little-endian format, validated in one pass, with capability fields (§4.2) | 2, 4 |
+| Synchronous replies go to a temporary reply port | Replies return on the connection's completion ring (§4.6) | 1 |
+| `BMessageRunner` is served by the registrar | A per-team timer thread (§4.9) | 4 |
+| Ports and semaphores are kernel objects in global id spaces | libroot objects scoped by capability (§4.11) | 1 |
+| Benaphores are a programmer's trick | The native lock, on `addr_wait` | 4 |
+
+The kernel's mechanisms (calls, badges, rings, doorbells) come from Athanor and its
+sources: L4's synchronous IPC (Liedtke, SOSP 1993) and the measured cost of Mach-style
+messaging (Athanor 03 §1), and the submission/completion queue shape of NVMe, virtio
+and `io_uring`. The futex-style lock is Franke, Russell and Kirkwood's (Ottawa Linux
+Symposium 2002), which the BeOS benaphore anticipated.
+
+## 4. Design
+
+### 4.1 Objects at a glance
+
+```
+ Sending team                                   Receiving team
+ ────────────                                   ──────────────
+ BMessenger ── badge B (bound: looper L, handler H) ─► team message endpoint E
+     │                                                    │ received by the
+     │  cold: ipc_call(B, message ≤ 248 B, ≤ 3 caps)      ▼ dispatcher thread
+     │                                                  L's queue ◄───┐
+     │  hot:  connection C(sender team → L)                           │
+     │        SQ ring (sender writes): messages, arena ───────────────┘ drained by L
+     │        CQ ring (L writes): replies, credits ──► waiting sender threads
+     │        doorbells: sender → L's Signal bit; L → sender's Signal bit
+```
+
+- **Team message endpoint.** Every team that links the Application Kit has one
+  `Endpoint`, created by libbe at start. Its only receiver is the team's **dispatcher
+  thread** (`_msg_dispatch_`), which never runs user code: it accepts connections,
+  deposits and cold messages, puts them on loopers' queues, and replies at once.
+- **Looper queue.** Each `BLooper` has an in-memory multi-producer queue and one
+  `Signal`. Local posters push and raise bit 63 only if the looper is asleep (a waiter
+  flag on the queue, as a futex does). The looper waits on a `Wait_Set` holding its
+  signal (§4.12 for fan-in).
+- **Connection.** A ring pair (Athanor 02 §2) from one sending team to one looper,
+  made when traffic is hot (§4.4).
+
+### 4.2 `BMessage` and its flat format
+
+`BMessage` keeps its BeBook interface: a `what` code; named fields, each an array of
+items of one type; `Add*`, `Find*`, `Replace*`, `Remove*`; `GetInfo`, `CountNames`;
+`Flatten`, `Unflatten`; `WasDelivered`, `IsSourceWaiting`, `ReturnAddress`,
+`Previous`. Type codes keep their BeOS values (`B_INT32_TYPE` = `'LONG'`,
+`B_STRING_TYPE` = `'CSTR'`, `B_REF_TYPE` = `'RREF'`, `B_MESSENGER_TYPE` = `'MSNG'`, …)
+so archived settings and `hey` scripts carry over.
+
+**Changes to types.**
+
+| Type | Change |
+|---|---|
+| `B_POINTER_TYPE` | Local only. Flattening a message that holds one for another team fails `B_BAD_TYPE`; within a team it is kept for compatibility |
+| `B_MESSENGER_TYPE` | A capability field (below) |
+| `B_REF_TYPE` (`entry_ref`) | The BeOS `(device, directory, name)` identifiers, plus an optional capability field: the badge the fs server minted when the sender **exported** the node ([HLD-06](06-storage.md) §4 owns `entry_ref`'s new form). Without the capability the ref can be compared and shown, not opened |
+| `B_HANDLE_TYPE` `'HNDL'` (new) | Any other capability: a `Memory` (an area), a session badge, a `Signal` |
+| `B_INT64` sizes | `ssize_t`, `size_t`, `off_t`, `bigtime_t`, `team_id`, `thread_id` are 64-bit (HLD-03-D4) |
+
+**Flat format, version 1** (HLD-04-D1). All integers little-endian (RV64 and the
+development hosts are little-endian; a big-endian reader byte-swaps, but none is
+planned). Every offset is from the start of the message, every section 8-aligned, and
+every size checked against the total before use.
+
+```
+Header (64 bytes)
+  +0   magic        u32   'KMSG' (0x4B4D5347)
+  +4   version      u16   1
+  +6   header_size  u16   64
+  +8   total_size   u32   whole message, ≤ the connection's limit
+  +12  flags        u32   REPLY_WANTED, IS_REPLY, HAS_OUT_OF_LINE, WAS_DROPPED, ...
+  +16  what         u32
+  +20  field_count  u32
+  +24  fields_off   u32   field table, field_count × 32 bytes
+  +28  names_off    u32   UTF-8 names, NUL-terminated
+  +32  data_off     u32   items
+  +36  data_size    u32
+  +40  cap_count    u16   capability slots this message refers to
+  +42  reserved     u16   0
+  +44  reply_id     u32   for REPLY_WANTED / IS_REPLY (§4.6)
+  +48  target       u64   handler token chosen by the sender, if the badge allows it
+  +56  reserved     u64   0
+Field entry (32 bytes)
+  +0  type u32 | +4 flags u32 (FIXED_SIZE, CAPABILITY) | +8 name_off u32 | +12 name_len u32
+  +16 count u32 | +20 data_off u32 (8-aligned) | +24 data_size u32 | +28 name_hash u32
+Items
+  fixed-size types: count items, packed at their natural alignment
+  variable-size types: count × (offset u32, size u32), then the bytes, each 8-aligned
+  capability types: count × u32 indices into the message's capability vector
+```
+
+Why not BeOS's format: it was not designed to be read from an untrusted peer. Its sizes
+and offsets are unchecked by construction, its items are unaligned (a 64-bit load of a
+field is a misaligned access, slow or trapping on RV64), its pointer type leaks addresses,
+and it has no place for capabilities. The new format is validated in one linear pass
+(every offset in range, every name terminated, counts × sizes without overflow, capability
+indices below `cap_count`), after which `Find*` returns pointers into the copy without
+further checks. Field lookup uses `name_hash` and a sorted index built on unflatten.
+
+**Capabilities in a message.** The flat bytes hold indices; the handles travel beside
+them in a **capability vector**:
+
+- By **call** (§4.4, cold path): up to 3 handles ride the call itself (Athanor 03 §1).
+- By **ring**: a ring carries only bytes. The sender first **deposits** the handles with
+  one `ipc_call` to the receiving team's endpoint (`DEPOSIT`, up to 3 handles a call,
+  repeated as needed); the dispatcher keeps them in a per-connection deposit table and
+  replies with a deposit id. The message on the ring then names the deposit id. A
+  deposit not claimed by a message within the connection's life is closed at its end.
+- Messages with capabilities therefore cost one call per 3 capabilities. That is the
+  price of `R-04.8` on rings; drag and drop, `B_REFS_RECEIVED` and messenger exchanges
+  are its main users and are not per-frame traffic.
+
+**Size limits.**
+
+| Path | Largest message |
+|---|---|
+| Cold call | 248 bytes flat (32 words less one for the transport tag) |
+| Ring, in the arena | A quarter of the arena: 4 KiB with the default 16 KiB arena |
+| Ring, out of line | Up to 64 MiB: the sender puts the flat bytes in a sealed `Memory` and deposits it (`HAS_OUT_OF_LINE`) |
+| Anything larger | Send an area (`B_HANDLE_TYPE`) and its size |
+
+### 4.3 `BMessenger`
+
+A `BMessenger` to a looper in **the same team** is `(looper token, handler token)`, as
+in BeOS. To a looper in **another team** it holds a **badge** on that team's message
+endpoint (Athanor 03 §2) plus cached tokens.
+
+- **The badge binds the target** (HLD-04-D2). The receiving team records, per badge
+  value, the looper and handler (or "the looper's preferred handler") it was minted for.
+  The dispatcher and the looper use that binding, not tokens from the message, so a
+  holder cannot retarget a messenger at another window of the same team. A message's
+  `target` field (header +48) is honoured only for badges minted with "any handler in
+  this looper", which `BLooper` grants itself when it sends a reply address.
+- **Minting.** A team mints badges on its own endpoint (it holds `MANAGE`). It mints one
+  when it first sends a messenger to one of its own loopers to another team (a
+  `ReturnAddress`, a `BMessenger` field, a scripting reply), and caches it per
+  (looper, handler, recipient team). Copying a messenger handle to a third team copies the
+  badge: the third team uses the same grant, which the receiver cannot tell apart, by
+  design (a badge identifies the grant, not the holder).
+- **Getting one** for another application: by being sent one, or from the registrar
+  (`BMessenger(signature)`, `BRoster`), subject to HLD-03 §4.4.5.
+- **Validity.** `IsValid()` is true while the badge resolves and no `PEER_GONE` or
+  `Revoked` has been seen. `Team()` returns the receiver's koid.
+- **Badge count.** A busy team can hold thousands of live badge values (Tracker's
+  windows × the applications that hold messengers to them). Athanor's built kernel allows
+  256 values per endpoint; KaOS needs that limit raised to the object budget
+  ([HLD-02](02-kernel.md), reported).
+
+### 4.4 Sending: cold calls and hot connections
+
+**Cold path.** A message to a looper with no connection from this team is sent by
+`ipc_call` on the badge, inline if its flat form fits (§4.2), with up to 3 capabilities.
+The dispatcher copies, validates, enqueues on the looper's queue and replies at once,
+so the sender waits for the dispatcher, never for the looper's current handler.
+
+**Becoming hot** (HLD-04-D3). The kit opens a connection to a looper when:
+
+- a message does not fit a call;
+- a synchronous send is made (§4.6);
+- the team has sent more than 8 messages to that looper in the last second;
+- the caller asked (`BMessenger::SetConnection(true)`, a KaOS extension for servers
+  that know their clients are chatty).
+
+**Connection protocol.** One call sets it up; after that only doorbells cross the
+kernel, and only when a side sleeps.
+
+```
+sender:    make region S (sealed Memory: header, SQ tail, slots, arena; CQ head)
+           make doorbell D_s on its own Signal bit for "space or replies"
+sender  -> ipc_call(badge, CONNECT { sizes, flags }, caps: [S read-only, D_s])
+dispatcher: check sizes against the looper's limits and the team's budget
+           make region R (sealed: header, CQ tail, CQ slots; SQ head)
+           make doorbell D_r on the looper's Signal, bit chosen per §4.12
+           record connection { badge value, S, D_s, R }; hand it to the looper
+dispatcher -> reply(ok, caps: [R read-only, D_r])
+```
+
+- The SQ carries messages, one slot each: `(seq u64, flat_off u32, flat_len u32,
+  deposit u32, flags u32, reserved)`, 32 bytes. Flat bytes go in the sender's arena,
+  a byte ring that the sender reuses as the looper's `head` advances (messages are taken
+  in order, so freed space is always the oldest).
+- The CQ carries replies and credits back (§4.6).
+- Default sizes: 64 SQ slots, 16 KiB arena, 64 CQ slots: about 24 KiB per connection.
+  A looper may ask for more on its endpoint (the app_server's and media_server's do).
+- Until Athanor's `Doorbell` exists, each bell is a counter word plus a `Signal` bit, as
+  Athanor 02 §5 describes, and the dead-peer rules of §4.8 rely on `BADGE_GONE` only.
+  KaOS needs the `Doorbell` built ([HLD-02](02-kernel.md), reported).
+
+**Senders within a team.** A ring has one producer (`R.1`). Threads of the sending team
+that send to the same looper share the connection under a benaphore on the producer side.
+Contention is rare (one window thread usually talks to one peer), and a thread that
+finds the lock held for more than one message's time may fall back to the cold path.
+
+**Idle connections** are closed after 30 s without traffic, by either side, with a
+`CLOSE` record on the ring; the regions go back to their owners' budgets.
+
+### 4.5 Ordering
+
+- **Per thread, per looper, FIFO** (R-04.4). The cold path completes before the call
+  returns (the message is on the looper's queue), and the hot path is a FIFO ring. A
+  thread that switches from cold to hot therefore never reorders its own messages.
+- **Across threads** of one team, or across teams, no order is promised, as in BeOS,
+  where two writers to one port interleaved arbitrarily.
+- **Local messages** (same team) go straight to the looper's queue in posting order.
+- A looper drains its connections round-robin, one message each per turn, so one chatty
+  peer cannot starve another; local messages count as one more source.
+
+### 4.6 Synchronous sends and replies
+
+`SendMessage(msg, &reply, deliveryTimeout, replyTimeout)` (HLD-04-D4):
+
+1. Open a connection if there is none (§4.4).
+2. Take a **reply id** from the connection (a counter) and a per-thread reply slot (a
+   word the thread waits on with `addr_wait`, plus a pointer for the reply).
+3. Put the message on the SQ with `REPLY_WANTED` and the reply id. Wait for SQ space up
+   to `deliveryTimeout` (`B_TIMED_OUT` if none).
+4. Wait for the reply up to `replyTimeout`. Whichever sending thread wakes on the
+   connection's doorbell drains the CQ and hands each reply to its waiting slot. A reply
+   for an id nobody waits on (its waiter timed out) is dropped.
+5. On the receiver's side, `BMessage::SendReply()` puts the reply on that connection's CQ
+   with `IS_REPLY` and the id. A message deleted without a reply while `REPLY_WANTED` is
+   set sends `B_NO_REPLY` automatically, as BeOS does.
+
+**Completions always fit** (Athanor 02 §4): a sender keeps at most `cq.count` replies
+outstanding on a connection, and waits for a slot otherwise.
+
+**Why not `ipc_call` for synchronous sends.** A taken call drops its deadline (Athanor
+D18), so a reply timeout cannot be honoured, and the looper would hold a reply token
+across user code. Replies on the CQ keep both timeouts in user space and need no kernel
+change.
+
+**Asynchronous replies.** `SendMessage(msg, replyTo)` sends a messenger for `replyTo`
+in the message (minting a badge if it is in this team, §4.3); the reply is an ordinary
+message to it.
+
+### 4.7 Flow control
+
+A looper's **capacity** keeps its BeOS meaning and default (200 messages,
+`B_LOOPER_PORT_DEFAULT_CAPACITY`): the number of messages queued but not yet handled.
+
+- When the queue is at capacity the looper **stops draining its rings**. Their SQs fill,
+  and senders wait for space (Athanor `R.7`, with a deadline) or get `B_WOULD_BLOCK` /
+  `B_TIMED_OUT` for a timeout of 0 or a finite one, as `write_port` behaved.
+- The **cold path** cannot block the dispatcher. A cold message to a full looper is
+  answered `B_WOULD_BLOCK`; the kit then opens a connection and waits on its ring
+  according to the caller's timeout.
+- `PostMessage()` from within the team to a full looper blocks, as in BeOS, unless the
+  poster is the looper's own thread (BeOS deadlocked there; KaOS lets the queue exceed
+  capacity by the looper's own posts).
+
+### 4.8 Dead peers
+
+| Event | The other side learns by | Kit's response |
+|---|---|---|
+| Receiving team dies | `PEER_GONE` on the sender's doorbell for each connection (`R.9`); a cold call fails `Revoked` | Messenger invalid; waiting senders return `B_BAD_PORT_ID`; pending replies `B_NO_REPLY` |
+| Sending team dies | `PEER_GONE` on the looper's doorbell per connection; `BADGE_GONE` when the last holder of a grant goes | The connection is torn down, unclaimed deposits closed; `REPLY_WANTED` messages still queued are discarded silently |
+| A looper quits, the team lives | The looper's connections are closed with a `CLOSE` record; its badges are revoked (`badge_revoke`) | Senders see `B_BAD_PORT_ID` |
+| A peer writes garbage | `R.8`: the ring closes for good | Same as the peer's death, and a syslog record |
+
+A server restarted by `init` comes back with a new endpoint (HLD-03 §4.6), so old
+messengers fail and clients look the server up again.
+
+### 4.9 `BLooper`, `BHandler`, filters, `BInvoker`, `BMessageRunner`
+
+These keep the BeBook's semantics; the notes below are what the transport changes.
+
+- **`BLooper`** runs one thread. Its loop: wait on its `Wait_Set`; drain local posts and
+  connections into the queue; take one message; run filters; `DispatchMessage()`;
+  delete or keep (`DetachCurrentMessage`). `Lock()` is a benaphore (§4.11).
+  `B_QUIT_REQUESTED` and `Quit()` are unchanged.
+- **`BHandler`** chains, `SetNextHandler`, `MessageReceived`, `ResolveSpecifier`,
+  `GetSupportedSuites`, `StartWatching` / `SendNotices` are unchanged. Watching across
+  teams sends a messenger, so it is subject to §4.3.
+- **`BMessageFilter`** and **`BMessageQueue`**: unchanged, in-team only.
+- **`BInvoker`**: unchanged; its target is a `BMessenger`.
+- **`BMessageRunner`** (HLD-04-D5): BeOS asked the registrar to send the messages.
+  KaOS runs one **timer thread per team** (`_msg_runner_`), started on first use, with a
+  heap of runners and one kernel deadline wait (`signal_wait` with a deadline, Athanor
+  06 §4) for the soonest. Each firing is an ordinary send. Rationale: no registrar round
+  trip per tick, no registrar state to rebuild after a restart, and the runner dies with
+  its team. `B_PULSE` (`SetPulseRate`) uses it.
+
+### 4.10 `BApplication`, `BRoster` and the registrar handshake
+
+**Start.** `BApplication(signature)`:
+
+1. libroot has already read the startup block (HLD-03 §4.4.1): the registrar's
+   messenger and the lookup badge are known.
+2. Create the team endpoint, the dispatcher thread, the application looper.
+3. `REGISTER { signature, flags, app messenger }` to the registrar, synchronously. The
+   registrar may answer "already running" for single or exclusive launch: the constructor
+   then forwards `argv` and refs to the running instance and sets its status to
+   `B_ALREADY_RUNNING`, as in BeOS.
+4. `Run()` delivers `B_ARGV_RECEIVED`, `B_REFS_RECEIVED` (queued by the registrar), then
+   `ReadyToRun()`, then the loop.
+
+**Connections to other servers** are made lazily: the app_server's on the first
+`BWindow` ([HLD-07](07-graphics.md)), the media_server's on the first Media Kit call.
+
+**End.** `B_QUIT_REQUESTED` asks every window, then the application; `Quit()` unregisters
+from the registrar. A team that ends without unregistering is removed by the registrar
+when its domain ends (HLD-03 §4.5.1).
+
+**`BRoster`** is a client of the registrar's loopers: `IsRunning`, `TeamFor`,
+`GetAppInfo`, `GetAppList`, `Launch`, `FindApp`, `ActivateApp`, `Broadcast`,
+`StartWatching`, `AddToRecentDocuments`, `GetRecentDocuments`. `Broadcast` is a request
+to the registrar, which sends to each application on the sender's behalf only if the
+sender's manifest allows broadcasting (otherwise to the sender's own team only).
+
+### 4.11 Ports, semaphores and locks in libroot
+
+**Benaphore** (the native lock, HLD-04-D6). A 32-bit word: 0 free, 1 held, 2 held with
+waiters. Acquire is one atomic compare-exchange when free; on contention it sets 2 and
+calls `addr_wait`; release is one atomic exchange, and `addr_wake` only if it was 2
+(Drepper's three-state mutex). `BLocker` is a recursive benaphore with an owner thread.
+
+**Semaphores.** `create_sem(count, name)` returns a `sem_id` naming a libroot object:
+a 32-bit count word and a deleted flag, waited on with `addr_wait`.
+`acquire_sem_etc(id, n, flags, timeout)` honours `B_TIMEOUT`, `B_RELATIVE_TIMEOUT`,
+`B_ABSOLUTE_TIMEOUT` and `B_CAN_INTERRUPT`; `release_sem_etc` honours
+`B_DO_NOT_RESCHEDULE` (no wake-and-switch: KaOS never switches on a wake anyway).
+`delete_sem` sets the flag and wakes all; waiters return `B_BAD_SEM_ID`.
+
+- A semaphore **shared between teams** lives in a sealed `Memory` that both map; it is
+  passed by capability (`B_HANDLE_TYPE`). This needs `addr_wait` keyed by (memory object,
+  offset), which Athanor specifies and has not built (03 §4); KaOS needs it built
+  ([HLD-02](02-kernel.md), reported), and needs the wait-record pool charged per domain
+  (Athanor Q28).
+- `sem_id` is a per-team number. There is no `get_next_sem_info` over other teams.
+
+**Ports.** `create_port(capacity, name)` makes a **port object**: an inbox with the same
+machinery as a looper's (a queue fed by the team endpoint's dispatcher and by
+connections), carrying `(int32 code, bytes)` messages instead of `BMessage`s.
+`write_port_etc`, `read_port_etc`, `port_count`, `port_buffer_size_etc`, `close_port`,
+`delete_port` keep their semantics, timeouts and capacity rule. Differences:
+
+- Another team writes to a port only with a capability for it, sent in a message, or
+  published by the owner through the registrar's named-port service (by policy).
+  `find_port(name)` searches the caller's own team, then that service.
+- `set_port_owner` across teams is refused: ownership moves only by capability.
+- The largest port message is 64 KiB inline and larger out of line, as §4.2.
+
+### 4.12 What a looper costs, and fan-in (architecture Q-1)
+
+**Cost of one looper** (an estimate to be measured):
+
+| Item | Cost |
+|---|---|
+| Kernel objects | One `Thread`, one `Signal`, one `Wait_Set` (and a share of the team's `Sched_Context`) |
+| Stack | 256 KiB reserved as `Zero` memory, typically 8–16 KiB touched |
+| Queue and handler tables | Under 4 KiB |
+| Each connection to it | About 24 KiB of sealed memory, split between the two teams |
+
+A window is a looper, so Tracker with 50 windows costs roughly 50 threads and 1–2 MiB.
+Athanor's built arenas hold 511 objects of a kind for the whole machine, which a desktop
+exceeds at once; KaOS needs the arena sizing profile (`K.40`, [HLD-02](02-kernel.md),
+reported).
+
+**Fan-in.** A looper's `Wait_Set` holds at most 63 registrations (Athanor 03 §5) and a
+`Signal` has 64 bits. A looper therefore gives each connection's doorbell one bit of one
+of its signals; past 64 connections, connections share bits (bit = connection number
+mod 64), and a wake on a shared bit scans that bit's connections' cursors, which costs a
+few cache-line reads each. With 63 signals a looper could serve 4032 connections at one
+bit each; the registrar and app_server are the only loopers expected past 64.
+
+**Answer to Q-1** (HLD-04-D7): **one connection per (sending team, receiving looper),
+made only when hot (§4.4) and closed when idle.** Most pairs never get one: a
+notification to 30 watchers goes by 30 cold calls. The alternative, one ring per team
+pair drained by the receiving team's dispatcher, saves memory but adds a thread hop to
+every message, which costs a cross-core wake (Athanor 07 §9: about 2–3 µs) on the
+latency-critical path to a window.
+
+**Measurement plan** (spike M-1, before the LLD is accepted). On the Orange Pi RV2, with
+1, 10, 100 and 500 sending teams to one looper: messages per second, p50 and p99 latency
+from post to `MessageReceived`, memory per connection, and the same for the team-pair
+alternative. Pass rule: per-looper connections keep p99 below 100 µs at 100 senders and
+use under 16 MiB at 500. If they fail, servers (registrar, app_server) get the team-pair
+ring and windows keep per-looper connections.
+
+### 4.13 Scripting
+
+The BeBook's scripting protocol is kept whole `[Be]`:
+
+- **Commands**: `B_GET_PROPERTY`, `B_SET_PROPERTY`, `B_CREATE_PROPERTY`,
+  `B_DELETE_PROPERTY`, `B_COUNT_PROPERTIES`, `B_EXECUTE_PROPERTY`,
+  `B_GET_SUPPORTED_SUITES`.
+- **Specifiers**: `B_DIRECT_SPECIFIER`, `B_INDEX_SPECIFIER`,
+  `B_REVERSE_INDEX_SPECIFIER`, `B_RANGE_SPECIFIER`, `B_REVERSE_RANGE_SPECIFIER`,
+  `B_NAME_SPECIFIER`, `B_ID_SPECIFIER`, stacked in the `"specifiers"` field and popped by
+  `ResolveSpecifier()` along the handler chain.
+- **Suites**: `suite/vnd.Be-application`, `-window`, `-view`, `-handler`, and the
+  controls' suites, described by `BPropertyInfo`. Replies carry `"result"` and `"error"`.
+- **`hey`** is shipped as a command-line tool. It obtains its target's messenger from
+  the registrar (`BRoster`), so it is subject to the `script:` grant (HLD-03 §4.4.5); in
+  a Terminal it is a trusted tool and may script any application by default.
+- Properties that would hand out capabilities (`"Messenger"` of a window) return a badge
+  minted for the asker, so a scripting client never gains more than a messenger to what it
+  could already reach.
+
+## 5. Interfaces
+
+| This HLD provides | To |
+|---|---|
+| libbe's transport: the team endpoint protocol (`CONNECT`, `DEPOSIT`, cold message, `CLOSE`) and the connection ring layout | Every kit and server; the registrar; HLD-07, HLD-08, HLD-09 use connections for their own protocols |
+| The flat `BMessage` format v1 | Archiving (`BArchivable`), settings files, the clipboard, drag and drop, attributes holding messages ([HLD-06](06-storage.md)) |
+| Benaphores, semaphores and ports in libroot | Every program, the POSIX layer's `pthread_mutex` and condition variables ([HLD-10](10-posix-and-toolchain.md)) |
+
+| This HLD uses | From |
+|---|---|
+| `ipc_call`, `ipc_recv`, `ipc_reply`, badges, `badge_revoke`, `Signal`, `Wait_Set`, `Doorbell`, sealed `Memory`, `addr_wait` keyed by memory object | [HLD-02](02-kernel.md) |
+| The ring library (Athanor 02, `lib/ring`) | `lib/` ([01](../01-architecture.md) §11) |
+| The startup block, registrar protocols, lookup | [HLD-03](03-system-services.md) |
+| `entry_ref` as a capability | [HLD-06](06-storage.md) |
+
+## 6. Targets
+
+Nothing differs between targets except speed. On the K1 a cache line moves between cores
+in about 130 ns (Athanor 07 §9 notes VectraOS's RISC-V figure), so the ring round trip
+is near 1 µs and the doorbell's avoidance of system calls matters more than on arm64.
+QEMU's TCG does not reorder memory, so ordering bugs show only on the boards (§7).
+
+## 7. Testing
+
+| Where | What |
+|---|---|
+| Host | Flat format: round trips, a fuzzer feeding random and mutated bytes to the validator (no read outside the buffer, no crash), compatibility of type codes |
+| Host | Transport over libsys-host: cold and hot paths, the switch between them, ordering per thread, flow control at capacity, timeouts, `B_NO_REPLY`, deposits, idle close, every dead-peer case of §4.8 |
+| Host | The ring and benaphore under the interleaving checker carried over from Athanor's S1 (re-run in C++, [HLD-02](02-kernel.md) §8) |
+| QEMU | Cross-team messaging between real domains; a looper with 500 connections; `hey` against a test application |
+| Board | Spike M-1 (§4.12); weak-ordering stress of rings and benaphores on the X60's real memory model |
+
+## 8. Decisions
+
+| # | Decision | Alternatives | Why |
+|---|---|---|---|
+| HLD-04-D1 | **A new flat format, versioned, aligned, little-endian, with capability fields** | BeOS R5's or Haiku's format | Must be validated from a hostile peer and read on RV64 without misaligned loads; must carry capabilities |
+| HLD-04-D2 | **A badge binds its looper and handler**; message tokens are honoured only for "any handler" grants | Tokens in the message, as BeOS | A messenger must not be retargeted within a team (R-04.3) |
+| HLD-04-D3 | **Cold calls first, rings when hot** | Always a ring; always a call | Most pairs exchange a few messages; streams need no system calls |
+| HLD-04-D4 | **Synchronous replies on the connection's completion ring**, timeouts in user space | `ipc_call` with the reply | Athanor D18 drops a taken call's deadline; a reply token would cross user code |
+| HLD-04-D5 | **A per-team timer thread for `BMessageRunner`** | The registrar, as BeOS | No round trip per tick; no state to rebuild after a registrar restart |
+| HLD-04-D6 | **Benaphores on `addr_wait` are the native lock**; semaphores and ports are libroot objects | Kernel semaphores and ports | KD-7; the uncontended path makes no system call |
+| HLD-04-D7 | **One connection per (sending team, looper)**, lazily made, idle-closed; measured by M-1 | One ring per team pair with a dispatcher hop | Lowest latency to a window; memory bounded by laziness |
+| HLD-04-D8 | **One dispatcher thread per team receives all calls on the team endpoint** | An endpoint per looper received by the looper | A cold send never waits for a busy looper's handler; one endpoint per team keeps badges and setup in one place |
+
+## 9. LLDs needed
+
+| LLD | Must settle |
+|---|---|
+| Flat `BMessage` v1 | Byte-exact layout, the validator, the field index, archive compatibility rules, how `BArchivable` instantiation finds add-ons |
+| libbe transport | Team endpoint protocol tags and payloads, connection ring layout (slot and arena), deposit table, reply ids, idle close, the hot/cold heuristics' constants |
+| Looper internals | Queue structure, wait set use, signal-bit allocation for fan-in, draining policy, lock ordering with `BWindow` |
+| libroot sync objects | Benaphore, `BLocker`, semaphores (local and shared), ports, their interaction with POSIX threads |
+| Scripting | `BPropertyInfo` layout, the standard suites' property lists, `hey`'s grammar |
+
+## 10. Open questions
+
+| # | Question |
+|---|---|
+| Q-04.1 | Is the dispatcher thread a latency problem for cold sends when the team's cores are busy? It runs at the team's highest window priority; measure with M-1 |
+| Q-04.2 | Should the kit coalesce deposits (send capabilities ahead in batches) for drag-and-drop of many files? |
+| Q-04.3 | Can the app_server's event delivery (mouse moves at 1 kHz) use the same connections, or does it need its own ring ([HLD-07](07-graphics.md))? |
+| Q-04.4 | `B_POINTER_TYPE` within a team: keep, or remove and break the few programs that use it? |
+| Q-04.5 | Shared `Signal` bits beyond 64 connections cost a scan; is a per-looper "ready list" in shared memory (written by senders) worth it for the registrar? |
+
+## 11. References
+
+- Be Inc., *The Be Book*: Application Kit (`BMessage`, `BLooper`, `BHandler`,
+  `BMessenger`, `BApplication`, `BRoster`, `BMessageRunner`, scripting), Kernel Kit
+  (ports, semaphores).
+- Athanor draft 4: 02 (rings, `R.1`–`R.9`, doorbells), 03 (calls, badges, signals,
+  address wait, wait sets, D18), 07 §9.
+- J. Liedtke, "Improving IPC by kernel design", SOSP 1993.
+- H. Franke, R. Russell, M. Kirkwood, "Fuss, futexes and furwocks: fast user-level
+  locking in Linux", Ottawa Linux Symposium 2002.
+- U. Drepper, "Futexes are tricky", 2004 (the three-state mutex).
+- NVM Express base specification and the OASIS virtio specification (submission and
+  completion queues).
+- Haiku's `BMessage` and app kit reimplementation (MIT), for the behaviours BeOS left
+  undocumented.
