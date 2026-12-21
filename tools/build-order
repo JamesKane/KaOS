@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Reads docs/plan/build-order.md, checks it, and finds the critical path (regime H, Python
+# standard library only, LLD-12.6 §2.1).
+#
+#   tools/build-order            progress, the items ready to start, the critical path
+#   tools/build-order --json     every item with its computed fields, as {"rows", "meta"}
+#   tools/build-order --check    only the checks; the exit status says whether they passed
+#
+# The critical path is the longest chain of UNFINISHED points through the Needs column: a done
+# item weighs nothing, so the path always shows what still stands between now and the end.
+# An item's slack is how many points it can slip without moving the end; slack 0 is critical.
+
+import json
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PLAN = ROOT / "docs" / "plan" / "build-order.md"
+POINTS = {"S": 1, "M": 2, "L": 3, "XL": 5, "gate": 0}
+ROW = re.compile(r"^\|\s*\[( |x)\]\s*\|")
+
+
+def parse(text):
+    items, errors = [], []
+    phase = phase_name = group = None
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.startswith("## "):
+            phase = line[3:].split(":")[0].strip()
+            phase_name = line[3:].split(":", 1)[-1].strip()
+            group = line[3:].strip()
+        elif line.startswith("### "):
+            group = line[4:].strip()
+        elif ROW.match(line):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) != 6:
+                errors.append(f"line {n}: {len(cells)} columns, not 6")
+                continue
+            done, ident, title, size, needs, design = cells
+            if size not in POINTS:
+                errors.append(f"line {n}: {ident}: size '{size}' is not one of {', '.join(POINTS)}")
+                continue
+            items.append({
+                "id": ident,
+                "title": title.replace("**", "").replace("`", ""),
+                "phase": phase,
+                "phase_name": phase_name,
+                "group": group,
+                "size": size,
+                "points": POINTS[size],
+                "done": done == "[x]",
+                "needs": [] if needs in ("—", "-", "") else [x.strip() for x in needs.split(",")],
+                "design": design.replace("`", ""),
+                "line": n,
+                "seq": len(items),
+            })
+    return items, errors
+
+
+def analyse(items):
+    errors = []
+    by_id = {}
+    for it in items:
+        if it["id"] in by_id:
+            errors.append(f"line {it['line']}: id {it['id']} is used twice")
+        by_id[it["id"]] = it
+    for it in items:
+        for need in it["needs"]:
+            if need not in by_id:
+                errors.append(f"line {it['line']}: {it['id']} needs {need}, which is not an item")
+    if errors:
+        return errors
+
+    # Topological order (Kahn), which also finds cycles.
+    users = {i: [] for i in by_id}
+    waiting = {i: len(by_id[i]["needs"]) for i in by_id}
+    for it in items:
+        for need in it["needs"]:
+            users[need].append(it["id"])
+    order = [i for i in by_id if waiting[i] == 0]
+    for i in order:
+        for u in users[i]:
+            waiting[u] -= 1
+            if waiting[u] == 0:
+                order.append(u)
+    if len(order) != len(items):
+        stuck = sorted(i for i in by_id if waiting[i] > 0)
+        return [f"the Needs column has a cycle through: {', '.join(stuck)}"]
+
+    for it in items:
+        if it["done"]:
+            for need in it["needs"]:
+                if not by_id[need]["done"]:
+                    errors.append(f"line {it['line']}: {it['id']} is ticked but needs {need}, which is not")
+        if it["size"] == "gate" and not it["needs"]:
+            errors.append(f"line {it['line']}: gate {it['id']} needs nothing")
+
+    # Earliest finish over remaining work, then latest finish and slack.
+    for pos, i in enumerate(order):
+        it = by_id[i]
+        it["order"] = pos
+        it["remaining"] = 0 if it["done"] else it["points"]
+        it["ef"] = it["remaining"] + max((by_id[n]["ef"] for n in it["needs"]), default=0)
+    end = max(it["ef"] for it in items)
+    for i in reversed(order):
+        it = by_id[i]
+        it["lf"] = min((by_id[u]["lf"] - by_id[u]["remaining"] for u in users[i]), default=end)
+    for it in items:
+        it["slack"] = None if it["done"] else it["lf"] - it["ef"]
+        it["ready"] = not it["done"] and all(by_id[n]["done"] for n in it["needs"])
+        it["critical"] = not it["done"] and it["slack"] == 0
+
+    # The critical chain: back from the last item, always through the need that finishes last.
+    chain = []
+    cur = max((it for it in items if not it["done"]), key=lambda it: (it["ef"], it["order"]), default=None)
+    while cur is not None:
+        chain.append(cur["id"])
+        open_needs = [by_id[n] for n in cur["needs"] if not by_id[n]["done"]]
+        cur = max(open_needs, key=lambda it: (it["ef"], it["order"]), default=None)
+    chain.reverse()
+    for pos, i in enumerate(chain):
+        by_id[i]["chain"] = pos + 1
+    return errors
+
+
+def main(argv):
+    text = PLAN.read_text(encoding="utf-8")
+    items, errors = parse(text)
+    if not errors:
+        errors = analyse(items)
+    if errors:
+        for e in errors:
+            print(f"{PLAN.relative_to(ROOT)}: {e}", file=sys.stderr)
+        return 1
+    if "--check" in argv:
+        print(f"{len(items)} items, no errors")
+        return 0
+
+    if "--json" in argv:
+        rows = []
+        for it in sorted(items, key=lambda it: it["order"]):
+            rows.append({
+                "id": it["id"], "title": it["title"], "phase": it["phase"], "phase_name": it["phase_name"], "group": it["group"],
+                "size": it["size"], "points": it["points"], "done": it["done"],
+                "needs": ", ".join(it["needs"]), "design": it["design"],
+                "remaining": it["remaining"], "finish": it["ef"], "slack": it["slack"],
+                "critical": it["critical"], "ready": it["ready"], "chain": it.get("chain"),
+                "order": it["order"], "seq": it["seq"],
+            })
+        code = Path(__file__).read_text(encoding="utf-8")
+        meta = [
+            {"label": "tools/build-order", "value": code, "type": "code", "lang": "python"},
+            {"label": "Input", "value": str(PLAN.relative_to(ROOT))},
+            {"label": "Generated", "value": datetime.now(timezone.utc).isoformat(timespec="seconds")},
+        ]
+        json.dump({"rows": rows, "meta": meta}, sys.stdout, indent=1)
+        print()
+        return 0
+
+    total = sum(it["points"] for it in items)
+    left = sum(it["remaining"] for it in items)
+    done_items = sum(it["done"] for it in items)
+    end = max(it["ef"] for it in items)
+    print(f"{done_items} of {len(items)} items done; {total - left} of {total} points; "
+          f"critical path {end} points of the {left} left")
+    print("\nReady to start (slack in points):")
+    for it in sorted((it for it in items if it["ready"]), key=lambda it: (it["slack"], it["order"])):
+        mark = "*" if it["critical"] else " "
+        print(f" {mark} {it['id']:<16} {it['size']:<4} slack {it['slack']:>3}  {it['title']}")
+    print("\nCritical path:")
+    for it in sorted((it for it in items if it.get("chain")), key=lambda it: it["chain"]):
+        print(f"   {it['chain']:>2}. {it['id']:<16} {it['size']:<4} {it['title']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

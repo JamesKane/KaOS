@@ -1,0 +1,242 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+# Build order: the critical path from P1 to the release candidate
+
+> **Status:** Living document (2026-12-21). Not a design: it orders the work the Accepted
+> documents define. **Tool:** `tools/build-order` checks it and finds the critical path.
+
+Every piece of work is one row: an id, what it is, a relative size, what it needs first and the
+design it builds. Tick a row (`[x]`) when its work is merged and its tests pass. A row ending
+in a gate (`gate`) is done when everything it needs is.
+
+**Sizes are relative effort, not time** (Charter §9 sets no dates): `S` 1 point, `M` 2, `L` 3,
+`XL` 5, `gate` 0. They are first estimates (2026-12-21) to rank paths, not promises.
+**Critical path:** the longest chain of unfinished points through the `Needs` column. Shortening
+the work on it is the only thing that brings the end nearer; work off it has slack.
+
+Order within the plan follows the P1 milestones (HLD-02 §4.9) and the charter's phases (§9),
+with two departures the dependencies force:
+- **IPC (M7) before `Paged` (M6):** a `Paged` object is served through the kernel-originated
+  `PAGE` call (LLD-02.4 depends on LLD-02.2).
+- **LLDs for P2 to P5 are written while P1 is built** (Charter §6: no code before its LLD), so
+  each phase's code needs its LLDs, not the previous phase's exit.
+
+`tools/build-order` reads the tables below: keep the column order, one item per row, ids
+unique, `Needs` a comma-separated list of ids or `—`.
+
+## P0: Design
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [x] | P0.docs | Charter, architecture and HLD-01 to HLD-12 Accepted | L | — | Charter §9 |
+| [x] | P0.llds | The 18 P1 LLDs written and Accepted | XL | P0.docs | LLD index |
+| [x] | P0.host | P0 host build: `lib/sync`, `lib/ring`, `lib/object`, `lib/check`, presets, memory caps | L | P0.docs | LLD-02.8 |
+| [x] | P0.spikes | S1 and S2 re-run in C++, results recorded beside Athanor's | M | P0.host | HLD-02 §7.1 |
+| [x] | P0.checker | The checker's own tests (fibers, visited set, replay, determinism) | S | P0.host | LLD-02.8 §8.3 |
+| [x] | P0.exit | **P0 exit** | gate | P0.llds, P0.spikes, P0.checker | Charter §9 |
+
+## P1: Kernel
+
+### Build and test infrastructure
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | B.super | Superbuild: host and kernel sub-builds, RV64 cross toolchain, `tools/versions.txt` check | M | P0.exit | LLD-12.6 §2–3 |
+| [ ] | B.qemu | `tools/qemu-run`, machine configurations, `ktest` line matching | M | B.super | LLD-12.6 |
+| [ ] | B.abi | `kaos/abi/` headers and the golden-file check | M | P0.exit | LLD-02.1 |
+| [ ] | B.checks | Text checks: `check-spdx`, `check-atomics`, regime rules, format | S | B.super | LLD-12.6, LLD-01.3 |
+| [ ] | B.ci | `tools/ci`: check, then H1, H2, QEMU | S | B.qemu, B.checks | HLD-12 §4 |
+| [ ] | B.model | `kaos_add_model` as LLD-02.8 §5.4 specifies: `.smoke` runs at bound 2, `FLAWS`, `TIMEOUT` | S | P0.exit | LLD-02.8 §5.4, §8.4 |
+| [ ] | B.genmc | GenMC cross-check harness for the libraries | M | B.model | HLD-02-D9, LLD-02.8 §4.9 |
+
+### M1: Boot on QEMU, one hart
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | M1.entry | Entry assembly, linker script, early tables, the upper half | L | B.super | LLD-01.1 |
+| [ ] | M1.console | Early console and boot lines | S | M1.entry | LLD-01.1 |
+| [ ] | M1.dt | Devicetree reader, boot facts, the platform report | M | B.super | LLD-01.6 |
+| [ ] | M1.frames | Frame table | M | M1.dt | LLD-02.4 |
+| [ ] | M1.ktables | Permanent kernel page tables and the direct map | M | M1.entry, M1.frames | LLD-01.5 |
+| [ ] | M1.bootfs | `bootfs` format and its builder (`mkimage bootfs`) | M | B.super | LLD-01.7 |
+| [ ] | M1.done | **M1: boots on QEMU (1 hart)** | gate | M1.console, M1.ktables, B.qemu | HLD-02 §4.9 |
+
+### M2: Traps, timer, the host harness
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | M2.barriers | Barriers, atomics and cache maintenance on RVWMO | M | B.super | LLD-01.3 |
+| [ ] | M2.trap | Trap entry and exit, the saved frame, FP and vector state | L | M1.entry, M2.barriers | LLD-01.2 |
+| [ ] | M2.timer | The timer and the kernel clock | S | M2.trap | LLD-01.2, LLD-02.5 |
+| [ ] | M2.host | Crucible-Host: fixtures, virtual clock, software page table, TLB recorder | L | M2.barriers, M1.dt | LLD-01.8 |
+| [ ] | M2.done | **M2: traps and timer; host tests run the same core paths** | gate | M1.done, M2.timer, M2.host, B.ci | HLD-02 §4.9 |
+
+### M3: SMP
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | M3.tables | Sv39/48 table code, `PBMT`, A/D, ASID generations | L | M1.ktables, M2.host | LLD-01.5 |
+| [ ] | M3.harts | HSM bring-up of the secondary harts, per-core records | M | M2.trap, M1.dt | LLD-01.1 |
+| [ ] | M3.plic | PLIC and IPIs | M | M2.trap, M1.dt | LLD-01.4 |
+| [ ] | M3.shoot | TLB shootdown; `tlb.order` and `asid.fastpath` models | M | M3.tables, M3.plic, B.model | LLD-01.5, LLD-02.8 |
+| [ ] | M3.done | **M3: SMP on 4 and 8 harts** | gate | M2.done, M3.harts, M3.shoot | HLD-02 §4.9 |
+
+### M4: Objects
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | M4.arenas | Arenas, slot layout, handles and handle tables | L | B.abi, M2.barriers | LLD-02.3 |
+| [ ] | M4.pins | Pins and the two-part destroy in the kernel, over `NativeWorld` | M | M4.arenas | LLD-02.3 |
+| [ ] | M4.models | `obj.handle-table`; `s2.*` at the production layout | S | M4.pins, B.model | LLD-02.8 §8.2 |
+| [ ] | M4.done | **M4: objects (host model check and QEMU)** | gate | M4.models, M2.done | HLD-02 §4.9 |
+
+### M5: Domains, threads, the first program
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | M5.threads | Domains and threads; U-mode entry and exit | L | M4.done, M3.tables | LLD-01.2, LLD-02.5 |
+| [ ] | M5.sched | Scheduler: run queues, `Fixed` and `Timeshare`, block, wake, placement | L | M5.threads, M3.plic, M2.timer | LLD-02.5 |
+| [ ] | M5.calls | Call dispatch and the support page | M | B.abi, M5.threads | LLD-02.1 |
+| [ ] | M5.first | The first program from `bootfs`, with its start handles | M | M1.bootfs, M5.calls | LLD-01.7, LLD-02.1 |
+| [ ] | M5.models | `sched.load-words` | S | M5.sched, B.model | LLD-02.5 §8 |
+| [ ] | M5.done | **M5: the first program runs in U-mode** | gate | M3.done, M5.sched, M5.first, M5.models | HLD-02 §4.9 |
+
+### M7: IPC (before `Paged`)
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | M7.call | Endpoints, call and reply, the message page, the short frame | L | M5.done | LLD-02.2 |
+| [ ] | M7.tokens | Badges, reply tokens, the deadline path (`K.59`) | L | M7.call | LLD-02.2 |
+| [ ] | M7.models | `ipc.*` models | M | M7.call, B.model | LLD-02.2 §8 |
+| [ ] | M7.timing | Round-trip timing recorded on QEMU | S | M7.tokens | HLD-02 §4.9 |
+| [ ] | M7.done | **M7: IPC** | gate | M7.tokens, M7.models, M7.timing | HLD-02 §4.9 |
+
+### M6: Memory
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | M6.objects | `Zero`, `Eager`, `Exec` objects; mappings; `vm_*` | L | M5.done, M3.shoot | LLD-02.4 |
+| [ ] | M6.faults | Faults, resize, seal | M | M6.objects | LLD-02.4 |
+| [ ] | M6.paged | `Paged` objects, served through the kernel-originated `PAGE` call | M | M6.faults, M7.call | LLD-02.4, LLD-02.2 |
+| [ ] | M6.models | Memory models M-1 to M-10, smallest shapes | M | M6.faults, B.model | LLD-02.4 §8.2 |
+| [ ] | M6.done | **M6: memory** | gate | M6.paged, M6.models | HLD-02 §4.9 |
+
+### M8: Signals, waits, doorbells, rings
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | M8.signals | Signals and wait sets | L | M7.call, M5.sched | LLD-02.9 |
+| [ ] | M8.addr | `addr_wait` | M | M8.signals, M6.objects | LLD-02.9 |
+| [ ] | M8.rings | Doorbells, and `lib/ring` between two domains | M | M8.signals, M6.objects | LLD-02.9 |
+| [ ] | M8.models | `sig.*`, `ws.*`, `db.*`, `aw.*`; `s1.*` with the bell as a sticky bit | M | M8.rings, M8.addr, B.model | LLD-02.9 §8 |
+| [ ] | M8.done | **M8: rings between two domains** | gate | M8.models | HLD-02 §4.9 |
+
+### M9: Hardware objects
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | M9.leases | Leases, windows, lines on the PLIC | L | M6.done, M3.plic, M8.signals | LLD-02.6 |
+| [ ] | M9.aia | AIA: APLIC, IMSIC, MSI lines | M | M9.leases | LLD-01.4 |
+| [ ] | M9.streams | Direct streams, per-frame loans, the DMA handover | L | M9.leases, M6.faults | LLD-02.6, LLD-01.3 |
+| [ ] | M9.traps | Hardware traps | S | M9.leases | LLD-02.6 |
+| [ ] | M9.models | `hw.*` models H-3 to H-6 | M | M9.leases, B.model | LLD-02.6 §8.2 |
+| [ ] | M9.virtio | A virtio test driver in user space | M | M9.streams, M8.rings | HLD-02 §4.9 |
+| [ ] | M9.done | **M9: a user-space driver works** | gate | M9.aia, M9.traps, M9.models, M9.virtio | HLD-02 §4.9 |
+
+### M10: Debug
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | M10.panic | Panic record, stuck report, log ring | M | M1.console, M5.sched | LLD-02.7 |
+| [ ] | M10.debug | Fault endpoint and debug calls: stop, interposer, frame access | L | M7.done | LLD-02.7 |
+| [ ] | M10.models | `dbg.*` models | M | M10.debug, B.model | LLD-02.7 §8 |
+| [ ] | M10.done | **M10: debug** | gate | M10.panic, M10.models | HLD-02 §4.9 |
+
+### M11: Budgets and death
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | M11.budgets | Budgets with refill | M | M5.sched, M2.timer | LLD-02.5 |
+| [ ] | M11.death | Last-reference death and the reclaim context | L | M4.pins, M7.done, M8.rings | LLD-02.3 |
+| [ ] | M11.models | `obj.badge-last-close`, `obj.doorbell-last-ringer`, `sched.slice-budget`, `sched.refill-vs-throttle` | M | M11.budgets, M11.death | LLD-02.8 §8.2 |
+| [ ] | M11.done | **M11: budgets and death** | gate | M11.models | HLD-02 §4.9 |
+
+### M12: P1 exit
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | M12.status | The call-status table check (Ath-D14) | S | M6.done, M8.done, M9.done, M10.done, M11.done | HLD-02 §7 |
+| [ ] | M12.invariants | The invariant map: each Athanor invariant names its test | M | M6.done, M8.done, M9.done, M10.done, M11.done | HLD-02 §7 |
+| [ ] | M12.variants | Release build; every QEMU variant (PLIC and AIA, Sv39 and Sv48, 1, 4 and 8 harts) | M | M9.done, M3.done | HLD-01 §7 |
+| [ ] | M12.demo | The P1 demonstration: calls, rings and faults across domains | M | M8.done, M10.done | Charter §9 |
+| [ ] | P1.exit | **P1 exit** | gate | M12.status, M12.invariants, M12.variants, M12.demo | Charter §9 |
+
+## P2: Base system
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | P2.llds | P2 LLDs Accepted: HLD-03, HLD-04, HLD-05, HLD-06, LLD-10.1 to 10.4, LLD-12.2 to 12.4 | XL | P0.exit | Charter §6 |
+| [ ] | P2.s5 | S5 clone: host model with the two-domain and shrink additions | M | M6.done | HLD-02 §7.1 |
+| [ ] | P2.clone | `mem_clone_cow` | M | P2.s5 | LLD-02.4 |
+| [ ] | P2.spikes | S6, S8, S9 host legs | M | M9.done, M10.done | HLD-02 §7.1 |
+| [ ] | P2.libsys | libsys-host: servers run on the host | L | P2.llds, M8.done | LLD-12.2 |
+| [ ] | P2.services | `init`, loader, registrar | XL | P2.llds, P1.exit | HLD-03 |
+| [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds, P2.libsys | HLD-04 |
+| [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds, P1.exit | HLD-10 |
+| [ ] | P2.devices | device_manager and libdriver | XL | P2.llds, P1.exit | HLD-05 |
+| [ ] | P2.drivers | Console, virtio block and net drivers | L | P2.devices | HLD-05 |
+| [ ] | P2.storage | VFS, KFS, the bootfs server, the Storage Kit | XL | P2.drivers, P2.messaging | HLD-06 |
+| [ ] | P2.shell | A shell on QEMU | M | P2.libroot, P2.storage, P2.services | Charter §9 |
+| [ ] | P2.boardkit | SD image and the board harness | M | P2.llds | LLD-12.3, LLD-12.4 |
+| [ ] | P2.k1 | The kernel on the Orange Pi RV2: non-coherent streams, PLIC, 8 harts | L | P1.exit, P2.boardkit | HLD-01, HLD-02 §6 |
+| [ ] | P2.board | S3, S4 on the RV2; S1 hardware leg on the K1; S6 and S8 board legs | M | P2.k1, P2.spikes | HLD-02 §7.1 |
+| [ ] | P2.serial | A serial shell on the RV2 | M | P2.k1, P2.shell | Charter §9 |
+| [ ] | P2.exit | **P2 exit** | gate | P2.clone, P2.board, P2.serial | Charter §9 |
+
+## P3: Desktop
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | P3.llds | P3 LLDs Accepted: LLD-G1 to G6; display and input protocols (LLD-05.7) | XL | P0.exit | HLD-07 §9 |
+| [ ] | P3.sg1 | Spike SG-1: Blend2D against ThorVG on the RV2 (Q-4) | M | P2.k1 | HLD-07 |
+| [ ] | P3.display | Display drivers: virtio-gpu; K1 DPU and HDMI | L | P2.devices, P3.llds | HLD-07, HLD-05 |
+| [ ] | P3.appserver | app_server: window protocol, composition, KRender | XL | P3.sg1, P3.display, P2.messaging | HLD-07 |
+| [ ] | P3.text | Fonts, `BFont`, text layout | L | P3.appserver | LLD-G4 |
+| [ ] | P3.input | input_server and input drivers | L | P2.devices, P3.llds | LLD-G5 |
+| [ ] | P3.kit | The Interface Kit | XL | P3.appserver, P3.text | HLD-07, HLD-11 |
+| [ ] | P3.wm | Window management: looks, workspaces, menu-bar modes, the interim plain theme | L | P3.kit | LLD-G6, KD-20, KD-22 |
+| [ ] | P3.tracker | Tracker and Deskbar | XL | P3.kit, P2.storage | HLD-06, HLD-07 |
+| [ ] | P3.exit | **P3 exit: the desktop on QEMU and the RV2's HDMI** | gate | P3.input, P3.wm, P3.tracker, P2.exit | Charter §9 |
+
+## P4: Media and network
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | P4.llds | P4 LLDs Accepted: LLD-M1 to M6, LLD-09.1 to 09.5 | XL | P0.exit | HLD-08, HLD-09 |
+| [ ] | P4.q2 | TCP/IP spike: FreeBSD `netinet` behind a shim, lwIP the fallback (Q-2) | M | P2.drivers | HLD-09 |
+| [ ] | P4.net | net_server, the socket transport, the Network Kit | XL | P4.q2, P4.llds, P2.messaging | HLD-09 |
+| [ ] | P4.media | media_server, the Media Kit, the cycle runtime | XL | P4.llds, P2.messaging | HLD-08 |
+| [ ] | P4.audio | Audio drivers: virtio-sound; ES8323 on the RV2 | L | P4.media, P2.devices | LLD-M3 |
+| [ ] | P4.k3 | The BPI-SM10 (K3): boot, APLIC-MSI, the RISC-V IOMMU | XL | P2.k1 | HLD-01, HLD-02-D8 |
+| [ ] | P4.k3ring | S1 hardware leg on the K3 | S | P4.k3 | HLD-02 §7.1 |
+| [ ] | P4.k3desk | The BPI-SM10 boots to the desktop | M | P4.k3, P3.exit | Charter §9 |
+| [ ] | P4.exit | **P4 exit** | gate | P4.net, P4.audio, P4.k3ring, P4.k3desk | Charter §9 |
+
+## P5: Self-hosting
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | P5.llds | P5 LLDs Accepted: LLD-10.5; LLD-11.1 to 11.4 | L | P0.exit | HLD-10, HLD-11 |
+| [ ] | P5.port | The Clang and LLD port: patches, driver paths, crt, `runtime_loader` TLS | XL | P5.llds, P2.exit | LLD-10.5 |
+| [ ] | P5.build | The toolchain builds a KaOS program on a board | L | P5.port, P4.exit | Charter §5.2, G-6 |
+| [ ] | P5.exit | **P5 exit** | gate | P5.build | Charter §9 |
+
+## P6: Visual design and the HIG
+
+| Done | ID | Work item | Size | Needs | Design |
+|---|---|---|---|---|---|
+| [ ] | P6.survey | The desktop HIG survey Accepted | M | P0.exit | docs/hig/00-survey.md |
+| [ ] | P6.proto | Prototypes: candidate designs, the on-demand menu bar (Q-07.10), fresh-install defaults (Q-07.9) | L | P6.survey, P3.exit | Charter §5.5 |
+| [ ] | P6.hig | The KaOS HIG and visual design Accepted | M | P6.proto | KD-20, KD-22 |
+| [ ] | P6.theme | The default theme implemented | L | P6.hig | HLD-07 |
+| [ ] | P6.users | Tested with users | M | P6.theme | Charter §5.5 |
+| [ ] | P6.exit | **P6 exit: the release candidate follows** | gate | P6.users, P4.exit, P5.exit | Charter §9 |
