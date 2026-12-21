@@ -47,7 +47,7 @@ target_include_directories(kaos_ring INTERFACE ${S}/lib/ring/include)
 target_link_libraries(kaos_ring INTERFACE kaos_sync kaos_abi)
 add_library(kaos_object INTERFACE)
 target_include_directories(kaos_object INTERFACE ${S}/lib/object/include)
-target_link_libraries(kaos_object INTERFACE kaos_sync)
+target_link_libraries(kaos_object INTERFACE kaos_sync kaos_abi)
 
 # Regime H: the checker.
 add_library(kaos_check STATIC
@@ -236,3 +236,17 @@ set_tests_properties(frames_test.control-zones PROPERTIES LABELS "ktest;h1"
 add_test(NAME frames_test.control-flush COMMAND $<TARGET_FILE:frames_test_flaw2> --suite frames --case magazines)
 set_tests_properties(frames_test.control-flush PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "a frame was lost")
+
+# ---- M4.arenas: arenas, the header, handles and the capability table (LLD-02.3 §8.1) ----
+kaos_add_ktest(objects_test SOURCES ${S}/tests/host/object/objects_test.cpp LIBS kaos_object LABELS h1)
+foreach(flaw 1 2)
+  add_executable(objects_test_flaw${flaw} ${S}/tests/host/object/objects_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(objects_test_flaw${flaw} PRIVATE kaos_object kaos_ktest)
+  target_compile_definitions(objects_test_flaw${flaw} PRIVATE KAOS_OBJECTS_FLAW=${flaw})
+endforeach()
+add_test(NAME objects_test.control-generation COMMAND $<TARGET_FILE:objects_test_flaw1> --suite objects --case handle_statuses)
+set_tests_properties(objects_test.control-generation PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "a closed handle resolved to the next object")
+add_test(NAME objects_test.control-reuse COMMAND $<TARGET_FILE:objects_test_flaw2> --suite objects --case arena_fifo)
+set_tests_properties(objects_test.control-reuse PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "a freed slot was reused early")

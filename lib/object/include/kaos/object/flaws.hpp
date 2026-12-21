@@ -42,4 +42,21 @@ consteval PinFlaws pin_flaws_of() {
         return PinFlaws{};
 }
 
+// Deliberate flaws in the table and arenas (LLD-02.3 §8.2 O-7, and §8.1's controls), read
+// from the world the same way.
+struct TableFlaws {
+    bool lookup_no_reread = false;        // O-7: resolve trusts w1/w2 without re-reading w0
+    bool install_w0_first = false;        // O-7: install publishes w0 before w1/w2
+    bool close_keeps_generation = false;  // close empties the slot without moving its generation on
+    bool no_reuse_delay = false;          // an arena hands a freed slot straight back
+};
+
+template <class W>
+consteval TableFlaws table_flaws_of() {
+    if constexpr (requires { W::table_flaws; })
+        return W::table_flaws;
+    else
+        return TableFlaws{};
+}
+
 }  // namespace kaos::object

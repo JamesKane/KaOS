@@ -90,7 +90,7 @@ ticked.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | M4.arenas | Arenas, slot layout, handles and handle tables | L | B.abi, M2.barriers | LLD-02.3 |
+| [x] | M4.arenas | Arenas, slot layout, handles and handle tables | L | B.abi, M2.barriers | LLD-02.3 |
 | [ ] | M4.pins | Pins and the two-part destroy in the kernel, over `NativeWorld` | M | M4.arenas | LLD-02.3 |
 | [ ] | M4.models | `obj.handle-table`; `s2.*` at the production layout | S | M4.pins, B.model | LLD-02.8 §8.2 |
 | [ ] | M4.done | **M4: objects (host model check and QEMU)** | gate | M4.models, M2.done | HLD-02 §4.9 |
@@ -283,3 +283,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-21 | open | M2.host | Crucible-Host's user threads and scripts, `resume_user` binding by entry `pc`, `user_copy` and its injected faults (LLD-01.8 §4.5, §4.9); the threaded mode, `host.threaded.smoke`, and the `direct_syscall` hook (§4.11) | M5.threads |
 | D-22 | open | M2.host | Crucible-Host's checked mode and `kaos_core_host_checked` (LLD-01.8 §4.10) | M7.models |
 | D-23 | open | M2.host | The kernel's `sv/` table code built into Crucible-Host; TLB checks T4 (ASID rollover) and T5 (kernel mappings) and `host.asid.rollover` (LLD-01.8 §4.4, §8) | M3.tables |
+| D-24 | open | M4.arenas | The pin half of LLD-02.3 over `lib/object`'s table: `try_pin`, `unpin`, `add_ref`, `release_ref`, `create` (§4.4), destroy parts 1 and 2 with `arena_give` and `arena_retire`, `Pinned`, and `lookup`, `install`, `cap_close`, `cap_attenuate`, `cap_copy` composed from `resolve` and the `table_*` halves; §5.1's `load32`, `fetch_add32`, `pin_limit`; the §6 rows that need a pin | M4.pins |
+| D-25 | open | M4.arenas | Scenarios O-7 (the table seqlock, with `TableFlaws`' `lookup_no_reread` and `install_w0_first` as its flaws) and O-8 (stale close) on the checker (LLD-02.3 §8.2) | M4.models |
+| D-26 | open | M4.arenas | The kernel's object bring-up: each arena's 1 GiB window in `KVA_ARENAS` committed for `profile()`'s capacities, the profile's `G` and `D` from the boot facts, `kaos.arena.<kind>=N` and `/chosen/kaos,arena-<kind>`, `check_profile()` failures as panics, the platform report lines, the per-core koid blocks; the M4 boot self-test (LLD-02.3 §4.15, §8.3) | M4.done |
+| D-27 | open | M4.arenas | LLD-02.3 §8.1's domain tests: the 1 000-deep and fan-out-50 reaps on a 16 KiB stack, objects outliving their maker, the counted-rights endpoint cycle, and the §4.16 debug-check controls | M11.death |
