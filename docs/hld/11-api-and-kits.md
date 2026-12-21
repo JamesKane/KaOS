@@ -113,8 +113,8 @@ Verdicts: **K** kept (same class and meaning, modernised signatures), **C** chan
 | `BFont`, `be_plain_font` etc. | C | OpenType through FreeType and HarfBuzz (KD-14); `font_family` fixed-size arrays replaced by `BString` |
 | `BScreen` | C | Multiple screens, scale factor, refresh rate |
 | Controls: `BControl`, `BButton`, `BCheckBox`, `BRadioButton`, `BTextControl`, `BSlider`, `BColorControl`, `BStatusBar`, `BStringView`, `BBox`, `BTabView`, `BScrollBar`, `BScrollView`, `BListView`, `BOutlineListView`, `BTextView`, `BSeparatorView` | K | Restyled; accessibility roles added to each (**N**) |
-| Menus: `BMenu`, `BMenuBar`, `BMenuItem`, `BPopUpMenu`, `BMenuField`, `BSeparatorItem` | K | |
-| `BAlert` | K | |
+| Menus: `BMenu`, `BMenuBar`, `BMenuItem`, `BPopUpMenu`, `BMenuField`, `BSeparatorItem` | K | `BMenuBar` draws in its window or hands its model to the app_server's global bar, by user preference; no program change (KD-22, HLD-07 §4.6) |
+| `BAlert` | K | Lays out buttons in the BeOS order whatever order the program passes them in: Cancel leftmost and set apart, the default rightmost (KD-22) |
 | Layout: `BLayout`, `BGroupLayout`, `BGridLayout`, `BLayoutBuilder` | N | From Haiku; BeOS had only frame-based layout, which fails with fonts and scale factors |
 | Replicants: `BDragger`, `BShelf` | K | A replicant runs in its **own** team and draws into a sub-surface; loading foreign code into another team's address space is rule 1 |
 | `BPrintJob` | K | Later phase |
@@ -324,6 +324,7 @@ state (KD-19) never appears in an API type.
 | HLD-11-D6 | **Midi 1 dropped, Midi 2 kept** | Keep both | Be itself replaced Midi 1 in R5 |
 | HLD-11-D7 | **Layout API from Haiku** is part of the Interface Kit | Frames only | Scale factors and font fallback break fixed frames |
 | HLD-11-D8 | **Replicants, translators and Tracker add-ons run in their own teams** | Load into the host, as BeOS | Charter §5.3 rule 1; decoders and third-party UI are untrusted |
+| HLD-11-D9 | **No theme opt-out.** Kit controls, menus, alerts and window chrome always draw with the user's theme. Programs choose colours for their own content through semantic roles (`ui_color` and new roles), never by restyling standard controls; there is no per-application theme override | A per-application theme or "don't theme me" flag | KD-22: the user owns the presentation. The theme cannot break metrics, signifiers or contrast, so applications have nothing to protect |
 
 ## 9. LLDs needed
 

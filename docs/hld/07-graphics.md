@@ -260,12 +260,25 @@ driver (§4.11).
   **feels** (normal, modal app/subset/all, floating app/subset/all) keep their BeBook
   meaning.
 - **The decorator's appearance is theme data** (KD-20): an interim plain theme until
-  P6's visual design replaces it. The BeOS yellow tab is not reimplemented. It is drawn by the app_server
+  P6's visual design replaces it. The BeOS yellow tab's styling is not reimplemented. It is drawn by the app_server
   with KRender and themed by data (colours, metrics, fonts), **not** by add-on code: an
   add-on in the server would run with the server's authority over every window
-  (HLD-07-D7). Whether tab sliding and window stacking survive is a P6 question.
-  Controls in the Interface Kit (`BButton`, `BMenuBar`, `BScrollBar` and the rest) draw
+  (HLD-07-D7). **Chrome form is a user option** (KD-22): a full-width title bar or a
+  BeOS-style tab. Both are forms of the same theme data, every look has both, and
+  tab sliding (shift-drag) and window stacking (Stack & Tile) work with both
+  (HLD-07-D14). Controls in the Interface Kit (`BButton`, `BMenuBar`, `BScrollBar` and the rest) draw
   through the same theme data, so P6 changes data and drawing code, not the API.
+- **Menu placement is a user preference** (KD-22, HLD-07-D13). In **per-window** mode a
+  `BMenuBar` draws inside its window, as in BeOS. In **global** mode the app_server
+  owns one menu-bar surface along the top edge of each screen and shows the menus of
+  the window that has focus. The Interface Kit sends the key menu bar's **model** (items,
+  labels, shortcuts, marks, enabled state, submenus) to the app_server over the app
+  session and keeps it current; the app_server draws it with the theme and sends an
+  invocation back as the item's `BMessage`. The window keeps its `BMenuBar` view
+  hidden, so programs need no change. A program cannot draw into the global bar,
+  only describe menus, so the bar cannot impersonate another program. Shortcuts,
+  menu search and keyboard access to menus (CP-2, CP-14 in the
+  [HIG survey](../hig/00-survey.md)) work the same in both modes.
 - **Workspaces**: up to 32, each with its own screen mode and desktop colour, as in BeOS.
 - **Focus**: click to focus by default; focus follows mouse and "warp" as options, as in
   BeOS's Mouse preferences. Focus moves only by user action or by the focused program,
@@ -289,6 +302,12 @@ driver (§4.11).
   the next frame renders at it.
 - Pixel-exact code (`B_OP_INVERT` rubber bands, 1-pixel grids) asks for device pixels with
   a new `BView::DeviceScale()` and aligns itself.
+- **Density follows scale** (KD-22, HLD-07-D15). Theme metrics (spacing, control sizes,
+  hit padding) derive from the system font size, as Haiku's layout does. Each screen
+  has a **density step**, standard or comfort, alongside its scale factor; the screen
+  preference proposes one from the panel's size and pixel density, and the user can
+  change it. The comfort step loosens spacing for pointer use at that scale. It is never
+  sized for fingers.
 
 ### 4.8 Colour
 
@@ -489,6 +508,9 @@ too). Hot-plug and EDID come from the HDMI TX's DDC on the K1 and from DP AUX on
 | **HLD-07-D10** | Software composition and drawing is the product on every target; the GPU path is later and starts on the K3 | GPU first | Q-5's assessment (§4.11) |
 | **HLD-07-D11** | `BDirectWindow` describes the window's own buffers; direct scan-out gives the zero-copy path | Frame-buffer access | Rule 1 |
 | **HLD-07-D12** | Display drivers take atomic commits of output, mode and planes | Separate mode-set and flip calls | Avoids half-applied states and tearing; one protocol for all three targets |
+| **HLD-07-D13** | Per-window or global menu bar, by user preference; in global mode the client sends a menu model and the app_server draws the bar | One placement for everyone; the client draws into a shared bar surface | KD-22. A model keeps the bar in the theme and stops a program drawing over another's menus |
+| **HLD-07-D14** | Title bar or tab, by user option, for every look; stacking works with both | Tab only (BeOS); title bar only | KD-22; BeOS shipped alternative decors |
+| **HLD-07-D15** | A per-screen density step (standard or comfort) beside the scale factor; metrics derive from the font size | One fixed density; a touch mode | KD-22; displays now range from HiDPI laptops to large external screens |
 
 ## 9. LLDs needed
 
@@ -499,7 +521,7 @@ too). Hot-plug and EDID come from the HDMI TX's DDC on the K1 and from DP AUX on
 | LLD-G3 Display protocol | Discovery records, atomic commit, plane and format lists, vblank events, hot-plug, EDID handling, power (DPMS) |
 | LLD-G4 Text | Font catalogue, fallback chains, glyph cache, `BFont` metrics at fractional scale, `BTextLayout` API |
 | LLD-G5 Input | Event records, keymap format, HID usage table, acceleration curve, touch messages, filter and method hosting |
-| LLD-G6 Window management | Looks, feels, Z-order rules, workspaces, focus model, decorator theme data |
+| LLD-G6 Window management | Looks, feels, Z-order rules, workspaces, focus model, decorator theme data in both chrome forms, the global menu-bar model protocol, density steps |
 | LLD-G7 GPU (later) | Slice layout, PowerVR firmware interface over the KaOS driver model, Mesa window-system layer |
 | Driver LLDs | virtio-gpu, K1 DPU + HDMI TX, K3 DPU + DP (owned with [HLD-05](05-drivers.md)) |
 
@@ -515,6 +537,7 @@ too). Hot-plug and EDID come from the HDMI TX's DDC on the K1 and from DP AUX on
 | Q-07.6 | virtio-gpu has no vblank: timer pacing is assumed adequate for QEMU only | First QEMU desktop |
 | Q-07.7 | Can a K1 or K3 DPU layer be used as a cursor plane, and how many layers can carry RGBA and YUV at once? | Driver LLDs |
 | Q-07.8 | Font data licences (SIL OFL, Bitstream Vera) are not in KD-17's list; KD-17 should name permitted font and data licences | Owner |
+| Q-07.9 | Defaults on a fresh install for menu placement and chrome form: fixed defaults, or a first-run choice? | P6 |
 
 ## 11. References
 
