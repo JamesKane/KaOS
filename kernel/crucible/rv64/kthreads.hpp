@@ -109,6 +109,9 @@ struct KernelPlatform {
 	// The hardware objects' (LLD-02.6): hw.cpp, and the lines in intc.cpp.
 	static bool svpbmt();
 	static bool window_allowed(u64 pa, u64 bytes);
+	static bool system_reset_works();
+	static void system_reset(u32 type);
+	static void clock_set(u64 seconds, u64 nanoseconds);
 	static bool stream_facts(u64 device_id, core::hw::Reach& reach);
 	static bool console_covers(u64 pa, u64 bytes);
 	static void console_yield();

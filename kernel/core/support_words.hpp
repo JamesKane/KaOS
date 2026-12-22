@@ -47,4 +47,16 @@ void publish_memory(kaos_support_page& p, uint64_t total, uint64_t free, uint64_
 	});
 }
 
+// UTC at `ticks`; its writers take turns.
+template <class W>
+void publish_utc(kaos_support_page& p, uint64_t seconds, uint64_t nanoseconds, uint64_t ticks)
+{
+	using sync::Order;
+	seq_write<W>(p.utc_seq, [&] {
+		W::store(&p.utc_seconds, seconds, Order::relaxed);
+		W::store(&p.utc_nanoseconds, nanoseconds, Order::relaxed);
+		W::store(&p.utc_ticks_at, ticks, Order::relaxed);
+	});
+}
+
 } // namespace kaos::core

@@ -38,7 +38,7 @@ constinit u32 g_early_used = 0;
 alignas(64) constinit char g_dbcn_buf[256];
 
 constexpr u32 UART_THR = 0, UART_IER = 1, UART_LCR = 3, UART_LSR = 5, IER_THRI = 1u << 1,
-              LSR_THRE = 1u << 5;
+              LSR_THRE = 1u << 5, LSR_TEMT = 1u << 6;
 
 u32 uart_reg(u32 r)
 {
@@ -231,6 +231,16 @@ void write(const char* s, u32 n)
 {
 	lock();
 	write_locked(s, n);
+	unlock();
+}
+
+void drain()
+{
+	lock();
+	for (u32 i = 0; g_sink == Sink::Uart && g_yielded == 0 && i < (1u << 20) &&
+	                !(uart_reg(UART_LSR) & LSR_TEMT);
+	     i++) {
+	}
 	unlock();
 }
 

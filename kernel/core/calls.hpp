@@ -1095,6 +1095,7 @@ template <CallPlatform P> class Calls
 			case KAOS_LEASE_OP_WINDOW:
 			case KAOS_LEASE_OP_LINE:
 			case KAOS_LEASE_OP_STREAM:
+			case KAOS_LEASE_OP_TRAP:
 			case KAOS_LEASE_OP_DONE:
 			case KAOS_LEASE_OP_DESTROY_DERIVED:
 				return {Kind::lease, KAOS_RIGHT_MANAGE};
@@ -1107,6 +1108,8 @@ template <CallPlatform P> class Calls
 				return {Kind::line, KAOS_RIGHT_ACK};
 			case KAOS_LEASE_OP_INFO:
 				return {Kind::line, KAOS_RIGHT_INSPECT};
+			case KAOS_LEASE_OP_TRAP_CALL:
+				return {Kind::trap, KAOS_RIGHT_CALL};
 			case KAOS_LEASE_OP_ATTACH:
 			case KAOS_LEASE_OP_DETACH:
 			case KAOS_LEASE_OP_STREAM_SYNC:
@@ -1134,6 +1137,14 @@ template <CallPlatform P> class Calls
 		}
 		case KAOS_LEASE_OP_STREAM: {
 			const uint32_t s = Hw::stream(core, t.domain, p, a.a2, table(t), h);
+			return {s, h};
+		}
+		case KAOS_LEASE_OP_TRAP: {
+			const uint32_t s = Hw::trap(core, t.domain, p, a.a2, table(t), h);
+			return {s, h};
+		}
+		case KAOS_LEASE_OP_TRAP_CALL: {
+			const uint32_t s = Hw::trap_call(p, a.a2, a.a3, a.a4, h);
 			return {s, h};
 		}
 		case KAOS_LEASE_OP_ATTACH: {
@@ -1182,6 +1193,9 @@ template <CallPlatform P> class Calls
 			}
 			if (s == Status::bad_handle) {
 				s = find(t, a.a2, Kind::stream, 0, what);
+			}
+			if (s == Status::bad_handle) {
+				s = find(t, a.a2, Kind::trap, 0, what);
 			}
 			return s != Status::ok ? uint32_t(s) : Hw::destroy_derived(p, what);
 		}

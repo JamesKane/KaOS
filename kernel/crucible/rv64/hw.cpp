@@ -9,6 +9,8 @@
 #include "kmem.hpp"
 #include "ktest_kernel.hpp"
 #include "kthreads.hpp"
+#include "sbi.hpp"
+#include "time.hpp"
 
 #include <crucible/barrier.hpp>
 
@@ -16,6 +18,7 @@ namespace kaos::crucible {
 namespace {
 
 constinit const boot::BootFacts* g_hw_facts = nullptr;
+constinit u32 g_utc_lock = 0;
 
 } // namespace
 
@@ -57,6 +60,26 @@ bool KernelPlatform::stream_facts(u64 device_id, core::hw::Reach& reach)
 	(void)device_id;
 #endif
 	return cache::facts().coherent_dma;
+}
+bool KernelPlatform::system_reset_works()
+{
+#if KAOS_DEBUG
+	char v[8] = ""; // the test's control
+	if (test_option(*g_hw_facts, "kaos.test.srst=", v, sizeof(v))) {
+		return false;
+	}
+#endif
+	return !g_hw_facts->srst_broken && console::sbi().srst;
+}
+void KernelPlatform::system_reset(u32 type)
+{
+	console::drain();
+	(void)sbi_call(EID_SRST, 0, type, 0); // no reason
+}
+void KernelPlatform::clock_set(u64 seconds, u64 nanoseconds)
+{
+	const object::TicketGuard<KernelWorld> g(&g_utc_lock, object::kRankLeaf);
+	core::publish_utc<KernelWorld>(support(), seconds, nanoseconds, time_now());
 }
 void KernelPlatform::console_yield()
 {

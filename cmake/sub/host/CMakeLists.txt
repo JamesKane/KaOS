@@ -639,11 +639,12 @@ foreach(c "raise-to-all;KAOS_WAIT_FLAW_RAISE_TO_ALL;raises;one raise was taken t
   set_tests_properties(wait_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
-# ---- M9.leases, M9.streams: leases, windows, lines and streams (LLD-02.6 §8). ----
+# ---- M9: leases, windows, lines, streams and traps (LLD-02.6 §8). ----
 kaos_add_ktest(hw_test SOURCES ${S}/tests/host/core/hw_test.cpp LIBS kaos_core_host LABELS h1)
 foreach(c "clear-early;KAOS_HW_FLAW_CLEAR_EARLY;sever_many;clear with something left of it"
           "sever-once;KAOS_HW_FLAW_SEVER_ONCE;sever_many;a severed lease left something of its own"
           "fire-unpinned;KAOS_HW_FLAW_FIRE_UNPINNED;line_destroy_race;a line was told of another's interrupt"
+          "trap-unmasked;KAOS_HW_FLAW_TRAP_UNMASKED;trap;a trap called what it may not"
           "same-address;KAOS_HW_FLAW_SAME_ADDRESS;attach_addresses;a device was given the CPU's address"
           "no-flush;KAOS_HW_FLAW_ATTACH_NO_FLUSH;attach_noncoherent;a device read what the attach had not written back"
           "loan-unheld;KAOS_MEM_FLAW_LOAN_UNHELD;loans_shrink;a frame on loan went with its memory's page")

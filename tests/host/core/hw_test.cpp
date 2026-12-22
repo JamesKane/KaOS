@@ -771,3 +771,58 @@ KAOS_HOST_TEST(hw, attach_noncoherent, MachineBuilder::qemu_virt().cores(1))
 	crucible::cache::set_facts({});
 	CHECK(r.all_back());
 }
+
+// §4.11: what a trap may call, on a board whose firmware can reset it and on one where it hangs.
+KAOS_HOST_TEST(hw, trap, MachineBuilder::qemu_virt().cores(1))
+{
+	HwRig r(m);
+	Party& p = r.driver();
+	const uint64_t l = r.lease(p);
+	const auto is = [&](UserStep step, uint64_t want, const char* what) {
+		const Answer a = r.run(p, step);
+		CHECK_MSG(a.status == want, what);
+		return a.r1;
+	};
+	const auto fn = [](uint64_t trap, uint64_t f, uint64_t a = 0, uint64_t b = 0) {
+		return op(KAOS_LEASE_OP_TRAP_CALL, trap, f, a, b);
+	};
+	is(op(KAOS_LEASE_OP_TRAP, l, 0x80), KAOS_INVALID, "a function that is none");
+	is(op(KAOS_LEASE_OP_TRAP, l, 0x40), KAOS_UNSUPPORTED, "FW_REG");
+	const uint64_t all = is(op(KAOS_LEASE_OP_TRAP, l, 0x3F), KAOS_OK, "every function");
+	const uint64_t clock =
+	    is(op(KAOS_LEASE_OP_TRAP, l, 1 << KAOS_TRAP_FN_CLOCK_SET), KAOS_OK, "the clock only");
+	is(fn(clock, KAOS_TRAP_FN_SYSTEM_OFF), KAOS_NO_RIGHTS, "a trap called what it may not");
+	is(fn(clock, KAOS_TRAP_FN_PROBE), KAOS_NO_RIGHTS, "nor may it ask");
+	is(fn(all, 7), KAOS_INVALID, "function 7");
+	CHECK(r.k.resets.empty());
+	for (const bool broken : {false, true}) {
+		r.k.srst_broken = broken;
+		for (uint64_t f = 0; f <= 6; f++) {
+			const bool there = f == 0 || f == 5 || (f <= 2 && !broken);
+			CHECK(is(fn(all, KAOS_TRAP_FN_PROBE, f), KAOS_OK, "a probe") == (there ? 1 : 0));
+		}
+	}
+	is(fn(all, KAOS_TRAP_FN_PROBE, 7), KAOS_INVALID, "a probe of function 7");
+	is(fn(all, KAOS_TRAP_FN_SYSTEM_RESET), KAOS_UNSUPPORTED, "a reset that would hang");
+	CHECK(r.k.resets.empty());
+	r.k.srst_broken = false;
+	is(fn(all, KAOS_TRAP_FN_SYSTEM_RESET, KAOS_RESET_COLD), KAOS_UNSUPPORTED, "refused");
+	is(fn(all, KAOS_TRAP_FN_SYSTEM_RESET, KAOS_RESET_WARM), KAOS_UNSUPPORTED, "refused");
+	is(fn(all, KAOS_TRAP_FN_SYSTEM_RESET, 2), KAOS_INVALID, "a reset that is none");
+	is(fn(all, KAOS_TRAP_FN_SYSTEM_OFF), KAOS_UNSUPPORTED, "refused");
+	CHECK(r.k.resets == std::vector<uint32_t>({1, 2, 0}));
+	is(fn(all, KAOS_TRAP_FN_WARM_BOOT), KAOS_UNSUPPORTED, "not built");
+	is(fn(all, KAOS_TRAP_FN_TRACE), KAOS_UNSUPPORTED, "not built");
+	is(fn(clock, KAOS_TRAP_FN_CLOCK_SET, 5, 1'000'000'000), KAOS_INVALID, "too many ns");
+	CHECK(kaos_support_utc(&r.k.support_page).seconds == 0);
+	const uint64_t before = m.time_now();
+	is(fn(clock, KAOS_TRAP_FN_CLOCK_SET, 1'800'000'000, 999'999'999), KAOS_OK, "the clock");
+	const kaos_utc u = kaos_support_utc(&r.k.support_page);
+	CHECK(u.seconds == 1'800'000'000 && u.nanoseconds == 999'999'999 && u.ticks_at >= before &&
+	      u.ticks_at <= m.time_now() && r.k.support_page.utc_seq == 2);
+	is(op(KAOS_LEASE_OP_DESTROY_DERIVED, l, all), KAOS_OK, "its end");
+	is(fn(all, KAOS_TRAP_FN_PROBE), KAOS_REVOKED, "and nothing after it");
+	is(op(KAOS_LEASE_OP_END, l), KAOS_BUSY, "END");
+	is(fn(clock, KAOS_TRAP_FN_CLOCK_SET, 1, 1), KAOS_REVOKED, "nor while quiescing");
+	CHECK(r.all_back());
+}

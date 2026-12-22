@@ -124,6 +124,15 @@ struct alignas(64) StreamSlot {
 static_assert(sizeof(StreamSlot) == 256 && offsetof(StreamSlot, decide) == 96 &&
               offsetof(StreamSlot, reach) == 112);
 
+struct alignas(64) TrapSlot {
+	obj::ObjectHeader header;
+	DerivedLink link;
+	uint32_t mask; // the functions it may call, 1 << KAOS_TRAP_FN_*
+	uint32_t reserved0;
+	uint64_t reserved[4];
+};
+static_assert(sizeof(TrapSlot) == 128);
+
 inline LeaseSlot& lease_of(obj::ObjectHeader& o)
 {
 	return reinterpret_cast<LeaseSlot&>(o);
@@ -140,11 +149,16 @@ inline StreamSlot& stream_of(obj::ObjectHeader& o)
 {
 	return reinterpret_cast<StreamSlot&>(o);
 }
+inline TrapSlot& trap_of(obj::ObjectHeader& o)
+{
+	return reinterpret_cast<TrapSlot&>(o);
+}
 inline DerivedLink& link_of(obj::ObjectHeader& o)
 {
 	return window_of(o).link; // at the same place in every derived kind
 }
 static_assert(offsetof(WindowSlot, link) == offsetof(LineObject, link) &&
-              offsetof(WindowSlot, link) == offsetof(StreamSlot, link));
+              offsetof(WindowSlot, link) == offsetof(StreamSlot, link) &&
+              offsetof(WindowSlot, link) == offsetof(TrapSlot, link));
 
 } // namespace kaos::core::hw

@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A program that sets the clock and turns the machine off.
+file system/init           files/traps      exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init

@@ -150,7 +150,7 @@ ticked.
 | [x] | M9.leases | Leases, windows, lines on the PLIC | L | M6.done, M3.plic, M8.signals, M9.facts, M10.panic | LLD-02.6 |
 | [x] | M9.aia | AIA: APLIC, IMSIC, MSI lines | M | M9.leases | LLD-01.4 |
 | [x] | M9.streams | Direct streams, per-frame loans, the DMA handover | L | M9.leases, M6.faults | LLD-02.6, LLD-01.3 |
-| [ ] | M9.traps | Hardware traps | S | M9.leases, M9.facts, M10.panic | LLD-02.6 |
+| [x] | M9.traps | Hardware traps | S | M9.leases, M9.facts, M10.panic | LLD-02.6 |
 | [ ] | M9.models | `hw.*` models H-3 to H-6 | M | M9.leases, B.model, M9.streams | LLD-02.6 §8.2 |
 | [ ] | M9.virtio | A virtio test driver in user space | M | M9.streams, M8.rings, M9.aia | HLD-02 §4.9 |
 | [ ] | M9.done | **M9: a user-space driver works** | gate | M9.aia, M9.traps, M9.models, M9.virtio | HLD-02 §4.9 |

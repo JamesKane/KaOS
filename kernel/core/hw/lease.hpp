@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// Leases, windows, lines and streams (LLD-02.6 §4.1-§4.7, §4.12).
+// Leases, windows, lines, streams and traps (LLD-02.6 §4.1-§4.7, §4.11, §4.12).
 //
 // A LEASE is the right to a part of the machine, and what is made from it (a window, a line, a
 // stream) is DERIVED: it holds a reference on the lease and is on its list. A lease ends in order.
@@ -43,6 +43,11 @@ concept HwPlatform = wait::WaitPlatform<P> && vm::VmPlatform<P> &&
 	                     { P::platform_fb(fb) } -> std::same_as<void>;
 	                     // What the device `gen` gets at; whether the caches see what it does.
 	                     { P::stream_facts(gen, reach) } -> std::same_as<bool>;
+	                     // Resets the machine or turns it off; returns only if the firmware
+	                     // refuses.
+	                     { P::system_reset_works() } -> std::same_as<bool>;
+	                     { P::system_reset(s) } -> std::same_as<void>;
+	                     { P::clock_set(gen, gen) } -> std::same_as<void>;
 	                     // The controller's side of a line (LLD-01.4 §5.2).
 	                     { P::line_bind(s, s, gen, core) } -> std::same_as<intc::Status>;
 	                     { P::line_ack(s) } -> std::same_as<void>;
@@ -57,6 +62,7 @@ struct HwFlaws {
 	bool ack_unmasks = false;   // an ACK lets the line fire before it takes the last event back
 	bool fire_unpinned = false; // a delivery goes to whatever line is in the slot now
 	bool sever_once = false;    // what the first step leaves is left
+	bool trap_unmasked = false; // a trap calls what its mask has not
 };
 template <class W> consteval HwFlaws hw_flaws_of()
 {
@@ -69,6 +75,9 @@ template <class W> consteval HwFlaws hw_flaws_of()
 #endif
 #ifdef KAOS_HW_FLAW_SEVER_ONCE
 		f.sever_once = true;
+#endif
+#ifdef KAOS_HW_FLAW_TRAP_UNMASKED
+		f.trap_unmasked = true;
 #endif
 #ifdef KAOS_HW_FLAW_FIRE_UNPINNED
 		f.fire_unpinned = true;
@@ -115,6 +124,12 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		    .on_kill = line_killed, .teardown_small = nothing_waits, .teardown_step = line_ends};
 		K::ops[kStream] = {
 		    .on_kill = stream_killed, .teardown_small = stream_quiet, .teardown_step = stream_ends};
+		K::ops[kTrap] = {.on_kill = unlink,
+		                 .teardown_small = nothing_waits,
+		                 .teardown_step = [](obj::ObjectHeader& o) {
+			                 derived_gone(o);
+			                 return true;
+		                 }};
 		Wait::sources[kLease] = {
 		    .right = KAOS_RIGHT_INSPECT,
 		    .head = [](obj::ObjectHeader& o) { return &lease_of(o).watch_head; },
@@ -259,6 +274,72 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 			return uint32_t(s);
 		}
 		return uint32_t(give(made, kStreamRights, into, h));
+	}
+
+	// ---- Traps (§4.11) -----------------------------------------------------------------------
+
+	static constexpr uint32_t kTrapRights =
+	    uint32_t{KAOS_RIGHT_GRANT} | KAOS_RIGHT_INSPECT | KAOS_RIGHT_CALL;
+	static constexpr uint64_t kTrapFns = uint64_t{2} << KAOS_TRAP_FN_FW_REG;
+
+	static uint32_t trap(uint32_t core, uint32_t owner, const Pinned& lease, uint64_t mask,
+	                     obj::CapTable& into, uint64_t& h)
+	{
+		if (mask >= kTrapFns) {
+			return KAOS_INVALID;
+		}
+		if ((mask >> KAOS_TRAP_FN_FW_REG & 1) != 0) {
+			return KAOS_UNSUPPORTED; // Q-01.2
+		}
+		Pinned made;
+		if (const Status s = make<TrapSlot>(
+		        core, owner, lease, kTrap, false, [&](TrapSlot& x) { x.mask = uint32_t(mask); },
+		        made);
+		    s != Status::ok) {
+			return uint32_t(s);
+		}
+		return uint32_t(give(made, kTrapRights, into, h));
+	}
+	static uint32_t trap_call(const Pinned& trap, uint64_t fn, uint64_t a, uint64_t b, uint64_t& r)
+	{
+		const TrapSlot& x = trap_of(*trap.obj);
+		if (state(lease_at(x.link)) != LeaseState::Held) {
+			return KAOS_REVOKED;
+		}
+		if (fn > KAOS_TRAP_FN_FW_REG) {
+			return KAOS_INVALID;
+		}
+		if ((x.mask >> fn & 1) == 0 && !kFlaws.trap_unmasked) {
+			return KAOS_NO_RIGHTS;
+		}
+		switch (fn) {
+		case KAOS_TRAP_FN_PROBE:
+			if (a > KAOS_TRAP_FN_FW_REG) {
+				return KAOS_INVALID;
+			}
+			r = a == KAOS_TRAP_FN_PROBE || a == KAOS_TRAP_FN_CLOCK_SET ||
+			    ((a == KAOS_TRAP_FN_SYSTEM_RESET || a == KAOS_TRAP_FN_SYSTEM_OFF) &&
+			     P::system_reset_works());
+			return KAOS_OK;
+		case KAOS_TRAP_FN_SYSTEM_RESET:
+			if (a > KAOS_RESET_WARM) {
+				return KAOS_INVALID;
+			}
+			[[fallthrough]];
+		case KAOS_TRAP_FN_SYSTEM_OFF:
+			if (P::system_reset_works()) {
+				P::system_reset(fn == KAOS_TRAP_FN_SYSTEM_OFF ? 0 : a == KAOS_RESET_WARM ? 2 : 1);
+			}
+			return KAOS_UNSUPPORTED;
+		case KAOS_TRAP_FN_CLOCK_SET:
+			if (b >= 1'000'000'000) {
+				return KAOS_INVALID;
+			}
+			P::clock_set(a, b);
+			return KAOS_OK;
+		default: // the warm boot and the sampler are not built
+			return KAOS_UNSUPPORTED;
+		}
 	}
 
 	// ---- Streams (§4.7) ----------------------------------------------------------------------
@@ -509,7 +590,7 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 	static constexpr HwFlaws kFlaws = hw_flaws_of<W>();
 	static constexpr uint8_t kLease = uint8_t(obj::Kind::lease),
 	                         kWindow = uint8_t(obj::Kind::window), kLine = uint8_t(obj::Kind::line),
-	                         kStream = uint8_t(obj::Kind::stream);
+	                         kStream = uint8_t(obj::Kind::stream), kTrap = uint8_t(obj::Kind::trap);
 	using Attached = Attachments<P>;
 
 	static Kernel& k() { return P::objects(); }

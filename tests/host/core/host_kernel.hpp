@@ -252,6 +252,12 @@ class HostKernel
 		static void console_resume() { g->console_yields--; }
 		static uint64_t lease_quiesce_ns() { return g->quiesce_ns; }
 		static void platform_fb(kaos_platform_fb&) {}
+		static bool system_reset_works() { return !g->srst_broken; }
+		static void system_reset(uint32_t type) { g->resets.push_back(type); }
+		static void clock_set(uint64_t s, uint64_t ns)
+		{
+			core::publish_utc<World>(g->support_page, s, ns, g->m.time_now());
+		}
 		static bool stream_facts(uint64_t device_id, core::hw::Reach& reach)
 		{
 			reach = g->reach;
@@ -323,6 +329,9 @@ class HostKernel
 	uint64_t kernel_owned = 0x0C00'0000, console_at = 0x1000'0000, quiesce_ns = 50'000'000;
 	bool svpbmt = false;
 	core::hw::Reach reach{.nwin = 1, .reserved = 0, .win = {{0, ~uint64_t{0}, 0}, {}}};
+	bool srst_broken = false;     // the board's
+	std::vector<uint32_t> resets; // what the firmware was asked for, and did not do
+	kaos_support_page support_page{};
 	uint64_t noncoherent = ~uint64_t{0}; // the device the caches do not see
 	std::atomic<int> console_yields = 0;
 	std::function<void(core::intc::LineSlot&)> before_fired; // its owner read, and not yet pinned

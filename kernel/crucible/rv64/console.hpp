@@ -38,6 +38,7 @@ void uart_thre_irq(bool on);
 
 void write(const char* s, u32 n);
 void puts(const char* s);
+void drain(); // until the UART has sent the last of it: before a reset
 void puthex(u64 v);
 [[gnu::format(printf, 1, 2)]] void printf(const char* fmt, ...);
 // HLD-01 §4.11: a program has a window on the UART. From yield's return the kernel writes to the
