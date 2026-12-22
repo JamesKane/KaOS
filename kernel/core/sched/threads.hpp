@@ -228,6 +228,13 @@ template <ThreadPlatform P> class Threads
 		__atomic_store_n(reinterpret_cast<uint8_t*>(&t.state), uint8_t(s), __ATOMIC_RELEASE);
 	}
 
+	// A thread's hold on its context ends.
+	static void unbind(SchedContextSlot& sc)
+	{
+		W::fetch_add32(&sc.bound_threads, ~uint32_t{0}, Order::relaxed);
+		drop_context(sc);
+	}
+
   private:
 	template <class Slot> static void zero_body(Slot& s)
 	{
@@ -290,11 +297,6 @@ template <ThreadPlatform P> class Threads
 			set_state(t, State::Exited);
 		}
 		unbind(context_at(t.sched));
-	}
-	static void unbind(SchedContextSlot& sc)
-	{
-		W::fetch_add32(&sc.bound_threads, ~uint32_t{0}, Order::relaxed);
-		drop_context(sc);
 	}
 	static void drop_context(SchedContextSlot& sc)
 	{

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The scheduler with real threads (LLD-02.5 §8): FP state that follows a thread between two cores
+# (LLD-01.2 §8 "Lazy restore", D-63), kills of a spinning, a waiting and an unstarted thread, and
+# eight spinning threads at two weights whose shares must come within 5 % over 5 s. The time from a
+# wake to the run on another core is only recorded. The control: a core takes the FP registers it
+# holds for the thread's though the thread has run elsewhere since.
+configs   virt-plic-4
+kernel    debug
+timeout   60
+cmdline   kaos.test.sched=fair
+expect    ^KaOS sched: cores=4 hops=1000 fp=ok wake_ns=[0-9]+ worst=[0-9]+ fair=ok selftest=ok$   within 40
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   stale-fp kernel flaw cmdline+ kaos.test.stale=1 because fp=STALE

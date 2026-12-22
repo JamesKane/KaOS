@@ -22,8 +22,8 @@ using std::uint32_t;
 using std::uint64_t;
 using std::uint8_t;
 
-using Idx = uint32_t; // an arena index
-inline constexpr Idx kNull = 0xFFFF'FFFF;
+using Idx = uint32_t;           // an arena index
+inline constexpr Idx kNull = 0; // no arena gives out index 0, so a zeroed record has no links
 
 // ---- §2 --------------------------------------------------------------------------------------
 inline constexpr uint32_t kPrioMax = 255;
@@ -118,10 +118,12 @@ struct RbLink { // indices into one arena; the colour is bit 31 of parent_colour
 static_assert(sizeof(RbLink) == 12);
 
 // ---- §3.2 ------------------------------------------------------------------------------------
-inline constexpr uint8_t kOnCore = 1 << 0, kWokenEarly = 1 << 1; // sflags2
-inline constexpr uint8_t kOnRq = 1 << 0, kKernelThread = 1 << 1, kPinned = 1 << 2, kDying = 1 << 3,
-                         kStopPending = 1 << 4, kTimerArmed = 1 << 6,
-                         kWakePreempt = 1 << 7; // tflags
+// Each group of flags is written under one lock, or never again.
+inline constexpr uint8_t kOnCore = 1 << 0, kWokenEarly = 1 << 1,
+                         kOnRq = 1 << 2;    // sflags2: the core lock of `core`
+inline constexpr uint16_t kNoCore = 0xFFFF; // `core`: between its waker and a queue
+inline constexpr uint8_t kKernelThread = 1 << 1, kPinned = 1 << 2; // tflags: at creation
+inline constexpr uint32_t kDying = 1 << 0, kStopPending = 1 << 1;  // orders: atomic
 
 struct alignas(64) ThreadSlot {
 	ObjectHeader header;
@@ -147,10 +149,11 @@ struct alignas(64) ThreadSlot {
 	uint32_t kfn;
 	uint64_t timer_expiry;
 	RbLink timer_link;
-	uint8_t timer_kind;
+	uint8_t timer_kind; // 0: not in a timer tree
 	uint8_t reserved1[3];
 	uint64_t timer_serial;
-	uint64_t reserved2;
+	Idx bind_next;   // sched BIND: the context from the next enqueue on; atomic, holds a reference
+	uint32_t orders; // kDying, kStopPending: set under the thread lock, read anywhere
 	Idx queue_next;
 	Idx queue_prev;
 	uint64_t wait_cookie;
@@ -167,7 +170,9 @@ struct alignas(64) ThreadSlot {
 	uint8_t waits[32]; // LLD-02.9 §3.6
 	Idx domain_next;   // the domain's threads that have not exited, under its life lock
 	Idx domain_prev;
-	uint8_t reserved3[128];
+	uint64_t quantum_left; // a preempted Fixed thread's: the rest of its turn
+	uint64_t left_at;      // ns: when it last left a core to wait
+	uint8_t reserved3[112];
 	uint8_t reserved4[512]; // LLD-02.2, LLD-02.4
 };
 static_assert(sizeof(ThreadSlot) == 1024);
@@ -212,7 +217,7 @@ struct alignas(64) SchedContextSlot {
 	uint16_t reserved0;
 	uint64_t refill_expiry;
 	RbLink refill_link;
-	uint8_t refill_kind;
+	uint8_t refill_kind; // 0: not in a timer tree
 	uint8_t reserved1[3];
 	uint32_t bound_threads;
 	uint32_t class_mask;
@@ -221,7 +226,9 @@ struct alignas(64) SchedContextSlot {
 	Idx miss_signal;
 	uint32_t admitted_core;
 	uint64_t util_ppm;
-	uint8_t reserved2[64];
+	Idx throttled_tail;    // the list is a FIFO, under ctx_lock
+	uint32_t release_left; // threads the last refill still has to release
+	uint8_t reserved2[56];
 };
 static_assert(sizeof(SchedContextSlot) == 256);
 static_assert(offsetof(SchedContextSlot, kind) == 64 && offsetof(SchedContextSlot, weight) == 68 &&

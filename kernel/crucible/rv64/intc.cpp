@@ -11,6 +11,7 @@
 #include "kmem.hpp"
 #include "kspace.hpp"
 #include "ktest_kernel.hpp"
+#include "kthreads.hpp"
 #include "kworld.hpp"
 #include "sbi.hpp"
 #include "sv/space.hpp"
@@ -149,8 +150,9 @@ struct KernelIntcPlatform {
 		io_full_fence(); // the clear before the word is read
 	}
 	void answer_remote() { g_tlb.answer_remote(); }
-	void note_kick() // LLD-02.5: M5.sched
+	void note_kick()
 	{
+		KernelSched::on_kick(self());
 #if KAOS_DEBUG
 		if (g_kick_test != nullptr) {
 			g_kick_test();

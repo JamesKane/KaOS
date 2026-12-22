@@ -16,6 +16,7 @@
 #include "kmem.hpp"
 #include "kspace.hpp"
 #include "ktest_kernel.hpp"
+#include "kthreads.hpp"
 #include "sbi.hpp"
 #include "time.hpp"
 #include "trap_kernel.hpp"
@@ -217,27 +218,6 @@ void overflow_core1(u32 core)
 }
 #endif
 
-// The scheduler's idle loop replaces this (D-86). SIE is 0: an interrupt only wakes wfi, and one
-// that is already pending keeps it from sleeping, so nothing sent before it is missed.
-[[noreturn]] void idle([[maybe_unused]] u32 core)
-{
-#if KAOS_DEBUG
-	u64 seen = 0;
-#endif
-	for (;;) {
-#if KAOS_DEBUG
-		if (const u64 seq = __atomic_load_n(&g_work_seq, __ATOMIC_ACQUIRE); seq != seen) {
-			seen = seq;
-			g_work(core);
-			__atomic_fetch_add(&g_work_done, 1, __ATOMIC_RELEASE);
-		}
-#endif
-		g_tlb.answer_remote(); // never sleep on a request (LLD-01.5 §4.7)
-		asm volatile("wfi");
-		intc_dispatch(read_sip());
-	}
-}
-
 } // namespace
 
 void percore_init(const boot::BootFacts& f)
@@ -284,6 +264,17 @@ u64 started_cores()
 }
 
 #if KAOS_DEBUG
+void idle_work(u32 core)
+{
+	static constinit u64 seen[layout::MAX_CORES]{};
+	if (const u64 seq = __atomic_load_n(&g_work_seq, __ATOMIC_ACQUIRE);
+	    core != 0 && seq != seen[core]) {
+		seen[core] = seq;
+		g_work(core);
+		__atomic_fetch_add(&g_work_done, 1, __ATOMIC_RELEASE);
+	}
+}
+
 u32 on_each_core(void (*fn)(u32 core))
 {
 	const u32 others = u32(__builtin_popcountll(started_cores())) - 1;
@@ -381,6 +372,7 @@ extern "C" [[noreturn]] void secondary_main(u64 hartid, Core* core)
 		__atomic_store_n(&b.status, u64(StartBad), __ATOMIC_RELEASE);
 		hart_stop();
 	}
+	KernelSched::core_init(u32(core->index)); // from StartUp on, threads may be placed here
 	__atomic_store_n(&b.status, u64(StartUp), __ATOMIC_RELEASE);
-	idle(u32(core->index));
+	KernelPlatform::schedule(u32(core->index));
 }

@@ -99,6 +99,14 @@ const char* memory_selftest(const BootMemory& bm)
 
 } // namespace
 
+namespace kaos::crucible {
+[[noreturn]] void boot_finish()
+{
+	sched_selftest(g_facts);
+	KernelPlatform::schedule(0);
+}
+} // namespace kaos::crucible
+
 extern "C" {
 
 alignas(4096) Core g_core0;
@@ -220,6 +228,7 @@ namespace {
 	intc_selftest(g_facts);
 	shoot_selftest(g_facts, probe.asid_bits);
 	objects_selftest(g_facts);
+	KernelSched::core_init(0);
 	threads_init();
 	trap_selftest(g_core0, g_facts, probe.cache);
 }

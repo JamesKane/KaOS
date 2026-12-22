@@ -427,3 +427,20 @@ foreach(c "carry;KAOS_LOCK_FLAW_CARRY;ticket;wrap;the served half carried into t
   add_test(NAME threads_test.control-${name} COMMAND $<TARGET_FILE:threads_test_flaw_${name}> --suite ${suite} --case ${case})
   set_tests_properties(threads_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
+
+# ---- M5.sched: the scheduler on Crucible-Host (LLD-02.5 §8). ----
+kaos_add_ktest(sched_test SOURCES ${S}/tests/host/core/sched_test.cpp LIBS kaos_core_host LABELS h1)
+foreach(c "recolour;KAOS_RB_FLAW_NO_RECOLOUR;rbtree;reference;reference FAIL .*deep"
+          "tail;KAOS_SCHED_FLAW_TAIL;sched;fixed_order;sched/fixed_order FAIL"
+          "weight;KAOS_SCHED_FLAW_WEIGHT;sched;ts_share;the shares are not 1 : 2"
+          "lag;KAOS_SCHED_FLAW_LAG;sched;sleeper_bound;the sleeper took more than its bonus"
+          "epoch;KAOS_SCHED_FLAW_EPOCH;sched;budget_epoch;a slice of the old period added to the new budget"
+          "idle;KAOS_SCHED_FLAW_IDLE;threaded;ping_pong_pinned;a core sleeps with a thread to run"
+          "on-core;KAOS_SCHED_FLAW_ON_CORE;threaded;ping_pong_free;a thread ran before its last core had saved it")
+  list(POP_FRONT c name def suite case regex)
+  add_executable(sched_test_flaw_${name} ${S}/tests/host/core/sched_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(sched_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
+  target_compile_definitions(sched_test_flaw_${name} PRIVATE ${def}=1)
+  add_test(NAME sched_test.control-${name} COMMAND $<TARGET_FILE:sched_test_flaw_${name}> --suite ${suite} --case ${case})
+  set_tests_properties(sched_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()

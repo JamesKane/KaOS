@@ -171,6 +171,11 @@ void ctx_enter(Core& c, const ThreadContext& t, u64 koid)
 		x.fp = OWNER_IS_ZERO; // fp_zero skipped
 	}
 #endif
+#if KAOS_TRAP_FLAWS
+	if (g_trap_flaw == 10 && x.fp.koid == koid) {
+		x.fp.serial = t.fp_serial; // the owner by koid alone
+	}
+#endif
 	rv64::ctx_enter(hw, x, t, koid);
 	store(c, x);
 }

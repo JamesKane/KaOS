@@ -299,7 +299,8 @@ void end_threads()
 	print_bool(" svpbmt=", g_cache.svpbmt);
 	sbi_early::puts(" selftest=ok\r\n");
 	end_threads();
-	park_forever();
+	set_trap_tap(nullptr);
+	boot_finish();
 }
 
 // D-41: the timer among the round trip's trap kinds. 1: at ua_timer1, arm the compare 5 ms

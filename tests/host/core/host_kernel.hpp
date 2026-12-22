@@ -19,6 +19,7 @@
 #include <kaos/sync/native_world.hpp>
 #include <mm/tlb.hpp>
 #include <mutex>
+#include <sched/scheduler.hpp>
 #include <string>
 #include <thread>
 #include <vector>
@@ -106,8 +107,35 @@ class HostKernel
 			g->on_fault(core, t, c);
 		}
 		static void schedule(uint32_t core) { g->schedule(core); }
+
+		// The scheduler's.
+		static core::sched::SchedCore& sched_core(uint32_t core) { return g->sched_cores_[core]; }
+		static uint64_t started() { return g->started; }
+		static uint64_t now_ns() { return core::time::ticks_to_ns(g->clock_, g->m.time_now()); }
+		static void timer_arm(uint64_t ns)
+		{
+			g->m.timer_arm(core::time::ns_to_ticks(g->clock_, ns));
+		}
+		static void kick(uint32_t core) { g->m.send_ipi(uint64_t{1} << core, host::Ipi::kick); }
+		static void set_current(uint32_t core, core::sched::ThreadSlot* t) { g->current[core] = t; }
+		static void save(uint32_t core, core::sched::ThreadSlot& t) { g->save(core, t); }
+		static void resume(uint32_t core, core::sched::ThreadSlot& t) { g->resume(core, t); }
+		static bool idle(uint32_t)
+		{
+			g->m.idle();
+			return false;
+		}
+		static void poll(uint32_t) {}
+		static kaos_core_load& load(uint32_t core) { return g->loads[core]; }
+		static void write_exit_word(core::sched::ThreadSlot& t)
+		{
+			g->tlb.enter_space(Threads::domain_at(t.domain).space);
+			const uint32_t one = 1;
+			(void)g->m.user_copy_to(t.exit_word, &one, 4);
+		}
 	};
 	using Threads = core::sched::Threads<P>;
+	using Sched = core::sched::Scheduler<P>;
 
 	host::HostMachine& m;
 
@@ -181,6 +209,26 @@ class HostKernel
 		K::domain = {};
 		g = nullptr;
 	}
+
+	// The kernel's scheduler on every core, instead of a test's own `schedule`.
+	void use_scheduler()
+	{
+		Sched::init();
+		for (uint32_t c = 0; c < kernel.cores; c++) {
+			Sched::core_init(c);
+		}
+		schedule = Sched::schedule;
+		on_timer = Sched::on_timer;
+		on_kick = Sched::on_kick;
+		if (m.config().mode != host::Mode::threaded) { // there a wake may be on its way
+			m.set_queue_length(Sched::queue_length);
+		}
+		for (uint32_t c = 0; c < kernel.cores; c++) {
+			m.on_core(c, [&] { Sched::schedule(c); });
+		}
+	}
+	std::array<kaos_core_load, 64> loads{};
+	std::atomic<uint32_t> resumed_unsaved = 0; // a thread ran while another core still had it
 
 	// ---- What a test sets ----
 	std::function<void(uint32_t, core::sched::ThreadSlot&, crucible::Frame&)> on_call =
@@ -362,6 +410,10 @@ class HostKernel
 	void resume(uint32_t core, core::sched::ThreadSlot& t)
 	{
 		current[core] = &t;
+		for (uint32_t c = 0; c < kernel.cores; c++) {
+			resumed_unsaved += c != core && loaded_[c].load() == &t;
+		}
+		loaded_[core] = &t;
 		Threads::set_state(t, core::sched::State::Running);
 		sv::Space& s = Threads::domain_at(t.domain).space;
 		if (core_tlbs_[core].loaded_space != reinterpret_cast<uint64_t>(&s)) {
@@ -371,9 +423,22 @@ class HostKernel
 		m.resume_user(core, Threads::saved(t).frame);
 	}
 
+	void save(uint32_t core, core::sched::ThreadSlot& t)
+	{
+		for (int i = 0; slow_save && i < 50; i++) {
+			std::this_thread::yield();
+		}
+		core::sched::ThreadSlot* mine = &t;
+		loaded_[core].compare_exchange_strong(mine, nullptr);
+	}
+	bool slow_save = false;
+
 	static inline HostKernel* g = nullptr;
 
   private:
+	std::array<std::atomic<core::sched::ThreadSlot*>, 64> loaded_{}; // whose registers a core has
+	std::array<core::sched::SchedCore, 64> sched_cores_{};
+	core::time::Clock clock_ = core::time::clock_for(m.config().timebase_hz);
 	std::mutex frames_mu_;
 	std::vector<uint64_t> free_;
 	uint64_t next_ = 0, end_ = 0;
@@ -384,6 +449,6 @@ class HostKernel
 	std::array<std::byte*, obj::kArenaCount> memory_{};
 	std::array<obj::ReclaimQueue, 64> reclaim_{};
 };
-static_assert(core::EntryPlatform<HostKernel::P>);
+static_assert(core::EntryPlatform<HostKernel::P> && core::sched::SchedPlatform<HostKernel::P>);
 
 } // namespace kaos::hosttest

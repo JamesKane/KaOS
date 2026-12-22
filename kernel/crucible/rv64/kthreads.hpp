@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// The kernel core's platform on RV64: what kernel/core's templates (threads.hpp, enter.hpp) ask
-// of the frame allocator, the address spaces, the core records and the trap path.
+// The kernel core's platform on RV64: what kernel/core's templates (threads.hpp, scheduler.hpp,
+// enter.hpp) ask of the frame allocator, the address spaces, the core records, the clock and the
+// trap path.
 #pragma once
 
+#include "intc.hpp"
 #include "kspace.hpp"
 #include "objects.hpp"
+#include "time.hpp"
 #include "trap_kernel.hpp"
 
 #include <enter.hpp>
+#include <sched/scheduler.hpp>
 
 namespace kaos::crucible {
 
@@ -47,10 +51,47 @@ struct KernelPlatform {
 	static void on_interrupt(u32, const Cause&) {} // trap_user has dispatched it
 	static void on_fault(u32 core, ThreadSlot& t, const Cause& c);
 	[[noreturn]] static void schedule(u32 core);
+
+	// The scheduler's.
+	static core::sched::SchedCore& sched_core(u32 core)
+	{
+		static_assert(sizeof(core::sched::SchedCore) == sizeof(Core::sched_) &&
+		              core::sched::kSchedCoreOffset == CORE_SCHED);
+		return *reinterpret_cast<core::sched::SchedCore*>(core_record(core).sched_);
+	}
+	static u64 started() { return started_cores(); }
+	static u64 now_ns() { return core_clock().now(); }
+	static void timer_arm(u64 ns) { core_clock().arm(ns); }
+	static void kick(u32 core) { send_ipi(u64(1) << core, IpiKind::Kick); }
+	static void set_current(u32, ThreadSlot* t) { this_core().current = reinterpret_cast<uptr>(t); }
+	static void save(u32, ThreadSlot& t) { ctx_leave(this_core(), t); }
+	[[noreturn]] static void resume(u32, ThreadSlot& t)
+	{
+		const auto k = ExitKind(t.exit_kind);
+		t.exit_kind = u8(ExitKind::Full);
+		exit_to_user(this_core(), t, k);
+	}
+	static bool idle(u32 core);
+	static void poll(u32 core);
+	static kaos_core_load& load(u32 core);
+	static void write_exit_word(ThreadSlot& t);
 };
 using KernelThreads = core::sched::Threads<KernelPlatform>;
+using KernelSched = core::sched::Scheduler<KernelPlatform>;
 
 // The kinds' hooks. After objects_selftest, which uses the kinds bare.
 void threads_init();
+
+#if KAOS_DEBUG
+// The scheduler's self-test takes its program's calls before the dispatch. True: it was one.
+using TestCall = bool (*)(u32 core, ThreadSlot&, Frame&);
+void set_test_call(TestCall fn);
+// Starts its threads; they report when core 0 has gone on into the scheduler.
+void sched_selftest(const boot::BootFacts& f);
+#else
+inline void sched_selftest(const boot::BootFacts&)
+{
+}
+#endif
 
 } // namespace kaos::crucible

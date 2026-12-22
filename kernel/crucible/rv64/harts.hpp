@@ -61,6 +61,11 @@ u64 started_cores(); // bit i: core i is up
 // Until the scheduler (M5.sched): runs `fn(core)` on every started core at once, core 0 being
 // the caller; returns their number when all are done. A kick wakes the idle ones.
 u32 on_each_core(void (*fn)(u32 core));
+void idle_work(u32 core); // the secondaries' part of it, from the idle loop
+#else
+inline void idle_work(u32)
+{
+}
 #endif
 
 // The words of a start block (§3.5).

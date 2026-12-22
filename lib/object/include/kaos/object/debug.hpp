@@ -46,7 +46,8 @@ concept DebugWorld = requires(u32* p, u32 v, const char* what, const ObjectHeade
 
 // §7.1's ranks.
 inline constexpr u32 kRankSpace = 10, kRankLife = 20, kRankTable = 30, kRankGraph = 35,
-                     kRankObject = 40, kRankDeadline = 50, kRankCore = 60, kRankLeaf = 90;
+                     kRankObject = 40, kRankDeadline = 50, kRankCore = 60, kRankContext = 85,
+                     kRankLeaf = 90;
 
 // Before the world's lock spins, and before its unlock.
 template <DebugWorld W> void note_lock(const void* lock, u32 rank)

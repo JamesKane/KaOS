@@ -101,7 +101,7 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | M5.threads | Domains and threads; U-mode entry and exit | L | M3.done, M4.done | LLD-01.2, LLD-02.5 |
-| [ ] | M5.sched | Scheduler: run queues, `Fixed` and `Timeshare`, block, wake, placement | L | M5.threads, M3.plic, M2.timer, M3.harts | LLD-02.5 |
+| [x] | M5.sched | Scheduler: run queues, `Fixed` and `Timeshare`, block, wake, placement | L | M5.threads, M3.plic, M2.timer, M3.harts | LLD-02.5 |
 | [ ] | M5.reclaim | The per-core reclaim queue and reclaim thread (on a `Fixed` context); scenario O-10, reclaim with a helper | M | M5.sched, M4.done, B.model | LLD-02.3 §4.7, LLD-02.5 §4.8 |
 | [ ] | M5.calls | Call dispatch and the support page | M | B.abi, M5.threads, M5.sched, M3.harts | LLD-02.1 |
 | [ ] | M5.initspec | Reconcile how the kernel finds `init`: LLD-02.1 §4.8 loads the entry LLD-01.7 marks as the init program; LLD-01.7 §4.1 says the kernel reads no entry and links only `validate_header` and `xxh64` | S | P0.exit | LLD-02.1 §4.8, LLD-01.7 §4.1 |
@@ -348,7 +348,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-60 | open | M1.qtest | `tests/qemu/release-boot.qtest`: the release kernel boots `init` and reaches `KAOS DONE status=0` on every configuration, with its `debug-kernel` control (LLD-12.6 §8, §4.15); `release.qtest` holds the no-`KTEST` half until then | M12.variants |
 | D-61 | closed | M2.timer | Each core's `CoreClock` in its core record (LLD-02.5 §3.5's `armed`), with `timer_init` and `sie.STIE` on every hart; core 0's is a static until then (LLD-01.2 §4.14). Done: `core_clock()` at offset 2624, `timer_init` on each hart; the debug kernel fires each secondary's compare | M3.harts |
 | D-62 | open | M2.timer | The support page's `timebase_hz`, `ticks_to_ns_mult` and `ticks_to_ns_shift` (LLD-02.1 §4.9, offsets 0x028-0x038) from `core_clock().clock()` (LLD-01.2 §4.14) | M5.calls |
-| D-63 | open | M2.trap | The two-core lazy-restore test: a thread migrating A → B → A with an FP change on B sees it on A (LLD-01.2 §8); needs placement | M5.sched |
+| D-63 | closed | M2.trap | The two-core lazy-restore test: a thread migrating A → B → A with an FP change on B sees it on A (LLD-01.2 §8); needs placement. Done: `sched.qtest`, with its control (LLD-02.5 §5.2) | M5.sched |
 | D-64 | open | M3.plic | `ipi_all_pairs` on `aia=aplic-imsic`: IPIs through the IMSIC (`IMSIC_SETEIPNUM_LE`, LLD-01.4 §4.6.1, §8) | M9.aia |
 | D-65 | open | M3.plic | `intc_destroy_race`: destroying a `Line` while it fires leaks no pin (LLD-01.4 §8); needs `Line` objects | M9.leases |
 | D-66 | open | M3.plic | `intc_virtio_qemu`: a user-space virtio-blk test driver's interrupts (LLD-01.4 §8) | M9.virtio |
@@ -371,7 +371,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-83 | open | M2.barriers | The weaker fence's 10⁶ runs and the litmus results on the K3 (LLD-01.3 §8.4) | P4.k3 |
 | D-84 | open | P4.audio | The 5 ms glitch test while the board builds LLVM on every core for an hour (HLD-08 §7) | P5.build |
 | D-85 | closed | M1.entry | `boot-qemu-lottery` (LLD-01.1 §8): a tiny test firmware releases every hart into `_start` at once; one banner, `lottery=4` reported. Done: `release-all.S`, `boot-qemu-lottery.qtest` | M3.plic |
-| D-86 | open | M3.harts | The secondaries' `wfi` loop at the end of `secondary_main` replaced by joining the scheduler (LLD-01.1 §4.7) | M5.sched |
-| D-87 | open | M4.boot | `step_end()` before a thread blocks or parks, on entry to every wait, and at a `Restart` (LLD-02.3 §4.16 rules 3 to 5) | M5.sched |
+| D-86 | closed | M3.harts | The secondaries' `wfi` loop at the end of `secondary_main` replaced by joining the scheduler (LLD-01.1 §4.7). Done: every hart ends its boot in `schedule`; the wait is `KernelPlatform::idle` | M5.sched |
+| D-87 | closed | M4.boot | `step_end()` before a thread blocks or parks, on entry to every wait, and at a `Restart` (LLD-02.3 §4.16 rules 3 to 5). Done: in `block`, `schedule` and `exit_to_user` | M5.sched |
 | D-88 | open | M3.plic | `INTC_STRAY`: each core's `stray` and `claims` counts, printed at a `debug` request (LLD-01.4 §5.3) | M10.debug |
 | D-89 | open | M3.shoot | `kaos.shootdown=sbi`: SBI `RFENCE` in place of the IPI, to measure one against the other (LLD-01.5 §4.7, Q-LLD-01.5.4) | P2.k1 |

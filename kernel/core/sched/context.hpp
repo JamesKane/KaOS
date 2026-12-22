@@ -73,6 +73,8 @@ inline void context_init(SchedContextSlot& s, const kaos_sched_config& c, uint64
 	s.miss_signal = kNull;
 	s.admitted_core = 0;
 	s.util_ppm = 0;
+	s.throttled_tail = kNull;
+	s.release_left = 0;
 }
 
 } // namespace kaos::core::sched

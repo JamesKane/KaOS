@@ -246,6 +246,7 @@ void HostMachine::fail(std::string s)
 
 bool HostMachine::deliverable(std::uint32_t c) const
 {
+	const Guard g(*this);
 	const HostCore& k = cores_[c];
 	if (!k.started) {
 		return false;
@@ -264,6 +265,7 @@ bool HostMachine::deliverable(std::uint32_t c) const
 
 bool HostMachine::user_ready(std::uint32_t c) const
 {
+	const Guard g(*this);
 	const HostCore& k = cores_[c];
 	if (!k.started || k.user == nullptr) {
 		return false;
@@ -833,6 +835,11 @@ bool HostMachine::start_core(std::uint32_t core, CoreEntry entry)
 void HostMachine::note_frame_free(std::uint64_t pfn)
 {
 	const Guard g(*this);
+	const std::byte* page = phys(pfn << 12, 4096);
+	std::erase_if(bound_, [&](const auto& b) { // a thread ended: its script with it
+		const auto* at = reinterpret_cast<const std::byte*>(b.first);
+		return at >= page && at < page + 4096;
+	});
 	freed_[pfn] = rec_.add(current_, Kind::frame_free, pfn);
 }
 
@@ -926,10 +933,13 @@ void HostMachine::resume_user(std::uint32_t core, rv64::Frame& f)
 	const Guard g(*this);
 	resume_user(core);
 	cores_.at(core).user = &f;
+	if (bound_.contains(&f)) { // else its first resume, as its frame was not freed since
+		return;
+	}
 	if (const auto it = scripts_.find(f.pc); it != scripts_.end() && !it->second.empty()) {
 		bound_[&f] = Script{std::move(it->second.front()), {}, {}, false};
 		it->second.pop_front();
-	} else if (!bound_.contains(&f)) {
+	} else {
 		fail(
 		    fmt("a thread was resumed at pc %#llx, which has no script", (unsigned long long)f.pc));
 	}
