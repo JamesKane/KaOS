@@ -76,9 +76,7 @@ void must(u64 status)
 
 void note_core(u32 me)
 {
-	kaos_thread_info info{};
-	must(call(KAOS_SYS_THREAD_INFO, g_handles[me], reinterpret_cast<u64>(&info)).status);
-	__atomic_fetch_or(&g_cores, 1U << info.last_core, __ATOMIC_RELAXED);
+	__atomic_fetch_or(&g_cores, 1U << core_of(g_handles[me]), __ATOMIC_RELAXED);
 }
 
 void map_round(u32 me, u32 round, u64 pages)
@@ -99,6 +97,7 @@ void map_round(u32 me, u32 round, u64 pages)
 void run(u32 me)
 {
 	u64 reads = 0;
+	(void)spread(me, g_threads, g_handles[me]);
 	for (u32 round = 0; round < kRounds; round++) {
 		const u64 pages = pages_in(round, me);
 		if (pages != 0) {

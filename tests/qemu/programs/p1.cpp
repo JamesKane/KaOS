@@ -79,6 +79,40 @@ u64 now()
 	return t;
 }
 
+u32 core_of(kaos_handle_t thread)
+{
+	kaos_thread_info info{};
+	if (call(KAOS_SYS_THREAD_INFO, thread, reinterpret_cast<u64>(&info)).status != KAOS_OK) {
+		give_up("thread_info");
+	}
+	return info.last_core;
+}
+u32 spread(u32 me, u32 threads, kaos_handle_t self)
+{
+	static u32 turn, word;
+	static u64 taken; // a bit for each core that has its thread
+	constexpr u32 kSpins = 1 << 16;
+	for (u32 n = 1; __atomic_load_n(&turn, __ATOMIC_ACQUIRE) != me; n++) {
+		if (n % kSpins == 0) {
+			yield(); // the one whose turn it is may be on this core
+		}
+	}
+	u32 core = core_of(self);
+	for (u32 tries = 0; (taken >> core & 1) != 0 && tries < 1000; tries++) {
+		const u64 at = kaos_ticks_to_ns(g_support, now()) + 100'000;
+		(void)call(KAOS_SYS_ADDR_WAIT, reinterpret_cast<u64>(&word), 0, at);
+		core = core_of(self);
+	}
+	taken |= u64{1} << core;
+	__atomic_store_n(&turn, me + 1, __ATOMIC_RELEASE);
+	for (u32 n = 1; __atomic_load_n(&turn, __ATOMIC_ACQUIRE) < threads; n++) {
+		if (n % kSpins == 0) {
+			yield();
+		}
+	}
+	return core;
+}
+
 std::int64_t wait(kaos_handle_t thread)
 {
 	kaos_thread_info info{};

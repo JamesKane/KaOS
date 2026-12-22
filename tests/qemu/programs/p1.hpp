@@ -121,6 +121,13 @@ u64 frames_used(); // charged to this program's domain
 void yield();
 u64 now(); // timebase ticks
 
+// A core for each of `threads` threads, which all call this with a number of their own from 0 and a
+// handle to themselves. The kernel puts a thread that wakes on the core with the least to do, and
+// does not move it again (LLD-02.5 §4.7): one that finds itself on another's core sleeps, and wakes
+// elsewhere. The core.
+u32 core_of(kaos_handle_t thread);
+u32 spread(u32 me, u32 threads, kaos_handle_t self);
+
 // The exit code of `thread`, once it has one.
 std::int64_t wait(kaos_handle_t thread);
 // Does a thread that runs `body(a0)`, one of start.S's, get past it?
