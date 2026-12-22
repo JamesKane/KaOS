@@ -29,11 +29,13 @@ set(KAOS_KERNEL_SOURCES
   ${R}/support.cpp
   ${R}/sched_selftest.cpp
   ${R}/calls_selftest.cpp
+  ${R}/vm_selftest.cpp
   ${R}/ktest_kernel.cpp
   ${R}/ktest_cases.cpp
   ${R}/utest.S
   ${R}/usched.S
   ${R}/ucalls.S
+  ${R}/uvm.S
   ${KAOS_SRC}/kernel/core/libc/string.cpp)
 
 # The string functions must not be compiled back into calls to themselves.

@@ -355,6 +355,8 @@ void HostMachine::user_step(std::uint32_t c)
 		UserStep step;
 		if (const std::optional<UserStep> again = std::exchange(s.retry, std::nullopt)) {
 			step = *again;
+		} else if (s.call && (f->flags & FLAG_REWOUND) != 0) {
+			step = *s.call;
 		} else {
 			rv64::Frame seen = *f;
 			if (const std::optional<std::uint64_t> v = std::exchange(s.loaded, std::nullopt)) {
@@ -375,6 +377,7 @@ void HostMachine::user_step(std::uint32_t c)
 				f->x[rv64::reg(10 + i)] = step.args[1 + i];
 			}
 			f->pc += ECALL_LEN;
+			s.call = step;
 			scause = SCAUSE_ECALL_U;
 			break;
 		case UserAction::load:

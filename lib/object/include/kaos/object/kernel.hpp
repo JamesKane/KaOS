@@ -377,6 +377,27 @@ template <ObjectWorld W, KindTable K> class Kernel
 	Status create(u8 kind, u32 owner, Init&& init, u32 rights, CapTable& into, KoidBlock& kb,
 	              u64& h, u32 refs = 1, u64* koid_out = nullptr)
 	{
+		ObjectHeader* o = nullptr;
+		u64 gen = 0;
+		if (Status s = make(kind, owner, init, rights, kb, refs, o, gen, koid_out);
+		    s != Status::ok) {
+			return s;
+		}
+		const u64 koid = W::load(&o->koid, Order::relaxed);
+		if (Status s = table_install<W>(into, kind, index_of(*o), gen, rights, koid, h);
+		    s != Status::ok) {
+			destroy(*o, gen); // never named: ends here, and gives back the charge and the owner
+			return s;
+		}
+		return Status::ok;
+	}
+
+	// The same without the handle: the caller holds the `refs` references, and `install` with
+	// `take_ref` false hands one to a handle (mem_create, which fills its object first).
+	template <class Init>
+	Status make(u8 kind, u32 owner, Init&& init, u32 rights, KoidBlock& kb, u32 refs,
+	            ObjectHeader*& out, u64& gen, u64* koid_out = nullptr)
+	{
 		ArenaDesc* a = arena(kind);
 		if (!a) {
 			return Status::invalid;
@@ -422,11 +443,8 @@ template <ObjectWorld W, KindTable K> class Kernel
 		}
 		// Publish: alive at the generation destroy already moved to. Pins left by late rejected
 		// try_pins stay counted for their owners to give back.
-		const u64 gen = generation(W::fetch_add(&o.state, u64{0} - kDead, Order::release));
-		if (Status s = table_install<W>(into, kind, i, gen, rights, koid, h); s != Status::ok) {
-			destroy(o, gen); // never named: ends here, and gives back the charge and the owner
-			return s;
-		}
+		gen = generation(W::fetch_add(&o.state, u64{0} - kDead, Order::release));
+		out = &o;
 		return Status::ok;
 	}
 

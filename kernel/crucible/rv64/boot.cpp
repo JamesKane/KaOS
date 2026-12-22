@@ -102,7 +102,8 @@ const char* memory_selftest(const BootMemory& bm)
 namespace kaos::crucible {
 [[noreturn]] void boot_finish()
 {
-	calls_selftest(g_facts); // before it: its code is in place at the instruction sync
+	calls_selftest(g_facts); // before it: their code is in place at the instruction sync
+	vm_selftest(g_facts);
 	sched_selftest(g_facts);
 	KernelPlatform::schedule(0);
 }

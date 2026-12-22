@@ -52,8 +52,12 @@ concept ThreadPlatform =
 	    { P::vlenb() } -> std::same_as<uint64_t>;                 // 0: no V
 	    { P::vec_alloc() } -> std::same_as<uint64_t>;             // 32 * vlenb contiguous; 0: none
 	    { P::vec_free(pfn) } -> std::same_as<void>;
+	    { P::vec_frames() } -> std::same_as<uint64_t>; // what vec_alloc gives
 	    { P::space_create(s, domain) } -> std::same_as<bool>;
 	    { P::space_destroy(s) } -> std::same_as<void>;
+	    { P::charge_frames(domain, int64_t{}) } -> std::same_as<void>; // frames_used; 0: nobody's
+	    // One step of the end of a domain's mappings (LLD-02.4 §4.15); true: none is left.
+	    { P::unmap_all(std::declval<DomainSlot&>()) } -> std::same_as<bool>;
 	    {
 		    P::domain_empty(std::declval<DomainSlot&>())
 	    } -> std::same_as<void>; // its last thread went
@@ -134,6 +138,7 @@ template <ThreadPlatform P> class Threads
 			    d.table = table;
 			    d.space = space;
 			    d.space.domain = index_of(o);
+			    W::store(&d.frames_used, space.tables, Order::relaxed); // taken for nobody
 			    d.life = Life::live;
 			    d.authorities = authorities;
 			    made = true;
@@ -169,6 +174,8 @@ template <ThreadPlatform P> class Threads
 			drop_context(sc);
 			return Status::no_memory;
 		}
+		const uint32_t domain = index_of(d.header);
+		P::charge_frames(domain, context_frames(vec));
 		crucible::ThreadContext& ctx = *P::context_at(frame);
 		crucible::ctx_init(ctx, vlenb != 0);
 		ctx.vec_ext = vec;
@@ -195,7 +202,7 @@ template <ThreadPlatform P> class Threads
 		    koid);
 		if (made == nullptr) {
 			unbind(sc);
-			free_frames(ctx);
+			free_frames(domain, ctx);
 			return s;
 		}
 		if (refused) { // born Exited: nobody can start it, and nothing but this ends it
@@ -242,6 +249,11 @@ template <ThreadPlatform P> class Threads
 	// may be freed before this returns unless the caller pins it.
 	static void thread_exited(ThreadSlot& t)
 	{
+		if (t.step_index != 0) { // killed while it filled a Memory (LLD-02.4 §4.7)
+			P::objects().release_ref(P::objects().header(uint8_t(obj::Kind::memory), t.step_index),
+			                         t.step_gen);
+			t.step_index = 0;
+		}
 		const uint64_t gen = obj::generation(W::load(&t.header.state, Order::relaxed));
 		leave(t);
 		P::objects().release_ref(t.header, gen);
@@ -331,8 +343,13 @@ template <ThreadPlatform P> class Threads
 		P::objects().release_ref(sc.header,
 		                         obj::generation(W::load(&sc.header.state, Order::relaxed)));
 	}
-	static void free_frames(crucible::ThreadContext& ctx)
+	static int64_t context_frames(uint64_t vec)
 	{
+		return 1 + (vec != 0 ? int64_t(P::vec_frames()) : 0);
+	}
+	static void free_frames(uint32_t domain, crucible::ThreadContext& ctx)
+	{
+		P::charge_frames(domain, -context_frames(ctx.vec_ext));
 		if (ctx.vec_ext != 0) {
 			P::vec_free(ctx.vec_ext);
 		}
@@ -349,7 +366,7 @@ template <ThreadPlatform P> class Threads
 		if (state(t) != State::Exited) { // its handle could not be installed: it never ran
 			leave(t);
 		}
-		free_frames(saved(t));
+		free_frames(t.domain, saved(t));
 		return true;
 	}
 
@@ -372,8 +389,12 @@ template <ThreadPlatform P> class Threads
 		if (at < end) {
 			return false;
 		}
+		if (!P::unmap_all(d)) {
+			return false;
+		}
 		obj::table_release<W>(d.table);
 		P::space_destroy(d.space);
+		KAOS_WORLD_ASSERT(W, W::load(&d.frames_used, Order::relaxed) == 0);
 		return true;
 	}
 

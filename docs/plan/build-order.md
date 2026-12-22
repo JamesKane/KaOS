@@ -123,8 +123,8 @@ ticked.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | M6.objects | `Zero`, `Eager`, `Exec` objects; mappings; `vm_*` | L | M3.shoot, M5.threads, M5.calls, M5.reclaim | LLD-02.4 |
-| [ ] | M6.faults | Faults, resize, seal | M | M6.objects | LLD-02.4 |
+| [x] | M6.objects | `Zero`, `Eager`, `Exec` objects; mappings; `vm_*`; the plain fault path | L | M3.shoot, M5.threads, M5.calls, M5.reclaim | LLD-02.4 |
+| [ ] | M6.faults | Resize, seal, prefill, the mapping walk, `SYNC_ICACHE` | M | M6.objects | LLD-02.4 |
 | [ ] | M6.slice | `mem SLICE` (bootfs files as bounded `Memory`) | S | M6.objects, M1.bootfs | LLD-02.4 §4.9, LLD-01.7 |
 | [ ] | M6.spawn | A user-side loader: `domain_create`, a sliced ELF mapped into the child, its stack, data and message page, `thread_create`/`thread_start`, start handles; every two-domain test needs it | M | M6.faults, M5.first | LLD-01.7 §4.5 |
 | [ ] | M6.tlbstress | `tlb_stress_qemu`: threads of one domain on every core map, write, unmap and remap (Sv39 and Sv48, Svinval on and off) | S | M6.faults, M3.done, M5.sched | LLD-01.5 §8 |
@@ -301,8 +301,8 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-13 | closed | M2.barriers | Rule A-2 (every atomic names its order, no `seq_cst`) at the source level: the clang-tidy check `kaos-atomic-explicit-order` (LLD-01.3 §4.4) | B.checks |
 | D-14 | closed | M1.frames | The kernel's frame world (records through `KVA_FRAMES`, frames through the direct map); `boot_alloc_init` with the exclusion list from the boot facts; `frame_table_map` through the kernel mapping, `frame_table_fill`, closing the boot allocator; `g_mags` and the panicking wrappers (LLD-02.4 §4.1, §5.2) | M1.ktables |
 | D-15 | closed | M1.frames | `frames_total` and `frames_free` in the support page with `K.60`'s sequence protocol (LLD-02.4 §4.1 step 4) | M5.calls |
-| D-16 | open | M1.frames | The holding units of LLD-02.4 §4.2 (`hold`, `drop`, `map_ref`, `map_unref`, `free_frame` with `note_frame_free`, and `note_frame_alloc` on reuse), their overflow refusal and its test, and `set_alloc_fault` | M6.objects |
-| D-17 | open | M1.frames | Scenario M-7 (magazine flush against merge against another core's refill) with a checked frame world (LLD-02.4 §8.2) | M6.objects |
+| D-16 | closed | M1.frames | The holding units of LLD-02.4 §4.2 (`hold`, `drop`, `map_ref`, `map_unref`, `free_frame` with `note_frame_free`, and `note_frame_alloc` on reuse), their overflow refusal and its test, and `set_alloc_fault`. Done: `units.hpp`, `vm_test`'s `count_limit` and its control; the test platform's frames have the hooks | M6.objects |
+| D-17 | closed | M1.frames | Scenario M-7 (magazine flush against merge against another core's refill) with a checked frame world (LLD-02.4 §8.2). Done: `mm.m7` with two flaws | M6.objects |
 | D-18 | open | M1.frames | `dma_low_limit` in the boot facts from the buses' `dma-ranges`, so the K1 gets its `Low` zone (LLD-02.4 §4.4; LLD-01.6 has no such fact yet) | P2.k1 |
 | D-19 | closed | M1.frames | The QEMU boot frame accounting test (LLD-02.4 §8.3): `frames_total` against the devicetree less the reservations, `frames_free` after boot; 1 hart, 512 MiB and 4 GiB, Sv39 here, the other variants with M12.variants | M1.qtest |
 | D-20 | closed | M2.host | `kaos::core::enter` replaces Crucible-Host's stand-in upcall, with LLD-01.2's `Frame` and causes; `kernel/core/crucible.hpp`'s free functions route to `current_machine()`; the `kaos_core_host` targets and the architecture link check (LLD-01.8 §4.12). Moved from M2.trap: the core's `enter` comes with the core's threads; M2.trap gave `Frame`, `Cause` and `decode` in `trap.hpp`, which build for the host. Done: `kernel/core/enter.hpp`; the core is templates over a platform, so no free functions (LLD-01.8 §4.14) | M5.threads |
@@ -327,7 +327,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-39 | closed | M2.trap | Per hart: `trap_init` with each core's own stacks and emergency stack, `cache_probe` and the probe facts' agreement rule (LLD-01.3 §4.7 step 4), `probe_vlenb` against the boot hart's (the two-core lazy-restore test moved to its own tracker: it migrates a thread). Done: `hart_probe` and `compare_probes` on every hart | M3.harts |
 | D-40 | closed | M2.trap | §4.4 step 4: the exit answers a pending shootdown (`tlb_answer_remote`) before `sret`, and the idle loop's check (§4.5) Done: `exit_to_user`, the idle loop and every lock spin call `answer_remote` | M3.shoot |
 | D-41 | closed | M2.trap | The timer interrupt among the round trip's trap kinds (LLD-01.2 §8 Register round trip). Done: the self-test's program fills every register and spins until the compare fires; the frame and the dump after the full exit match, with the `kaos.flaw=8` control (LLD-01.2 §4.14) | M2.timer |
-| D-42 | open | M2.trap | `copy_in`'s resolve-and-retry loop over `resolve_user_fault` (§4.7) and the user-copy test into an unbacked `Zero` page | M6.faults |
+| D-42 | closed | M2.trap | `copy_in`'s resolve-and-retry loop over `resolve_user_fault` (§4.7) and the user-copy test into an unbacked `Zero` page. Done: `copy_with_faults`; the calls' self-test and `vm_test` copy into pages that are not there | M6.objects |
 | D-43 | open | M2.trap | The fault message's words from the frame and `Cause` (§4.11), `REGS_GET`/`REGS_SET` over `frame_user_view_*` (FP and vector writes are P2.stop's) | M10.debug |
 | D-44 | open | M2.trap | The restart test: a thread in `addr_wait` stopped and resumed re-issues the call (LLD-01.2 §4.6, §8) | M10.debug |
 | D-45 | closed | M2.trap | `kernel.trap-qemu.*` and their controls move to `tools/qemu-run` beside `boot-qemu-1` | M1.qtest |
@@ -335,7 +335,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-47 | open | B.qemu | The `images` sub-build makes `bootfs-<stem>.img` for each manifest a `.qtest` names, and `kaos_add_qemu_test` passes it as `--bootfs` (LLD-12.6 §4.5) | M1.bootfs |
 | D-48 | open | B.qemu | `tools/lldb/kaos.py` and `tools/gdb/kaos.gdb`: `kaos-early`, `kaos-late`, `kaos-cores`, `kaos-threads`, `kaos-log` (LLD-12.6 §4.11) | M10.debug |
 | D-49 | closed | B.qemu | `tests/qemu/selftest.qtest` (`KTEST-END kernel … fail=0`, control `kaos.test.inject_failure=1`) and `release-boot.qtest` once the kernel runs its `ktest` cases at boot (LLD-12.6 §4.7, §8) | M1.qtest |
-| D-50 | open | M3.tables | Page tables charged to the domain's budget: LLD-02.4's `TableAlloc` in place of `frame_alloc` in `kspace.cpp`, and the tables of a failed `map` kept charged until the space dies (LLD-01.5 §4.3, Q-LLD-01.5.2) | M6.objects |
+| D-50 | closed | M3.tables | Page tables charged to the domain's budget: LLD-02.4's `TableAlloc` in place of `frame_alloc` in `kspace.cpp`, and the tables of a failed `map` kept charged until the space dies (LLD-01.5 §4.3, Q-LLD-01.5.2). Done: `FrameTables` charges the space's domain | M6.objects |
 | D-51 | closed | M3.tables | The remote halves: `Platform::shootdown` and `flush_all_others` (they panic on core 0 now); `tlb_checks` (10⁵ random operations, T1–T5 with one control each), `shoot_no_deadlock`; decide whether the rollover's eager remote `FLUSH_ALL` stays, since the join fence already keeps T4, and restate the T4 controls of LLD-01.5 §8 and LLD-01.8 §8 accordingly. (`tlb_stress_qemu` moved to M6.tlbstress: it needs user threads and `vm_*`.) Done: the protocol, `tlb_checks` with five controls, `shoot_no_deadlock`; the eager `FLUSH_ALL` stays (LLD-01.5 §5.6), the T4 controls restated | M3.shoot |
 | D-52 | closed | M3.tables | The ASID width probed on each secondary and a disagreeing hart stopped; `ASID_BITS` in LLD-01.6's report (`asid_probe_qemu`). Done: `hart_probe`; `smp-class-asid.qtest`; `boot-qemu-smp` checks 16 | M3.harts |
 | D-53 | open | M3.tables | `sv::clear_ad` (LLD-01.5 §5.2), for LLD-02.4's P2 `SCAN` | P2.memops |
@@ -375,7 +375,8 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-87 | closed | M4.boot | `step_end()` before a thread blocks or parks, on entry to every wait, and at a `Restart` (LLD-02.3 §4.16 rules 3 to 5). Done: in `block`, `schedule` and `exit_to_user` | M5.sched |
 | D-88 | open | M3.plic | `INTC_STRAY`: each core's `stray` and `claims` counts, printed at a `debug` request (LLD-01.4 §5.3) | M10.debug |
 | D-89 | open | M3.shoot | `kaos.shootdown=sbi`: SBI `RFENCE` in place of the IPI, to measure one against the other (LLD-01.5 §4.7, Q-LLD-01.5.4) | P2.k1 |
-| D-90 | open | M5.calls | A call whose user buffer another thread unmaps part way leaves the kernel sound (LLD-02.1 §8's pointer row, its control): needs `vm_unmap` | M6.objects |
+| D-90 | closed | M5.calls | A call whose user buffer another thread unmaps part way leaves the kernel sound (LLD-02.1 §8's pointer row, its control): needs `vm_unmap`. Done: `qemu.vm`: a buffer mapped and unmapped under `thread_info` | M6.objects |
 | D-91 | open | M5.calls | The calling convention of the short-frame calls: `sp`, `gp`, `tp`, FP and vector survive, every clobbered register is the caller's or zero, and the control that skips the zeroing (LLD-02.1 §8) | M7.call |
 | D-92 | open | M5.calls | `thread_create`'s message page (`msg_memory`, `msg_page`): `UNSUPPORTED` until then (LLD-02.1 §4.2, LLD-02.2) | M7.call |
 | D-93 | open | M5.calls | `log_write` into the log ring, not straight to the console (LLD-02.7) | M10.panic |
+| D-94 | open | M6.objects | The frames of a domain's capability table charged to it (LLD-02.3 §3.5, LLD-02.4 §4.14) | M6.spawn |

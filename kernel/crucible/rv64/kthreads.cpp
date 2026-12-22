@@ -18,7 +18,33 @@ namespace kaos::crucible {
 static_assert(core::EntryPlatform<KernelPlatform>);
 static_assert(core::CallPlatform<KernelPlatform>);
 
+using KernelVm = core::vm::Vm<KernelPlatform>;
+
 namespace {
+// §4.17 for the kernel's copies: a page that is not there yet is filled and the copy done again,
+// whole. Another thread may unmap what one try filled, so the tries have an end.
+template <class Copy> bool copy_with_faults(core::object::DomainSlot& d, u64 va, u64 n, Copy copy)
+{
+	if (!user_range_ok(va, n)) {
+		return false;
+	}
+	for (u64 tries = n / PAGE_SIZE + 8; tries != 0; tries--) {
+		const CopyResult r = copy();
+		if (r.status == 0) {
+			return true;
+		}
+		if (KernelVm::fault(d, r.address, (r.status & 2) != 0 ? Access::Write : Access::Read) !=
+		    core::vm::Fault::Resolved) {
+			return false;
+		}
+	}
+	return false;
+}
+core::object::DomainSlot& running_domain()
+{
+	return KernelThreads::domain_at(KernelPlatform::current(0)->domain);
+}
+
 #if KAOS_DEBUG
 constinit TestCall g_test_call = nullptr;
 
@@ -44,6 +70,7 @@ void note_status(u64 number, u64 op, u64 status)
 void threads_init()
 {
 	KernelSched::init();
+	KernelVm::init();
 	for (u64 m = started_cores(); m != 0; m &= m - 1) {
 		const u32 core = u32(__builtin_ctzll(m));
 		if (const auto s = KernelSched::reclaim_thread_create(core, core_koids());
@@ -93,9 +120,37 @@ void KernelPlatform::on_timer(u32 core)
 	}
 }
 
-// Fault messages are M10's: a fault ends its thread.
+void charge_frames(u32 domain, std::int64_t n)
+{
+	if (domain != 0) {
+		(void)KernelWorld::fetch_add(&KernelThreads::domain_at(domain).frames_used, u64(n),
+		                             sync::Order::relaxed);
+	}
+}
+
+bool KernelPlatform::unmap_all(core::object::DomainSlot& d)
+{
+	return KernelVm::teardown_step(d);
+}
+
+bool KernelPlatform::copy_in(void* k, u64 va, u64 n)
+{
+	return copy_with_faults(running_domain(), va, n, [&] { return copy_from_user(k, va, n); });
+}
+bool KernelPlatform::copy_out(u64 va, const void* k, u64 n)
+{
+	return copy_with_faults(running_domain(), va, n, [&] { return copy_to_user(va, k, n); });
+}
+
+// Fault messages are M10's: a fault that is not resolved ends its thread.
 void KernelPlatform::on_fault(u32 core, ThreadSlot& t, const Cause& c)
 {
+	if (c.translation) {
+		const auto r = KernelVm::fault(KernelThreads::domain_at(t.domain), c.address, c.access);
+		if (r == core::vm::Fault::Resolved) {
+			return;
+		}
+	}
 	console::printf("KaOS fault: core %u thread %llu kind %u at 0x%016llx pc 0x%016llx\n", core,
 	                static_cast<unsigned long long>(t.header.koid), u32(c.fault),
 	                static_cast<unsigned long long>(c.address),
@@ -136,8 +191,10 @@ void KernelPlatform::write_exit_word(ThreadSlot& t)
 {
 	const u32 one = 1;
 	if (t.exit_word % 4 == 0 && user_range_ok(t.exit_word, 4)) {
-		g_tlb.enter_space(KernelThreads::domain_at(t.domain).space);
-		(void)copy_to_user(t.exit_word, &one, 4);
+		core::object::DomainSlot& d = KernelThreads::domain_at(t.domain);
+		g_tlb.enter_space(d.space);
+		(void)copy_with_faults(d, t.exit_word, 4,
+		                       [&] { return copy_to_user(t.exit_word, &one, 4); });
 	}
 }
 

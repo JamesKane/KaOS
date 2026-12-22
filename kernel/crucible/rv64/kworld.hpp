@@ -12,7 +12,7 @@
 #include "kmem.hpp"
 
 #include <cstdint>
-#include <kaos/memory/frame.hpp>
+#include <kaos/memory/units.hpp>
 #include <kaos/object/debug.hpp>
 #include <kaos/sync/world.hpp>
 
@@ -156,6 +156,8 @@ struct KernelFrameWorld : KernelWorld {
 		store(frame_word(p, word), v, Order::relaxed);
 	}
 	static void zero_frame(mem::Pfn p) { zero_page(phys_to_virt(mem::pa_of(p))); }
+	static mem::Pfn alloc(bool zero) { return frame_alloc(zero); }
+	static void free(mem::Pfn p) { frame_free(p); }
 
   private:
 	static u64* frame_word(mem::Pfn p, unsigned word)
@@ -163,6 +165,6 @@ struct KernelFrameWorld : KernelWorld {
 		return static_cast<u64*>(phys_to_virt(mem::pa_of(p))) + word;
 	}
 };
-static_assert(mem::FrameWorld<KernelFrameWorld>);
+static_assert(mem::MemWorld<KernelFrameWorld>);
 
 } // namespace kaos::crucible

@@ -401,6 +401,7 @@ template <class P> class Tlb
 		}
 		(void)W::fetch_or(&s.cores, bit(me), Order::release); // with the space's number
 		W::fence(Order::seq_cst);                             // pairs with flush()'s fence (Dekker)
+		p_.icache_sync_local(); // code mapped before now was synced on the cores then in the mask
 		return true;
 	}
 

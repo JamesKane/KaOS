@@ -173,7 +173,10 @@ struct alignas(64) ThreadSlot {
 	Idx domain_prev;
 	uint64_t quantum_left; // a preempted Fixed thread's: the rest of its turn
 	uint64_t left_at;      // ns: when it last left a core to wait
-	uint8_t reserved3[112];
+	uint64_t step_cursor; // a call that goes by steps (LLD-02.4 §4.7): where it is, 0: at its first
+	uint64_t step_gen;    // the object it is building, which only this names
+	uint32_t step_index;  // of that Memory, 0: none
+	uint8_t reserved3[92];
 	uint8_t reserved4[512]; // LLD-02.2, LLD-02.4
 };
 static_assert(sizeof(ThreadSlot) == 1024);
@@ -194,7 +197,7 @@ static_assert(offsetof(ThreadSlot, name) == 232 && offsetof(ThreadSlot, lock) ==
               offsetof(ThreadSlot, throttle_next) == 268 &&
               offsetof(ThreadSlot, lend_from) == 272 && offsetof(ThreadSlot, debug) == 280 &&
               offsetof(ThreadSlot, waits) == 344 && offsetof(ThreadSlot, domain_next) == 376 &&
-              offsetof(ThreadSlot, reserved4) == 512);
+              offsetof(ThreadSlot, step_cursor) == 400 && offsetof(ThreadSlot, reserved4) == 512);
 
 // ---- §3.3 ------------------------------------------------------------------------------------
 inline constexpr uint8_t kUnlimited = 1 << 0, kKernelContext = 1 << 1, kAdmitted = 1 << 2; // cflags

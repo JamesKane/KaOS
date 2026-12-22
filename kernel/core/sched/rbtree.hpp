@@ -3,26 +3,43 @@
 //
 // The intrusive red-black tree of the run queues and timers (LLD-02.5 §3.1). Links are 31-bit
 // indices, 0 for none, with the colour in bit 31 of the parent; the root is a word of the owner's.
-// `A` finds a node and orders two: static RbLink& link(Idx), static bool less(Idx, Idx).
+// `A` finds a node and orders two: RbLink& link(Idx) and bool less(Idx, Idx), static for RbTree,
+// or of an object that knows which table the indices are in (RbTreeIn).
 #pragma once
 
 #include "slots.hpp"
 
 namespace kaos::core::sched {
 
-template <class A> class RbTree
+template <class A> class RbTreeIn
 {
   public:
-	static Idx min(Idx root) { return end(root, &RbLink::left); }
-	static Idx max(Idx root) { return end(root, &RbLink::right); }
+	explicit constexpr RbTreeIn(A a = {}) : a_(a) {}
 
-	static void insert(Idx& root, Idx n)
+	Idx min(Idx root) const { return end(root, &RbLink::left); }
+	Idx max(Idx root) const { return end(root, &RbLink::right); }
+
+	// The node after `n` in order, 0 at the end.
+	Idx next(Idx n) const
+	{
+		if (link(n).right != 0) {
+			return min(link(n).right);
+		}
+		Idx p = parent(n);
+		while (p != 0 && link(p).right == n) {
+			n = p;
+			p = parent(p);
+		}
+		return p;
+	}
+
+	void insert(Idx& root, Idx n) const
 	{
 		Idx p = 0, at = root;
 		bool left = false;
 		while (at != 0) {
 			p = at;
-			left = A::less(n, at);
+			left = a_.less(n, at);
 			at = left ? link(at).left : link(at).right;
 		}
 		link(n) = {0, 0, p | kRed};
@@ -57,7 +74,7 @@ template <class A> class RbTree
 		paint(root, false);
 	}
 
-	static void erase(Idx& root, Idx n)
+	void erase(Idx& root, Idx n) const
 	{
 		Idx x, xp; // the node that moved up, which may be none, and its parent
 		bool black;
@@ -89,34 +106,34 @@ template <class A> class RbTree
 		}
 	}
 
-	static Idx parent(Idx n) { return link(n).parent_colour & ~kRed; }
-	static bool red(Idx n) { return n != 0 && (link(n).parent_colour & kRed) != 0; }
+	Idx parent(Idx n) const { return link(n).parent_colour & ~kRed; }
+	bool red(Idx n) const { return n != 0 && (link(n).parent_colour & kRed) != 0; }
 
   private:
 	static constexpr uint32_t kRed = uint32_t{1} << 31;
-	static RbLink& link(Idx n) { return A::link(n); }
+	RbLink& link(Idx n) const { return a_.link(n); }
 
-	static Idx end(Idx n, uint32_t RbLink::* side)
+	Idx end(Idx n, uint32_t RbLink::* side) const
 	{
 		while (n != 0 && link(n).*side != 0) {
 			n = link(n).*side;
 		}
 		return n;
 	}
-	static void paint(Idx n, bool r)
+	void paint(Idx n, bool r) const
 	{
 		if (n != 0) {
 			link(n).parent_colour = parent(n) | (r ? kRed : 0);
 		}
 	}
-	static void set_parent(Idx n, Idx p)
+	void set_parent(Idx n, Idx p) const
 	{
 		if (n != 0) {
 			link(n).parent_colour = p | (link(n).parent_colour & kRed);
 		}
 	}
 	// `by` hangs where `n` did.
-	static void replace(Idx& root, Idx n, Idx by)
+	void replace(Idx& root, Idx n, Idx by) const
 	{
 		const Idx p = parent(n);
 		if (p == 0) {
@@ -127,7 +144,7 @@ template <class A> class RbTree
 		set_parent(by, p);
 	}
 	// `n` goes down to the left (or right), and its other child takes its place.
-	static void rotate(Idx& root, Idx n, bool to_left)
+	void rotate(Idx& root, Idx n, bool to_left) const
 	{
 		const Idx c = to_left ? link(n).right : link(n).left;
 		Idx& inner = to_left ? link(c).left : link(c).right;
@@ -138,7 +155,7 @@ template <class A> class RbTree
 		set_parent(n, c);
 	}
 	// The paths through x are one black node short.
-	static void mend(Idx& root, Idx x, Idx p)
+	void mend(Idx& root, Idx x, Idx p) const
 	{
 		while (x != root && !red(x)) {
 			const bool l = link(p).left == x;
@@ -172,6 +189,18 @@ template <class A> class RbTree
 		}
 		paint(x, false);
 	}
+
+	[[no_unique_address]] A a_;
+};
+
+// For an `A` without state: one arena of nodes.
+template <class A> struct RbTree {
+	static Idx min(Idx root) { return RbTreeIn<A>().min(root); }
+	static Idx max(Idx root) { return RbTreeIn<A>().max(root); }
+	static void insert(Idx& root, Idx n) { RbTreeIn<A>().insert(root, n); }
+	static void erase(Idx& root, Idx n) { RbTreeIn<A>().erase(root, n); }
+	static Idx parent(Idx n) { return RbTreeIn<A>().parent(n); }
+	static bool red(Idx n) { return RbTreeIn<A>().red(n); }
 };
 
 } // namespace kaos::core::sched

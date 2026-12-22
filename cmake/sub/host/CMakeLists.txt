@@ -113,6 +113,11 @@ kaos_add_model(model_tlb SOURCES ${S}/tests/model/mm/tlb.cpp LIBS kaos_sync
 target_include_directories(model_tlb PRIVATE ${S}/kernel/core ${S}/kernel ${S}/kernel/include ${S}/kernel/crucible/rv64)
 target_compile_definitions(model_tlb PRIVATE KAOS_CRUCIBLE_DIR=crucible/host)
 
+# LLD-02.4 §8.2's M-7 on the kernel's buddy and magazines.
+kaos_add_model(model_frames SOURCES ${S}/tests/model/mm/frames.cpp LIBS kaos_sync
+  FLAWS mm.m7.flaw.refill-unlocked mm.m7.flaw.flush-drops-last TIMEOUT 60)
+target_include_directories(model_frames PRIVATE ${S}/lib/memory/include)
+
 # LLD-02.3 §8.2's O-1 to O-8, O-10 and obj.handle-table on kernel.hpp at the production layout.
 kaos_add_model(model_objects SOURCES ${S}/tests/model/object/objects.cpp LIBS kaos_object
   FLAWS obj.o1.flaw.check-then-count obj.o1.flaw.free-ignoring-pins obj.o1.flaw.drain-in-part1
@@ -416,7 +421,7 @@ set_tests_properties(object_boot_test.control-lost-part2 PROPERTIES LABELS "ktes
 #      header that needs anything of kernel/crucible/rv64 but the portable halves fails here. ----
 add_library(kaos_core_host INTERFACE)
 target_compile_definitions(kaos_core_host INTERFACE KAOS_CRUCIBLE_HOST=1)
-target_link_libraries(kaos_core_host INTERFACE kaos_crucible_host kaos_object kaos_sync)
+target_link_libraries(kaos_core_host INTERFACE kaos_crucible_host kaos_memory kaos_object kaos_sync)
 kaos_add_ktest(threads_test SOURCES ${S}/tests/host/core/threads_test.cpp LIBS kaos_core_host LABELS h1)
 foreach(c "carry;KAOS_LOCK_FLAW_CARRY;ticket;wrap;the served half carried into the tickets"
           "self-ref;KAOS_THREADS_FLAW_NO_SELF_REF;threads;runs_without_handles;the thread died with its last handle"
@@ -432,6 +437,18 @@ endforeach()
 # ---- M5.calls: the calls on Crucible-Host (LLD-02.1 §2.3, §8). ----
 kaos_add_ktest(calls_test SOURCES ${S}/tests/host/core/calls_test.cpp LIBS kaos_core_host LABELS h1)
 target_compile_definitions(calls_test PRIVATE KAOS_ABI_TESTS="${S}/tests/abi")
+
+# ---- M6.objects: memory objects, mappings and faults on Crucible-Host (LLD-02.4 §8.1). ----
+kaos_add_ktest(vm_test SOURCES ${S}/tests/host/core/vm_test.cpp LIBS kaos_core_host LABELS h1)
+foreach(c "early-free;KAOS_VM_FLAW_EARLY_FREE;shootdown_before_free;a core could still reach a freed frame"
+          "no-undo;KAOS_MEM_FLAW_NO_UNDO;count_limit;a refused count stayed")
+  list(POP_FRONT c name def case regex)
+  add_executable(vm_test_flaw_${name} ${S}/tests/host/core/vm_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(vm_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
+  target_compile_definitions(vm_test_flaw_${name} PRIVATE ${def}=1)
+  add_test(NAME vm_test.control-${name} COMMAND $<TARGET_FILE:vm_test_flaw_${name}> --suite vm --case ${case})
+  set_tests_properties(vm_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
 
 # ---- M5.sched: the scheduler on Crucible-Host (LLD-02.5 §8). ----
 kaos_add_ktest(sched_test SOURCES ${S}/tests/host/core/sched_test.cpp LIBS kaos_core_host LABELS h1)

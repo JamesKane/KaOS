@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Memory objects and mappings from U-mode on four cores at once (LLD-02.4 §8.3, M6.objects): two
+# objects take turns at one address and only the mapped one is ever read; a call's buffer comes
+# and goes under it, and it answers OK or BAD_ADDRESS; code is written, mapped to run, and runs;
+# two threads fill the same pages and none is lost; every frame the domain used is given back.
+# The control: cores that skip their fences read the page that was there before.
+configs   virt-plic-4 virt-sv48-4
+kernel    debug
+timeout   60
+expect    ^KaOS vm: remaps=2000 copies=[0-9]+/[0-9]+ execs=200 pages=2048 errors=0 lost=0 frames=[0-9]+ selftest=ok$   within 45
+forbid    ^PANIC
+forbid    selftest=FAIL
+forbid    ^KaOS fault:
+control   stale cmdline+ kaos.test.vm=stale because errors=[1-9]|^KaOS fault: core [1-9] .* at 0x0000000000800000

@@ -43,10 +43,17 @@ struct alignas(64) DomainSlot {
 	std::uint8_t watch_count;
 	std::uint8_t reserved1[3];
 	std::uint32_t stop_count; // P2
-	std::uint8_t reserved2[156];
+	std::uint32_t map_dir; // LLD-02.4 §3.6, under space_lock: the records' directory frame, 0: none
+	std::uint64_t map_hint;  // where the last mapping without a hint ended
+	std::uint32_t map_root;  // the tree by address
+	std::uint32_t map_free;  // records given back
+	std::uint32_t map_next;  // the first never used; 0: none has been
+	std::uint32_t map_count; // in the tree
+	std::uint8_t reserved2[128];
 };
 static_assert(sizeof(DomainSlot) == 512 && offsetof(DomainSlot, table) == 64 &&
-              offsetof(DomainSlot, space) == 192 && offsetof(DomainSlot, space_lock) == 256);
+              offsetof(DomainSlot, space) == 192 && offsetof(DomainSlot, space_lock) == 256 &&
+              offsetof(DomainSlot, map_hint) == 360);
 
 inline DomainSlot& domain_of(kaos::object::ObjectHeader& o)
 {

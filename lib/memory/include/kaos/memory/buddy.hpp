@@ -33,6 +33,7 @@ namespace kaos::mem {
 struct BuddyFlaws {
 	bool merge_across_zones = false; // a merge that ignores the zone boundary
 	bool flush_drops_last = false;   // a magazine flush that forgets the batch's last frame
+	bool refill_unlocked = false;    // a refill that takes blocks without the node lock
 };
 template <class W> consteval BuddyFlaws buddy_flaws_of()
 {
@@ -286,7 +287,9 @@ template <FrameWorld W> u32 refill(Node& n, Batch& b)
 	u32 ng = 0, need = kMagBatch;
 	constexpr u32 z = u32(Pool::General);
 	FreeArea& a = n.zone[z].area;
-	W::lock(&n.lock);
+	if (!buddy_flaws_of<W>().refill_unlocked) {
+		W::lock(&n.lock);
+	}
 	while (need > 0) {
 		u8 t = u8(std::bit_width(need) - 1); // the largest order that still fits
 		int j = -1;
@@ -319,7 +322,9 @@ template <FrameWorld W> u32 refill(Node& n, Batch& b)
 		}
 		need -= u32{1} << got[ng - 1].k;
 	}
-	W::unlock(&n.lock);
+	if (!buddy_flaws_of<W>().refill_unlocked) {
+		W::unlock(&n.lock);
+	}
 	// Outside the lock: the blocks are this core's now.
 	b.count = 0;
 	for (u32 i = 0; i < ng; i++) {

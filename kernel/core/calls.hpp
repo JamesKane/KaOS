@@ -8,10 +8,15 @@
 // `P` is the scheduler's platform with the user copies, which reach the running thread's space.
 // A copy out has no effect before it that would need undoing: only calls that change nothing else
 // write to user memory.
+//
+// A call that goes by steps (mem_create with EAGER, vm_unmap, vm_protect) puts the pc back on its
+// ecall between them, with its arguments as they were (§4.6): the thread can be preempted or killed
+// there. What it has done is in its slot (step_*).
 #pragma once
 
 #include "enter.hpp"
 #include "sched/scheduler.hpp"
+#include "vm/vm.hpp"
 
 #include <kaos/abi/calls.h>
 #include <kaos/abi/rights.h>
@@ -24,14 +29,18 @@ namespace kaos::core {
 namespace obj = kaos::object;
 
 template <class P>
-concept CallPlatform =
-    sched::SchedPlatform<P> && requires(uint32_t core, void* k, const void* ck, uint64_t va) {
-	    { P::copy_in(k, va, uint64_t{}) } -> std::same_as<bool>;   // false: BAD_ADDRESS
-	    { P::copy_out(va, ck, uint64_t{}) } -> std::same_as<bool>; // false: BAD_ADDRESS
-	    { P::koids(core) } -> std::same_as<kaos::object::KoidBlock&>;
-	    // log_write's: n <= KAOS_LOG_WRITE_MAX user bytes, all of them or none.
-	    { P::log_write(va, uint64_t{}) } -> std::same_as<uint32_t>;
-    };
+concept CallPlatform = sched::SchedPlatform<P> && vm::VmPlatform<P> &&
+                       requires(uint32_t core, void* k, const void* ck, uint64_t va) {
+	                       {
+		                       P::copy_in(k, va, uint64_t{})
+	                       } -> std::same_as<bool>; // false: BAD_ADDRESS
+	                       {
+		                       P::copy_out(va, ck, uint64_t{})
+	                       } -> std::same_as<bool>; // false: BAD_ADDRESS
+	                       { P::koids(core) } -> std::same_as<kaos::object::KoidBlock&>;
+	                       // log_write's: n <= KAOS_LOG_WRITE_MAX user bytes, all of them or none.
+	                       { P::log_write(va, uint64_t{}) } -> std::same_as<uint32_t>;
+                       };
 
 // The calls whose first argument is an operation word (§4.2).
 constexpr bool has_operation(uint64_t number)
@@ -56,6 +65,15 @@ template <CallPlatform P> class Calls
 			return;
 		}
 		const Result r = call(core, t, number, a);
+		if (r.status == vm::kAgain) {
+			crucible::frame_rewind_call(f);
+			return;
+		}
+		t.step_cursor = 0;
+		if (t.step_index != 0) { // refused before its last step
+			Vm::abandon({t.step_index, uint8_t(Kind::memory), {}, t.step_gen});
+			t.step_index = 0;
+		}
 		answer(f, r.status, r.r1, r.r2, r.r3, r.r4);
 		// The answer is in the frame before anything can save or resume it.
 		if (number == KAOS_SYS_SCHED && a.a0 == KAOS_SCHED_OP_YIELD) {
@@ -66,6 +84,7 @@ template <CallPlatform P> class Calls
   private:
 	using Threads = sched::Threads<P>;
 	using Sched = sched::Scheduler<P>;
+	using Vm = vm::Vm<P>;
 	using SchedContextSlot = sched::SchedContextSlot;
 	using W = typename P::W;
 	using Kernel = std::remove_cvref_t<decltype(P::objects())>;
@@ -125,6 +144,14 @@ template <CallPlatform P> class Calls
 			return cap_copy(t, a);
 		case KAOS_SYS_CAP_INFO:
 			return cap_info(t, a);
+		case KAOS_SYS_MEM_CREATE:
+			return mem_create(core, t, a);
+		case KAOS_SYS_VM_MAP:
+			return vm_map(t, a);
+		case KAOS_SYS_VM_UNMAP:
+			return vm_unmap(t, a);
+		case KAOS_SYS_VM_PROTECT:
+			return vm_protect(t, a);
 		case KAOS_SYS_SCHED_CREATE:
 			return sched_create(core, t, a);
 		case KAOS_SYS_THREAD_CREATE:
@@ -187,6 +214,12 @@ template <CallPlatform P> class Calls
 			if (r.kind == uint8_t(Kind::domain) &&
 			    find(t, a.a0, Kind::domain, KAOS_RIGHT_INSPECT, p) == Status::ok) {
 				i.aux0 = uint64_t(life(object::domain_of(*p.obj)));
+			} else if (r.kind == uint8_t(Kind::memory) &&
+			           find(t, a.a0, Kind::memory, KAOS_RIGHT_INSPECT, p) == Status::ok) {
+				vm::MemorySlot& m = vm::memory_of(*p.obj);
+				const Guard g(&m.header.lock, obj::kRankObject);
+				i.aux0 = m.size;
+				i.aux1 = Vm::abi_flags(m);
 			}
 			if (!write(a.a1, i)) {
 				return KAOS_BAD_ADDRESS;
@@ -204,6 +237,88 @@ template <CallPlatform P> class Calls
 		obj::Resolved r{};
 		const Status s = obj::resolve<W>(table(t), h, 0, 0, r);
 		return s != Status::ok ? s : Status::invalid;
+	}
+
+	// ---- Memory (LLD-02.4 §4.7, §4.15) -------------------------------------------------------
+
+	static Result mem_create(uint32_t core, ThreadSlot& t, const Args& a)
+	{
+		if ((a.a1 & KAOS_MEM_EXEC) != 0 && !has(t, KAOS_AUTH_MINT_EXEC)) {
+			return KAOS_NO_RIGHTS;
+		}
+		if (const uint32_t s = Vm::check_create(a.a0, a.a1, a.a2); s != KAOS_OK) {
+			return s;
+		}
+		vm::ObjRef r{t.step_index, uint8_t(Kind::memory), {}, t.step_gen};
+		if (r.index == 0) {
+			if (const Status s = Vm::create(t.domain, a.a0, a.a1, a.a2, P::koids(core), r);
+			    s != Status::ok) {
+				return s;
+			}
+		}
+		vm::MemorySlot& m = Vm::at(r);
+		if (!Vm::filled(m)) {
+			if (!Vm::fill_step(m)) {
+				t.step_index = 0;
+				Vm::abandon(r);
+				return KAOS_NO_MEMORY;
+			}
+			if (!Vm::filled(m)) {
+				t.step_index = r.index;
+				t.step_gen = r.gen;
+				return vm::kAgain;
+			}
+		}
+		t.step_index = 0;
+		uint64_t h = 0;
+		const Status s = k().install(table(t), m.header, r.gen, Vm::rights_of(a.a1), false, h);
+		if (s != Status::ok) {
+			Vm::abandon(r);
+		}
+		return {uint32_t(s), h};
+	}
+	static Result vm_map(ThreadSlot& t, const Args& a)
+	{
+		Pinned d, m;
+		if (const Status s = find(t, a.a0, Kind::domain, KAOS_RIGHT_MANAGE, d); s != Status::ok) {
+			return s;
+		}
+		if (const Status s = find(t, a.a1, Kind::memory, 0, m); s != Status::ok) {
+			return s; // a Window is M9.leases'
+		}
+		const uint64_t prot = a.a5 & ~uint64_t{KAOS_MAP_FIXED};
+		// The rights before the other arguments, W+X among them.
+		if ((prot & ~uint64_t{Vm::prot_of_rights(m.rights)} & 7) != 0) {
+			return KAOS_NO_RIGHTS;
+		}
+		if (!Vm::prot_ok(prot)) {
+			return KAOS_INVALID;
+		}
+		uint64_t va = 0;
+		const uint32_t s = Vm::map(object::domain_of(*d.obj), m, a.a2, a.a3, a.a4,
+		                           (a.a5 & KAOS_MAP_FIXED) != 0, uint8_t(prot), va);
+		return {s, va};
+	}
+	static Result vm_unmap(ThreadSlot& t, const Args& a)
+	{
+		Pinned d;
+		if (const Status s = find(t, a.a0, Kind::domain, KAOS_RIGHT_MANAGE, d); s != Status::ok) {
+			return s;
+		}
+		const uint32_t s = Vm::unmap(object::domain_of(*d.obj), a.a1, a.a2, t.step_cursor != 0);
+		t.step_cursor = 1;
+		return s;
+	}
+	static Result vm_protect(ThreadSlot& t, const Args& a)
+	{
+		Pinned d;
+		if (const Status s = find(t, a.a0, Kind::domain, KAOS_RIGHT_MANAGE, d); s != Status::ok) {
+			return s;
+		}
+		if (!Vm::prot_ok(a.a3)) {
+			return KAOS_INVALID;
+		}
+		return Vm::protect(object::domain_of(*d.obj), a.a1, a.a2, uint8_t(a.a3), t.step_cursor);
 	}
 
 	// ---- Scheduling contexts (LLD-02.5 §4.13) ------------------------------------------------

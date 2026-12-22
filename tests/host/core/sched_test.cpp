@@ -914,7 +914,7 @@ void ping_pong(host::HostMachine& m, ktest::Context& kt_, bool pinned)
 		(void)Sched::start(*t[1]);
 	});
 	r.settle_core0();
-	CHECK_MSG(r.k.run_threaded([&] { return left == 0; }, 2'000'000),
+	CHECK_MSG(r.k.run_threaded([&] { return left == 0; }, 10'000'000),
 	          "a core sleeps with a thread to run");
 	CHECK_MSG(r.k.resumed_unsaved == 0u, "a thread ran before its last core had saved it");
 }

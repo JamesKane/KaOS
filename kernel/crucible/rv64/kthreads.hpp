@@ -22,7 +22,7 @@ struct KernelPlatform {
 	using W = KernelObjectWorld;
 	static ObjectKernel& objects() { return g_objects; }
 
-	// Frames (LLD-01.2 §3.3, §3.4), charged to nobody until LLD-02.4's budgets (M6.objects).
+	// Frames (LLD-01.2 §3.3, §3.4).
 	static u64 context_alloc() { return frame_alloc(true); }
 	static void context_free(u64 pfn) { frame_free(u32(pfn)); }
 	static ThreadContext* context_at(u64 pfn)
@@ -47,6 +47,15 @@ struct KernelPlatform {
 		return true;
 	}
 	static void space_destroy(sv::Space& s) { crucible::space_destroy(s, user_leaf_free); }
+	static void charge_frames(u32 domain, std::int64_t n) { crucible::charge_frames(domain, n); }
+
+	// The mappings' (LLD-02.4).
+	using F = KernelFrameWorld;
+	static KernelPhys phys() { return {}; }
+	static FrameTables tables() { return {}; }
+	static KernelTlb& tlb() { return g_tlb; }
+	static bool unmap_all(core::object::DomainSlot& d);
+
 	static void domain_empty(core::object::DomainSlot&) {} // the reap is M11's
 
 	// The upcall's.
@@ -83,14 +92,8 @@ struct KernelPlatform {
 
 	// The calls'.
 	static object::KoidBlock& koids(u32) { return core_koids(); }
-	static bool copy_in(void* k, u64 va, u64 n)
-	{
-		return user_range_ok(va, n) && copy_from_user(k, va, n).status == 0;
-	}
-	static bool copy_out(u64 va, const void* k, u64 n)
-	{
-		return user_range_ok(va, n) && copy_to_user(va, k, n).status == 0;
-	}
+	static bool copy_in(void* k, u64 va, u64 n);
+	static bool copy_out(u64 va, const void* k, u64 n);
 	static u32 log_write(u64 va, u64 n);
 };
 using KernelThreads = core::sched::Threads<KernelPlatform>;
@@ -109,7 +112,13 @@ void sched_selftest(const boot::BootFacts& f);
 // Prepares the call self-test; the scheduler's starts it at its end.
 void calls_selftest(const boot::BootFacts& f);
 void calls_selftest_start();
+// The memory self-test, started by the calls'.
+void vm_selftest(const boot::BootFacts& f);
+void vm_selftest_start();
 #else
+inline void vm_selftest(const boot::BootFacts&)
+{
+}
 inline void calls_selftest(const boot::BootFacts&)
 {
 }

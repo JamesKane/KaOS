@@ -3,7 +3,7 @@
 //
 // User address spaces on RV64 (LLD-01.5 §4.6-§4.9, §5.1): the Crucible TLB routines (the only
 // instructions), the kernel's binding of core::mm::Tlb, space_create and space_destroy. Tables come
-// from frame_alloc until LLD-02.4 charges them to a domain (M6.objects).
+// from frame_alloc, charged to the space's domain.
 #pragma once
 
 #include "core_offsets.hpp"
@@ -26,13 +26,21 @@ extern bool g_svinval;
 struct KernelPhys {
 	u64* table(u64 pa) { return static_cast<u64*>(phys_to_virt(pa)); }
 };
-struct FrameTables { // stands for LLD-02.4's charged TableAlloc
-	u64 take(u32)
+void charge_frames(u32 domain, std::int64_t n); // LLD-02.4 §4.14: its frames_used; 0: nobody's
+struct FrameTables {
+	u64 take(u32 domain)
 	{
 		const u32 p = frame_alloc(true);
+		if (p != 0) {
+			charge_frames(domain, 1);
+		}
 		return u64(p) << 12;
 	}
-	void give(u32, u64 pa) { frame_free(u32(pa >> 12)); }
+	void give(u32 domain, u64 pa)
+	{
+		charge_frames(domain, -1);
+		frame_free(u32(pa >> 12));
+	}
 };
 
 // The platform of core::mm::Tlb on RV64.

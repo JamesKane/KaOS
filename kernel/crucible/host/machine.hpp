@@ -294,6 +294,7 @@ class HostMachine
 	struct Script {
 		std::unique_ptr<UserThread> thread;
 		std::optional<UserStep> retry; // an access that faulted: done again on the next resume
+		std::optional<UserStep> call;  // the last call: made again if the kernel rewound it
 		std::optional<std::uint64_t> loaded; // the last load's value
 		bool over = false;
 	};

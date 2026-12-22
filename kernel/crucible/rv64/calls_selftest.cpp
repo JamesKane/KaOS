@@ -65,7 +65,9 @@ constexpr u64 kSecond = 1'000'000'000;
 constexpr u64 kBuffer = UCALLS_DATA + UCALLS_BUFFERS;
 constexpr u64 kArgs = kBuffer, kConfig = kBuffer + 0x100, kOut = kBuffer + 0x200,
               kText = kBuffer + 0x300;
+constexpr u64 kVm = 0x300000; // where the memory cases map
 constexpr u64 kUnmapped = 0x500000, kKernel = layout::DMAP_BASE_SV39;
+constexpr u64 kFixedRw = u64(KAOS_PROT_READ) | KAOS_PROT_WRITE | KAOS_MAP_FIXED;
 constexpr u64 kPageEnd = UCALLS_DATA + 4096;
 
 template <class T> T& at(u64 va)
@@ -104,6 +106,11 @@ struct Case {
 constexpr Case plain(u64 number, u32 want, u64 a0 = 0, u64 a1 = 0, u64 a2 = 0, u64 a3 = 0)
 {
 	return {number, {a0, a1, a2, a3, 0, 0}, want, kSlots, nullptr, nullptr};
+}
+constexpr Case vm_map(u32 want, u64 memory, u64 first, u64 pages, u64 hint, u64 prot)
+{
+	return {KAOS_SYS_VM_MAP, {ref(Self), memory, first, pages, hint, prot}, want, kSlots, nullptr,
+	        nullptr};
 }
 constexpr Case save(Slot s, Case c)
 {
@@ -151,7 +158,6 @@ bool exited(const u64*, std::int64_t code)
 constexpr Case kCases[] = {
     // Numbers and operations with nothing behind them.
     holds(plain(0, KAOS_UNSUPPORTED), all_zero),
-    plain(KAOS_SYS_MEM_CREATE, KAOS_UNSUPPORTED, 1),
     plain(KAOS_SYS_IPC_CALL, KAOS_UNSUPPORTED),
     plain(KAOS_SYS_DOMAIN_CREATE, KAOS_UNSUPPORTED),
     plain(KAOS_SYS_SUPPLY, KAOS_UNSUPPORTED),
@@ -205,6 +211,34 @@ constexpr Case kCases[] = {
     plain(KAOS_SYS_CAP_CLOSE, KAOS_NO_RIGHTS, ref(Tmp), KAOS_CAP_CLOSE_DESTROY),
     plain(KAOS_SYS_CAP_CLOSE, KAOS_OK, ref(Tmp)),
     plain(KAOS_SYS_CAP_CLOSE, KAOS_REVOKED, ref(Tmp)),
+
+    // Memory: made, mapped, written by the kernel's copies, weakened, cut and gone.
+    plain(KAOS_SYS_MEM_CREATE, KAOS_INVALID, 0),
+    plain(KAOS_SYS_MEM_CREATE, KAOS_NO_RIGHTS, 1, KAOS_MEM_EXEC),
+    plain(KAOS_SYS_MEM_CREATE, KAOS_UNSUPPORTED, 1, KAOS_MEM_CONTIGUOUS),
+    save(Tmp, plain(KAOS_SYS_MEM_CREATE, KAOS_OK, 300, KAOS_MEM_EAGER)),
+    holds(plain(KAOS_SYS_CAP_INFO, KAOS_OK, ref(Tmp), kOut),
+	      [](const u64* r) {
+	          const auto& i = at<kaos_cap_info>(kOut);
+	          return i.aux0 == 300 && i.aux1 == KAOS_MEM_EAGER &&
+			         r[2] == (kSelfRights | KAOS_RIGHT_MAP_READ | KAOS_RIGHT_MAP_WRITE);
+          }),
+    vm_map(KAOS_BAD_HANDLE, ref(Self), 0, 1, kVm, KAOS_PROT_READ),
+    vm_map(KAOS_NO_RIGHTS, ref(Tmp), 0, 1, kVm, KAOS_PROT_EXEC),
+    vm_map(KAOS_INVALID, ref(Tmp), 0, 1, kVm + 1, KAOS_PROT_READ),
+    vm_map(KAOS_OUT_OF_RANGE, ref(Tmp), 300, 1, kVm, KAOS_PROT_READ),
+    vm_map(KAOS_OK, ref(Tmp), 0, 300, kVm, kFixedRw),
+    vm_map(KAOS_CONFLICT, ref(Tmp), 0, 1, kVm, u64(KAOS_PROT_READ) | KAOS_MAP_FIXED),
+    plain(KAOS_SYS_CAP_CLOSE, KAOS_OK, ref(Tmp)), // the mapping keeps it
+    plain(KAOS_SYS_CAP_INFO, KAOS_OK, ref(Self), kVm + 4096 - 16),
+    plain(KAOS_SYS_VM_PROTECT, KAOS_NO_RIGHTS, ref(Self), kVm, 300, KAOS_PROT_EXEC),
+    plain(KAOS_SYS_VM_PROTECT, KAOS_INVALID, ref(Self), kVm, 301, KAOS_PROT_READ),
+    plain(KAOS_SYS_VM_PROTECT, KAOS_OK, ref(Self), kVm, 2, KAOS_PROT_READ),
+    plain(KAOS_SYS_CAP_INFO, KAOS_BAD_ADDRESS, ref(Self), kVm),
+    plain(KAOS_SYS_VM_UNMAP, KAOS_OK, ref(Self), kVm + 4096, 1),
+    plain(KAOS_SYS_VM_UNMAP, KAOS_INVALID, ref(Self), kVm + 4096, 1),
+    plain(KAOS_SYS_VM_UNMAP, KAOS_OK, ref(Self), kVm, 400),
+    plain(KAOS_SYS_CAP_INFO, KAOS_BAD_ADDRESS, ref(Self), kVm),
 
     // Scheduling contexts. The domain has no REALTIME.
     plain(KAOS_SYS_SCHED_CREATE, KAOS_NO_RIGHTS, KAOS_SCHED_FIXED, 200),
@@ -497,6 +531,7 @@ bool test_call(u32, ThreadSlot& t, Frame& f)
 			}
 			set_test_call(nullptr);
 			object::table_release<KernelObjectWorld>(g_table);
+			vm_selftest_start();
 			KernelSched::exit_self(t, 0);
 		}
 		return true;

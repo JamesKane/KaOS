@@ -39,6 +39,9 @@ using std::uint8_t;
 class HostKernel
 {
   public:
+	struct Phys;
+	struct TableFrames;
+	struct TlbPlatform;
 	struct World : sync::NativeWorld {
 		static uint64_t table_frame_alloc() { return g->frame_alloc(); }
 		static void* table_frame(uint64_t pfn) { return g->m.phys(pfn << 12, 4096); }
@@ -52,9 +55,47 @@ class HostKernel
 		static void spin() { std::this_thread::yield(); }
 	};
 
+	// The frames as the memory objects see them (LLD-02.4 §5.1): records of the host's own.
+	struct FrameWorld : World {
+		static mem::Frame* frame(mem::Pfn p) { return &g->records_[p - g->base_]; }
+		static uint64_t node_load(mem::Pfn p, unsigned word)
+		{
+			return load(&static_cast<uint64_t*>(table_frame(p))[word], sync::Order::relaxed);
+		}
+		static void node_store(mem::Pfn p, unsigned word, uint64_t v)
+		{
+			store(&static_cast<uint64_t*>(table_frame(p))[word], v, sync::Order::relaxed);
+		}
+		static void zero_frame(mem::Pfn p) { std::memset(table_frame(p), 0, 4096); }
+		static mem::Pfn alloc(bool)
+		{
+			const auto p = mem::Pfn(g->frame_alloc());
+			if (p != mem::kNoPfn) {
+				mem::set_counts<FrameWorld>(p, 0, 1);
+			}
+			return p;
+		}
+		static void free(mem::Pfn p) { g->frame_free(p); }
+		static uint32_t count_limit() { return g->count_limit; }
+	};
+	uint32_t count_limit = ~0u - 129;
+
 	// The platform of enter.hpp, threads.hpp and what they use.
 	struct P {
 		using W = World;
+		using F = FrameWorld;
+		static Phys& phys() { return g->phys; }
+		static TableFrames& tables() { return g->tables; }
+		static mm::Tlb<TlbPlatform>& tlb() { return g->tlb; }
+		static void charge_frames(uint32_t domain, int64_t n)
+		{
+			if (domain != 0) {
+				(void)World::fetch_add(&Threads::domain_at(domain).frames_used, uint64_t(n),
+				                       sync::Order::relaxed);
+			}
+		}
+		static bool unmap_all(core::object::DomainSlot& d) { return Vm::teardown_step(d); }
+		static uint64_t vec_frames() { return g->vec_frames(); }
 		static obj::Kernel<W, core::object::Kinds<W>>& objects() { return g->kernel; }
 		static uint64_t context_alloc() { return g->frame_alloc(); }
 		static void context_free(uint64_t pfn) { g->frame_free(pfn); }
@@ -105,6 +146,10 @@ class HostKernel
 		}
 		static void on_fault(uint32_t core, core::sched::ThreadSlot& t, const crucible::Cause& c)
 		{
+			if (c.translation && Vm::fault(Threads::domain_at(t.domain), c.address, c.access) ==
+			                         core::vm::Fault::Resolved) {
+				return;
+			}
 			g->on_fault(core, t, c);
 		}
 		static void schedule(uint32_t core) { g->schedule(core); }
@@ -132,18 +177,41 @@ class HostKernel
 		{
 			g->tlb.enter_space(Threads::domain_at(t.domain).space);
 			const uint32_t one = 1;
-			(void)g->m.user_copy_to(t.exit_word, &one, 4);
+			(void)copy(Threads::domain_at(t.domain), true, 4,
+			           [&] { return g->m.user_copy_to(t.exit_word, &one, 4); });
+		}
+
+		static core::object::DomainSlot& running()
+		{
+			return Threads::domain_at(g->current[World::core()]->domain);
+		}
+		template <class Copy>
+		static bool copy(core::object::DomainSlot& d, bool write, uint64_t n, Copy once)
+		{
+			const auto injected = g->m.faults().user_copy_fault_at;
+			for (uint64_t tries = n / 4096 + 8; tries != 0; tries--) {
+				const auto at = once();
+				if (!at) {
+					return true;
+				}
+				if (at == injected ||
+				    Vm::fault(d, *at, write ? crucible::Access::Write : crucible::Access::Read) !=
+				        core::vm::Fault::Resolved) {
+					return false;
+				}
+			}
+			return false;
 		}
 
 		// The calls'.
 		static obj::KoidBlock& koids(uint32_t core) { return g->koids[core]; }
 		static bool copy_in(void* k, uint64_t va, uint64_t n)
 		{
-			return !g->m.user_copy_from(k, va, n);
+			return copy(running(), false, n, [&] { return g->m.user_copy_from(k, va, n); });
 		}
 		static bool copy_out(uint64_t va, const void* k, uint64_t n)
 		{
-			return !g->m.user_copy_to(va, k, n);
+			return copy(running(), true, n, [&] { return g->m.user_copy_to(va, k, n); });
 		}
 		static uint32_t log_write(uint64_t va, uint64_t n)
 		{
@@ -158,6 +226,7 @@ class HostKernel
 	using Threads = core::sched::Threads<P>;
 	using Sched = core::sched::Scheduler<P>;
 	using Calls = core::Calls<P>;
+	using Vm = core::vm::Vm<P>;
 
 	host::HostMachine& m;
 
@@ -168,6 +237,8 @@ class HostKernel
 		const host::Bank& bank = m.config().ram.front();
 		next_ = bank.base >> 12;
 		end_ = (bank.base + bank.bytes) >> 12;
+		base_ = next_;
+		records_ = std::vector<mem::Frame>(end_ - base_);
 		(void)m.boot();
 		for (uint32_t i = 0; i < obj::kArenaCount; i++) {
 			const uint32_t slots = 512, bytes = obj::kRules[i].slot_bytes;
@@ -182,6 +253,7 @@ class HostKernel
 		kernel.reclaim = reclaim_.data();
 		kernel.cores = cores;
 		Threads::init();
+		Vm::init();
 		struct Tables {
 			HostKernel& k;
 			uint64_t* table(uint64_t pa) { return k.phys.table(pa); }
@@ -292,10 +364,14 @@ class HostKernel
 	{
 		const std::scoped_lock l(frames_mu_);
 		m.note_frame_free(pfn);
+		if (after_free) {
+			after_free();
+		}
 		free_.push_back(pfn);
 		frames_out--;
 	}
 	uint64_t vec_frames() const { return (32 * vlenb + 4095) / 4096; }
+	std::function<void()> after_free;
 	long refuse_after = -1; // frame_alloc refuses after this many
 	std::atomic<uint64_t> frames_out = 0;
 	uint64_t frames_at_start = 0;
@@ -307,8 +383,19 @@ class HostKernel
 	} phys;
 	struct TableFrames {
 		HostKernel& k;
-		uint64_t take(uint32_t) { return k.frame_alloc() << 12; }
-		void give(uint32_t, uint64_t pa) { k.frame_free(pa >> 12); }
+		uint64_t take(uint32_t domain)
+		{
+			const uint64_t p = k.frame_alloc();
+			if (p != 0) {
+				P::charge_frames(domain, 1);
+			}
+			return p << 12;
+		}
+		void give(uint32_t domain, uint64_t pa)
+		{
+			P::charge_frames(domain, -1);
+			k.frame_free(pa >> 12);
+		}
 	} tables;
 	struct TlbPlatform {
 		using W = World;
@@ -464,7 +551,8 @@ class HostKernel
 	core::time::Clock clock_ = core::time::clock_for(m.config().timebase_hz);
 	std::mutex frames_mu_;
 	std::vector<uint64_t> free_;
-	uint64_t next_ = 0, end_ = 0;
+	uint64_t next_ = 0, end_ = 0, base_ = 0;
+	std::vector<mem::Frame> records_;
 	uint64_t asid_lock_ = 0;
 	std::array<mm::CoreTlb, 64> core_tlbs_{};
 	std::array<mm::ShootReq, 64> reqs_{};
