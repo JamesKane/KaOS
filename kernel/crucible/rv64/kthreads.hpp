@@ -133,7 +133,8 @@ struct KernelPlatform {
 	static void count_call(u32 core) { count(counts(core)[0]); }
 	static void count_switch(u32 core, const ThreadSlot& t);
 	static void count(u64& n) { __atomic_store_n(&n, n + 1, __ATOMIC_RELAXED); } // its own core's
-	static bool sync_ignored(); // the test's control: every wake is placed as if nothing blocked
+	static bool reclaim_starves(); // the test's control: nothing puts a reclaim thread ahead
+	static bool sync_ignored();    // the test's control: every wake is placed as if nothing blocked
 #endif
 };
 #if KAOS_DEBUG

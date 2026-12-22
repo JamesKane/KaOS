@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Budgets (LLD-02.5 §8): two threads that never sleep on 10 ms in 50, for 2 s; and a domain reaped
+# beside real-time threads that never sleep, two for every core.
+# The control: a kernel whose reclaim threads wait for those to be done.
+configs   virt-plic-1 virt-plic-4
+kernel    debug
+bootfs    tests/qemu/manifests/budgets.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^budgets: share=[0-9]+/1000 reaped_us=[0-9]+ selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   starves kernel flaw cmdline+ kaos.test.starve=reclaim because ^budgets: wrong: real-time threads kept a domain from its reap$

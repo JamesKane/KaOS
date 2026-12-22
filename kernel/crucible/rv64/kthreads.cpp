@@ -147,6 +147,14 @@ void KernelPlatform::count_switch(u32 core, const ThreadSlot& t)
 		count(counts(core)[1]);
 	}
 }
+bool KernelPlatform::reclaim_starves()
+{
+#if KAOS_TRAP_FLAWS
+	return g_trap_flaw == 14;
+#else
+	return false;
+#endif
+}
 bool KernelPlatform::sync_ignored()
 {
 	return g_sync_ignored;

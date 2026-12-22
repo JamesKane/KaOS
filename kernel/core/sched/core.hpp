@@ -11,6 +11,8 @@ namespace kaos::core::sched {
 
 inline constexpr uint32_t kCoreIdle = 1 << 0; // cflags
 
+enum class Ahead : uint32_t { No, Yes, Queued }; // Queued: and it is ready to run
+
 struct alignas(64) SchedCore {
 	struct Fifo {
 		Idx head, tail;
@@ -35,7 +37,7 @@ struct alignas(64) SchedCore {
 	uint8_t pad1[40];
 	uint64_t slice_end;    // its own core's
 	uint32_t need_resched; // its own core's
-	uint32_t reserved0;
+	Ahead reclaim_ahead;   // under core_lock: the reclaim thread goes before all others (§4.8)
 	uint32_t cflags;
 	uint32_t running_key;  // band << 24 | priority << 8 of what runs; 0: idle
 	uint64_t kick_pending; // atomic

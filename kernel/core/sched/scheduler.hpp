@@ -91,6 +91,7 @@ struct SchedFlaws {
 	bool kill_leaves_parked = false; // a kill does not end a park
 	bool stop_ends_calls = false;    // a stop ends a call that will be answered
 	bool rewind_blind = false;       // a stop ends a park as it ends a wait, and rewinds it again
+	bool reclaim_starves = false;    // a reclaim thread that got nothing in a period waits on
 };
 template <class W> consteval SchedFlaws sched_flaws_of()
 {
@@ -100,6 +101,9 @@ template <class W> consteval SchedFlaws sched_flaws_of()
 		SchedFlaws f{};
 #ifdef KAOS_SCHED_FLAW_RESUME_BLIND
 		f.resume_blind = true;
+#endif
+#ifdef KAOS_SCHED_FLAW_RECLAIM_STARVES
+		f.reclaim_starves = true;
 #endif
 		return f;
 	}
@@ -850,7 +854,10 @@ template <SchedPlatform P> class Scheduler
 		set_core(t, core);
 		t.sflags2 |= kOnRq;
 		W::store32(&c.nr_queued, c.nr_queued + 1, Order::relaxed);
-		if (band == Band::F) {
+		if ((t.tflags & kKernelThread) != 0 && c.reclaim_ahead != Ahead::No) {
+			t.eff_prio = 255;
+			c.reclaim_ahead = Ahead::Queued;
+		} else if (band == Band::F) {
 			const uint32_t level = p.priority - kFixedPrioMin;
 			fifo_push(c.fixed_q[level], t, at_head);
 			c.fixed_map[level / 64] |= uint64_t{1} << (level % 64);
@@ -879,6 +886,10 @@ template <SchedPlatform P> class Scheduler
 	static ThreadSlot* dequeue_best(SchedCore& c)
 	{
 		ThreadSlot* t = nullptr;
+		if (c.reclaim_ahead == Ahead::Queued) {
+			c.reclaim_ahead = Ahead::Yes;
+			t = &Threads::thread_at(c.reclaim_thread);
+		}
 		for (uint32_t w = 3; w-- > 0 && t == nullptr;) {
 			if (c.fixed_map[w] != 0) {
 				const uint32_t bit = 63 - uint32_t(__builtin_clzll(c.fixed_map[w]));
@@ -907,7 +918,9 @@ template <SchedPlatform P> class Scheduler
 
 	static uint32_t key_of(const ThreadSlot& t)
 	{
-		return uint32_t(t.band) << 24 | uint32_t{t.eff_prio} << 8;
+		// A kernel thread is above the others of its priority, so none at 255 is as good as it.
+		return uint32_t(t.band) << 24 | uint32_t{t.eff_prio} << 8 |
+		       ((t.tflags & kKernelThread) != 0 ? 1u : 0u);
 	}
 
 	static ThreadSlot* pick(uint32_t core, uint64_t now)
@@ -1023,6 +1036,7 @@ template <SchedPlatform P> class Scheduler
 		ThreadSlot* released[kRefillBatch];
 		uint32_t n = 0;
 		uint64_t next = kNever;
+		bool unspent = false;
 		{
 			const Guard g(&x.ctx_lock, obj::kRankContext);
 			const uint64_t now = P::now_ns();
@@ -1032,6 +1046,7 @@ template <SchedPlatform P> class Scheduler
 					p.cflags |= kUnlimited;
 					set_params(x, p);
 				} else {
+					unspent = (W::load(&x.budget, Order::relaxed) & kBudgetLeft) != 0;
 					budget_refill<W>(&x.budget, x.budget_ns);
 					x.next_refill += ((now - x.next_refill) / x.period_ns + 1) * x.period_ns;
 				}
@@ -1057,6 +1072,45 @@ template <SchedPlatform P> class Scheduler
 		for (uint32_t i = 0; i < n; i++) {
 			wake(*released[i]);
 		}
+		if (unspent) {
+			put_reclaim_ahead(core, x);
+		}
+	}
+
+	// §4.8's guarantee. `x` began a period with time left of the last. If it is the reclaim
+	// thread's and that is ready, real-time threads have kept it off the core: until it has no more
+	// work it goes before them, which costs them its budget and one step a period.
+	static void put_reclaim_ahead(uint32_t core, const SchedContextSlot& x)
+	{
+		SchedCore& c = P::sched_core(core);
+		const Idx i = W::load32(&c.reclaim_thread, Order::acquire);
+		if (kFlaws.reclaim_starves || i == kNull) {
+			return;
+		}
+		if constexpr (requires { P::reclaim_starves(); }) {
+			if (P::reclaim_starves()) {
+				return;
+			}
+		}
+		ThreadSlot& t = Threads::thread_at(i);
+		if (&Threads::context_at(t.sched) != &x) {
+			return;
+		}
+		lock_core(c);
+		if ((t.sflags2 & kOnRq) != 0 && c.reclaim_ahead == Ahead::No) {
+			const uint32_t level = t.base_prio - kFixedPrioMin;
+			auto& q = c.fixed_q[level];
+			(t.rq_prev != kNull ? Threads::thread_at(t.rq_prev).rq_next : q.head) = t.rq_next;
+			(t.rq_next != kNull ? Threads::thread_at(t.rq_next).rq_prev : q.tail) = t.rq_prev;
+			t.rq_next = t.rq_prev = kNull;
+			if (q.head == kNull) {
+				c.fixed_map[level / 64] &= ~(uint64_t{1} << (level % 64));
+			}
+			t.eff_prio = 255;
+			c.reclaim_ahead = Ahead::Queued;
+			c.need_resched = 1;
+		}
+		unlock_core(c);
 	}
 
 	// A context whose refill timer is `home`'s; another core's is told to look (kick) by the
@@ -1118,6 +1172,7 @@ template <SchedPlatform P> class Scheduler
 			Threads::set_state(t, State::Ready);
 			enqueue(core, c, t, false, false, now);
 		} else {
+			c.reclaim_ahead = Ahead::No;
 			Threads::set_state(t, State::Blocked);
 		}
 		unlock_core(c);

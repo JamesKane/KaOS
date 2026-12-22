@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A first program with threads on a budget, and real-time ones that never sleep.
+file system/init  files/budgets  exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init

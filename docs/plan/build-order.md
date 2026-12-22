@@ -168,7 +168,7 @@ ticked.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | M11.budgets | Budgets with refill | M | M5.sched, M2.timer | LLD-02.5 |
+| [x] | M11.budgets | Budgets with refill | M | M5.sched, M2.timer | LLD-02.5 |
 | [x] | M11.death | Last-reference death, domain kill and reap | L | M4.pins, M7.done, M8.rings, M5.reclaim | LLD-02.3 |
 | [ ] | M11.models | O-11 (reap against create), O-12 (the owner record), O-13 (reap against kick), `sched.slice-budget`, `sched.refill-vs-throttle` | M | M11.budgets, M11.death, B.model | LLD-02.8 §8.2 |
 | [ ] | M11.done | **M11: budgets and death** | gate | M11.models | HLD-02 §4.9 |
@@ -354,7 +354,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-66 | open | M3.plic | `intc_virtio_qemu`: a user-space virtio-blk test driver's interrupts (LLD-01.4 §8) | M9.virtio |
 | D-67 | closed | M5.sched | `qemu.sched.realtime-denied` (`sched_create` at priority 200 without the right, LLD-02.5 §8): a user call | M5.calls |
 | D-68 | closed | M5.sched | `qemu.sched.exit-word`: `wait_for_thread` returns for an exit and for a kill (LLD-02.5 §8); exit wakes `addr_wait` waiters. Done: `qemu.addr`, `addr_test` `exit_word` | M8.addr |
-| D-69 | open | M5.reclaim | The reclaim thread's guaranteed budget, 5 % of the core per 10 ms (LLD-02.3 §4.7, LLD-02.5 §4.8) | M11.budgets |
+| D-69 | closed | M5.reclaim | The reclaim thread's guaranteed budget, 5 % of the core per 10 ms (LLD-02.3 §4.7, LLD-02.5 §4.8) | M11.budgets |
 | D-70 | closed | M5.first | The start test's `log_ring` handle (`kaos_start_info.log_ring`, LLD-02.1 §4.8, §8): the log ring is LLD-02.7's. Done: `qemu.init` maps and reads it | M10.panic |
 | D-71 | open | M6.faults | The host test "Shrink"'s loan half: pages loaned, shrink, loaned frames `Draining`, freed at unloan (LLD-02.4 §8) | M9.streams |
 | D-72 | closed | M6.faults | The host test "Sealed after destroy": kill A (LLD-02.4 §8); needs the domain reap | M11.death |
