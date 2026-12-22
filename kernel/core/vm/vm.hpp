@@ -161,6 +161,32 @@ template <VmPlatform P> class Vm
 		const ObjectGuard g(&m.header.lock, obj::kRankObject);
 		return Index::lookup(m.root, m.height, page);
 	}
+	// A unit of a page's frame for a thread's message page (LLD-02.1 §3.3). INVALID: no such page,
+	// or not one that stays.
+	static uint32_t hold_page(MemorySlot& m, uint64_t page, Pfn& p)
+	{
+		const Source from(m);
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		const bool stays = m.backing == Backing::Eager || m.backing == Backing::Slice ||
+		                   (m.mflags & kMemSealed) != 0;
+		if (!stays || page >= m.size) {
+			return KAOS_INVALID;
+		}
+		if (m.backing == Backing::Slice) {
+			if (from.parent.obj == nullptr) {
+				return KAOS_REVOKED;
+			}
+			const MemorySlot& below = memory_of(*from.parent.obj);
+			p = Index::lookup(below.root, below.height, m.other_first + page);
+		} else {
+			p = Index::lookup(m.root, m.height, page);
+		}
+		if (p == mem::kNoPfn) {
+			return KAOS_INVALID;
+		}
+		return mem::hold<F>(p) ? KAOS_OK : KAOS_LIMIT;
+	}
+	static void drop_page(Pfn p) { mem::drop<F>(p); }
 	static bool filled(const MemorySlot& m)
 	{
 		return (m.backing != Backing::Eager && m.backing != Backing::Exec) || m.resident == m.size;

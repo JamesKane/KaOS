@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A first program that serves calls, and its callers.
+file system/init          files/ipc       exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/test/ipcpeer  files/ipcpeer   exec type=application/x-vnd.kaos-elf-executable

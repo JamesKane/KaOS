@@ -208,6 +208,23 @@ template <TableWorld W> Status locked_slot(const CapTable& t, u64 h, TableSlot*&
 	return Status::ok;
 }
 
+// The table lock is held: slot `s`, taken off the free list, names (kind, index, gen).
+template <TableWorld W>
+u64 fill_slot(CapTable& t, u32 s, u8 kind, u32 index, u64 gen, u32 rights, u64 koid)
+{
+	TableSlot* p = slot_ptr<W>(t, s);
+	const u64 sg = w0_gen(W::load(&p->w0, Order::relaxed)); // moved on by the last close
+	if constexpr (table_flaws_of<W>().install_w0_first) {
+		W::store(&p->w0, make_w0(sg, kind, SlotState::live), Order::release);
+	}
+	W::fence(Order::release);
+	W::store(&p->w1, gen & kObjGenMask, Order::relaxed);
+	W::store(&p->w2, u64{rights} << 32 | index, Order::relaxed);
+	W::store(&p->w3, koid, Order::relaxed);
+	W::store(&p->w0, make_w0(sg, kind, SlotState::live), Order::release);
+	return make_handle(sg, s);
+}
+
 } // namespace detail
 
 // The directory frame, at domain creation. no_memory if no frame.
@@ -306,19 +323,73 @@ Status table_install(CapTable& t, u8 kind, u32 index, u64 gen, u32 rights, u64 k
 		W::unlock(&t.lock);
 		return full ? Status::limit : Status::no_memory;
 	}
-	TableSlot* p = detail::slot_ptr<W>(t, s);
-	const u64 sg = w0_gen(W::load(&p->w0, Order::relaxed)); // moved on by the last close
-	if constexpr (table_flaws_of<W>().install_w0_first) {
-		W::store(&p->w0, make_w0(sg, kind, SlotState::live), Order::release);
-	}
-	W::fence(Order::release);
-	W::store(&p->w1, gen & kObjGenMask, Order::relaxed);
-	W::store(&p->w2, u64{rights} << 32 | index, Order::relaxed);
-	W::store(&p->w3, koid, Order::relaxed);
-	W::store(&p->w0, make_w0(sg, kind, SlotState::live), Order::release);
+	h = detail::fill_slot<W>(t, s, kind, index, gen, rights, koid);
 	W::unlock(&t.lock);
-	h = make_handle(sg, s);
 	return Status::ok;
+}
+
+// ---- Reserved slots (LLD-02.2 §4.3) ------------------------------------------------------------
+
+// Tops `slots` up to `want`; what it got stays if it fails, with table_install's statuses.
+template <TableWorld W> Status table_reserve(CapTable& t, u32* slots, u32& count, u32 want)
+{
+	if (count >= want) {
+		return Status::ok;
+	}
+	Status st = Status::ok;
+	lock_ranked<W>(&t.lock, kRankTable);
+	while (count < want) {
+		bool full;
+		const u32 s = detail::pop_free<W>(t, full);
+		if (s == 0) {
+			st = full ? Status::limit : Status::no_memory;
+			break;
+		}
+		TableSlot* p = detail::slot_ptr<W>(t, s);
+		W::store(&p->w0, make_w0(w0_gen(W::load(&p->w0, Order::relaxed)), 0, SlotState::reserved),
+		         Order::release);
+		slots[count++] = s;
+	}
+	W::unlock(&t.lock);
+	return st;
+}
+template <TableWorld W> void table_unreserve(CapTable& t, const u32* slots, u32& count)
+{
+	if (count == 0) {
+		return;
+	}
+	lock_ranked<W>(&t.lock, kRankTable);
+	while (count != 0) {
+		const u32 s = slots[--count];
+		TableSlot* p = detail::slot_ptr<W>(t, s);
+		W::store(&p->w0, make_w0(w0_gen(W::load(&p->w0, Order::relaxed)), 0, SlotState::empty),
+		         Order::release);
+		detail::push_free<W>(t, s, p);
+	}
+	W::unlock(&t.lock);
+}
+// What a reserved slot is to name.
+struct Named {
+	u8 kind;
+	u32 index;
+	u64 gen;
+	u32 rights;
+	u64 koid;
+};
+// Uses the last `n` of `slots` for `what`, whose references move to the handles. Cannot fail.
+template <TableWorld W>
+void table_fill(CapTable& t, const u32* slots, u32& count, const Named* what, u32 n, u64* handles)
+{
+	if (n == 0) {
+		return;
+	}
+	KAOS_WORLD_ASSERT(W, count >= n);
+	lock_ranked<W>(&t.lock, kRankTable);
+	for (u32 i = 0; i < n; i++) {
+		handles[i] = detail::fill_slot<W>(t, slots[--count], what[i].kind, what[i].index,
+		                                  what[i].gen, what[i].rights, what[i].koid);
+	}
+	W::unlock(&t.lock);
 }
 
 // cap_close's table half: empties the slot (its generation moves on, so `h` and every copy of

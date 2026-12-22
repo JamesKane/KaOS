@@ -168,7 +168,6 @@ free (`K.60`); per-core load (up to 64 cores, four words each).
 
 ```
 lib/sync/     the world concepts, `Order`, atomics wrappers (LLD-02.8)
-lib/ipc/      endpoints, calls, replies, badges' call path (LLD-02.2)
 lib/wait/     signals, wait sets, address waits, doorbells, the ring's wait side (LLD-02.9)
 lib/object/   handle tables, the state word, pins, two-part destroy (Ath-01 §1, §3)
 lib/ring/     the ring protocol (Ath-02 §2, §3)

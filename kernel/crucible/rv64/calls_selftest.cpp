@@ -158,7 +158,7 @@ bool exited(const u64*, std::int64_t code)
 constexpr Case kCases[] = {
     // Numbers and operations with nothing behind them.
     holds(plain(0, KAOS_UNSUPPORTED), all_zero),
-    plain(KAOS_SYS_IPC_CALL, KAOS_UNSUPPORTED),
+    plain(KAOS_SYS_IPC_REPLY, KAOS_BAD_HANDLE), // the others have the short frame: ipc.qtest
     plain(KAOS_SYS_DOMAIN_KILL, KAOS_UNSUPPORTED),
     plain(KAOS_SYS_SUPPLY, KAOS_UNSUPPORTED),
     plain(KAOS_SYS_SIGNAL_CTL, KAOS_UNSUPPORTED),

@@ -38,6 +38,50 @@ _start:
 	ATTEMPT	try_load, ld a1, 0(a0)
 	ATTEMPT	try_jump, jalr a0
 
+	.balign	4
+	.globl	call_with_regs
+call_with_regs:
+	addi	sp, sp, -512
+	.irp	n, 1, 3, 4, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27
+	sd	x\n, 8 * \n(sp)
+	.endr
+	.irp	n, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27
+	fsd	f\n, 256 + 8 * \n(sp)
+	.endr
+	sd	a0, 0(sp)
+	mv	t6, a0
+	.irp	n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+	li	t0, 0x200 + \n
+	fmv.d.x	f\n, t0
+	.endr
+	.irp	n, 10, 11, 12, 13, 14, 17
+	ld	x\n, 8 * \n(t6)
+	.endr
+	.irp	n, 1, 3, 4, 5, 6, 7, 8, 9, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+	li	x\n, 0x100 + \n
+	.endr
+	ecall
+	addi	sp, sp, -16
+	sd	t6, 8(sp)
+	ld	t6, 16(sp)
+	.irp	n, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
+	sd	x\n, 8 * \n(t6)
+	.endr
+	ld	t0, 8(sp)
+	sd	t0, 8 * 31(t6)
+	addi	sp, sp, 16
+	.irp	n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+	fsd	f\n, 256 + 8 * \n(t6)
+	.endr
+	.irp	n, 1, 3, 4, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27
+	ld	x\n, 8 * \n(sp)
+	.endr
+	.irp	n, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27
+	fld	f\n, 256 + 8 * \n(sp)
+	.endr
+	addi	sp, sp, 512
+	ret
+
 	/* Position independent: run from another mapping of this file. */
 	.balign	4
 	.globl	leaf

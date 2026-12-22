@@ -19,6 +19,7 @@ static_assert(core::EntryPlatform<KernelPlatform>);
 static_assert(core::CallPlatform<KernelPlatform>);
 
 using KernelVm = core::vm::Vm<KernelPlatform>;
+using KernelIpc = core::ipc::Ipc<KernelPlatform>;
 
 namespace {
 // §4.17 for the kernel's copies: a page that is not there yet is filled and the copy done again,
@@ -71,6 +72,7 @@ void threads_init()
 {
 	KernelSched::init();
 	KernelVm::init();
+	KernelIpc::init();
 	for (u64 m = started_cores(); m != 0; m &= m - 1) {
 		const u32 core = u32(__builtin_ctzll(m));
 		if (const auto s = KernelSched::reclaim_thread_create(core, core_koids());
@@ -95,20 +97,28 @@ void KernelPlatform::call([[maybe_unused]] u32 core, [[maybe_unused]] ThreadSlot
 		return;
 	}
 #endif
-#if KAOS_DEBUG
-	const u64 number = frame_call_number(f), op = frame_arg(f, 0);
-#endif
 	core::Calls<KernelPlatform>::dispatch(core, t, f);
+}
+
+#if KAOS_DEBUG
+void KernelPlatform::answered(u64 number, u64 op, Frame& f)
+{
 #if KAOS_TRAP_FLAWS
 	if (g_trap_flaw == 11 && number == KAOS_SYS_CAP_INFO && frame_result(f, 0) == KAOS_OK) {
 		frame_result(f, 0) = KAOS_BUSY; // a status no call-status table has
 	}
 #endif
-#if KAOS_DEBUG
-	if (number != KAOS_SYS_THREAD_EXIT) {
-		note_status(number, op, frame_result(f, 0));
-	}
+	note_status(number, op, frame_result(f, 0));
+}
 #endif
+
+void KernelPlatform::message_page_drop(u32 pfn)
+{
+	KernelVm::drop_page(pfn);
+}
+void KernelPlatform::ipc_end(ThreadSlot& t)
+{
+	KernelIpc::thread_end(t);
 }
 
 void KernelPlatform::on_timer(u32 core)

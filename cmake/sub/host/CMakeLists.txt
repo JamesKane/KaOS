@@ -529,6 +529,19 @@ foreach(c "early-free;KAOS_VM_FLAW_EARLY_FREE;shootdown_before_free;a core could
   set_tests_properties(vm_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
+# ---- M7.call: endpoints, calls and replies on Crucible-Host (LLD-02.2 §8.1). ----
+kaos_add_ktest(ipc_test SOURCES ${S}/tests/host/core/ipc_test.cpp LIBS kaos_core_host LABELS h1)
+foreach(c "busy-caps;KAOS_IPC_FLAW_BUSY_KEEPS_CAPS;refusals;a refused call kept a reference"
+          "stale-token;KAOS_IPC_FLAW_TOKEN_UNCHECKED;stale_token;an old token ended a later call"
+          "lifo;KAOS_IPC_FLAW_LIFO_CALLERS;order;not in the order of the calls")
+  list(POP_FRONT c name def case regex)
+  add_executable(ipc_test_flaw_${name} ${S}/tests/host/core/ipc_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(ipc_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
+  target_compile_definitions(ipc_test_flaw_${name} PRIVATE ${def}=1)
+  add_test(NAME ipc_test.control-${name} COMMAND $<TARGET_FILE:ipc_test_flaw_${name}> --suite ipc --case ${case})
+  set_tests_properties(ipc_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
+
 # ---- M5.sched: the scheduler on Crucible-Host (LLD-02.5 §8). ----
 kaos_add_ktest(sched_test SOURCES ${S}/tests/host/core/sched_test.cpp LIBS kaos_core_host LABELS h1)
 foreach(c "recolour;KAOS_RB_FLAW_NO_RECOLOUR;rbtree;reference;reference FAIL .*deep"

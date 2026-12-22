@@ -113,7 +113,7 @@ ticked.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | M7.call | Endpoints, call and reply, the message page, the short frame | L | M5.done, M6.objects, M6.spawn, M5.reclaim | LLD-02.2 |
+| [x] | M7.call | Endpoints, call and reply, the message page, the short frame | L | M5.done, M6.objects, M6.spawn, M5.reclaim | LLD-02.2 |
 | [ ] | M7.tokens | Badges, reply tokens, the deadline path (`K.59`) | L | M7.call | LLD-02.2 |
 | [ ] | M7.models | `ipc.*` models (not `ipc.k59-read`, M10, or `ipc.readable-lost`, M8), `wait.deadline-vs-wake`, `obj.badge-last-close`, O-9 (the endpoint cycle) | M | M7.call, B.model, M7.tokens | LLD-02.2 §8 |
 | [ ] | M7.timing | Round-trip timing recorded on QEMU | S | M7.tokens | HLD-02 §4.9 |
@@ -376,10 +376,12 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-88 | open | M3.plic | `INTC_STRAY`: each core's `stray` and `claims` counts, printed at a `debug` request (LLD-01.4 §5.3) | M10.debug |
 | D-89 | open | M3.shoot | `kaos.shootdown=sbi`: SBI `RFENCE` in place of the IPI, to measure one against the other (LLD-01.5 §4.7, Q-LLD-01.5.4) | P2.k1 |
 | D-90 | closed | M5.calls | A call whose user buffer another thread unmaps part way leaves the kernel sound (LLD-02.1 §8's pointer row, its control): needs `vm_unmap`. Done: `qemu.vm`: a buffer mapped and unmapped under `thread_info` | M6.objects |
-| D-91 | open | M5.calls | The calling convention of the short-frame calls: `sp`, `gp`, `tp`, FP and vector survive, every clobbered register is the caller's or zero, and the control that skips the zeroing (LLD-02.1 §8) | M7.call |
-| D-92 | open | M5.calls | `thread_create`'s message page (`msg_memory`, `msg_page`): `UNSUPPORTED` until then (LLD-02.1 §4.2, LLD-02.2) | M7.call |
+| D-91 | closed | M5.calls | The calling convention of the short-frame calls: `sp`, `gp`, `tp`, FP and vector survive, every clobbered register is the caller's or zero, and the control that skips the zeroing (LLD-02.1 §8). Done: `qemu.ipc`: `call_with_regs`, with the control `short-frame` | M7.call |
+| D-92 | closed | M5.calls | `thread_create`'s message page (`msg_memory`, `msg_page`): `UNSUPPORTED` until then (LLD-02.1 §4.2, LLD-02.2). Done: `thread_create` holds the page; `qemu.ipc` | M7.call |
 | D-93 | open | M5.calls | `log_write` into the log ring, not straight to the console (LLD-02.7) | M10.panic |
 | D-94 | closed | M6.objects | The frames of a domain's capability table charged to it (LLD-02.3 §3.5, LLD-02.4 §4.14). Done: `CapTable::domain` (LLD-02.3 §5.10) | M6.spawn |
 | D-95 | open | M6.faults | The cross-hart code patch test with harts calling the function while it is stored to, and its control without the IPI (LLD-01.3 §8.5): QEMU's translator gets this wrong | P2.k1 |
 | D-96 | open | M5.first | `boot_secret`, the 64 bits `addr_wait`'s buckets are hashed with (LLD-02.9): derived from the boot key in `entropy.cpp` before `entropy_hand_over` wipes it | M8.addr |
-| D-97 | open | M5.first | The first program's thread bound to the message page the kernel maps for it (`kaos_start_info.msg_page`, LLD-02.1 §4.8) | M7.call |
+| D-97 | closed | M5.first | The first program's thread bound to the message page the kernel maps for it (`kaos_start_info.msg_page`, LLD-02.1 §4.8). Done: `first.cpp`; `qemu.ipc`'s first program calls and receives | M7.call |
+| D-98 | open | M7.call | `READABLE` posted to an endpoint's wait-set registrations when a call or notice is queued (LLD-02.2 §4.10) | M8.signals |
+| D-99 | open | M7.call | The QEMU test "Entries and switches": exactly 2 entries and 2 switches per round trip, with the control that wakes without `Sync`; and "Echo"'s control, a server that replies 31 words (LLD-02.2 §8.3) | M7.timing |

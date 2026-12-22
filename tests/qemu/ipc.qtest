@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The call path between domains (LLD-02.2 §8.3): two server threads and a calling program for each
+# core, up to four. Messages of 0 to 32 words and 0 to 3 capabilities each way, checked at both
+# ends; tokens closed unanswered; a caller killed with its call taken; endpoints closed under
+# their callers; the refusals and deadlines; every frame back. A caller also fills every register
+# before a call: sp, gp, tp and the FP registers survive it, and the rest come back as zero or its
+# own. The control: a kernel whose short return leaves its own value in s1.
+configs   virt-plic-1 virt-plic-4 virt-aia-8 virt-sv48-4
+kernel    debug
+bootfs    tests/qemu/manifests/ipc.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^ipc: callers=[1-4] echoes=[0-9]+ calls=enough caps=[0-9]+ dropped=[0-9]+ selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   short-frame kernel flaw cmdline+ kaos.test.short=yes because ^ipcpeer: wrong: x9 after a call is neither the caller's nor zero$

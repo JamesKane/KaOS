@@ -20,6 +20,7 @@
 #include "../object/kinds.hpp"
 #include "context.hpp"
 #include "slots.hpp"
+#include "wait.hpp"
 
 #include <concepts>
 #include <crucible/context.hpp>
@@ -36,6 +37,7 @@ struct ThreadEntry {
 	uint64_t pc = 0, sp = 0, tp = 0, arg0 = 0, arg1 = 0;
 	uint64_t exit_word = 0;
 	const char* name = nullptr; // kThreadNameMax bytes, or null
+	uint32_t msg_pfn = 0;       // its message page, with one unit of its own; 0: none
 };
 
 // The Crucible and the frame allocator, to this file. Everything is static: the kinds' hooks
@@ -175,6 +177,7 @@ template <ThreadPlatform P> class Threads
 	{
 		Kernel& k = P::objects();
 		if (Status s = k.add_ref(sc.header); s != Status::ok) {
+			drop_message_page(e.msg_pfn);
 			return s;
 		}
 		const uint64_t vlenb = P::vlenb();
@@ -185,6 +188,7 @@ template <ThreadPlatform P> class Threads
 			if (frame != 0) {
 				P::context_free(frame);
 			}
+			drop_message_page(e.msg_pfn);
 			drop_context(sc);
 			return Status::no_memory;
 		}
@@ -193,6 +197,7 @@ template <ThreadPlatform P> class Threads
 		crucible::ThreadContext& ctx = *P::context_at(frame);
 		crucible::ctx_init(ctx, vlenb != 0);
 		ctx.vec_ext = vec;
+		ipc_of(reinterpret_cast<uint64_t>(&ctx)).msg_pfn = e.msg_pfn;
 		crucible::frame_init_entry(ctx.frame, e.pc, e.sp, e.arg0, e.arg1, 0, e.tp);
 		W::fetch_add32(&sc.bound_threads, 1, Order::relaxed);
 
@@ -265,6 +270,9 @@ template <ThreadPlatform P> class Threads
 	{
 		if (t.step_kind != StepKind::None) { // killed between a call's steps
 			P::step_abandon(t);
+		}
+		if constexpr (requires { P::ipc_end(t); }) {
+			P::ipc_end(t);
 		}
 		const uint64_t gen = obj::generation(W::load(&t.header.state, Order::relaxed));
 		leave(t);
@@ -405,12 +413,22 @@ template <ThreadPlatform P> class Threads
 		P::objects().release_ref(sc.header,
 		                         obj::generation(W::load(&sc.header.state, Order::relaxed)));
 	}
+	// The thread's unit of the frame; the memory it is a page of may be gone.
+	static void drop_message_page(uint32_t pfn)
+	{
+		if constexpr (requires { P::message_page_drop(pfn); }) {
+			if (pfn != 0) {
+				P::message_page_drop(pfn);
+			}
+		}
+	}
 	static int64_t context_frames(uint64_t vec)
 	{
 		return 1 + (vec != 0 ? int64_t(P::vec_frames()) : 0);
 	}
 	static void free_frames(uint32_t domain, crucible::ThreadContext& ctx)
 	{
+		drop_message_page(uint32_t(ipc_of(reinterpret_cast<uint64_t>(&ctx)).msg_pfn));
 		P::charge_frames(domain, -context_frames(ctx.vec_ext));
 		if (ctx.vec_ext != 0) {
 			P::vec_free(ctx.vec_ext);

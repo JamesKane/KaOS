@@ -25,6 +25,7 @@ inline const u64* child_words()
 
 struct Child {
 	kaos_handle_t domain = 0, thread = 0, sched = 0; // in this program's table
+	kaos_handle_t msg = 0;                           // its message page's memory, until start()
 	u64 entry = 0;
 	u64 stack_top = 0;
 	u64 start_va = 0;            // in the child

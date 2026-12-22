@@ -25,10 +25,11 @@ bool map_at(kaos_handle_t domain, kaos_handle_t memory, u64 first, u64 pages, u6
 	return call(KAOS_SYS_VM_MAP, domain, memory, first, pages, va, u64{prot} | KAOS_MAP_FIXED)
 	           .status == KAOS_OK;
 }
-// Fresh memory in the child, and with `mine` in this program too.
-bool fresh(kaos_handle_t domain, u64 pages, u64 va, u32 prot, u64* mine)
+// Fresh memory in the child, and with `mine` in this program too; its handle in `keep`, if given.
+bool fresh(kaos_handle_t domain, u64 pages, u64 va, u32 prot, u64* mine,
+           kaos_handle_t* keep = nullptr)
 {
-	const kaos_sysret m = call(KAOS_SYS_MEM_CREATE, pages);
+	const kaos_sysret m = call(KAOS_SYS_MEM_CREATE, pages, keep != nullptr ? KAOS_MEM_EAGER : 0);
 	if (m.status != KAOS_OK) {
 		return false;
 	}
@@ -37,7 +38,11 @@ bool fresh(kaos_handle_t domain, u64 pages, u64 va, u32 prot, u64* mine)
 		*mine = map(m.r1, 0, pages, kReadWrite);
 		ok = *mine != 0;
 	}
-	close(m.r1); // the mappings keep it
+	if (keep != nullptr) {
+		*keep = m.r1;
+	} else {
+		close(m.r1); // the mappings keep it
+	}
 	return ok;
 }
 
@@ -101,6 +106,9 @@ const char* Loader::load(kstd::StrView path, u32 authorities, Child& c)
 		if (c.start != nullptr) {
 			unmap(reinterpret_cast<u64>(c.start), 1);
 		}
+		if (c.msg != 0) {
+			close(c.msg);
+		}
 		close(c.domain);
 		c = {};
 	}
@@ -137,7 +145,7 @@ const char* Loader::load_into(u32 index, Child& c)
 	const u64 stack = c.stack_top - kStackPages * kPage;
 	u64 mine = 0;
 	if (!fresh(c.domain, kStackPages, stack, kReadWrite, nullptr) ||
-	    !fresh(c.domain, 1, msg, kReadWrite, nullptr) ||
+	    !fresh(c.domain, 1, msg, kReadWrite, nullptr, &c.msg) ||
 	    !fresh(c.domain, 1, c.start_va, KAOS_PROT_READ, &mine)) {
 		return "no memory for the stack";
 	}
@@ -167,12 +175,15 @@ bool Loader::start(Child& c, u32 priority, bool with_handles)
 	args.sp = c.stack_top;
 	args.arg0 = c.start_va;
 	args.arg1 = reinterpret_cast<u64>(g_support);
+	args.msg_memory = c.msg;
 	memcpy(args.name, "child", 6);
 	const kaos_sysret t = call(KAOS_SYS_THREAD_CREATE, c.domain, reinterpret_cast<u64>(&args));
 	if (x.status != KAOS_OK || t.status != KAOS_OK) {
 		return false;
 	}
 	c.thread = t.r1;
+	close(c.msg); // the thread keeps the page
+	c.msg = 0;
 	if (with_handles) {
 		c.start->info.domain = grant(c, c.domain, kDomainRights);
 		c.start->info.thread = grant(c, c.thread, kThreadRights);

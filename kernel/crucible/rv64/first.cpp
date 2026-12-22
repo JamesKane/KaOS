@@ -21,6 +21,10 @@
 #include <libc-min/string.h>
 #include <vm/vm.hpp>
 
+#if KAOS_TRAP_FLAWS
+extern "C" kaos::crucible::u32 g_trap_flaw;
+#endif
+
 namespace kaos::crucible {
 namespace {
 
@@ -66,10 +70,11 @@ struct Made {
 	}
 	void drop() const { KernelVm::abandon(ref); }
 };
-Made fresh(u64 pages, u32 owner)
+Made fresh(u64 pages, u32 owner, u64 flags = 0)
 {
 	Made m;
-	must(KernelVm::create(owner, pages, 0, pages, core_koids(), m.ref), "first program: no object");
+	must(KernelVm::create(owner, pages, flags, pages, core_koids(), m.ref),
+	     "first program: no object");
 	return m;
 }
 u64 give(core::object::DomainSlot& d, const Made& m, u32 rights)
@@ -213,7 +218,13 @@ void first_program_prepare(const boot::BootFacts& f, boot::Report& report)
 	const u64 start_va = KernelVm::window_end(d) - PAGE_SIZE, msg_va = start_va - PAGE_SIZE;
 	const u64 stack_top = msg_va - PAGE_SIZE, stack_va = stack_top - KAOS_INIT_STACK_SIZE;
 	const u32 me = d.space.domain;
-	const Made stack = fresh(kStackPages, me), msg = fresh(1, me), start = fresh(1, me);
+	const Made stack = fresh(kStackPages, me), msg = fresh(1, me, KAOS_MEM_EAGER),
+	           start = fresh(1, me);
+	mem::Pfn msg_frame = mem::kNoPfn; // the thread's own hold of the page
+	(void)msg.page(0);
+	if (KernelVm::hold_page(msg.slot(), 0, msg_frame) != KAOS_OK) {
+		kpanic("first program: no message page", 0);
+	}
 	map(d, stack, 0, kStackPages, stack_va, u32{KAOS_PROT_READ} | KAOS_PROT_WRITE);
 	map(d, msg, 0, 1, msg_va, u32{KAOS_PROT_READ} | KAOS_PROT_WRITE);
 	map(d, start, 0, 1, start_va, KAOS_PROT_READ);
@@ -241,7 +252,8 @@ void first_program_prepare(const boot::BootFacts& f, boot::Report& report)
 	                                   .sp = stack_top,
 	                                   .arg0 = start_va,
 	                                   .arg1 = layout::support_page(g_vm_mode),
-	                                   .name = name},
+	                                   .name = name,
+	                                   .msg_pfn = msg_frame},
 	                                  kThreadRights, d.table, core_koids(), info.thread),
 	     "first program: no thread");
 
@@ -252,6 +264,9 @@ void first_program_prepare(const boot::BootFacts& f, boot::Report& report)
 	char v[4] = "";
 	if (test_option(f, "kaos.test.first=", v, sizeof(v))) {
 		image_rights |= KAOS_RIGHT_MAP_WRITE; // the control: the program must notice
+	}
+	if (test_option(f, "kaos.test.short=", v, sizeof(v))) {
+		g_trap_flaw = 2; // so must this one: a call's return leaves s1 as the kernel had it
 	}
 #endif
 	info.bootfs = give(d, Made{image.memory}, image_rights);

@@ -96,6 +96,13 @@ struct KernelPlatform {
 	static bool copy_in(void* k, u64 va, u64 n);
 	static bool copy_out(u64 va, const void* k, u64 n);
 	static u32 log_write(u64 va, u64 n);
+	// Messages (LLD-02.2).
+	static u64* message_words(u32 pfn) { return static_cast<u64*>(phys_to_virt(mem::pa_of(pfn))); }
+	static void message_page_drop(u32 pfn);
+	static void ipc_end(ThreadSlot& t);
+#if KAOS_DEBUG
+	static void answered(u64 number, u64 op, Frame& f); // before anyone else can have the thread
+#endif
 };
 using KernelThreads = core::sched::Threads<KernelPlatform>;
 using KernelSched = core::sched::Scheduler<KernelPlatform>;

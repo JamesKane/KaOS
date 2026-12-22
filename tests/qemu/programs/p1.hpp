@@ -26,6 +26,14 @@ inline kaos_sysret call(u64 number, u64 a0 = 0, u64 a1 = 0, u64 a2 = 0, u64 a3 =
 	return kaos_syscall(number, a0, a1, a2, a3, a4, a5);
 }
 
+// ipc_call, ipc_recv and ipc_reply_recv (LLD-02.1 §5.2): nothing in a register survives but
+// a0-a4, sp, gp and tp.
+inline kaos_sysret call_short(u64 number, u64 a0 = 0, u64 a1 = 0, u64 a2 = 0, u64 a3 = 0,
+                              u64 a4 = 0)
+{
+	return kaos_syscall_short(number, a0, a1, a2, a3, a4);
+}
+
 // One line of the log, written whole when it ends.
 class Line
 {
@@ -134,4 +142,10 @@ void try_store();
 void try_load();
 void try_jump();
 p1::u64 leaf(p1::u64);
+// Makes call r->x[17] with a0-a4 from r->x[10..14], register n holding 0x100 + n and FP register
+// n holding 0x200 + n; then writes all of them to r.
+struct CallRegs {
+	p1::u64 x[32], f[32];
+};
+void call_with_regs(CallRegs* r);
 }

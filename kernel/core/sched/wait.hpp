@@ -24,6 +24,53 @@ struct WaitRecord { // at 2048 of the context frame; the rest of LLD-02.2 §3.4 
 static_assert(sizeof(WaitRecord) == 32 && offsetof(WaitRecord, blocked_ref) == 2056 - 2048 &&
               offsetof(WaitRecord, wait_serial) == 2072 - 2048);
 
+// ---- LLD-02.2 §3.4 ----------------------------------------------------------------------------
+enum class IpcState : uint8_t {
+	Idle,
+	CallQueued,  // on an endpoint's list of callers
+	Taking,      // off it, the receiver's to deliver
+	CallTaken,   // on its own reply token
+	Replying,    // off that, the replier's to complete
+	RecvWaiting, // on an endpoint's stack of receivers
+	Delivering,  // off it, the caller's to fill
+};
+struct IpcCap {        // a capability in flight: a reference by name, and a side count if `counted`
+	uint64_t gen_kind; // generation | kind << 48 | counted << 56
+	uint32_t index;
+	uint32_t rights;
+};
+struct IpcThread {
+	WaitRecord wait; // ipc_state is an IpcState
+	uint32_t ep_index;
+	uint32_t reserve_count; // slots of its domain's table held
+	uint64_t ep_gen;
+	uint64_t badge;
+	uint64_t tag;
+	uint64_t meta;
+	uint64_t deadline;
+	uint64_t token_gen;
+	IpcCap caps[3];
+	uint32_t reserve[4];
+	uint64_t kmsg[8];
+	uint64_t msg_pfn;   // the frame of its message page, 0: none
+	uint32_t caps_held; // of `caps`: the call's, until it is taken
+	uint32_t reserved0;
+	uint64_t reserved[3];
+};
+static_assert(sizeof(IpcCap) == 16 && sizeof(IpcThread) == 256);
+static_assert(offsetof(IpcThread, ep_index) == 2080 - 2048 &&
+              offsetof(IpcThread, caps) == 2136 - 2048 &&
+              offsetof(IpcThread, reserve) == 2184 - 2048 &&
+              offsetof(IpcThread, msg_pfn) == 2264 - 2048);
+
+inline IpcThread& ipc_of(uint64_t ctx_va)
+{
+	return *reinterpret_cast<IpcThread*>(ctx_va + 2048);
+}
+inline IpcThread& ipc_of(ThreadSlot& t)
+{
+	return ipc_of(t.ctx_va);
+}
 inline WaitRecord& wait_record(ThreadSlot& t)
 {
 	return *reinterpret_cast<WaitRecord*>(t.ctx_va + 2048);

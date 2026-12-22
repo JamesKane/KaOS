@@ -253,7 +253,8 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 			} else {
 				ok[number]++;
 				if (number == KAOS_SYS_CAP_COPY || number == KAOS_SYS_SCHED_CREATE ||
-				    number == KAOS_SYS_THREAD_CREATE || number == KAOS_SYS_DOMAIN_CREATE) {
+				    number == KAOS_SYS_THREAD_CREATE || number == KAOS_SYS_DOMAIN_CREATE ||
+				    number == KAOS_SYS_ENDPOINT_CREATE) {
 					handles.push_back(a[1]);
 				}
 			}
@@ -276,7 +277,7 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 		c.kind = uint8_t(rng() % 4);
 		c.priority = uint8_t(rng());
 		const auto good = [&]() -> UserStep {
-			switch (rng() % 15) {
+			switch (rng() % 17) {
 			case 0:
 				return user_call(KAOS_SYS_CAP_CLOSE, handles.back(), rng() % 3);
 			case 1:
@@ -305,12 +306,25 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 				return user_call(KAOS_SYS_THREAD_CTL, rng() % 2, handle(), kOut, rng() % 40);
 			case 13:
 				return user_call(KAOS_SYS_DOMAIN_CREATE, rng() % 16, rng() % 8 == 0);
+			case 14:
+				return user_call(KAOS_SYS_ENDPOINT_CREATE, rng() % 8192);
+			case 15: {
+				const uint64_t n = KAOS_SYS_IPC_CALL + rng() % 4;
+				return user_call(n, handle(), rng() % 2, rng() % 4 != 0 ? 0 : any(), handle(), 1);
+			}
 			default:
 				return user_call(rng() % 70, any(), any(), any(), any(), any(), any());
 			}
 		};
 		do {
 			last = good();
+			// Nobody would end its wait: every one is a poll.
+			const uint64_t number = last.args[0];
+			if (number == KAOS_SYS_IPC_CALL || number == KAOS_SYS_IPC_RECV) {
+				last.args[number == KAOS_SYS_IPC_CALL ? 4 : 2] = 1;
+			} else if (number == KAOS_SYS_IPC_REPLY_RECV) {
+				last.args[5] = 1;
+			}
 			// Not its own end, nor that of the domain or what it runs on.
 		} while (last.args[0] == KAOS_SYS_THREAD_EXIT ||
 		         (last.args[0] == KAOS_SYS_CAP_CLOSE &&
@@ -324,7 +338,7 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 	     {KAOS_SYS_CAP_CLOSE, KAOS_SYS_CAP_ATTENUATE, KAOS_SYS_CAP_COPY, KAOS_SYS_CAP_INFO,
 	      KAOS_SYS_SCHED_CREATE, KAOS_SYS_THREAD_CREATE, KAOS_SYS_THREAD_START,
 	      KAOS_SYS_THREAD_INFO, KAOS_SYS_DOMAIN_INFO, KAOS_SYS_DOMAIN_CREATE, KAOS_SYS_LOG_WRITE,
-	      KAOS_SYS_SCHED, KAOS_SYS_THREAD_CTL}) {
+	      KAOS_SYS_SCHED, KAOS_SYS_THREAD_CTL, KAOS_SYS_ENDPOINT_CREATE}) {
 		CHECK_MSG(ok[n] > 20, std::to_string(n).c_str());
 	}
 	(void)m.run_until([&] { return false; }, 1000); // those that were started end

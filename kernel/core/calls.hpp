@@ -16,6 +16,7 @@
 #pragma once
 
 #include "enter.hpp"
+#include "ipc/ipc.hpp"
 #include "sched/scheduler.hpp"
 #include "vm/vm.hpp"
 
@@ -30,7 +31,7 @@ namespace kaos::core {
 namespace obj = kaos::object;
 
 template <class P>
-concept CallPlatform = sched::SchedPlatform<P> && vm::VmPlatform<P> &&
+concept CallPlatform = sched::SchedPlatform<P> && vm::VmPlatform<P> && ipc::IpcPlatform<P> &&
                        requires(uint32_t core, void* k, const void* ck, uint64_t va) {
 	                       {
 		                       P::copy_in(k, va, uint64_t{})
@@ -72,6 +73,10 @@ template <CallPlatform P> class Calls
 			Sched::exit_self(t, int64_t(a.a0));
 			return;
 		}
+		if (Ipc::is_call(number)) {
+			Ipc::enter(core, t, f);
+			return;
+		}
 		const Result r = call(core, t, number, a);
 		if (r.status == vm::kAgain) {
 			crucible::frame_rewind_call(f);
@@ -82,6 +87,9 @@ template <CallPlatform P> class Calls
 			Vm::step_abandon(t);
 		}
 		answer(f, r.status, r.r1, r.r2, r.r3, r.r4);
+		if constexpr (requires { P::answered(number, a.a0, f); }) {
+			P::answered(number, a.a0, f);
+		}
 		// The answer is in the frame before anything can save or resume it.
 		if (number == KAOS_SYS_SCHED && a.a0 == KAOS_SCHED_OP_YIELD) {
 			Sched::end_run(core, t, sched::EndWhy::Yield);
@@ -92,6 +100,7 @@ template <CallPlatform P> class Calls
 	using Threads = sched::Threads<P>;
 	using Sched = sched::Scheduler<P>;
 	using Vm = vm::Vm<P>;
+	using Ipc = ipc::Ipc<P>;
 	using SchedContextSlot = sched::SchedContextSlot;
 	using W = typename P::W;
 	using Kernel = std::remove_cvref_t<decltype(P::objects())>;
@@ -119,6 +128,8 @@ template <CallPlatform P> class Calls
 	static constexpr uint32_t kDomainRights = uint32_t{KAOS_RIGHTS_COMMON} | KAOS_RIGHT_KILL;
 	static constexpr uint64_t kAuthorities = uint32_t(~KAOS_AUTH_RESERVED);
 	static constexpr uint32_t kThreadRights = KAOS_RIGHTS_COMMON | KAOS_RIGHT_START;
+	static constexpr uint32_t kEndpointRights =
+	    uint32_t{KAOS_RIGHTS_COMMON} | KAOS_RIGHT_CALL | KAOS_RIGHT_REPLY;
 	static constexpr uint32_t kContextRights =
 	    uint32_t{KAOS_RIGHTS_COMMON} | KAOS_RIGHT_BIND | KAOS_RIGHT_CONFIGURE;
 
@@ -164,6 +175,8 @@ template <CallPlatform P> class Calls
 			return vm_protect(t, a);
 		case KAOS_SYS_SCHED_CREATE:
 			return sched_create(core, t, a);
+		case KAOS_SYS_ENDPOINT_CREATE:
+			return endpoint_create(core, t, a);
 		case KAOS_SYS_THREAD_CREATE:
 			return thread_create(core, t, a);
 		case KAOS_SYS_THREAD_START:
@@ -509,15 +522,24 @@ template <CallPlatform P> class Calls
 		    s != Status::ok) {
 			return s;
 		}
-		if (n.msg_memory != 0) { // the message page is M7.call's
-			Pinned m;
+		Pinned m;
+		if (n.msg_memory != 0) {
 			const Status s =
 			    find(t, n.msg_memory, Kind::memory, KAOS_RIGHT_MAP_READ | KAOS_RIGHT_MAP_WRITE, m);
-			return s != Status::ok ? Result(s) : Result(KAOS_UNSUPPORTED);
+			if (s != Status::ok) {
+				return s;
+			}
 		}
-		if (n.flags != 0 || n.reserved0 != 0 || n.msg_page != 0 || n.sp % 16 != 0 ||
-		    n.pc % 2 != 0 || n.exit_word % 4 != 0) {
+		if (n.flags != 0 || n.reserved0 != 0 || (n.msg_memory == 0 && n.msg_page != 0) ||
+		    n.sp % 16 != 0 || n.pc % 2 != 0 || n.exit_word % 4 != 0) {
 			return KAOS_INVALID;
+		}
+		mem::Pfn page = mem::kNoPfn;
+		if (n.msg_memory != 0) {
+			const uint32_t s = Vm::hold_page(vm::memory_of(*m.obj), n.msg_page, page);
+			if (s != KAOS_OK) {
+				return s;
+			}
 		}
 		uint64_t h = 0, koid = 0;
 		const Status s =
@@ -528,9 +550,20 @@ template <CallPlatform P> class Calls
 			                        .arg0 = n.arg0,
 			                        .arg1 = n.arg1,
 			                        .exit_word = n.exit_word,
-			                        .name = n.name},
+			                        .name = n.name,
+			                        .msg_pfn = page},
 			                       kThreadRights, table(t), P::koids(core), h, &koid);
 		return {uint32_t(s), h, koid};
+	}
+	static Result endpoint_create(uint32_t core, ThreadSlot& t, const Args& a)
+	{
+		if (a.a0 > ipc::kQueueLimitMax) {
+			return KAOS_INVALID;
+		}
+		uint64_t h = 0;
+		const Status s =
+		    Ipc::endpoint_create(core, t.domain, uint32_t(a.a0), kEndpointRights, table(t), h);
+		return {uint32_t(s), h};
 	}
 	static Result thread_start(ThreadSlot& t, const Args& a)
 	{

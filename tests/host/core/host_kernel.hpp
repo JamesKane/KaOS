@@ -215,6 +215,12 @@ class HostKernel
 		{
 			return copy(running(), true, n, [&] { return g->m.user_copy_to(va, k, n); });
 		}
+		static uint64_t* message_words(uint32_t pfn)
+		{
+			return static_cast<uint64_t*>(World::table_frame(pfn));
+		}
+		static void message_page_drop(uint32_t pfn) { Vm::drop_page(pfn); }
+		static void ipc_end(core::sched::ThreadSlot& t) { Ipc::thread_end(t); }
 		static uint32_t log_write(uint64_t va, uint64_t n)
 		{
 			std::string s(n, 0);
@@ -229,6 +235,7 @@ class HostKernel
 	using Sched = core::sched::Scheduler<P>;
 	using Calls = core::Calls<P>;
 	using Vm = core::vm::Vm<P>;
+	using Ipc = core::ipc::Ipc<P>;
 
 	host::HostMachine& m;
 
@@ -256,6 +263,7 @@ class HostKernel
 		kernel.cores = cores;
 		Threads::init();
 		Vm::init();
+		Ipc::init();
 		struct Tables {
 			HostKernel& k;
 			uint64_t* table(uint64_t pa) { return k.phys.table(pa); }

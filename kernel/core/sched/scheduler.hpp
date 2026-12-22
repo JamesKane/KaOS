@@ -210,6 +210,9 @@ template <SchedPlatform P> class Scheduler
 		if ((t.sflags2 & kWokenEarly) != 0) {
 			t.sflags2 &= uint8_t(~kWokenEarly);
 			Threads::set_state(t, State::Running);
+			if (W::load32(&c.nr_queued, Order::relaxed) != 0) {
+				c.need_resched = 1; // one it woke with Sync may be better, and nobody looked
+			}
 			unlock_core(c);
 			return;
 		}
@@ -261,6 +264,15 @@ template <SchedPlatform P> class Scheduler
 		W::store(&r.blocked_gen, 0, Order::release);
 		W::store(&r.wait_serial, r.wait_serial + 1, Order::relaxed);
 		r.wait_kind = WaitKind::None;
+	}
+
+	// For whoever moves a sleeping thread from one queue to another, under the second's lock and
+	// after wait_join: is it being killed? A killer that came between the two found it on none and
+	// did nothing; one that comes later finds it here.
+	static bool ending(const ThreadSlot& t)
+	{
+		W::fence(Order::seq_cst);
+		return dying(t);
 	}
 
 	// ---- Threads (§4.10). The caller pins them. ----------------------------------------------
@@ -1022,6 +1034,7 @@ template <SchedPlatform P> class Scheduler
 	// Takes a sleeping thread off what it sleeps on. True: the caller owes the wake.
 	static bool end_wait(ThreadSlot& t)
 	{
+		W::fence(Order::seq_cst); // kDying is set, then blocked_ref is read: see ending()
 		if (Threads::state(t) == State::Throttled) {
 			SchedContextSlot& x = Threads::context_at(t.sched);
 			const Guard g(&x.ctx_lock, obj::kRankContext);

@@ -516,6 +516,11 @@ template <ObjectWorld W, KindTable K> class Kernel
 			return s;
 		}
 		ObjectHeader& o = header(c.kind, c.index);
+		if constexpr (requires { K::close_unshared(c.kind, o, c.gen); }) {
+			if (K::close_unshared(c.kind, o, c.gen)) { // a kind with one handle and no references
+				return Status::ok;
+			}
+		}
 		const bool counted = (K::counted_right(c.kind) & c.rights) != 0;
 		if constexpr (L.close_releases_unpinned) {
 			if (counted) {
@@ -527,22 +532,28 @@ template <ObjectWorld W, KindTable K> class Kernel
 			release_ref(o, c.gen);
 			return Status::ok;
 		}
+		release_named(o, c.gen, counted, destroy_it && ends_by_close(c.kind));
+		return Status::ok;
+	}
+
+	// The end of a hold on incarnation `gen` by a name: a handle's, or a capability's in flight.
+	void release_named(ObjectHeader& o, u64 gen, bool counted, bool destroy_it = false)
+	{
 		// The pin tells whether that incarnation still lives; if it died, its count is not ours
 		// to touch (§4.5). A pin refused at the limit is transient (pins last one step): retry.
 		PinResult r;
-		while ((r = try_pin(o, c.gen)) == PinResult::limit) {
+		while ((r = try_pin(o, gen)) == PinResult::limit) {
 		}
 		if (r == PinResult::pinned) {
 			if (counted) {
 				side_release(o);
 			}
-			if (destroy_it && ends_by_close(c.kind)) {
-				destroy(o, c.gen);
+			if (destroy_it) {
+				destroy(o, gen);
 			}
-			release_ref(o, c.gen);
+			release_ref(o, gen);
 			unpin(o);
 		}
-		return Status::ok;
 	}
 
 	// Rights become `rights & mask`; a mask that is not a subset is refused no_rights.

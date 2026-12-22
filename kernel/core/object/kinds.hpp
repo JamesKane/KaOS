@@ -27,6 +27,8 @@ struct KindOps {
 	void (*on_kill)(ObjectHeader&) = nullptr;
 	bool (*teardown_small)(ObjectHeader&) = nullptr; // with teardown_step
 	bool (*teardown_step)(ObjectHeader&) = nullptr;
+	// A kind with one handle and no references or pins (ReplyToken): the handle for `gen` closed.
+	void (*on_close)(ObjectHeader&, uint64_t gen) = nullptr;
 };
 // The Domain kind's own (§3.6, §4.13), M5.threads'.
 struct DomainOps {
@@ -60,6 +62,14 @@ template <class W> struct Kinds {
 		if (auto* f = of(o).on_kill) {
 			f(o);
 		}
+	}
+	static bool close_unshared(uint8_t kind, ObjectHeader& o, uint64_t gen)
+	{
+		auto* f = ops[kind].on_close; // by the handle's kind: such a header may never be made
+		if (f != nullptr) {
+			f(o, gen);
+		}
+		return f != nullptr;
 	}
 	static bool teardown_small(ObjectHeader& o)
 	{

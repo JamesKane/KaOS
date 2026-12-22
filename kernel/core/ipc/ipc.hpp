@@ -1,0 +1,836 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// The call path (LLD-02.2 §4): endpoints, calls, replies, and what each side's end does to a call.
+//
+// ONE OWNER. A blocked thread is on one queue, and whoever takes it off under that queue's lock
+// owns it alone, with its registers, its message page's use and its reserved slots, until it wakes
+// it. That is one wake, always: a killer that finds the thread on no queue leaves it to the owner.
+//
+//	caller:   Idle -> CallQueued (the endpoint's) -> Taking -> CallTaken (its token's) -> Replying
+//	receiver: Idle -> RecvWaiting (the endpoint's) -> Delivering
+//
+// A REPLY TOKEN is a lock and a generation, one a thread, found by the thread's index. It is alive
+// exactly while its thread is CallTaken with that generation, and both change under its lock. So
+// it needs no pins and no references, and a handle to an earlier call's token finds it moved on.
+//
+// Locks: an endpoint's or a token's, never both; a domain's table lock with neither. Nothing is
+// released, destroyed or woken under one.
+#pragma once
+
+#include "../enter.hpp"
+#include "../sched/scheduler.hpp"
+#include "../vm/vm.hpp"
+
+#include <kaos/abi/calls.h>
+#include <kaos/abi/ipc.h>
+#include <kaos/abi/rights.h>
+#include <kaos/abi/status.h>
+
+namespace kaos::core::ipc {
+
+namespace obj = kaos::object;
+using sched::Idx;
+using sched::IpcCap;
+using sched::IpcState;
+using sched::IpcThread;
+using sched::kNull;
+using sched::ThreadSlot;
+using std::uint32_t;
+using std::uint64_t;
+using std::uint8_t;
+
+inline constexpr uint32_t kQueueLimitDefault = 64, kQueueLimitMax = 4096;
+inline constexpr uint32_t kWordsMax = 32, kCapsMax = 3;
+inline constexpr uint32_t kReserve = kCapsMax + 1; // and a reply token
+inline constexpr uint32_t kDrainUnits = 16;        // waiters a step of an endpoint's end
+
+// §3.1. The header's lock covers the body.
+struct alignas(64) EndpointSlot {
+	obj::ObjectHeader header;
+	uint32_t side; // holders of REPLY
+	uint32_t limit;
+	uint32_t queued;
+	uint32_t kqueued;
+	Idx callers_head; // a FIFO through q_next
+	Idx callers_tail;
+	Idx recv_head; // a stack through q_next
+	uint32_t recv_count;
+	Idx notice_head; // Badges
+	Idx notice_tail;
+	uint32_t notices;
+	uint32_t sessions;
+	Idx badges_head;
+	uint32_t watch_head; // LLD-02.9
+	uint8_t watch_count;
+	uint8_t dead;
+	uint8_t reserved0[6];
+	uint64_t calls_total;
+	uint64_t busy_total;
+	uint64_t timeouts_total;
+	uint64_t reserved[13];
+};
+static_assert(sizeof(EndpointSlot) == 256 && offsetof(EndpointSlot, calls_total) == 128);
+
+inline EndpointSlot& endpoint_of(obj::ObjectHeader& o)
+{
+	return reinterpret_cast<EndpointSlot&>(o);
+}
+
+template <class P>
+concept IpcPlatform = sched::SchedPlatform<P> && vm::VmPlatform<P> && requires(uint32_t pfn) {
+	{ P::message_words(pfn) } -> std::same_as<uint64_t*>; // a frame's first words
+	{ P::koids(pfn) } -> std::same_as<obj::KoidBlock&>;
+};
+
+// The host tests' and models' controls.
+struct IpcFlaws {
+	bool busy_keeps_caps = false; // a refused call's capabilities are not released
+	bool token_unchecked = false; // a closed token's handle ends whatever call its thread is in
+	bool kill_unchecked = false;  // a taken caller's kill is not looked for
+	bool lifo_callers = false;
+};
+template <class W> consteval IpcFlaws ipc_flaws_of()
+{
+	if constexpr (requires { W::ipc_flaws; }) {
+		return W::ipc_flaws;
+	} else {
+		IpcFlaws f{};
+#ifdef KAOS_IPC_FLAW_BUSY_KEEPS_CAPS
+		f.busy_keeps_caps = true;
+#endif
+#ifdef KAOS_IPC_FLAW_TOKEN_UNCHECKED
+		f.token_unchecked = true;
+#endif
+#ifdef KAOS_IPC_FLAW_LIFO_CALLERS
+		f.lifo_callers = true;
+#endif
+		return f;
+	}
+}
+
+template <IpcPlatform P> class Ipc
+{
+  public:
+	using W = typename P::W;
+	using Order = sync::Order;
+	using Status = obj::Status;
+
+	static void init()
+	{
+		using K = object::Kinds<W>;
+		K::ops[uint8_t(obj::Kind::endpoint)] = {
+		    .counted_right = KAOS_RIGHT_REPLY,
+		    .side = [](obj::ObjectHeader& o) { return &endpoint_of(o).side; },
+		    .on_side_zero = last_reply_gone,
+		    .on_kill = endpoint_dies,
+		    .teardown_small = no_callers,
+		    .teardown_step = drain,
+		};
+		K::ops[uint8_t(obj::Kind::reply_token)] = {.on_close = token_closed};
+		Sched::register_queue(uint8_t(obj::Kind::endpoint), {.expire = expire, .unlink = unlink});
+		Sched::register_queue(uint8_t(obj::Kind::reply_token), {.unlink = unlink});
+	}
+
+	static constexpr bool is_call(uint64_t number)
+	{
+		return number >= KAOS_SYS_IPC_CALL && number <= KAOS_SYS_IPC_REPLY_RECV;
+	}
+	// The four calls, whole: the answer is in the caller's frame, or will be when it is woken. `t`
+	// is no longer the caller's to look at when this returns.
+	static void enter(uint32_t core, ThreadSlot& t, crucible::Frame& f)
+	{
+		const uint64_t number = crucible::frame_call_number(f);
+		const auto a = [&](unsigned i) { return uint64_t{crucible::frame_arg(f, i)}; };
+		if (number != KAOS_SYS_IPC_REPLY) {
+			t.exit_kind = uint8_t(crucible::ExitKind::Short);
+		}
+		Out o{};
+		switch (number) {
+		case KAOS_SYS_IPC_CALL:
+			o = call(core, t, a(0), a(1), a(2), a(3));
+			break;
+		case KAOS_SYS_IPC_RECV:
+			o = recv(core, t, a(0), a(1));
+			break;
+		case KAOS_SYS_IPC_REPLY:
+			o = reply(t, a(0), a(1), a(2));
+			break;
+		default:
+			o = reply_recv(core, t, a(0), a(1), a(2), a(3), a(4));
+			break;
+		}
+		if (o.now == Now::Waits) {
+			Sched::block(core, t);
+		} else if (o.now == Now::Refused) {
+			complete(t, o.status);
+		}
+	}
+
+	static Status endpoint_create(uint32_t core, uint32_t owner, uint32_t limit, uint32_t rights,
+	                              obj::CapTable& into, uint64_t& h)
+	{
+		if (limit > kQueueLimitMax) {
+			return Status::invalid;
+		}
+		return P::objects().create(
+		    uint8_t(obj::Kind::endpoint), owner,
+		    [&](obj::ObjectHeader& o) {
+			    EndpointSlot& e = endpoint_of(o);
+			    auto* b = reinterpret_cast<uint64_t*>(&e);
+			    for (uint32_t i = obj::kHeaderBytes / 8; i < sizeof(e) / 8; i++) {
+				    W::store(&b[i], 0, Order::relaxed);
+			    }
+			    e.limit = limit != 0 ? limit : kQueueLimitDefault;
+		    },
+		    rights, into, P::koids(core), h);
+	}
+
+	// A thread's end (§4.15): it is on no queue. What its call had not handed over goes back.
+	static void thread_end(ThreadSlot& t)
+	{
+		IpcThread& c = sched::ipc_of(t);
+		release_caps(c);
+		obj::table_unreserve<W>(table(t), c.reserve, c.reserve_count);
+	}
+
+  private:
+	using Threads = sched::Threads<P>;
+	using Sched = sched::Scheduler<P>;
+	using Kernel = std::remove_cvref_t<decltype(P::objects())>;
+	using Pinned = typename Kernel::Pinned;
+	using Guard = obj::TicketGuard<W>;
+	using WakeHint = sched::WakeHint;
+	static constexpr IpcFlaws kFlaws = ipc_flaws_of<W>();
+
+	enum class Now : uint8_t {
+		Refused, // with `status`
+		Written, // its answer is in its frame, and it runs on
+		Waits,   // on a queue, or woken from it already
+	};
+	struct Out {
+		Now now = Now::Refused;
+		uint32_t status = KAOS_OK;
+		// NOLINTBEGIN(google-explicit-constructor)
+		constexpr Out(Now n = Now::Refused) : now(n) {}
+		constexpr Out(uint32_t s) : status(s) {}
+		constexpr Out(Status s) : status(uint32_t(s)) {}
+		// NOLINTEND(google-explicit-constructor)
+	};
+
+	static Kernel& k() { return P::objects(); }
+	static obj::CapTable& table(ThreadSlot& t) { return Threads::domain_at(t.domain).table; }
+	static Idx index_of(ThreadSlot& t) { return Threads::index_of(t.header); }
+	static void set_state(IpcThread& c, IpcState s) { c.wait.ipc_state = uint8_t(s); }
+	static IpcState state(const IpcThread& c) { return IpcState(c.wait.ipc_state); }
+
+	// The answer of a thread the caller owns.
+	static void complete(ThreadSlot& t, uint64_t status, uint64_t r1 = 0, uint64_t r2 = 0,
+	                     uint64_t r3 = 0, uint64_t r4 = 0)
+	{
+		set_state(sched::ipc_of(t), IpcState::Idle);
+		crucible::Frame& f = Threads::saved(t).frame;
+		answer(f, status, r1, r2, r3, r4);
+		if constexpr (requires { P::answered(uint64_t{}, uint64_t{}, f); }) {
+			P::answered(crucible::frame_call_number(f), 0, f);
+		}
+	}
+
+	// ---- Messages (§4.1, §4.2) ---------------------------------------------------------------
+
+	static bool meta_ok(ThreadSlot& t, uint64_t meta)
+	{
+		const uint32_t n = kaos_meta_words(meta), caps = kaos_meta_caps(meta);
+		return (meta & KAOS_META_SEND_RESERVED) == 0 && n <= kWordsMax && caps <= n &&
+		       (n == 0 || sched::ipc_of(t).msg_pfn != 0);
+	}
+	static uint64_t* words(ThreadSlot& t)
+	{
+		return P::message_words(uint32_t(sched::ipc_of(t).msg_pfn));
+	}
+	// Another thread of the sender's may be writing the page: each word is read once.
+	static uint64_t read_word(const uint64_t* w) { return __atomic_load_n(w, __ATOMIC_RELAXED); }
+	static void write_word(uint64_t* w, uint64_t v) { __atomic_store_n(w, v, __ATOMIC_RELAXED); }
+
+	// The capabilities a message ends with, each with a reference of its own.
+	static Status collect(ThreadSlot& t, uint64_t meta, IpcCap* caps, uint32_t& held)
+	{
+		held = 0;
+		const uint32_t n = kaos_meta_words(meta), count = kaos_meta_caps(meta);
+		for (uint32_t i = 0; i < count; i++) {
+			Pinned p;
+			Status s =
+			    k().lookup(table(t), read_word(words(t) + n - count + i), 0, KAOS_RIGHT_GRANT, p);
+			if (s == Status::ok) {
+				s = k().add_ref(*p.obj);
+			}
+			const bool counted = s == Status::ok && (counted_right(p.kind) & p.rights) != 0;
+			if (counted) {
+				s = k().side_add(*p.obj);
+				if (s != Status::ok) {
+					k().release_ref(*p.obj, p.gen);
+				}
+			}
+			if (s != Status::ok) {
+				release(caps, held);
+				return s;
+			}
+			caps[held++] = {p.gen | uint64_t{p.kind} << 48 | uint64_t{counted} << 56,
+			                k().index_of(*p.obj), p.rights};
+		}
+		return Status::ok;
+	}
+	static uint32_t counted_right(uint8_t kind) { return object::Kinds<W>::counted_right(kind); }
+	static uint64_t gen_of(const IpcCap& c) { return c.gen_kind & obj::kObjGenMask; }
+	static uint8_t kind_of(const IpcCap& c) { return uint8_t(c.gen_kind >> 48); }
+	static void release(IpcCap* caps, uint32_t& held)
+	{
+		while (held != 0) {
+			const IpcCap& c = caps[--held];
+			k().release_named(k().header(kind_of(c), c.index), gen_of(c), c.gen_kind >> 56 != 0);
+		}
+	}
+	static void release_caps(IpcThread& c) { release(c.caps, c.caps_held); }
+
+	// The koid of incarnation `gen`; 0 if it is gone. A slot's koid is cleared before its reuse.
+	static uint64_t koid_of(const obj::ObjectHeader& o, uint64_t gen)
+	{
+		const uint64_t koid = W::load(&o.koid, Order::acquire);
+		W::fence(Order::acquire);
+		return obj::generation(W::load(&o.state, Order::relaxed)) == gen ? koid : 0;
+	}
+	// The message in `from`'s page, its last `count` words being `caps`, into `to`'s page and
+	// table; and `token`, if there is one, whose handle this returns. The caller owns `to`.
+	static uint64_t deliver(const uint64_t* from, ThreadSlot& to, uint32_t n, const IpcCap* caps,
+	                        uint32_t count, const obj::Named* token)
+	{
+		uint64_t* const page = n != 0 ? words(to) : nullptr;
+		for (uint32_t i = 0; i < n - count; i++) {
+			write_word(page + i, read_word(from + i));
+		}
+		obj::Named named[kReserve];
+		uint64_t h[kReserve]{};
+		uint32_t all = 0;
+		for (; all < count; all++) {
+			const IpcCap& c = caps[all];
+			named[all] = {kind_of(c), c.index, gen_of(c), c.rights,
+			              koid_of(k().header(kind_of(c), c.index), gen_of(c))};
+		}
+		if (token != nullptr) {
+			named[all++] = *token;
+		}
+		IpcThread& r = sched::ipc_of(to);
+		obj::table_fill<W>(table(to), r.reserve, r.reserve_count, named, all, h);
+		for (uint32_t i = 0; i < count; i++) {
+			write_word(page + n - count + i, h[i]);
+		}
+		return token != nullptr ? h[count] : 0;
+	}
+	static uint64_t received(uint32_t n, uint32_t caps)
+	{
+		return uint64_t{n} | uint64_t{caps} << KAOS_META_RECV_CAPS_SHIFT;
+	}
+
+	// ---- Tokens (§3.3) -----------------------------------------------------------------------
+
+	static obj::ObjectHeader& token_at(Idx thread)
+	{
+		return k().header(uint8_t(obj::Kind::reply_token), thread);
+	}
+	// The rest under the token's lock. 0 is no generation: the arena starts as zeroes.
+	static uint64_t token_gen(const obj::ObjectHeader& o)
+	{
+		const uint64_t g = obj::generation(W::load(&o.state, Order::relaxed));
+		return g != 0 ? g : 1;
+	}
+	static bool token_alive(const obj::ObjectHeader& o, uint64_t gen)
+	{
+		return W::load(&o.state, Order::relaxed) == gen * obj::kGenOne;
+	}
+	static void token_begin(obj::ObjectHeader& o, uint64_t gen)
+	{
+		W::store32(&o.meta, obj::make_meta(uint8_t(obj::Kind::reply_token), 0), Order::relaxed);
+		W::store(&o.state, gen * obj::kGenOne, Order::relaxed);
+	}
+	static void token_end(obj::ObjectHeader& o, uint64_t gen)
+	{
+		W::store(&o.state, (gen + 1) * obj::kGenOne | obj::kDead, Order::relaxed);
+	}
+	// A taken caller off its token.
+	static void untake(obj::ObjectHeader& o, uint64_t gen, ThreadSlot& c, IpcState next)
+	{
+		token_end(o, gen);
+		Sched::wait_leave(c);
+		set_state(sched::ipc_of(c), next);
+	}
+	// The one handle to it is closed: a call it has not answered is over (§4.8).
+	static void token_closed(obj::ObjectHeader& o, uint64_t gen)
+	{
+		const Idx i = k().index_of(o);
+		ThreadSlot* c = nullptr;
+		{
+			const Guard g(&o.lock, obj::kRankObject);
+			const uint64_t now = kFlaws.token_unchecked ? token_gen(o) : gen;
+			if (token_alive(o, now)) {
+				c = &Threads::thread_at(i);
+				untake(o, now, *c, IpcState::Replying);
+			}
+		}
+		if (c != nullptr) {
+			complete(*c, KAOS_CANCELED);
+			Sched::wake(*c);
+		}
+	}
+
+	// ---- An endpoint's queues (§4.4), under its lock -----------------------------------------
+
+	static uint32_t& next_of(ThreadSlot& t) { return sched::wait_record(t).q_next; }
+	static void push_caller(EndpointSlot& e, ThreadSlot& c)
+	{
+		const Idx i = index_of(c);
+		if (kFlaws.lifo_callers) {
+			next_of(c) = e.callers_head;
+			e.callers_tail = e.callers_head == kNull ? i : e.callers_tail;
+			e.callers_head = i;
+		} else {
+			next_of(c) = kNull;
+			(e.callers_tail != kNull ? next_of(Threads::thread_at(e.callers_tail))
+			                         : e.callers_head) = i;
+			e.callers_tail = i;
+		}
+		e.queued++;
+	}
+	static ThreadSlot* pop_caller(EndpointSlot& e)
+	{
+		if (e.callers_head == kNull) {
+			return nullptr;
+		}
+		ThreadSlot& c = Threads::thread_at(e.callers_head);
+		e.callers_head = next_of(c);
+		if (e.callers_head == kNull) {
+			e.callers_tail = kNull;
+		}
+		e.queued--;
+		off(c, IpcState::Taking);
+		return &c;
+	}
+	static ThreadSlot* pop_receiver(EndpointSlot& e)
+	{
+		if (e.recv_head == kNull) {
+			return nullptr;
+		}
+		ThreadSlot& s = Threads::thread_at(e.recv_head);
+		e.recv_head = next_of(s);
+		e.recv_count--;
+		off(s, IpcState::Delivering);
+		return &s;
+	}
+	static void off(ThreadSlot& t, IpcState next)
+	{
+		next_of(t) = kNull;
+		Sched::wait_leave(t);
+		set_state(sched::ipc_of(t), next);
+	}
+	// From anywhere in its list; it is there.
+	static void remove(EndpointSlot& e, ThreadSlot& t)
+	{
+		const bool caller = state(sched::ipc_of(t)) == IpcState::CallQueued;
+		const Idx me = index_of(t);
+		Idx prev = kNull;
+		for (Idx i = caller ? e.callers_head : e.recv_head; i != me;) {
+			prev = i;
+			i = next_of(Threads::thread_at(i));
+		}
+		Idx& to = prev != kNull ? next_of(Threads::thread_at(prev))
+		          : caller      ? e.callers_head
+		                        : e.recv_head;
+		to = next_of(t);
+		if (caller) {
+			e.queued--;
+			if (e.callers_tail == me) {
+				e.callers_tail = prev;
+			}
+		} else {
+			e.recv_count--;
+		}
+		off(t, IpcState::Idle);
+	}
+
+	// ---- The calls ---------------------------------------------------------------------------
+
+	static constexpr uint64_t when(uint64_t deadline)
+	{
+		return deadline == 0 ? time::kNever : deadline;
+	}
+	static uint64_t queue_of(const Pinned& e)
+	{
+		return sched::queue_ref(uint8_t(obj::Kind::endpoint), k().index_of(*e.obj));
+	}
+
+	// §4.5.
+	static Out call(uint32_t core, ThreadSlot& t, uint64_t h, uint64_t tag, uint64_t meta,
+	                uint64_t deadline)
+	{
+		Pinned e;
+		if (const Status s =
+		        k().lookup(table(t), h, uint8_t(obj::Kind::endpoint), KAOS_RIGHT_CALL, e);
+		    s != Status::ok) {
+			return s;
+		}
+		if (!meta_ok(t, meta)) {
+			return KAOS_INVALID;
+		}
+		if (token_gen(token_at(index_of(t))) >= obj::kGenMax) {
+			return KAOS_LIMIT; // Q-LLD-02.2.3
+		}
+		IpcThread& c = sched::ipc_of(t);
+		if (const Status s = reserve(t); s != Status::ok) {
+			return s;
+		}
+		if (const Status s = collect(t, meta, c.caps, c.caps_held); s != Status::ok) {
+			return s;
+		}
+		c.tag = tag;
+		c.meta = meta;
+		c.badge = 0;
+		ThreadSlot* server = nullptr;
+		if (const uint32_t s = send(endpoint_of(*e.obj), e, t, deadline, server); s != KAOS_OK) {
+			if (s != KAOS_BUSY || !kFlaws.busy_keeps_caps) {
+				release_caps(c);
+			}
+			return s;
+		}
+		if (server != nullptr) {
+			if (const uint32_t s = take(core, t, *server); s != KAOS_OK) {
+				complete(*server, s);
+				Sched::wake(*server);
+				return s;
+			}
+			Sched::wake(*server, WakeHint::Sync);
+		}
+		return Now::Waits;
+	}
+	// Onto the endpoint's list, or a receiver off it for the caller to deliver to.
+	static uint32_t send(EndpointSlot& e, const Pinned& pin, ThreadSlot& t, uint64_t deadline,
+	                     ThreadSlot*& server)
+	{
+		const Guard g(&e.header.lock, obj::kRankObject);
+		if (e.dead != 0) {
+			return KAOS_REVOKED;
+		}
+		server = pop_receiver(e);
+		if (server != nullptr) {
+			set_state(sched::ipc_of(t), IpcState::Taking);
+			e.calls_total++;
+			return KAOS_OK;
+		}
+		if (deadline == 1) {
+			return KAOS_WOULD_BLOCK;
+		}
+		if (e.queued >= e.limit) {
+			e.busy_total++;
+			return KAOS_BUSY;
+		}
+		push_caller(e, t);
+		set_state(sched::ipc_of(t), IpcState::CallQueued);
+		Sched::wait_join(t, queue_of(pin), pin.gen, sched::WaitKind::Committed, when(deadline));
+		return KAOS_OK;
+	}
+
+	static Status reserve(ThreadSlot& t)
+	{
+		IpcThread& c = sched::ipc_of(t);
+		return obj::table_reserve<W>(table(t), c.reserve, c.reserve_count, kReserve);
+	}
+
+	// §4.7: the call of `c` to `s`, by whichever of them took the other off the endpoint; both are
+	// this core's alone. On OK the caller waits on its token and the receiver has its answer.
+	// Otherwise neither has: a message for a thread without a page.
+	static uint32_t take(uint32_t core, ThreadSlot& c, ThreadSlot& s)
+	{
+		IpcThread& from = sched::ipc_of(c);
+		const uint32_t n = kaos_meta_words(from.meta), count = from.caps_held;
+		if (n != 0 && sched::ipc_of(s).msg_pfn == 0) {
+			release_caps(from);
+			return KAOS_LIMIT;
+		}
+		// All of the caller's that is needed later: it may be gone once it is on its token.
+		uint64_t body[kWordsMax];
+		for (uint32_t i = 0; i < n - count; i++) {
+			body[i] = read_word(words(c) + i);
+		}
+		IpcCap caps[kCapsMax];
+		for (uint32_t i = 0; i < count && i < kCapsMax; i++) {
+			caps[i] = from.caps[i];
+		}
+		from.caps_held = 0;
+		const uint64_t tag = from.tag, badge = from.badge,
+		               koid = obj::next_koid<W>(k().koids, P::koids(core));
+		const Idx i = index_of(c);
+		obj::ObjectHeader& token = token_at(i);
+		uint64_t gen = 0;
+		bool doomed = false;
+		{
+			// Before its handle is anywhere: whoever finds that finds the call.
+			const Guard g(&token.lock, obj::kRankObject);
+			gen = token_gen(token);
+			token_begin(token, gen);
+			from.token_gen = gen;
+			set_state(from, IpcState::CallTaken);
+			Sched::wait_join(c, sched::queue_ref(uint8_t(obj::Kind::reply_token), i), gen,
+			                 sched::WaitKind::Committed);
+			if (!kFlaws.kill_unchecked && Sched::ending(c)) {
+				untake(token, gen, c, IpcState::Idle);
+				doomed = true;
+			}
+		}
+		if (doomed) {
+			Sched::wake(c); // to its end; the receiver's token is a dead one
+		}
+		const obj::Named named{uint8_t(obj::Kind::reply_token), i, gen, 0, koid};
+		const uint64_t h = deliver(body, s, n, caps, count, &named);
+		complete(s, KAOS_OK, tag, received(n, count), badge, h);
+		return KAOS_OK;
+	}
+
+	// §4.6.
+	static Out recv(uint32_t core, ThreadSlot& t, uint64_t h, uint64_t deadline)
+	{
+		Pinned e;
+		if (const Status s =
+		        k().lookup(table(t), h, uint8_t(obj::Kind::endpoint), KAOS_RIGHT_REPLY, e);
+		    s != Status::ok) {
+			return s;
+		}
+		if (const Status s = reserve(t); s != Status::ok) {
+			return s;
+		}
+		return receive(core, t, e, deadline);
+	}
+	static Out receive(uint32_t core, ThreadSlot& t, const Pinned& pin, uint64_t deadline)
+	{
+		EndpointSlot& e = endpoint_of(*pin.obj);
+		ThreadSlot* c = nullptr;
+		{
+			const Guard g(&e.header.lock, obj::kRankObject);
+			if (e.dead != 0) {
+				return KAOS_REVOKED;
+			}
+			c = pop_caller(e);
+			if (c == nullptr) {
+				if (deadline == 1) {
+					return KAOS_WOULD_BLOCK;
+				}
+				next_of(t) = e.recv_head;
+				e.recv_head = index_of(t);
+				e.recv_count++;
+				set_state(sched::ipc_of(t), IpcState::RecvWaiting);
+				Sched::wait_join(t, queue_of(pin), pin.gen, sched::WaitKind::Restartable,
+				                 when(deadline));
+				return Now::Waits;
+			}
+			e.calls_total++;
+		}
+		if (const uint32_t s = take(core, *c, t); s != KAOS_OK) {
+			complete(*c, s);
+			Sched::wake(*c);
+			return s;
+		}
+		return Now::Written;
+	}
+
+	// §4.8. A reply's own errors, before anything has changed; else what became of it.
+	struct Replied {
+		Status refused = Status::ok; // OK: the token is used up
+		uint32_t status = KAOS_OK;
+		ThreadSlot* caller = nullptr; // to be woken
+	};
+	static Replied answer_call(ThreadSlot& t, uint64_t token_h, const obj::Resolved& r,
+	                           uint64_t tag, uint64_t meta)
+	{
+		IpcCap caps[kCapsMax];
+		uint32_t held = 0;
+		if (const Status s = collect(t, meta, caps, held); s != Status::ok) {
+			return {.refused = s};
+		}
+		obj::ObjectHeader& token = token_at(r.index);
+		ThreadSlot* c = nullptr;
+		{
+			const Guard g(&token.lock, obj::kRankObject);
+			if (token_alive(token, r.gen)) {
+				c = &Threads::thread_at(r.index);
+				untake(token, r.gen, *c, IpcState::Replying);
+			}
+		}
+		obj::Resolved closed{};
+		(void)obj::table_close<W>(table(t), token_h, false, closed);
+		if (c == nullptr) {
+			release(caps, held);
+			return {.status = KAOS_REVOKED};
+		}
+		const uint32_t n = kaos_meta_words(meta);
+		if (n != 0 && sched::ipc_of(*c).msg_pfn == 0) {
+			release(caps, held);
+			complete(*c, KAOS_LIMIT);
+			return {.status = KAOS_LIMIT, .caller = c};
+		}
+		(void)deliver(n != 0 ? words(t) : nullptr, *c, n, caps, held, nullptr);
+		complete(*c, KAOS_OK, tag, received(n, held));
+		return {.caller = c};
+	}
+	static Status find_token(ThreadSlot& t, uint64_t h, obj::Resolved& r)
+	{
+		return obj::resolve<W>(table(t), h, uint8_t(obj::Kind::reply_token), 0, r);
+	}
+	static Out reply(ThreadSlot& t, uint64_t h, uint64_t tag, uint64_t meta)
+	{
+		obj::Resolved token{};
+		if (const Status s = find_token(t, h, token); s != Status::ok) {
+			return s;
+		}
+		if (!meta_ok(t, meta)) {
+			return KAOS_INVALID;
+		}
+		const Replied r = answer_call(t, h, token, tag, meta);
+		if (r.refused != Status::ok) {
+			return r.refused;
+		}
+		if (r.caller != nullptr) {
+			Sched::wake(*r.caller);
+		}
+		return r.status;
+	}
+	// §4.9: every check of both halves, then the reply, then the receive. A caller that is gone, or
+	// cannot take the reply, is not the server's to handle. An endpoint that is gone ends the
+	// receive only: its last taken call is answered.
+	static Out reply_recv(uint32_t core, ThreadSlot& t, uint64_t h, uint64_t tag, uint64_t meta,
+	                      uint64_t endpoint, uint64_t deadline)
+	{
+		obj::Resolved token{};
+		const Status found = find_token(t, h, token);
+		if (found != Status::ok && found != Status::revoked) {
+			return found;
+		}
+		Pinned e;
+		const Status there =
+		    k().lookup(table(t), endpoint, uint8_t(obj::Kind::endpoint), KAOS_RIGHT_REPLY, e);
+		if (there != Status::ok && there != Status::revoked) {
+			return there;
+		}
+		if (!meta_ok(t, meta)) {
+			return KAOS_INVALID;
+		}
+		if (const Status s = reserve(t); s != Status::ok) {
+			return s;
+		}
+		Replied r;
+		if (found == Status::ok) {
+			r = answer_call(t, h, token, tag, meta);
+			if (r.refused != Status::ok) {
+				return r.refused;
+			}
+		}
+		const Out o = there == Status::ok ? receive(core, t, e, deadline) : Out(there);
+		if (r.caller != nullptr) { // after the receive, which says whether this core is free for it
+			Sched::wake(*r.caller, o.now == Now::Waits ? WakeHint::Sync : WakeHint::None);
+		}
+		return o;
+	}
+
+	// ---- The ends (§4.14, §4.15) -------------------------------------------------------------
+
+	static bool on_endpoint(uint64_t ref) { return ref >> 56 == uint8_t(obj::Kind::endpoint); }
+	static obj::ObjectHeader& queue_at(uint64_t ref)
+	{
+		return k().header(uint8_t(ref >> 56), uint32_t(ref));
+	}
+	// Under the lock of queue `ref`, which its thread may have left: is it there still? A dead
+	// endpoint's slot is not reused before its queues are empty, so the reference is enough.
+	static bool still_on(ThreadSlot& t, uint64_t ref)
+	{
+		return W::load(&sched::wait_record(t).blocked_ref, Order::relaxed) == ref;
+	}
+
+	// QueueOps::unlink. What it held goes at its end (thread_end).
+	static bool unlink(ThreadSlot& t)
+	{
+		const uint64_t ref = W::load(&sched::wait_record(t).blocked_ref, Order::acquire);
+		if (ref == 0) {
+			return false;
+		}
+		obj::ObjectHeader& q = queue_at(ref);
+		const Guard g(&q.lock, obj::kRankObject);
+		if (!still_on(t, ref)) {
+			return false; // whoever took it off wakes it
+		}
+		if (on_endpoint(ref)) {
+			remove(endpoint_of(q), t);
+		} else {
+			untake(q, sched::ipc_of(t).token_gen, t, IpcState::Idle);
+		}
+		return true;
+	}
+
+	// QueueOps::expire.
+	static void expire(ThreadSlot& t, uint64_t serial)
+	{
+		const uint64_t ref = W::load(&sched::wait_record(t).blocked_ref, Order::acquire);
+		if (ref == 0 || !on_endpoint(ref)) {
+			return; // a deadline bounds the wait, not the server's work
+		}
+		EndpointSlot& e = endpoint_of(queue_at(ref));
+		{
+			const Guard g(&e.header.lock, obj::kRankObject);
+			if (!still_on(t, ref) || sched::wait_record(t).wait_serial != serial) {
+				return;
+			}
+			remove(e, t);
+			e.timeouts_total++;
+		}
+		release_caps(sched::ipc_of(t));
+		complete(t, KAOS_TIMED_OUT);
+		Sched::wake(t);
+	}
+
+	// Its last REPLY holder went. The caller holds a pin or a reference.
+	static void last_reply_gone(obj::ObjectHeader& o)
+	{
+		const uint64_t state = W::load(&o.state, Order::relaxed);
+		if ((state & obj::kDead) == 0) {
+			k().destroy(o, obj::generation(state));
+		}
+	}
+	static void endpoint_dies(obj::ObjectHeader& o)
+	{
+		const Guard g(&o.lock, obj::kRankObject);
+		endpoint_of(o).dead = 1;
+	}
+	// A caller's capabilities may be the last hold on another endpoint with callers of its own: the
+	// reclaim thread's to unwind, not a stack's.
+	static bool no_callers(obj::ObjectHeader& o)
+	{
+		const Guard g(&o.lock, obj::kRankObject);
+		return endpoint_of(o).callers_head == kNull;
+	}
+	static bool drain(obj::ObjectHeader& o)
+	{
+		EndpointSlot& e = endpoint_of(o);
+		for (uint32_t i = 0; i < kDrainUnits; i++) {
+			ThreadSlot* t = nullptr;
+			{
+				const Guard g(&o.lock, obj::kRankObject);
+				t = pop_caller(e);
+				t = t != nullptr ? t : pop_receiver(e);
+			}
+			if (t == nullptr) {
+				return true;
+			}
+			release_caps(sched::ipc_of(*t));
+			complete(*t, KAOS_REVOKED);
+			Sched::wake(*t);
+		}
+		return false;
+	}
+};
+
+} // namespace kaos::core::ipc
