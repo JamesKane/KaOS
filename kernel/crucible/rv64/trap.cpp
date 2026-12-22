@@ -6,6 +6,7 @@
 // record, and the CMO and Svpbmt probes under the trap guard (LLD-01.3 §4.7, §4.8).
 #include "boot.hpp"
 #include "facts/facts.hpp"
+#include "intc.hpp"
 #include "kmem.hpp"
 #include "kworld.hpp"
 #include "sbi_early.hpp"
@@ -64,6 +65,7 @@ inline u64 csr_sstatus()
 	sbi_early::puts(" sp=");
 	sbi_early::puthex(f.x[reg(2)]);
 	sbi_early::puts("\r\n");
+	stop_others();
 	park_forever();
 }
 
@@ -231,8 +233,8 @@ extern "C" {
 [[noreturn]] void trap_user(Core* c, Frame* f)
 {
 	const Cause cause = decode(f->scause, f->stval, f->pc);
-	if (cause.kind == TrapKind::Software) {
-		asm volatile("csrc sip, %0" : : "r"(u64(1) << 1));
+	if (cause.kind == TrapKind::Software || cause.kind == TrapKind::External) {
+		intc_dispatch(read_sip()); // LLD-01.4 §4.1; the timer is the core's
 	}
 	if (cause.kind == TrapKind::Ignore) {
 		g_trap_stats.ignored++;
@@ -286,6 +288,7 @@ void trap_kernel(Core*, Frame* f)
 	sbi_early::puts(" core=");
 	sbi_early::puthex(c->index);
 	sbi_early::puts("\r\n");
+	stop_others();
 	park_forever();
 }
 }

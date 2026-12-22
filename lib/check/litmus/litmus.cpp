@@ -299,6 +299,35 @@ const Case cases[] = {
 	         [](const Cells&, std::byte* b) { return final_word(b, 3) != 5; });
      },
 	 nullptr, true},
+    {"rmw.fetch-or-and", E::pass,
+	 [] {
+	     return litmus(
+	         "fetch_or, fetch_and",
+	         [](std::byte* b, std::byte*, Cells&) -> Threads {
+		         std::byte* c = b + 24;
+		         return {[=] { M::fetch_or(c, 5, Order::relaxed); },
+				         [=] {
+			                 M::fetch_or(c, 2, Order::relaxed);
+			                 M::fetch_and(c, ~std::uint64_t{2}, Order::relaxed);
+		                 }};
+	         },
+	         [](const Cells&, std::byte* b) { return final_word(b, 3) != 5; });
+     },
+	 nullptr, true},
+    {"rmw.cas-one-winner", E::pass,
+	 [] {
+	     return litmus(
+	         "cas",
+	         [](std::byte* b, std::byte*, Cells& c) -> Threads {
+		         std::byte* w = b + 24;
+		         return {[=, &c] { c.r1 = M::cas(w, 0, 1, Order::relaxed) ? 1 : 0; },
+				         [=, &c] { c.r2 = M::cas(w, 0, 2, Order::relaxed) ? 1 : 0; }};
+	         },
+	         [](const Cells& c, std::byte* b) {
+		         return c.r1 + c.r2 != 1 || final_word(b, 3) != (c.r1 ? 1u : 2u);
+	         });
+     },
+	 nullptr, true},
     {"rmw.release-sequence", E::pass,
 	 [] {
 	     return litmus(

@@ -795,6 +795,14 @@ void read_console(Ctx& c, u32 chosen)
 	con.reg_shift = get_u32(c.b, node, "reg-shift", v) && v < 8 ? u8(v) : 0;
 	con.io_width = get_u32(c.b, node, "reg-io-width", v) && v <= 8 ? u8(v) : 1;
 	get_u32(c.b, node, "clock-frequency", con.clock_hz);
+	// Its interrupt, if it is one of the chosen controller's (read_irq_specs ran before).
+	Prop irq;
+	if (get(c.b, node, "interrupts", irq) && irq.len >= 4) {
+		const u32 source = fdt::be32(irq.data);
+		for (u32 i = 0; i < c.f.n_irq_specs; ++i) {
+			con.irq = c.f.irq_specs[i].source == source ? source : con.irq;
+		}
+	}
 	con.kind = ConsoleKind::Ns16550;
 }
 

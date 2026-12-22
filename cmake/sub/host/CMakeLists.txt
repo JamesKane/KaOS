@@ -100,6 +100,11 @@ kaos_add_model(model_s2 SOURCES ${S}/tests/model/object/s2.cpp LIBS kaos_object
   # 3x the last recorded time (2026-12-21, plain), 10 s at least
   TIMEOUT 10 s2.two-deaths=18)
 
+# LLD-01.4 §8's ipi.kinds on the core's ipi_post and ipi_collect.
+kaos_add_model(model_ipi SOURCES ${S}/tests/model/intc/ipi.cpp LIBS kaos_sync
+  FLAWS ipi.kinds.flaw.exchange-then-clear TIMEOUT 10)
+target_include_directories(model_ipi PRIVATE ${S}/kernel/core)
+
 # LLD-02.3 §8.2's O-1 to O-8 and obj.handle-table on kernel.hpp at the production layout.
 kaos_add_model(model_objects SOURCES ${S}/tests/model/object/objects.cpp LIBS kaos_object
   FLAWS obj.o1.flaw.check-then-count obj.o1.flaw.free-ignoring-pins obj.o1.flaw.drain-in-part1
@@ -297,6 +302,20 @@ foreach(c "pbmt;KAOS_SV_FLAW_PBMT_SWAP;sv;encode;KTEST sv/encode FAIL"
   target_compile_definitions(sv_test_flaw_${name} PRIVATE ${def}=1)
   add_test(NAME sv_test.control-${name} COMMAND $<TARGET_FILE:sv_test_flaw_${name}> --suite ${suite} --case ${case})
   set_tests_properties(sv_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
+
+# ---- M3.plic: the core's interrupt side on Crucible-Host (LLD-01.4 §8) ----
+kaos_add_ktest(intc_test SOURCES ${S}/tests/host/crucible/intc_test.cpp LIBS kaos_crucible_host kaos_sync LABELS h1)
+foreach(c "mask;KAOS_INTC_FLAW_NO_MASK;level_plic;claimed again before its ACK"
+          "coalesce;KAOS_INTC_FLAW_NO_COALESCE;edge_coalesce;three edges gave [23] events"
+          "stamp;KAOS_INTC_FLAW_LATE_STAMP;timestamp;the event's stamp is not the entry's"
+          "route;KAOS_INTC_FLAW_ROUTE;route_spread;lines are not spread")
+  list(POP_FRONT c name def case regex)
+  add_executable(intc_test_flaw_${name} ${S}/tests/host/crucible/intc_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(intc_test_flaw_${name} PRIVATE kaos_ktest kaos_crucible_host kaos_sync)
+  target_compile_definitions(intc_test_flaw_${name} PRIVATE ${def}=1)
+  add_test(NAME intc_test.control-${name} COMMAND $<TARGET_FILE:intc_test_flaw_${name}> --suite intc --case ${case})
+  set_tests_properties(intc_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
 # The litmus tests under herd7's RISC-V model (LLD-01.3 §8.1): pinned in tools/versions.txt.

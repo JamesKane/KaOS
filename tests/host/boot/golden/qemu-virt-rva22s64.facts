@@ -18,7 +18,7 @@ hart 1 status=0 mmu=39 usable=1 reason=None core=1 cbo=64/64/64 intc_ph=0x2 plic
 unknown_ext_names 42 bad_block_sizes 0 ignored_props 0
 intc Plic rejected=0 plic_present=1 aia_present=0
 plic 0xc000000 0x600000 ndev=95
-console ns16550 0x10000000 0x100 shift=0 width=1 clock=3686400 baud=0
+console ns16550 0x10000000 0x100 shift=0 width=1 clock=3686400 baud=0 irq=10
 irq_specs 10 dropped=0 conflicts=0 11:0 10:0 8:0 7:0 6:0 5:0 4:0 3:0 2:0 1:0
 has_pcie 1
 device_nodes 19

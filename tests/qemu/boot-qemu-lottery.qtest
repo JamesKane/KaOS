@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# boot-qemu-lottery (LLD-01.1 §4.1, §8): firmware without HSM releases every hart into _start at
+# once. One wins and boots alone, the others park, and the report counts them. The control is
+# OpenSBI, which releases one.
+configs   virt-plic-4
+kernel    debug
+firmware  release-all
+timeout   30
+count     1 ^KaOS \S+ boot hart [0-9]+ console 
+expect    4 harts entered _start   within 20
+expect    ^KaOS harts: up 1 of 4
+expect    ^KaOS trap: .* selftest=ok$
+forbid    ^PANIC
+forbid    ^KAOS E[0-9]+
+forbid    ^KaOS harts: up 4
+control   opensbi firmware opensbi

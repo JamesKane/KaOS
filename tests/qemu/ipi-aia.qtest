@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# ipi_all_pairs on an AIA machine, whose IPIs go through SBI until M9.aia.
+configs   virt-aia-8
+kernel    debug
+timeout   60
+expect    ^KaOS intc: cores=8 kicks=5600 uart_line=no deliveries=0 selftest=ok$   within 40
+forbid    ^PANIC

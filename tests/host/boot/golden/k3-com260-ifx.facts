@@ -32,7 +32,7 @@ intc AiaMsi rejected=0 plic_present=0 aia_present=1
 aplic 0xe0804000 0x4000 sources=512
 imsic 0xe0400000 0x200000
 imsic ids=511 guest=6 hart=4 group=0 shift=24
-console ns16550 0xd4017000 0x100 shift=2 width=4 clock=0 baud=115200
+console ns16550 0xd4017000 0x100 shift=2 width=4 clock=0 baud=115200 irq=42
 irq_specs 12 dropped=0 conflicts=0 125:4 105:4 133:4 277:4 37:4 38:4 42:4 70:4 58:4 19:4 64:4 99:4
 has_pcie 0
 device_nodes 40

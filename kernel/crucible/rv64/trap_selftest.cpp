@@ -332,12 +332,11 @@ void enter(Core& c, const Cause& cause, Frame& f)
 		run(c, A);
 	case 7: // raise SSIP: the interrupt is taken before the next instruction
 		expect_call(cause, f, ua_ecall4);
-		asm volatile("csrs sip, %0\n\tcsrs sie, %0" : : "r"(u64(1) << 1));
+		asm volatile("csrs sip, %0" : : "r"(u64(1) << 1)); // SSIE is on (intc_init_core)
 		run(c, A);
 	case 8:
 		expect(cause.kind == TrapKind::Software, "software", f.scause);
 		expect(f.pc == uva(ua_ecall4) + ECALL_LEN && f.flags == 0, "software-pc", f.pc);
-		asm volatile("csrc sie, %0" : : "r"(u64(1) << 1));
 		g_timer_phase = 1;
 		run(c, A);
 	case 9: // A's FP state is Dirty; B starts Initial

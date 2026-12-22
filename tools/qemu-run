@@ -94,6 +94,7 @@ class Qtest:
     path: Path
     configs: list = field(default_factory=list)
     kernel: str = "debug"
+    firmware: str | None = None     # None: the pinned OpenSBI
     bootfs: str | None = None
     cmdline: list = field(default_factory=list)
     timeout: float = 60.0
@@ -111,28 +112,30 @@ class Qtest:
 class Control:
     """A variant that must fail: its changes, and the regex its failure must show, if any."""
     kernel: str | None = None
+    firmware: str | None = None
     bootfs: str | None = None
     cmdline: list = field(default_factory=list)
     because: re.Pattern | None = None
     because_text: str | None = None
 
 
-CONTROL_WORDS = ("kernel", "bootfs", "cmdline+", "because")
+CHANGES = ("kernel", "firmware", "bootfs", "cmdline+")
+CONTROL_WORDS = CHANGES + ("because",)
 
 
 def parse_control(rest, where):
-    """`<id> <change>... [because <regex>]`, each change `kernel <f>`, `bootfs <m>` or
+    """`<id> <change>... [because <regex>]`, each change `kernel <f>`, `firmware <f>`, `bootfs <m>` or
     `cmdline+ <words>...` (its words run to the next keyword)."""
     head, sep, because = rest.partition(" because ")
     words = head.split()
-    if len(words) < 3 or words[1] not in CONTROL_WORDS[:3]:
-        raise RunnerError(f"{where}: control <id> kernel|bootfs|cmdline+ <value>... [because <regex>]")
+    if len(words) < 3 or words[1] not in CHANGES:
+        raise RunnerError(f"{where}: control <id> kernel|firmware|bootfs|cmdline+ <value>... [because <regex>]")
     c = Control()
     i = 1
     while i < len(words):
         kind = words[i]
-        if kind not in CONTROL_WORDS[:3] or i + 1 >= len(words):
-            raise RunnerError(f"{where}: control: expected kernel|bootfs|cmdline+ <value>, got {kind!r}")
+        if kind not in CHANGES or i + 1 >= len(words):
+            raise RunnerError(f"{where}: control: expected kernel|firmware|bootfs|cmdline+ <value>, got {kind!r}")
         if kind == "cmdline+":
             j = i + 1
             while j < len(words) and words[j] not in CONTROL_WORDS:
@@ -183,6 +186,8 @@ def parse_qtest(path, config=None):
             q.configs = rest.split()
         elif word == "kernel":
             q.kernel = rest
+        elif word == "firmware":
+            q.firmware = rest
         elif word == "bootfs":
             q.bootfs = rest
         elif word == "cmdline":
@@ -225,6 +230,8 @@ def apply_control(q, cid):
     q.cmdline += c.cmdline
     if c.kernel:
         q.kernel = c.kernel
+    if c.firmware:
+        q.firmware = None if c.firmware == "opensbi" else c.firmware
     if c.bootfs:
         q.bootfs = c.bootfs
     return c
@@ -342,10 +349,21 @@ def resolve_image(args, q):
     return str(Path(args.kernel_dir) / name)
 
 
-def qemu_command(args, cfg, image, bootfs, cmdline, extra, interactive):
+def resolve_firmware(args, q):
+    if q is None or q.firmware is None:
+        return opensbi_path()
+    if not args.kernel_dir:
+        raise RunnerError("firmware needs --kernel-dir")
+    path = Path(args.kernel_dir) / f"fw-{q.firmware}.bin"
+    if not path.is_file():
+        raise RunnerError(f"no firmware {path}")
+    return str(path)
+
+
+def qemu_command(args, cfg, image, firmware, bootfs, cmdline, extra, interactive):
     qemu = os.environ.get("KAOS_QEMU", "qemu-system-riscv64")
     cmd = [qemu, "-machine", "virt" + cfg.machine, "-cpu", cfg.cpu, "-smp", str(cfg.harts), "-m", cfg.mem,
-           "-bios", opensbi_path(), "-kernel", image]
+           "-bios", firmware, "-kernel", image]
     if bootfs:
         cmd += ["-initrd", bootfs]
     if cmdline:
@@ -526,13 +544,13 @@ def main():
             raise RunnerError(f"no kernel image {image}")
         bootfs = args.bootfs or (q.bootfs if q else None)
         if q is None:
-            cmd = qemu_command(args, cfg, image, bootfs, cmdline, extra, interactive=True)
+            cmd = qemu_command(args, cfg, image, resolve_firmware(args, q), bootfs, cmdline, extra, interactive=True)
             if args.gdb is not None:
                 print(f"attach: lldb kernel.elf -o 'gdb-remote {args.gdb}'", file=sys.stderr)
             os.execvp(cmd[0], cmd)
 
         cmdline.append("kaos.panic.reset=1")
-        cmd = qemu_command(args, cfg, image, bootfs, cmdline, extra, interactive=False)
+        cmd = qemu_command(args, cfg, image, resolve_firmware(args, q), bootfs, cmdline, extra, interactive=False)
         workdir = Path(args.workdir or ".")
         workdir.mkdir(parents=True, exist_ok=True)
         (workdir / "qemu.cmd").write_text(shlex.join(cmd) + "\n")

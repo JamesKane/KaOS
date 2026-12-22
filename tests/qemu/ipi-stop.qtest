@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The Stop IPI (LLD-01.4 §2.5): a stopped core never answers again. The control sends none.
+configs   virt-plic-4
+kernel    debug
+timeout   30
+cmdline   kaos.test.intc=stop
+expect    ^KaOS stop: core 1 silent$   within 25
+forbid    ^PANIC
+forbid    core 1 answered
+control   not-stopped cmdline+ kaos.test.stop=none because core 1 answered

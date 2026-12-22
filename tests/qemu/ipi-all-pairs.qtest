@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# ipi_all_pairs and the PLIC's lines (LLD-01.4 §8): every ordered pair of cores exchanges 1000
+# kicks, each answered, all pairs at once; then the console UART's line is delivered on each core
+# in turn, once per ACK. The controls: a line that is not masked when it is claimed.
+configs   virt-plic-4 virt-noext-4
+kernel    debug
+timeout   60
+cmdline   kaos.test.ipi_rounds=1000
+expect    ^KaOS intc: cores=4 kicks=12000 uart_line=yes deliveries=8 selftest=ok$   within 40
+expect    ^KaOS trap: .* selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   no-mask cmdline+ kaos.test.intc=no-mask because claimed again before its ACK

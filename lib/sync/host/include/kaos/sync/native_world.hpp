@@ -119,6 +119,27 @@ struct NativeWorld {
 	{
 		return detail::ref32(p).fetch_add(v, detail::rmw_order(o));
 	}
+	static std::uint64_t fetch_or(void* p, std::uint64_t v, Order o)
+	{
+		return detail::ref(p).fetch_or(v, detail::rmw_order(o));
+	}
+	static std::uint64_t fetch_and(void* p, std::uint64_t v, Order o)
+	{
+		return detail::ref(p).fetch_and(v, detail::rmw_order(o));
+	}
+	static bool cas(void* p, std::uint64_t expect, std::uint64_t want, Order o)
+	{
+		return detail::ref(p).compare_exchange_strong(expect, want, detail::rmw_order(o),
+		                                              std::memory_order_relaxed);
+	}
+	static std::uint32_t fetch_or32(std::uint32_t* p, std::uint32_t v, Order o)
+	{
+		return detail::ref32(p).fetch_or(v, detail::rmw_order(o));
+	}
+	static std::uint32_t exchange32(std::uint32_t* p, std::uint32_t v, Order o)
+	{
+		return detail::ref32(p).exchange(v, detail::rmw_order(o));
+	}
 	static void fence(Order o)
 	{
 		std::atomic_thread_fence(o == Order::seq_cst ? std::memory_order_seq_cst
@@ -144,7 +165,7 @@ struct NativeWorld {
 	static void copy(void* to, const void* from, std::size_t n) { std::memcpy(to, from, n); }
 };
 
-static_assert(RingWorld<NativeWorld> && World32<NativeWorld>);
+static_assert(RingWorld<NativeWorld> && BitWorld<NativeWorld>);
 static_assert(sizeof(Word<NativeWorld>) == 8 && std::is_standard_layout_v<Word<NativeWorld>>);
 
 } // namespace kaos::sync

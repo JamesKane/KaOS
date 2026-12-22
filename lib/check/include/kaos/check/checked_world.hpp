@@ -18,10 +18,13 @@ namespace kaos::check {
 namespace detail {
 std::uint64_t world_load(const void* p, Order o);
 void world_store(void* p, std::uint64_t v, Order o);
-std::uint64_t world_rmw(void* p, int kind, std::uint64_t v, Order o); // 0 add, 1 exchange, 2 max
+// 0 add, 1 exchange, 2 max, 7 or, 8 and
+std::uint64_t world_rmw(void* p, int kind, std::uint64_t v, Order o);
+bool world_cas(void* p, std::uint64_t expect, std::uint64_t want, Order o);
 void world_fence(Order o); // acquire, release, acq_rel or seq_cst
 std::uint32_t world_load32(const std::uint32_t* p, Order o);
-std::uint32_t world_rmw32(std::uint32_t* p, int kind, std::uint32_t v, Order o); // 0 add, 1 store
+// 0 add, 1 store or exchange, 2 or
+std::uint32_t world_rmw32(std::uint32_t* p, int kind, std::uint32_t v, Order o);
 void world_lock(void* p, Order o);
 void world_copy(void* to, const void* from, std::size_t n);
 [[noreturn]] void world_assert_failed(const char* file, int line, const char* what);
@@ -64,6 +67,26 @@ struct CheckedWorld {
 	static std::uint32_t fetch_add32(std::uint32_t* p, std::uint32_t v, Order o)
 	{
 		return detail::world_rmw32(p, 0, v, o);
+	}
+	static std::uint64_t fetch_or(void* p, std::uint64_t v, Order o)
+	{
+		return detail::world_rmw(p, 7, v, o);
+	}
+	static std::uint64_t fetch_and(void* p, std::uint64_t v, Order o)
+	{
+		return detail::world_rmw(p, 8, v, o);
+	}
+	static bool cas(void* p, std::uint64_t expect, std::uint64_t want, Order o)
+	{
+		return detail::world_cas(p, expect, want, o);
+	}
+	static std::uint32_t fetch_or32(std::uint32_t* p, std::uint32_t v, Order o)
+	{
+		return detail::world_rmw32(p, 2, v, o);
+	}
+	static std::uint32_t exchange32(std::uint32_t* p, std::uint32_t v, Order o)
+	{
+		return detail::world_rmw32(p, 1, v, o);
 	}
 	// The kernel's pin limit on 4 cores (LLD-02.3 §2.2: 0xFFFF - (2 x cores + 1)).
 	static std::uint64_t pin_limit() { return kDefaultPinLimit; }
@@ -113,13 +136,33 @@ struct SCWorld {
 	{
 		return detail::world_rmw32(p, 0, v, Order::seq_cst);
 	}
+	static std::uint64_t fetch_or(void* p, std::uint64_t v, Order)
+	{
+		return detail::world_rmw(p, 7, v, Order::seq_cst);
+	}
+	static std::uint64_t fetch_and(void* p, std::uint64_t v, Order)
+	{
+		return detail::world_rmw(p, 8, v, Order::seq_cst);
+	}
+	static bool cas(void* p, std::uint64_t expect, std::uint64_t want, Order)
+	{
+		return detail::world_cas(p, expect, want, Order::seq_cst);
+	}
+	static std::uint32_t fetch_or32(std::uint32_t* p, std::uint32_t v, Order)
+	{
+		return detail::world_rmw32(p, 2, v, Order::seq_cst);
+	}
+	static std::uint32_t exchange32(std::uint32_t* p, std::uint32_t v, Order)
+	{
+		return detail::world_rmw32(p, 1, v, Order::seq_cst);
+	}
 	static std::uint64_t pin_limit() { return kDefaultPinLimit; }
 	static void copy(void* to, const void* from, std::size_t n) { detail::world_copy(to, from, n); }
 };
 
 static_assert(sync::RingWorld<CheckedWorld>);
 static_assert(sync::RingWorld<SCWorld>);
-static_assert(sync::World32<CheckedWorld>);
-static_assert(sync::World32<SCWorld>);
+static_assert(sync::BitWorld<CheckedWorld>);
+static_assert(sync::BitWorld<SCWorld>);
 
 } // namespace kaos::check

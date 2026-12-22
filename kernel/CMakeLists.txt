@@ -22,6 +22,7 @@ set(KAOS_KERNEL_SOURCES
   ${R}/trap_selftest.cpp
   ${R}/time.cpp
   ${R}/harts.cpp
+  ${R}/intc.cpp
   ${R}/objects.cpp
   ${R}/ktest_kernel.cpp
   ${R}/ktest_cases.cpp
@@ -89,6 +90,15 @@ kaos_kernel_flavour(kaos_kernel_flaw kernel-flaw Image-flaw 1 -O1 1)
 kaos_kernel_flavour(kaos_kernel_flaw_e3 kernel-flaw-e3 Image-flaw-e3 1 -O1 0 KAOS_ENTRY_FLAW_E3=1)
 # The object self-test's control (LLD-02.3 §8.3): a destroy that ends the object under its pins.
 kaos_kernel_flavour(kaos_kernel_flaw_pins kernel-flaw-pins Image-flaw-pins 1 -O1 0 KAOS_OBJECT_FLAW=1)
+
+# boot-qemu-lottery's firmware: every hart of a 4-hart machine into _start at once.
+add_executable(fw_release_all ${KAOS_SRC}/tests/qemu/firmware/release-all.S)
+target_compile_definitions(fw_release_all PRIVATE FW_HARTS=4)
+set_target_properties(fw_release_all PROPERTIES OUTPUT_NAME fw-release-all SUFFIX ".elf")
+target_link_options(fw_release_all PRIVATE -Wl,-Ttext=0x80000000 -Wl,-z,norelro)
+add_custom_command(TARGET fw_release_all POST_BUILD
+  COMMAND ${KAOS_OBJCOPY} -O binary $<TARGET_FILE:fw_release_all> ${CMAKE_CURRENT_BINARY_DIR}/fw-release-all.bin
+  BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/fw-release-all.bin VERBATIM)
 
 # ---- The checks on the images (LLD-01.1 §8, LLD-12.6 §4.6) ----
 set(F ${KAOS_SRC}/tools/fixtures)

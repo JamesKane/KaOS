@@ -24,7 +24,7 @@ intc AiaMsi rejected=0 plic_present=0 aia_present=1
 aplic 0xd000000 0x8000 sources=96
 imsic 0x28000000 0x4000
 imsic ids=255 guest=0 hart=2 group=0 shift=24
-console ns16550 0x10000000 0x100 shift=0 width=1 clock=3686400 baud=0
+console ns16550 0x10000000 0x100 shift=0 width=1 clock=3686400 baud=0 irq=10
 irq_specs 10 dropped=0 conflicts=0 11:4 10:4 8:4 7:4 6:4 5:4 4:4 3:4 2:4 1:4
 has_pcie 1
 device_nodes 24

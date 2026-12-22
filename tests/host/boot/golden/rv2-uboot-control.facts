@@ -28,7 +28,7 @@ hart 7 status=0 mmu=39 usable=0 reason=None core=-1 cbo=0/0/0 intc_ph=0x8 plic_s
   ext_dt i,m,a,f,d,c,v
 unknown_ext_names 0 bad_block_sizes 0 ignored_props 0
 intc None rejected=0 plic_present=0 aia_present=0
-console none 0 0 shift=0 width=0 clock=0 baud=0
+console none 0 0 shift=0 width=0 clock=0 baud=0 irq=0
 irq_specs 0 dropped=0 conflicts=0
 has_pcie 0
 device_nodes 0

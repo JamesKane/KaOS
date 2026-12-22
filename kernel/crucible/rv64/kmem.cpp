@@ -12,6 +12,7 @@
 
 #include "boot.hpp"
 #include "facts/facts.hpp"
+#include "intc.hpp"
 #include "kworld.hpp"
 #include "sbi_early.hpp"
 
@@ -184,6 +185,7 @@ sv::KRoot kernel_root()
 	sbi_early::puts(" ");
 	sbi_early::puthex(a);
 	sbi_early::puts("\r\n");
+	stop_others();
 	park_forever();
 }
 
@@ -198,6 +200,7 @@ sv::KRoot kernel_root()
 	sbi_early::puts(" ");
 	sbi_early::puts(detail);
 	sbi_early::puts("\r\n");
+	stop_others();
 	park_forever();
 }
 

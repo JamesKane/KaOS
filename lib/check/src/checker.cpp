@@ -46,10 +46,13 @@ struct Op {
 	// 0 add, 1 exchange, 2 max; 3, 4 a 32-bit add to lane 0, 1 of the word; 5, 6 a 32-bit
 	// exchange (a 32-bit store) to lane 0, 1. The lanes share the word, so a 32-bit write is a
 	// read-modify-write of it that leaves the other lane as the newest write had it.
+	// 7 or, 8 and; 9, 10 a 32-bit or to lane 0, 1; 11 compare-and-swap (`expect`, `value`), which
+	// reads the newest write whether it succeeds or not.
 	std::uint8_t rmw = 0;
 	bool can_timeout = false;
 	std::uintptr_t address = 0;
 	std::uint64_t value = 0;
+	std::uint64_t expect = 0;
 	int counter = 0;
 	std::int64_t amount = 0; // kernel_add; kernel_wait: `seen`
 	const char* label = nullptr;
@@ -227,7 +230,7 @@ class Checker
 	void apply(const Action& a);
 	std::uint64_t perform(const Op& op, ThreadState& t, int i, int choice);
 	std::uint64_t read_modify_write(ThreadState& t, int i, int loc, Order order, std::uint8_t kind,
-	                                std::uint64_t value);
+	                                std::uint64_t value, std::uint64_t expect = 0);
 	void fence_sc(ThreadState& t);
 	std::int32_t attach_view(const std::vector<std::int32_t>& view);
 	std::int32_t attach_joined(std::int32_t carried, const std::vector<std::int32_t>& view);
@@ -663,7 +666,7 @@ std::uint64_t Checker::perform(const Op& op, ThreadState& t, int i, int choice)
 	const Mutation& m = model_.mutation;
 	switch (op.kind) {
 	case OpKind::rmw:
-		return read_modify_write(t, i, location(op.address), op.order, op.rmw, op.value);
+		return read_modify_write(t, i, location(op.address), op.order, op.rmw, op.value, op.expect);
 	case OpKind::lock:
 		read_modify_write(t, i, location(op.address), op.order, 1, 1);
 		return 0;
@@ -767,7 +770,8 @@ std::uint64_t Checker::perform(const Op& op, ThreadState& t, int i, int choice)
 // that write's view; release attaches this thread's view; the new write carries the one it read
 // forward (a release sequence). seq_cst also joins and publishes the global SC view.
 std::uint64_t Checker::read_modify_write(ThreadState& t, int i, int loc, Order order,
-                                         std::uint8_t kind, std::uint64_t value)
+                                         std::uint8_t kind, std::uint64_t value,
+                                         std::uint64_t expect)
 {
 	const auto bit = static_cast<std::uint8_t>(1u << unsigned(i));
 	const Mutation& m = model_.mutation;
@@ -784,8 +788,20 @@ std::uint64_t Checker::read_modify_write(ThreadState& t, int i, int loc, Order o
 	} else if (last.view >= 0) {
 		join_into(t.read_views, last.view);
 	}
+	if (kind == 11 && last.value != expect) { // no write: a load of the newest one
+		t.view[static_cast<std::size_t>(loc)] = static_cast<std::int32_t>(h.size()) - 1;
+		return last.value;
+	}
 	std::uint64_t updated = 0;
-	if (kind >= 3) {
+	if (kind == 7) {
+		updated = last.value | value;
+	} else if (kind == 8) {
+		updated = last.value & value;
+	} else if (kind == 9 || kind == 10) {
+		updated = last.value | value << (kind == 10 ? 32U : 0U);
+	} else if (kind == 11) {
+		updated = value;
+	} else if (kind >= 3) {
 		const unsigned shift = (kind == 4 || kind == 6) ? 32 : 0;
 		const std::uint64_t mask = std::uint64_t{0xFFFF'FFFF} << shift;
 		const std::uint64_t lane =
@@ -877,8 +893,9 @@ std::string Checker::describe_address(std::uintptr_t address) const
 
 std::string Checker::describe(const Op& op) const
 {
-	static const char* rmw_names[] = {"fetch_add",   "exchange", "fetch_max", "fetch_add32",
-	                                  "fetch_add32", "store32",  "store32"};
+	static const char* rmw_names[] = {"fetch_add",   "exchange",   "fetch_max",  "fetch_add32",
+	                                  "fetch_add32", "store32",    "store32",    "fetch_or",
+	                                  "fetch_and",   "fetch_or32", "fetch_or32", "cas"};
 	switch (op.kind) {
 	case OpKind::load:
 		return "load " + describe_address(op.address) + " " + sync::order_name(op.order);
@@ -1059,7 +1076,11 @@ std::uint64_t world_rmw(void* p, int kind, std::uint64_t v, Order o)
 		// `reset`, or memory that is not the model's: the hardware's
 		std::uint64_t old;
 		std::memcpy(&old, p, 8);
-		std::uint64_t updated = kind == 1 ? v : kind == 2 ? std::max(old, v) : old + v;
+		std::uint64_t updated = kind == 1   ? v
+		                        : kind == 2 ? std::max(old, v)
+		                        : kind == 7 ? old | v
+		                        : kind == 8 ? old & v
+		                                    : old + v;
 		std::memcpy(p, &updated, 8);
 		return old;
 	}
@@ -1070,6 +1091,22 @@ std::uint64_t world_rmw(void* p, int kind, std::uint64_t v, Order o)
 	op.value = v;
 	op.order = o;
 	return c->submit(op);
+}
+
+bool world_cas(void* p, std::uint64_t expect, std::uint64_t want, Order o)
+{
+	Checker* c = active_in_thread();
+	if (c == nullptr || c->region_of(reinterpret_cast<std::uintptr_t>(p)) == nullptr) {
+		return sync::NativeWorld::cas(p, expect, want, o);
+	}
+	Op op;
+	op.kind = OpKind::rmw;
+	op.address = reinterpret_cast<std::uintptr_t>(p);
+	op.rmw = 11;
+	op.value = want;
+	op.expect = expect;
+	op.order = o;
+	return c->submit(op) == expect;
 }
 
 // 32-bit accesses (sync::World32): a load of the word, a lane taken; writes as above.
@@ -1092,13 +1129,20 @@ std::uint32_t world_rmw32(std::uint32_t* p, int kind, std::uint32_t v, Order o)
 		if (kind == 0) {
 			return sync::NativeWorld::fetch_add32(p, v, o);
 		}
+		if (kind == 2) {
+			return sync::NativeWorld::fetch_or32(p, v, o);
+		}
 		const std::uint32_t old = sync::NativeWorld::load32(p, Order::relaxed);
 		sync::NativeWorld::store32(p, v, o);
 		return old;
 	}
 	const bool high = (a & 4) != 0;
 	const std::uint64_t old = world_rmw(reinterpret_cast<void*>(a & ~std::uintptr_t{7}),
-	                                    kind == 0 ? (high ? 4 : 3) : (high ? 6 : 5), v, o);
+	                                    (kind == 0   ? 3
+	                                     : kind == 1 ? 5
+	                                                 : 9) +
+	                                        (high ? 1 : 0),
+	                                    v, o);
 	return static_cast<std::uint32_t>(old >> (high ? 32U : 0U));
 }
 

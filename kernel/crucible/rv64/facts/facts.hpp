@@ -185,6 +185,7 @@ struct ConsoleFacts {
 	u8 reg_shift, io_width, pad;
 	u64 base, size;
 	u32 clock_hz, baud;
+	u32 irq; // its source at the chosen controller; 0 = none given
 };
 
 struct IrqSpec {

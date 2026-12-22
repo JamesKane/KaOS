@@ -77,6 +77,28 @@ struct KernelWorld {
 	{
 		return __atomic_fetch_add(p, v, detail::gnu_order(o));
 	}
+	static u64 fetch_or(void* p, u64 v, Order o)
+	{
+		return __atomic_fetch_or(static_cast<u64*>(p), v, detail::gnu_order(o));
+	}
+	static u64 fetch_and(void* p, u64 v, Order o)
+	{
+		return __atomic_fetch_and(static_cast<u64*>(p), v, detail::gnu_order(o));
+	}
+	static u32 fetch_or32(u32* p, u32 v, Order o)
+	{
+		return __atomic_fetch_or(p, v, detail::gnu_order(o));
+	}
+	static u32 exchange32(u32* p, u32 v, Order o)
+	{
+		return __atomic_exchange_n(p, v, detail::gnu_order(o));
+	}
+	// The one LR/SC (LLD-01.3 A-4): the ASID fast path. A failure orders nothing.
+	static bool cas(void* p, u64 expect, u64 want, Order o)
+	{
+		return __atomic_compare_exchange_n(static_cast<u64*>(p), &expect, want, false,
+		                                   detail::gnu_order(o), __ATOMIC_RELAXED);
+	}
 	static void fence(Order o) { __atomic_thread_fence(detail::gnu_order(o)); }
 	// Ranks are LLD-02.3 §7.1's; a lock with none is a leaf. The debug kernel checks them, and
 	// every pin, against the core record's DebugCore (§4.16).
@@ -112,7 +134,7 @@ struct KernelWorld {
 		kpanic3("assertion failed", file, u64(line), what);
 	}
 };
-static_assert(sync::World32<KernelWorld>);
+static_assert(sync::BitWorld<KernelWorld>);
 
 struct KernelFrameWorld : KernelWorld {
 	static mem::Frame* frame(mem::Pfn p)

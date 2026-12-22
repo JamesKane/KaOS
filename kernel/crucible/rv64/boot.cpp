@@ -7,14 +7,15 @@
 // command line; 4-9 the VM mode, the direct map, the blob copy and the frame table, checked and
 // printed in one line, then the per-core areas and core 0's move to its own stack; 10 the kernel
 // console on the stdout-path UART; 11 the trap path, the probes and the platform report's console
-// summary, with 13's arenas (objects.cpp); 14 the secondaries (harts.cpp). Then the trap self-test
-// (M2.trap), which prints its own lines and parks.
+// summary; 12 the interrupt controller (intc.cpp); 13's arenas (objects.cpp); 14 the secondaries
+// (harts.cpp). Then the trap self-test (M2.trap), which prints its own lines and parks.
 #include "boot.hpp"
 
 #include "console.hpp"
 #include "facts/facts.hpp"
 #include "facts/report.hpp"
 #include "harts.hpp"
+#include "intc.hpp"
 #include "kmem.hpp"
 #include "kspace.hpp"
 #include "ktest_kernel.hpp"
@@ -204,6 +205,8 @@ namespace {
 	g_report.add(ReportKind::Vlenb, Severity::Info, 0, 0, g_vlenb, "vlenb %llu", ull(g_vlenb));
 	g_report.add(ReportKind::AsidBits, probe.asid_bits ? Severity::Info : Severity::Degraded, 0,
 	             probe.asid_bits, 0, "%u ASID bits", probe.asid_bits);
+	intc_init(g_facts, hart.ext.has(Ext::svpbmt)); // step 12
+	intc_init_core(g_facts, g_facts.boot_index);
 	objects_init(g_facts, g_report); // step 13
 	platform_line(bm);
 	g_report.summary(console::line_sink, nullptr);
@@ -213,10 +216,8 @@ namespace {
 	seal_upper_half();
 	ktest_run(g_facts, bm);
 	harts_start(g_facts, probe, bm.load_pa, bm.image_size, g_report);
+	intc_selftest(g_facts);
 	objects_selftest(g_facts);
-#if KAOS_DEBUG
-	smp_quiet();
-#endif
 	trap_selftest(g_core0, g_facts, probe.cache);
 }
 

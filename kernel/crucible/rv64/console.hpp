@@ -31,6 +31,8 @@ void kernel_init(const boot::BootFacts& f, bool svpbmt);
 Sink sink();
 const char* sink_name(Sink s);
 uptr uart_va();
+// The UART's transmit-empty interrupt, for intc_selftest: nothing may print while it is on.
+void uart_thre_irq(bool on);
 
 void write(const char* s, u32 n);
 void puts(const char* s);

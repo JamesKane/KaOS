@@ -27,7 +27,7 @@ constinit u32 g_lock = 0;
 // DBCN takes a physical address: lines are copied here (in the image, whose PA is fixed).
 alignas(64) constinit char g_dbcn_buf[256];
 
-constexpr u32 UART_THR = 0, UART_LSR = 5, LSR_THRE = 1u << 5;
+constexpr u32 UART_THR = 0, UART_IER = 1, UART_LSR = 5, IER_THRI = 1u << 1, LSR_THRE = 1u << 5;
 
 u32 uart_reg(u32 r)
 {
@@ -126,6 +126,12 @@ Sink sink()
 uptr uart_va()
 {
 	return g_uart;
+}
+void uart_thre_irq(bool on)
+{
+	for (u32 spin = 0; !(uart_reg(UART_LSR) & LSR_THRE) && spin < (1u << 20); spin++) {
+	}
+	uart_put(UART_IER, on ? IER_THRI : 0);
 }
 
 const char* sink_name(Sink s)

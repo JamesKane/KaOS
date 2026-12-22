@@ -108,9 +108,9 @@ std::string dump_facts(const BootFacts& f, ParseResult r)
 		     in.hart_bits, in.group_bits, in.group_shift);
 	}
 	const ConsoleFacts& c = f.console;
-	line(s, "console %s %#llx %#llx shift=%u width=%u clock=%u baud=%u",
+	line(s, "console %s %#llx %#llx shift=%u width=%u clock=%u baud=%u irq=%u",
 	     c.kind == ConsoleKind::Ns16550 ? "ns16550" : "none", ull(c.base), ull(c.size), c.reg_shift,
-	     c.io_width, c.clock_hz, c.baud);
+	     c.io_width, c.clock_hz, c.baud, c.irq);
 	std::string irqs;
 	for (u32 i = 0; i < f.n_irq_specs; ++i) {
 		char b[32];

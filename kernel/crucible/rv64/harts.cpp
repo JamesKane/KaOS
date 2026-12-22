@@ -12,6 +12,7 @@
 #include "console.hpp"
 #include "facts/facts.hpp"
 #include "facts/report.hpp"
+#include "intc.hpp"
 #include "kmem.hpp"
 #include "kspace.hpp"
 #include "ktest_kernel.hpp"
@@ -37,8 +38,7 @@ constinit const boot::BootFacts* g_hart_facts = nullptr;
 constinit HartProbe g_core0_probe{};
 constinit u32 g_fake_mismatch = 0; // debug: core 1 pretends to differ (D-5)
 #if KAOS_DEBUG
-// on_each_core's work: `g_work_seq` moves on once per call, kQuiet ends it.
-constexpr u64 kQuiet = ~u64{0};
+// on_each_core's work: `g_work_seq` moves on once per call.
 constinit void (*g_work)(u32) = nullptr;
 constinit u64 g_work_seq = 0;
 constinit u32 g_work_done = 0;
@@ -217,30 +217,23 @@ void overflow_core1(u32 core)
 }
 #endif
 
-// The scheduler's idle loop replaces this (D-86). SIE is 0: interrupts only wake wfi.
+// The scheduler's idle loop replaces this (D-86). SIE is 0: an interrupt only wakes wfi, and one
+// that is already pending keeps it from sleeping, so nothing sent before it is missed.
 [[noreturn]] void idle([[maybe_unused]] u32 core)
 {
 #if KAOS_DEBUG
 	u64 seen = 0;
+#endif
 	for (;;) {
-		const u64 seq = __atomic_load_n(&g_work_seq, __ATOMIC_ACQUIRE);
-		if (seq == kQuiet) {
-			break;
-		}
-		if (seq != seen) {
+#if KAOS_DEBUG
+		if (const u64 seq = __atomic_load_n(&g_work_seq, __ATOMIC_ACQUIRE); seq != seen) {
 			seen = seq;
 			g_work(core);
 			__atomic_fetch_add(&g_work_done, 1, __ATOMIC_RELEASE);
-			continue;
 		}
-		core_clock().arm(core_clock().now() + 1'000'000);
-		asm volatile("wfi");
-		(void)core_clock().take();
-	}
-	core_clock().arm(core::time::kNever);
 #endif
-	for (;;) {
 		asm volatile("wfi");
+		intc_dispatch(read_sip());
 	}
 }
 
@@ -296,15 +289,11 @@ u32 on_each_core(void (*fn)(u32 core))
 	g_work = fn;
 	__atomic_store_n(&g_work_done, 0, __ATOMIC_RELAXED);
 	__atomic_fetch_add(&g_work_seq, 1, __ATOMIC_RELEASE);
+	send_ipi(started_cores() & ~u64{1}, IpiKind::Kick);
 	fn(0);
 	while (__atomic_load_n(&g_work_done, __ATOMIC_ACQUIRE) != others) {
 	}
 	return others + 1;
-}
-
-void smp_quiet()
-{
-	__atomic_store_n(&g_work_seq, kQuiet, __ATOMIC_RELEASE);
 }
 #endif
 
@@ -315,7 +304,7 @@ void harts_start(const boot::BootFacts& f, const HartProbe& core0, u64 load_pa, 
 	g_core0_probe = core0;
 	g_fake_mismatch = parse_fake(f);
 	u32 up = 1;
-	if (f.cores > 1 && console::sbi().hsm) { // without HSM report_boot has said so
+	if (f.cores > 1 && console::sbi().hsm && console::sbi().ipi) { // else report_boot said so
 		const u64 mode = g_vm_mode == VmMode::Sv48 ? SATP_MODE_SV48 : SATP_MODE_SV39;
 		SecondaryStart common{};
 		common.satp_trampoline = mode | (trampoline_build(load_pa, image_size) >> 12);
@@ -377,6 +366,7 @@ extern "C" [[noreturn]] void secondary_main(u64 hartid, Core* core)
 	}
 	if (differs == 0) {
 		timer_init(f.timebase_hz);
+		intc_init_core(f, hart_of_core(f, u32(core->index)));
 		if (!timer_works()) {
 			kpanic("a secondary's timer does not fire", hartid);
 		}

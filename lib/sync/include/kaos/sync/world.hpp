@@ -45,6 +45,19 @@ concept World32 =
 	    { W::fetch_add32(p, v, o) } -> std::same_as<std::uint32_t>; // wrapping; one AMO (amoadd.w)
     };
 
+// Bit sets and the one conditional write (LLD-01.4 §4.6, LLD-01.5 §4.6): masks of cores and of
+// IPI kinds, and the ASID fast path's compare-and-swap, which may be the kernel's only LR/SC
+// (LLD-01.3 A-4).
+template <class W>
+concept BitWorld =
+    World32<W> && requires(void* p, std::uint32_t* q, std::uint64_t v, std::uint32_t w, Order o) {
+	    { W::fetch_or(p, v, o) } -> std::same_as<std::uint64_t>;
+	    { W::fetch_and(p, v, o) } -> std::same_as<std::uint64_t>;
+	    { W::cas(p, v, v, o) } -> std::same_as<bool>; // expected, wanted; true if it wrote
+	    { W::fetch_or32(q, w, o) } -> std::same_as<std::uint32_t>;
+	    { W::exchange32(q, w, o) } -> std::same_as<std::uint32_t>;
+    };
+
 // A shared 64-bit word, so library code reads naturally and every access names its order.
 // Standard layout, one uint64_t: ABI-visible layouts may hold it.
 template <class W> struct Word {
