@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The first program without the kernel's self-tests before it, where the machine differs: one hart,
+# eight with AIA, Sv48.
+configs   virt-plic-1 virt-aia-8 virt-sv48-4
+kernel    debug
+bootfs    tests/qemu/manifests/init.manifest
+cmdline   kaos.test.only=init
+timeout   30
+expect    ^init: cbom=64 cboz=64 svpbmt=yes clean=yes zero=yes inval=no$
+expect    ^init: files=2 refused=0 credited=1 selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL

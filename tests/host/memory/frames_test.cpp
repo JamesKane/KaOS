@@ -273,6 +273,29 @@ KTEST_CASE(frames, table)
 	CHECK(b.node.zone[u32(Pool::Contig)].free_frames == 0);
 }
 
+// Boot's own frames afterwards: the blob's freed, the firmware's used and then dropped.
+KTEST_CASE(frames, reserved)
+{
+	Booted b;
+	boot(b);
+	const u64 total = b.node.frames_total, before = frames_free(b.node);
+	const Pfn blob = pfn_of(3 * GiB) + 2, image = pfn_of(2 * GiB);
+	REQUIRE(meta<W>(blob).state == FrameState::Reserved &&
+	        meta<W>(image + 7).state == FrameState::Reserved);
+	reserved_free<W>(b.node, blob, blob + 1);
+	CHECK(meta<W>(blob).state == FrameState::Free);
+	reserved_take<W>(b.node, image, image + 8);
+	CHECK(b.node.frames_total == total + 9 && frames_free(b.node) == before + 1);
+	for (Pfn p = image; p < image + 8; p++) {
+		CHECK(meta<W>(p).state == FrameState::Allocated && sharers<W>(p) == 1);
+		free_block<W>(b.node, p, 0);
+	}
+	CHECK(frames_free(b.node) == before + 9);
+	const Audit a = audit<W>(b.node);
+	CHECK_MSG(!a.fault, a.fault);
+	CHECK(a.list_frames == before + 9);
+}
+
 KTEST_CASE(frames, buddy_oracle)
 {
 	Booted b;

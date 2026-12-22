@@ -64,10 +64,20 @@ if("kernel-rv64" IN_LIST KAOS_SUBBUILDS)
   list(APPEND regime_cc --compile-commands kernel-rv64=${CMAKE_BINARY_DIR}/kernel-rv64/compile_commands.json)
   list(APPEND tidy_cc ${CMAKE_BINARY_DIR}/kernel-rv64)
 endif()
+if("user-p1" IN_LIST KAOS_SUBBUILDS)
+  list(APPEND regime_cc --compile-commands user-p1=${CMAKE_BINARY_DIR}/user-p1/compile_commands.json)
+  list(APPEND tidy_cc ${CMAKE_BINARY_DIR}/user-p1)
+endif()
 kaos_add_check(check-regimes
   COMMAND ${Python3_EXECUTABLE} ${check_dir}/check-regimes ${regime_cc}
   CONTROL ${Python3_EXECUTABLE} ${check_dir}/check-regimes --root ${CMAKE_SOURCE_DIR}/tools/fixtures/check-regimes
   CONTROL_REASON "rule 3: K-core includes")
+# Rule 4's control: a kernel file among a user program's objects.
+add_test(NAME check-regimes.control-user
+  COMMAND ${Python3_EXECUTABLE} ${check_dir}/check-regimes --root ${CMAKE_SOURCE_DIR}/tools/fixtures/check-regimes
+          --compile-commands user-p1=${CMAKE_SOURCE_DIR}/tools/fixtures/check-regimes/user-p1.json)
+set_tests_properties(check-regimes.control-user PROPERTIES LABELS check
+  PASS_REGULAR_EXPRESSION "kcore-arch/a.cpp:1: rule 4: regime K-core compiled in user-p1")
 kaos_add_check(check-format
   COMMAND ${Python3_EXECUTABLE} ${check_dir}/check-format --clang-format ${KAOS_CLANG_FORMAT}
   CONTROL ${Python3_EXECUTABLE} ${check_dir}/check-format --clang-format ${KAOS_CLANG_FORMAT}

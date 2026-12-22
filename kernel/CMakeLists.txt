@@ -13,6 +13,8 @@ set(KAOS_KERNEL_SOURCES
   ${R}/boot.cpp
   ${R}/bootimage.cpp
   ${R}/cache.cpp
+  ${R}/entropy.cpp
+  ${R}/first.cpp
   ${R}/kmem.cpp
   ${R}/trap.S
   ${R}/context.S

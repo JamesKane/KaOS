@@ -13,8 +13,10 @@
 
 #include "bootimage.hpp"
 #include "console.hpp"
+#include "entropy.hpp"
 #include "facts/facts.hpp"
 #include "facts/report.hpp"
+#include "first.hpp"
 #include "harts.hpp"
 #include "intc.hpp"
 #include "kmem.hpp"
@@ -51,10 +53,12 @@ void platform_line(const BootMemory& bm)
 	const char* intc = g_facts.intc.kind == IntcKind::Plic     ? "plic"
 	                   : g_facts.intc.kind == IntcKind::AiaMsi ? "aia"
 	                                                           : "none";
-	console::printf("platform: %s ram %llu MiB cores %u/%u intc %s timer %s %llu Hz console %s\n",
+	console::printf("platform: %s ram %llu MiB cores %u/%u intc %s timer %s %llu Hz entropy %s "
+	                "console %s\n",
 	                g_vm_mode == VmMode::Sv48 ? "sv48" : "sv39",
 	                ull((bm.frames_total * 4096) >> 20), g_facts.cores, g_facts.hart_count, intc,
 	                timer_sstc() ? "sstc" : "sbi", ull(g_facts.timebase_hz),
+	                entropy().credited >= kCreditedSeed ? "credited" : "uncredited",
 	                console::sink_name(console::sink()));
 }
 
@@ -103,9 +107,17 @@ const char* memory_selftest(const BootMemory& bm)
 namespace kaos::crucible {
 [[noreturn]] void boot_finish()
 {
-	calls_selftest(g_facts); // before it: their code is in place at the instruction sync
-	vm_selftest(g_facts);
-	sched_selftest(g_facts);
+	first_program_prepare(g_facts, g_report);
+#if KAOS_DEBUG
+	char only[8] = "";
+	if (!test_option(g_facts, "kaos.test.only=", only, sizeof(only)) || only[0] != 'i') {
+		calls_selftest(g_facts); // before it: their code is in place at the instruction sync
+		vm_selftest(g_facts);
+		sched_selftest(g_facts); // the last of the three starts the first program
+		KernelPlatform::schedule(0);
+	}
+#endif
+	first_program_start();
 	KernelPlatform::schedule(0);
 }
 } // namespace kaos::crucible
@@ -114,7 +126,7 @@ extern "C" {
 
 alignas(4096) Core g_core0;
 
-// LLD-12.6 §4.2: the link-time canary until the entropy seed replaces it (§4.6 step 11).
+// LLD-12.6 §4.2: the link-time canary until step 11 replaces it with one from the entropy seed.
 uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 
 [[noreturn]] void __stack_chk_fail()
@@ -207,6 +219,9 @@ namespace {
 	g_svinval = hart.ext.has(Ext::svinval);
 	tlb_init(probe.asid_bits, g_facts.cores);
 
+	entropy_gather(g_facts, g_report);
+	__stack_chk_guard = entropy_canary(); // this function never returns to check the old one
+
 	// The report: the facts, the SBI, the probes; the console summary.
 	kaos::boot::report_facts(g_facts, g_report);
 	console::report_boot(g_report, g_hart_lottery);
@@ -228,6 +243,7 @@ namespace {
 	// the debug kernel's ktest cases (LLD-12.6 §4.7), and step 14.
 	seal_upper_half();
 	ktest_run(g_facts, bm);
+	boot_image_claim(g_facts, bm, g_report); // step 15's second half
 	support_alloc();
 	harts_start(g_facts, probe, bm.load_pa, bm.image_size, g_report);
 	intc_selftest(g_facts);

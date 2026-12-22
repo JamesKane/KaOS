@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# A boot loader that puts the image 512 bytes into a page: the kernel copies it (LLD-01.7 §4.1 step
+# 5), and all is as if it had not.
+configs   virt-plic-1
+kernel    debug
+bootfs    tests/qemu/manifests/init.manifest
+cmdline   kaos.test.only=init
+timeout   30
+initrd-offset 512
+expect    ^KaOS bootfs: 2 files, [0-9]+ KiB at 0x[0-9a-f]+200$
+expect    ^KaOS bootfs: copied, loaded 512 bytes into a page$
+expect    ^KaOS init: .* text in place$
+expect    ^init: files=2 refused=0 credited=1 selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL

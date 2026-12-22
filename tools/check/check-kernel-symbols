@@ -23,7 +23,7 @@ import kelf  # noqa: E402
 FORBIDDEN = re.compile(r"^(_Znwm|_Znam|_ZdlPv|_ZdaPv|malloc|calloc|realloc|free|__cxa_.*"
                        r"|__gxx_personality_v0|_Unwind_.*|__dynamic_cast|_ZTI.*|_ZTS.*"
                        r"|__atomic_.*|__sync_.*|__tls_get_addr"
-                       r"|_ZNK?4kaos6bootfs(15validate_tables|6Bootfs|6Blake3).*)$")
+                       r"|_ZNK?4kaos6bootfs(15validate_tables|6Bootfs).*)$")
 SECTIONS = (".init_array", ".fini_array", ".ctors", ".dtors", ".eh_frame", ".gcc_except_table",
             ".tdata", ".tbss")
 

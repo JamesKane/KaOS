@@ -2,10 +2,12 @@
 # Copyright (c) 2026, The KaOS Authors
 #
 # The release kernel on the boot-qemu-1 machine: the same entry, memory and trap lines, and no
-# KTEST line, even with kaos.test.inject_failure=1 (release ignores kaos.test.*). The control
+# KTEST line, even with kaos.test.inject_failure=1 (release ignores kaos.test.*); then the first
+# program runs. The control
 # boots the debug kernel, whose KTEST lines must fail it.
 configs   virt-3g-1
 kernel    release
+bootfs    tests/qemu/manifests/init.manifest
 timeout   30
 cmdline   kaos.test.inject_failure=1
 expect    ^KaOS [0-9a-z.+-]+ boot hart 0 console sbi-(dbcn|legacy)$   within 10
@@ -13,6 +15,7 @@ expect    ^KaOS entry: upper half pc=0xffffffff8[0-9a-f]+ hart=0x0+ load_pa=0x0+
 expect    ^KaOS memory: sv39 .* dmap_bytes=0x0+bb7a0000 .* selftest=ok$
 expect    ^MS vm mode=sv39$
 expect    ^KaOS trap: user=ok fp=ok vec=none copy=ok guard=ok .* selftest=ok$
+expect    ^init: files=2 refused=0 credited=1 selftest=ok$
 forbid    ^PANIC
 forbid    ^KAOS E[0-9]+
 forbid    ^KTEST

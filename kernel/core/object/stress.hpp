@@ -41,6 +41,9 @@ template <class W> class Stress
 		for (obj::Kind slow : {obj::Kind::memory, obj::Kind::lease}) {
 			K::ops[uint8_t(slow)] = {.teardown_small = small, .teardown_step = step};
 		}
+		for (uint32_t i = 0; i < obj::kArenaCount; i++) { // boot's own objects
+			before_[i] = in_use(obj::kArenaKinds[i]);
+		}
 		return obj::table_init<W>(table_) == obj::Status::ok;
 	}
 
@@ -85,9 +88,9 @@ template <class W> class Stress
 		}
 		obj::step_end<W>();
 		obj::table_release<W>(table_);
-		for (obj::Kind kind : obj::kArenaKinds) {
-			const obj::ArenaDesc& a = *k_.arena(uint8_t(kind));
-			if (a.free_count + a.retired != a.hwm - 1) {
+		for (uint32_t i = 0; i < obj::kArenaCount; i++) {
+			const obj::Kind kind = obj::kArenaKinds[i];
+			if (in_use(kind) != before_[i]) {
 				fail(c, "a slot was lost", uint8_t(kind));
 			}
 			K::ops[uint8_t(kind)] = {};
@@ -187,6 +190,12 @@ template <class W> class Stress
 		}
 	}
 
+	uint32_t in_use(obj::Kind kind)
+	{
+		const obj::ArenaDesc& a = *k_.arena(uint8_t(kind));
+		return a.hwm - 1 - a.free_count - a.retired;
+	}
+
 	// Whatever is published there, pinned; or already gone.
 	void peek(uint32_t i, typename Kernel::Pinned& p, StressCore& c)
 	{
@@ -225,7 +234,8 @@ template <class W> class Stress
 
 	Kernel& k_;
 	obj::CapTable table_{};
-	uint64_t cell_[obj::kArenaCount]{}; // the published handle of each kind
+	uint64_t cell_[obj::kArenaCount]{};   // the published handle of each kind
+	uint32_t before_[obj::kArenaCount]{}; // slots in use when it began
 };
 
 } // namespace kaos::core::object

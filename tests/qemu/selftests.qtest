@@ -13,7 +13,7 @@ cmdline   kaos.flaw=1
 expect    ^KaOS [0-9a-z.+-]+ boot hart [0-9]+ console sbi-(dbcn|legacy)$   within 10
 expect    ^KaOS entry: upper half pc=0xffffffff8[0-9a-f]+ hart=0x[0-9a-f]+ load_pa=0x0+80200000   within 10
 expect    ^KaOS memory: sv39 .* selftest=ok$
-expect    ^platform: sv39 ram [0-9]+ MiB cores [0-9]+/[0-9]+ intc plic timer (sstc|sbi) 10000000 Hz console uart$
+expect    ^platform: sv39 ram [0-9]+ MiB cores [0-9]+/[0-9]+ intc plic timer (sstc|sbi) 10000000 Hz entropy credited console uart$
 expect    ^KaOS space: asid_bits=0x0+10 mode=asid asid=0x0+1000[1-9a-f] asid2=0x0+1000[1-9a-f] .* switch=ok unmap=ok$
 expect    ^KaOS trap: user=ok fp=ok vec=(ok|none) copy=ok guard=ok .* selftest=ok$
 expect    ^KaOS threads: created=3 exited=3 reclaim=[0-9]+ frames=ok$

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# The first program of the QEMU tests, and a file for it to read.
+file system/boot/hello   files/hello.txt   config type=text/plain
+file system/init         files/init        exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init

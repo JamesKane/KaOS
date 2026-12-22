@@ -143,6 +143,28 @@ bool try_sv48(const boot::BootFacts& f)
 	return false;
 }
 
+// What the allocator must not hand out: each range whole, whatever pages it only touches.
+u32 exclusions(const boot::BootFacts& f, const BootMemory& bm,
+               mem::ByteRange (&ex)[mem::kMaxExcluded])
+{
+	u32 n = 0;
+	for (u32 i = 0; i < f.reserved_count && n < mem::kMaxExcluded; i++) {
+		ex[n++] = {f.reserved[i].base, f.reserved[i].size};
+	}
+	if (n + 4 > mem::kMaxExcluded) {
+		kpanic("too many exclusions", f.reserved_count);
+	}
+	ex[n++] = {bm.load_pa, bm.image_size};
+	ex[n++] = {f.dtb_pa, f.dtb_size};
+	if (f.initrd.size != 0) {
+		ex[n++] = {f.initrd.base, f.initrd.size};
+	}
+	if (f.panic_record_pa != 0) {
+		ex[n++] = {f.panic_record_pa, PAGE_SIZE};
+	}
+	return n;
+}
+
 } // namespace
 
 // ---- kmem.hpp -----------------------------------------------------------------------------------
@@ -252,6 +274,30 @@ void frames_release(u32 pfn, u64 frames)
 	mem::free_block<FW>(g_node, pfn, u8(__builtin_ctzll(frames)));
 }
 
+void boot_range_take(u64 pa, u64 pages)
+{
+	mem::reserved_take<FW>(g_node, mem::pfn_of(pa), mem::Pfn(mem::pfn_of(pa) + pages));
+}
+
+void boot_range_free(const boot::BootFacts& f, const BootMemory& bm, u64 pa, u64 size)
+{
+	mem::ByteRange ex[mem::kMaxExcluded];
+	const u32 n = exclusions(f, bm, ex);
+	const mem::Pfn end = mem::pfn_of(pa + size + PAGE_SIZE - 1);
+	for (mem::Pfn p = mem::pfn_of(pa); p < end; p++) {
+		u32 users = 0;
+		for (u32 i = 0; i < n; i++) {
+			users += ex[i].size != 0 && ex[i].base < mem::pa_of(p + 1) &&
+			                 ex[i].base + ex[i].size > mem::pa_of(p)
+			             ? 1
+						 : 0;
+		}
+		if (users == 1 && g_ram.contains(p)) {
+			mem::reserved_free<FW>(g_node, p, p + 1);
+		}
+	}
+}
+
 void frame_cache_drain()
 {
 	Core* c;
@@ -287,21 +333,7 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 		kpanic("RAM map refused; ranges", f.ram_count);
 	}
 	mem::ByteRange ex[mem::kMaxExcluded];
-	u32 nex = 0;
-	for (u32 i = 0; i < f.reserved_count && nex < mem::kMaxExcluded; i++) {
-		ex[nex++] = {f.reserved[i].base, f.reserved[i].size};
-	}
-	if (nex + 4 > mem::kMaxExcluded) {
-		kpanic("too many exclusions", f.reserved_count);
-	}
-	ex[nex++] = {load_pa, image_size};
-	ex[nex++] = {f.dtb_pa, f.dtb_size};
-	if (f.initrd.size) {
-		ex[nex++] = {f.initrd.base, f.initrd.size};
-	}
-	if (f.panic_record_pa) {
-		ex[nex++] = {f.panic_record_pa, PAGE_SIZE};
-	}
+	const u32 nex = exclusions(f, bm, ex);
 	if (const auto r = g_ba.init(g_ram, ex, nex); r != mem::BootAlloc::Init::Ok) {
 		kpanic("boot allocator refused", u64(r));
 	}

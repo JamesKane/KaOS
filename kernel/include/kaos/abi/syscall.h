@@ -27,7 +27,7 @@ static inline struct kaos_sysret kaos_syscall(uint64_t num, uint64_t a0, uint64_
 	register uint64_t x14 __asm__("a4") = a4;
 	register uint64_t x15 __asm__("a5") = a5;
 	register uint64_t x17 __asm__("a7") = num;
-	struct kaos_sysret r;
+	struct kaos_sysret r = {0, 0, 0, 0, 0};
 	__asm__ volatile("ecall"
 	                 : "+r"(x10), "+r"(x11), "+r"(x12), "+r"(x13), "+r"(x14)
 	                 : "r"(x15), "r"(x17)
@@ -53,7 +53,7 @@ static inline struct kaos_sysret kaos_syscall_short(uint64_t num, uint64_t a0, u
 	register uint64_t x13 __asm__("a3") = a3;
 	register uint64_t x14 __asm__("a4") = a4;
 	register uint64_t x17 __asm__("a7") = num;
-	struct kaos_sysret r;
+	struct kaos_sysret r = {0, 0, 0, 0, 0};
 	__asm__ volatile("ecall"
 	                 : "+r"(x10), "+r"(x11), "+r"(x12), "+r"(x13), "+r"(x14), "+r"(x17)
 	                 :

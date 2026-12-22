@@ -186,6 +186,21 @@ guarded_stimecmp_end:
 	ret
 	GUARD(guarded_stimecmp_start, guarded_stimecmp_end, guard_landing)
 
+	/*
+	 * Zkr: the seed CSR (0x015), read with a write as it must be. a0 = where the word goes;
+	 * illegal without Zkr or without M-mode's leave (LLD-01.6 §4.9).
+	 */
+	.balign	4
+	.globl	guarded_seed
+guarded_seed:
+guarded_seed_start:
+	csrrw	a1, 0x015, zero
+guarded_seed_end:
+	sw	a1, 0(a0)
+	li	a0, 0
+	ret
+	GUARD(guarded_seed_start, guarded_seed_end, guard_landing)
+
 	/* Faults inside the kernel's own test of the guard path (trap_selftest.cpp). */
 	.balign	4
 	.globl	guarded_ebreak

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The probes without Zicbom (LLD-01.3 §8.6): the platform report, the support page and what U-mode
+# may execute agree. init.qtest has the machine with all of them.
+configs   virt-nocbom-1
+kernel    debug
+bootfs    tests/qemu/manifests/init.manifest
+cmdline   kaos.test.only=init
+timeout   30
+expect    ^platform unsupported: EXT_ABSENT no Zicbom
+expect    ^init: cbom=0 cboz=64 svpbmt=yes clean=no zero=yes inval=no$
+expect    ^init: files=2 refused=0 credited=1 selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL

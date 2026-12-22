@@ -4,3 +4,18 @@
 # What the QEMU tests' boot images are made of (LLD-12.6 §4.5): paths in a manifest are relative
 # to this sub-build's output tree.
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/hello.txt ${CMAKE_BINARY_DIR}/files/hello.txt COPYONLY)
+
+# The libraries a program shares with the kernel, built with the programs' flags: the boot
+# image's reader and the string functions.
+add_library(p1_lib STATIC
+  ${KAOS_SRC}/lib/bootfs/src/boot.cpp
+  ${KAOS_SRC}/lib/bootfs/src/elf.cpp
+  ${KAOS_SRC}/lib/bootfs/src/tables.cpp
+  ${KAOS_SRC}/kernel/core/libc/string.cpp)
+set_source_files_properties(${KAOS_SRC}/kernel/core/libc/string.cpp PROPERTIES COMPILE_OPTIONS "-fno-builtin")
+target_include_directories(p1_lib PUBLIC ${KAOS_SRC}/kernel/include ${KAOS_SRC}/lib/bootfs/include)
+
+add_executable(init start.S init.cpp)
+target_link_libraries(init PRIVATE p1_lib)
+target_link_options(init PRIVATE -Wl,--no-undefined -Wl,-z,separate-code -Wl,-z,norelro)
+set_target_properties(init PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/files)

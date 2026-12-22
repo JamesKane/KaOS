@@ -27,7 +27,7 @@ struct kaos_start_info {
 	kaos_handle_t domain;          /* +8   own Domain: every common right, KILL */
 	kaos_handle_t thread;          /* +16  own Thread */
 	kaos_handle_t sched;           /* +24  own Sched_Context */
-	kaos_handle_t bootfs;          /* +32  Memory, MAP_READ, the boot image (sealed) */
+	kaos_handle_t bootfs;          /* +32  Memory, MAP_READ|MAP_EXEC, the boot image (sealed) */
 	kaos_handle_t log_ring;        /* +40  Memory, MAP_READ, the system log (ring.h) */
 	kaos_handle_t devicetree;      /* +48  Memory, MAP_READ, the blob (sealed) */
 	kaos_handle_t platform_report; /* +56  Memory, MAP_READ (platform.h) */

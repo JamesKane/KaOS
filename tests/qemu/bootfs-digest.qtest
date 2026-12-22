@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# A byte of a file's data flipped after the build: the kernel, which reads no data, starts the
+# program, and the program refuses that file by its digest (LLD-01.7 §4.6).
+configs   virt-plic-1
+kernel    debug
+bootfs    tests/qemu/manifests/init-corrupt.manifest
+cmdline   kaos.test.only=init
+timeout   30
+expect    ^init: refused system/boot/hello: BadDigest$
+expect    ^init: files=2 refused=1 credited=1 selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL

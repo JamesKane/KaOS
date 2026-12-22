@@ -4,6 +4,7 @@
 // The user support page (LLD-02.1 §4.9).
 #include "support.hpp"
 
+#include "entropy.hpp"
 #include "facts/facts.hpp"
 #include "harts.hpp"
 #include "kmem.hpp"
@@ -121,6 +122,7 @@ void support_init(const boot::BootFacts& f, const CacheFacts& cache)
 	p.dma_fence = cache.coherent_dma       ? KAOS_DMA_FENCE_COHERENT
 	              : cache.user_clean_flush ? KAOS_DMA_FENCE_CBO_CLEAN
 	                                       : KAOS_DMA_FENCE_SYSCALL;
+	p.entropy_credited = entropy().credited >= kCreditedSeed ? 1 : 0;
 	p.vlenb_min = u32(g_vlenb);
 	p.core_class_count = 1;
 	for (u32 i = 0; i < layout::MAX_CORES; i++) {

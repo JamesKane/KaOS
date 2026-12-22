@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The probes without any of the three (LLD-01.3 §8.6): the platform report, the support page and what U-mode
+# may execute agree. init.qtest has the machine with all of them.
+configs   virt-noext-4
+kernel    debug
+bootfs    tests/qemu/manifests/init.manifest
+cmdline   kaos.test.only=init
+timeout   30
+expect    ^platform unsupported: EXT_ABSENT no Zicbom
+expect    ^platform degraded: EXT_ABSENT no Svpbmt
+expect    ^init: cbom=0 cboz=0 svpbmt=no clean=no zero=no inval=no$
+expect    ^init: files=2 refused=0 credited=1 selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL

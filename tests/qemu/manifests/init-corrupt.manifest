@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# init.manifest with a byte of the first file's data flipped after the build: the metadata, its
+# checksum and the program are good, the file's digest is not.
+file system/boot/hello   files/hello.txt   config type=text/plain
+file system/init         files/init        exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+corrupt 4100

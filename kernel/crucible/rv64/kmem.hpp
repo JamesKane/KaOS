@@ -81,6 +81,12 @@ void frame_cache_drain();
 u64 frames_total(); // the node's counts now (LLD-02.4 §4.1)
 u64 frames_free();
 
+// What was kept from the allocator for boot: frames it goes on using, one unit each, and a byte
+// range (all or part of one exclusion) it is done with: its whole pages, less those another
+// exclusion has a part of.
+void boot_range_take(u64 pa, u64 pages);
+void boot_range_free(const boot::BootFacts& f, const BootMemory& bm, u64 pa, u64 size);
+
 // Step 10 and the kernel's own devices (LLD-01.1 §4.8): [pa, pa + len) mapped at the next free
 // KVA_DEVICE address with `perm` (PTE_KERN_RW, PBMT IO where the hart has Svpbmt); 0 when a
 // table cannot be had. Before the seal only: the tables below the fixed device entries.

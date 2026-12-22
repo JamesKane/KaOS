@@ -855,6 +855,39 @@ KAOS_HOST_TEST(vm, slice, MachineBuilder::qemu_virt().cores(1))
 	});
 }
 
+// An object of frames that were there before it (the boot image): whole, sealed, its pages the
+// very frames, and theirs again to give back. And a page made before the object has a name.
+KAOS_HOST_TEST(vm, made_of_frames, MachineBuilder::qemu_virt().cores(1))
+{
+	Bench b(m, 1);
+	m.on_core(0, [&] {
+		constexpr uint64_t kPages = 700;
+		static mem::Pfn frames[kPages];
+		for (mem::Pfn& p : frames) {
+			p = F::alloc(true);
+			REQUIRE(p != mem::kNoPfn);
+		}
+		core::vm::ObjRef r{};
+		REQUIRE(Vm::create_of(
+		            kPages, b.k.koids[0], [&](uint64_t i) { return frames[i]; }, r) ==
+		        obj::Status::ok);
+		core::vm::MemorySlot& o = Vm::at(r);
+		CHECK(Vm::filled(o) && Vm::abi_flags(o) == (KAOS_MEM_EAGER | KAOS_MEM_SEALED));
+		for (uint64_t i = 0; i < kPages; i += 233) {
+			CHECK(Vm::page_at(o, i) == frames[i]);
+		}
+		Vm::abandon(r);
+		b.k.reclaim_all();
+
+		REQUIRE(Vm::create(0, 4, 0, 4, b.k.koids[0], r) == obj::Status::ok);
+		const mem::Pfn p = Vm::make_page(Vm::at(r), 2);
+		CHECK(p != mem::kNoPfn && Vm::make_page(Vm::at(r), 2) == p);
+		CHECK(Vm::at(r).resident == 1);
+		Vm::abandon(r);
+		CHECK(b.all_back());
+	});
+}
+
 // Each allocation of a seal refused in turn, and of a mapping of what is sealed.
 KAOS_HOST_TEST(vm, seal_out_of_memory, MachineBuilder::qemu_virt().cores(1))
 {

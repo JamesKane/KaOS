@@ -1,14 +1,23 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026, The KaOS Authors
 #
-# The kernel accepts a boot image (LLD-01.7 §4.1 steps 1-4), and refuses one with a flipped byte in
-# its directory.
-configs   virt-plic-1 virt-aia-8
+# The boot image and the first program (LLD-01.7 §4, LLD-02.1 §4.8): the kernel accepts the image
+# and starts the program in it, its text in the image's own pages; the program checks its
+# registers, handles, stack and pages, reads the tables and digests, and runs a slice of its own
+# file. After the kernel's self-tests on one configuration, straight away on the others
+# (init.qtest). The controls: a byte of the directory flipped, an image without a program, and a
+# kernel that lets the program map the image for writing.
+configs   virt-plic-4
 kernel    debug
-bootfs    tests/qemu/manifests/text.manifest
-timeout   30
-expect    ^KaOS bootfs: 1 files, 8 KiB at 0x[0-9a-f]+000$   within 20
-expect    ^KaOS threads: 
+bootfs    tests/qemu/manifests/init.manifest
+timeout   40
+expect    ^KaOS bootfs: 2 files, [0-9]+ KiB at 0x[0-9a-f]+000$   within 20
+expect    ^KaOS init: entry 0x[0-9a-f]+, [0-9]+ pages of the image, 1 copied, text in place$
+expect    ^KaOS vm: .* selftest=ok$
+expect    ^init: files=2 refused=0 credited=1 selftest=ok$
 forbid    ^PANIC
 forbid    ^KAOS E[0-9]+
+forbid    selftest=FAIL
 control   corrupt bootfs tests/qemu/manifests/text-corrupt.manifest because BOOTFS_INVALID BadChecksum
+control   no-init bootfs tests/qemu/manifests/text.manifest cmdline+ kaos.test.only=init because ^PANIC NO_INIT
+control   writable-image kernel flaw cmdline+ kaos.test.only=init kaos.test.first=writable because ^init: wrong: bootfs$

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The probes without Zicboz (LLD-01.3 §8.6): the platform report, the support page and what U-mode
+# may execute agree. init.qtest has the machine with all of them.
+configs   virt-nocboz-1
+kernel    debug
+bootfs    tests/qemu/manifests/init.manifest
+cmdline   kaos.test.only=init
+timeout   30
+expect    ^init: cbom=64 cboz=0 svpbmt=yes clean=yes zero=no inval=no$
+expect    ^init: files=2 refused=0 credited=1 selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL

@@ -128,6 +128,33 @@ template <VmPlatform P> class Vm
 		}
 		return s;
 	}
+	// An object of frames the kernel has already, page i being `frame(i)` with the one unit it
+	// holds: whole and sealed from the start (K.51). One reference, as from `create`.
+	template <class Of>
+	static Status create_of(uint64_t pages, obj::KoidBlock& kb, Of&& frame, ObjRef& out)
+	{
+		if (const Status s = create(0, pages, KAOS_MEM_EAGER, pages, kb, out); s != Status::ok) {
+			return s;
+		}
+		MemorySlot& m = at(out);
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		Frames nodes{0};
+		for (; m.resident < pages; m.resident++) {
+			if (!Index::insert(m.root, m.height, m.resident, frame(m.resident), nodes)) {
+				return Status::no_memory;
+			}
+		}
+		m.mflags |= kMemSealed;
+		return Status::ok;
+	}
+	// The frame of a page of an object only its maker has yet, zeroed if it was not there;
+	// kNoPfn: no memory.
+	static Pfn make_page(MemorySlot& m, uint64_t page)
+	{
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		const Pfn p = Index::lookup(m.root, m.height, page);
+		return p != mem::kNoPfn ? p : add_page(m, page);
+	}
 	// The frame of a page that is there: of an object whose pages stay (Eager, Exec, sealed).
 	static Pfn page_at(MemorySlot& m, uint64_t page)
 	{

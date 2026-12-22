@@ -12,6 +12,7 @@
 
 #include "boot.hpp"
 #include "console.hpp"
+#include "first.hpp"
 #include "kspace.hpp"
 #include "ktest_kernel.hpp"
 #include "uvm_layout.h"
@@ -177,6 +178,7 @@ bool test_call(u32, ThreadSlot& t, Frame& f)
 			(void)g_objects.cap_close(g_table, g_context_handle, false);
 			(void)g_objects.cap_close(g_table, g_domain_handle, false);
 			object::table_release<KernelObjectWorld>(g_table);
+			first_program_start();
 		}
 		KernelSched::exit_self(t, 0);
 	}

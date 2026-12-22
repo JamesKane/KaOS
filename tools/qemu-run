@@ -96,6 +96,7 @@ class Qtest:
     kernel: str = "debug"
     firmware: str | None = None     # None: the pinned OpenSBI
     bootfs: str | None = None
+    initrd_offset: int = 0          # put the image this far past where QEMU would
     cmdline: list = field(default_factory=list)
     timeout: float = 60.0
     settle: float = 0.0
@@ -207,6 +208,10 @@ def parse_qtest(path, config=None):
             q.counts.append((int(n), _regex(text.strip(), where), text.strip()))
         elif word == "forbid":
             q.forbids.append((_regex(rest, where), rest))
+        elif word == "initrd-offset":
+            if not rest.isdigit():
+                raise RunnerError(f"{where}: initrd-offset needs a number, got {rest!r}")
+            q.initrd_offset = int(rest)
         elif word == "done":
             q.done = int(rest)
         elif word == "control":
@@ -435,6 +440,41 @@ def qemu_command(args, cfg, image, firmware, bootfs, cmdline, extra, interactive
     return cmd + extra
 
 
+def move_initrd(cmd, bootfs, offset, workdir):
+    """The command with the image `offset` bytes past where QEMU would put it, as a careless boot
+    loader might: QEMU's own devicetree with /chosen's two initrd properties raised, and the
+    image put there by a loader device."""
+    dtb = Path(workdir) / "moved.dtb"
+    at = cmd.index("-machine") + 1
+    dump = cmd[:at] + [f"{cmd[at]},dumpdtb={dtb}"] + cmd[at + 1:]
+    r = subprocess.run(dump, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+    if r.returncode != 0 or not dtb.exists():
+        raise RunnerError(f"no devicetree from QEMU: {r.stderr.strip()}")
+    blob = bytearray(dtb.read_bytes())
+
+    def u32(o):
+        return int.from_bytes(blob[o:o + 4], "big")
+    p, strings, start = u32(8), u32(12), None
+    while (token := u32(p)) != 9:                       # FDT_END
+        p += 4
+        if token == 1:                                  # FDT_BEGIN_NODE: a name
+            p = (blob.index(0, p) + 4) & ~3
+        elif token == 3:                                # FDT_PROP: length, name, value
+            size, name, value = u32(p), strings + u32(p + 4), p + 8
+            name = bytes(blob[name:blob.index(0, name)])
+            if name in (b"linux,initrd-start", b"linux,initrd-end"):
+                old = int.from_bytes(blob[value:value + size], "big")
+                blob[value:value + size] = (old + offset).to_bytes(size, "big")
+                start = old + offset if name.endswith(b"start") else start
+            p = (value + size + 3) & ~3
+    if start is None:
+        raise RunnerError("QEMU's devicetree has no initrd")
+    dtb.write_bytes(blob)
+    i = cmd.index("-initrd")
+    return cmd[:i] + cmd[i + 2:] + ["-dtb", str(dtb), "-device",
+                                    f"loader,file={bootfs},addr={start:#x},force-raw=on"]
+
+
 def _pdeathsig():
     libc = ctypes.CDLL(None, use_errno=True)
     libc.prctl(1, signal.SIGKILL)   # PR_SET_PDEATHSIG
@@ -613,6 +653,10 @@ def main():
         cmd = qemu_command(args, cfg, image, resolve_firmware(args, q), bootfs, cmdline, extra, interactive=False)
         workdir = Path(args.workdir or ".")
         workdir.mkdir(parents=True, exist_ok=True)
+        if q.initrd_offset:
+            if not bootfs:
+                raise RunnerError(f"{q.path}: initrd-offset without bootfs")
+            cmd = move_initrd(cmd, bootfs, q.initrd_offset, workdir)
         (workdir / "qemu.cmd").write_text(shlex.join(cmd) + "\n")
         if args.gdb is not None:
             print(f"attach: lldb kernel.elf -o 'gdb-remote {args.gdb}'", file=sys.stderr)

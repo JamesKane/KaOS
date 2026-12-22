@@ -12,7 +12,8 @@
 #   3. K-core includes nothing under kernel/crucible/rv64/ and has no inline assembly;
 #   4. each object of a cross sub-build is compiled under its regime's toolchain: the kernel's
 #      (kernel-rv64) K or K-core with -ffreestanding -fno-exceptions -fno-rtti, the P1 user
-#      programs' (user-p1) S with -ffreestanding.
+#      programs' (user-p1) S, or the K code of lib/ and kernel/core/libc they share with the
+#      kernel, with -ffreestanding.
 # Rule 5, the header probe, is check-header-probe.
 #
 #   check-regimes [--root <dir>] [--compile-commands <sub-build>=<compile_commands.json>]...
@@ -222,7 +223,7 @@ def main():
             return 2
         regimes, flags = want[build]
         for e in entries:
-            src = Path(e["file"]).resolve()
+            src = (root / e["file"]).resolve()
             try:
                 srel = src.relative_to(root).as_posix()
             except ValueError:
@@ -231,7 +232,8 @@ def main():
                 continue   # the checks' own fixtures, built under the kernel's flags on purpose
             r, _, _ = t.regime(src.parent)
             argv = e.get("arguments") or shlex.split(e["command"])
-            if r not in regimes:
+            shared = build == "user-p1" and r in KERNEL_REGIMES and srel.startswith(("lib/", "kernel/core/libc/"))
+            if r not in regimes and not shared:
                 t.bad.append(f"{srel}:1: rule 4: regime {r} compiled in {build}, which builds {sorted(regimes)}")
             # -fno-exceptions and -fno-rtti are C++'s; assembly takes none of these
             need = [] if src.suffix in (".S", ".s") else [x for x in flags if src.suffix == ".cpp" or x == "-ffreestanding"]

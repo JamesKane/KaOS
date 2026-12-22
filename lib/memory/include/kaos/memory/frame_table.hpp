@@ -126,4 +126,20 @@ void frame_table_fill(Node& n, const RamMap& ram, const BootAlloc& ba, Pfn low_l
 	n.frames_total = ba.usable_pages();
 }
 
+// Reserved frames [lo, hi) that boot is done with (the devicetree blob, the end of the boot
+// image) join the zones; those it goes on using (the boot image's) become Allocated, one unit
+// each, and are freed like any other frame. Both count in frames_total from then on.
+template <FrameWorld W> void reserved_free(Node& n, Pfn lo, Pfn hi)
+{
+	W::fetch_add(&n.frames_total, u64{hi} - lo, Order::relaxed);
+	free_range<W>(n, lo, hi);
+}
+template <FrameWorld W> void reserved_take(Node& n, Pfn lo, Pfn hi)
+{
+	W::fetch_add(&n.frames_total, u64{hi} - lo, Order::relaxed);
+	for (Pfn p = lo; p < hi; p++) {
+		detail::mark_allocated<W>(p, 1, detail::zone_index(n, p));
+	}
+}
+
 } // namespace kaos::mem

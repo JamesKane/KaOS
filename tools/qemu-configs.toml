@@ -12,6 +12,11 @@ FULL_SV48 = "rv64,sv57=off,v=on,vlen=256,zba=on,zbb=on,zicbom=on,zicboz=on,cbom_
 NOEXT = "rv64,sv48=off,sv57=off,zicbom=off,zicboz=off,svpbmt=off,sstc=off,v=off,zba=on,zbb=on"
 # QEMU's own rv64 (no V, no Svpbmt), Sv48 allowed: the plain machine of the 1-hart tests.
 BASE = "rv64,sv57=off"
+# The floor with one of the probed extensions missing (LLD-01.3 §8.6).
+NOCBOM = "rv64,sv48=off,sv57=off,zicbom=off,zicboz=on,cboz_blocksize=64,svpbmt=on"
+NOCBOZ = "rv64,sv48=off,sv57=off,zicbom=on,zicboz=off,cbom_blocksize=64,svpbmt=on"
+NOPBMT = "rv64,sv48=off,sv57=off,zicbom=on,zicboz=on,cbom_blocksize=64,cboz_blocksize=64,svpbmt=off"
+ZKR = "rv64,sv48=off,sv57=off,zkr=on"
 VEC256 = "rv64,sv57=off,v=on,vlen=256,svpbmt=on"
 VEC1024 = "rv64,sv57=off,v=on,vlen=1024"
 
@@ -72,5 +77,26 @@ mem = "512M"
 
 [config.virt-vec1024-1]
 cpu = "VEC1024"
+harts = 1
+mem = "512M"
+
+# One probed extension missing, and one with an entropy source of its own.
+[config.virt-nocbom-1]
+cpu = "NOCBOM"
+harts = 1
+mem = "512M"
+
+[config.virt-nocboz-1]
+cpu = "NOCBOZ"
+harts = 1
+mem = "512M"
+
+[config.virt-nopbmt-1]
+cpu = "NOPBMT"
+harts = 1
+mem = "512M"
+
+[config.virt-zkr-1]
+cpu = "ZKR"
 harts = 1
 mem = "512M"
