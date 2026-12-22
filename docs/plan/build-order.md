@@ -84,7 +84,7 @@ ticked.
 | [x] | M3.harts | HSM bring-up of the secondary harts, per-core records | M | M2.trap, M1.dt | LLD-01.1 |
 | [x] | M3.plic | PLIC and IPIs | M | M2.trap, M1.dt, M3.harts | LLD-01.4 |
 | [x] | M3.shoot | TLB shootdown; `tlb.order` and `asid.fastpath` models | M | M3.tables, M3.plic, B.model, M3.harts | LLD-01.5, LLD-02.8 |
-| [ ] | M3.done | **M3: SMP on 4 and 8 harts** | gate | M2.done, M3.harts, M3.shoot | HLD-02 §4.9 |
+| [x] | M3.done | **M3: SMP on 4 and 8 harts** | gate | M2.done, M3.harts, M3.shoot | HLD-02 §4.9 |
 
 ### M4: Objects
 
