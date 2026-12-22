@@ -523,8 +523,9 @@ struct OneWord {
 // ---- What the scenarios are made of
 // ------------------------------------------------------------------
 
-template <class W, template <class> class Sched = Mini> struct Kit {
-	using P = Platform<W>;
+template <class W, template <class> class Sched = Mini, template <class> class Plat = Platform>
+struct Kit {
+	using P = Plat<W>;
 	using S = Sched<P>;
 	using Wait = wait::Wait<P, S>;
 	using Bell = wait::Doorbell<P, S>;

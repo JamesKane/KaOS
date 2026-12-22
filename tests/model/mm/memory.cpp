@@ -16,6 +16,7 @@
 // their order. A frame is never used again, so any later use of it is an error.
 #include "../harness.hpp"
 #include "kaos/check/checked_world.hpp"
+#include "machine.hpp"
 
 #include <array>
 #include <cstdint>
@@ -36,6 +37,7 @@ namespace mm = kaos::core::mm;
 namespace obj = kaos::object;
 namespace sv = kaos::crucible::sv;
 namespace vm = kaos::core::vm;
+using namespace kaos::model::machine;
 using ck::CheckedWorld;
 using ck::Model;
 using ck::Region;
@@ -43,29 +45,19 @@ using ck::Result;
 using kaos::core::object::DomainSlot;
 using kaos::crucible::Access;
 using kaos::model::Case;
-using kaos::sync::Order;
 using mem::Pfn;
 using std::uint32_t;
 using std::uint64_t;
 using std::uint8_t;
 using vm::MemorySlot;
 
-constexpr uint32_t kFrames = 40, kSlots = 4, kCores = 2; // slot 0 is never issued
-constexpr uint64_t kPage = mem::kPageSize, kVa = kaos::crucible::layout::USER_BASE + 0x100000;
+constexpr uint32_t kSlots = 4; // slot 0 is never issued
+constexpr uint64_t kVa = kaos::crucible::layout::USER_BASE + 0x100000;
 constexpr uint64_t kVa2 = kVa + 16 * kPage;
 constexpr uint64_t kMark = 77; // a source page's first word
-constexpr int kCoreEvent = 3;  // counters: the object kernel's three, then one a core
 constexpr std::int64_t kQuit = 100;
 // The full run's own bound where three cores work on one memory: unbounded, it does not end.
 constexpr uint8_t kFullBound = 3;
-
-struct alignas(4096) Ram {
-	std::array<std::array<uint64_t, 512>, kFrames> page;
-};
-Ram g_ram;
-std::array<mem::Frame, kFrames> g_records;
-std::array<bool, kFrames> g_freed;
-uint32_t g_next; // the next frame never used
 
 struct alignas(4096) Slots {
 	std::array<std::byte, kSlots * sizeof(DomainSlot)> domains;
@@ -75,18 +67,6 @@ Slots g_slots;
 obj::ArenaDesc g_domain_arena, g_memory_arena;
 obj::ReclaimQueue g_reclaim;
 obj::KoidBlock g_koids;
-
-struct Hw { // a core's satp and TLB
-	uint64_t root;
-	bool leaf;
-	Pfn frame;
-};
-std::array<Hw, kCores> g_hw;
-std::array<mm::CoreTlb, kCores> g_tlbs;
-std::array<mm::ShootReq, kCores> g_reqs;
-std::array<std::int64_t, kCores> g_seen;
-uint64_t g_asid_lock;
-uint32_t g_setup_core;
 
 DomainSlot& domain(uint32_t i)
 {
@@ -115,24 +95,6 @@ uint64_t* lock_word(const uint32_t* p)
 	return g_locks.data();
 }
 
-uint64_t* frame_at(uint64_t pfn)
-{
-	ck::expect(pfn != 0 && pfn < g_next && !g_freed[pfn % kFrames], "a frame used after its free");
-	return g_ram.page[pfn % kFrames].data();
-}
-Pfn frame_take()
-{
-	const Pfn p = g_next++;
-	ck::expect(p < kFrames, "out of the model's frames");
-	ck::observe(p);
-	return p % kFrames;
-}
-void frame_give(uint64_t pfn)
-{
-	(void)frame_at(pfn);
-	g_freed[pfn % kFrames] = true;
-}
-
 struct World : CheckedWorld {
 	static constexpr obj::TableFlaws table_flaws{.no_reuse_delay = true};
 	static void lock32(uint32_t* p) { CheckedWorld::lock(lock_word(p)); }
@@ -154,115 +116,9 @@ struct EarlyTlb : World {
 	static constexpr mm::TlbFlaws tlb_flaws{.free_before_flush = true};
 };
 
-struct Phys {
-	uint64_t* table(uint64_t pa) { return frame_at(pa / kPage); }
-};
-struct Tables {
-	uint64_t take(uint32_t) { return uint64_t{frame_take()} * kPage; }
-	void give(uint32_t, uint64_t pa) { frame_give(pa / kPage); }
-};
-Phys g_phys;
-Tables g_tables;
-
-// For m8 and m10, whose cores run no program: nothing to flush.
-struct NoTlb {
-	bool fix_spurious(sv::Space& s, Phys& ph, uint64_t va, bool write, bool) const
-	{
-		const sv::Translation t = sv::translate(s, ph, va);
-		return t.ok && (!write || (t.pte & kaos::crucible::PTE_W) != 0);
-	}
-	template <class Free>
-	void finish(sv::Gather& g, Tables& al, uint32_t domain, Free free_leaf) const
-	{
-		sv::release_tables(g, al, domain);
-		for (uint32_t i = 0; i < g.n_leaf_frames; i++) {
-			free_leaf(g.leaf_frames[i]);
-		}
-		g.n_leaf_frames = 0;
-	}
-	void flush(sv::Gather&) const {}
-};
-NoTlb g_no_tlb;
-
-uint32_t self()
-{
-	const int t = ck::current_thread();
-	return t >= 0 ? uint32_t(t) : g_setup_core;
-}
-void wait_event()
-{
-	const uint32_t me = self();
-	ck::kernel_wait_above(kCoreEvent + int(me), g_seen[me]);
-	g_seen[me] = ck::kernel_load(kCoreEvent + int(me));
-}
-
-// m9's: a model thread is a core, whose TLB keeps kVa's leaf until a fence reaches it.
-template <class M> struct Cores {
-	using W = M;
-	static constexpr uint32_t ASID_BITS_MAX = 3;
-	mm::Tlb<Cores>* tlb = nullptr;
-
-	uint32_t self() { return ::self(); }
-	mm::CoreTlb& core_tlb(uint32_t i) { return g_tlbs[i]; }
-	mm::ShootReq& req(uint32_t i) { return g_reqs[i]; }
-	uint64_t started() { return (uint64_t{1} << kCores) - 1; }
-	void switch_space(uint64_t root, uint16_t, bool)
-	{
-		g_hw[::self()] = {.root = root, .leaf = false, .frame = 0};
-	}
-	uint64_t leave_root()
-	{
-		switch_space(0, 0, false);
-		return 0;
-	}
-	void tlb_flush(uint16_t, const uint64_t*, uint32_t n, bool all)
-	{
-		ck::observe(uint64_t{n} << 1 | uint64_t{all}); // the request's fields are plain
-		if (n != 0 || all) {
-			g_hw[::self()].leaf = false;
-		}
-	}
-	void tlb_flush_global(const uint64_t*, uint32_t, bool) {}
-	void tlb_flush_all() { g_hw[::self()].leaf = false; }
-	void icache_sync_local() {}
-	void lock()
-	{
-		while (W::exchange(&g_asid_lock, 1, Order::acquire) != 0) {
-			tlb->answer_remote();
-			wait_event();
-		}
-	}
-	void unlock() { W::store(&g_asid_lock, 0, Order::release); }
-	void send_ipi(uint64_t targets, bool)
-	{
-		for (uint64_t m = targets; m != 0; m &= m - 1) {
-			ck::kernel_add(kCoreEvent + __builtin_ctzll(m));
-		}
-	}
-	uint64_t wait_begin() { return 0; }
-	void wait_step(uint64_t, uint64_t) { wait_event(); }
-	void answered(uint32_t i) { ck::kernel_add(kCoreEvent + int(i)); }
-};
-
 template <class M, bool kUserCores> struct Platform {
 	using W = M;
-	struct F : W {
-		static mem::Frame* frame(Pfn p)
-		{
-			(void)frame_at(p);
-			return &g_records[p];
-		}
-		static uint64_t node_load(Pfn p, unsigned word) { return frame_at(p)[word]; }
-		static void node_store(Pfn p, unsigned word, uint64_t v) { frame_at(p)[word] = v; }
-		static void zero_frame(Pfn) {} // new, so zero
-		static Pfn alloc(bool)
-		{
-			const Pfn p = frame_take();
-			mem::set_counts<F>(p, 0, 1);
-			return p;
-		}
-		static void free(Pfn p) { frame_give(p); }
-	};
+	using F = FrameWorld<M>;
 	using Kernel = obj::Kernel<W, kaos::core::object::Kinds<W>>;
 
 	static Kernel& objects()

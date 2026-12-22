@@ -188,6 +188,13 @@ kaos_add_model(model_reap SOURCES ${S}/tests/model/domain/reap.cpp LIBS kaos_cor
   FLAWS obj.o11.flaw.life-unlocked obj.o11.flaw.linked-unborn obj.o12.flaw.owner-unheld obj.o13.flaw.kick-lost
   TIMEOUT 300)  # not yet recorded: a release candidate's
 
+# LLD-02.6 §8.2's H-3 to H-6, on the kernel's leases.
+kaos_add_model(model_hw SOURCES ${S}/tests/model/hw/hw.cpp LIBS kaos_core_host_checked
+  FLAWS hw.line.flaw.ack-unmasks hw.line.reuse.flaw.fire-unpinned hw.window.flaw.clear-early
+        hw.window.map.flaw.unpinned hw.attach.flaw.loan-unheld hw.attach.sever.flaw.clear-early
+        hw.lease-end.flaw.sever-twice
+  TIMEOUT 300)  # not yet recorded: a release candidate's
+
 # LLD-02.4 §8.2's M-7 on the kernel's buddy and magazines.
 kaos_add_model(model_frames SOURCES ${S}/tests/model/mm/frames.cpp LIBS kaos_sync
   FLAWS mm.m7.flaw.refill-unlocked mm.m7.flaw.flush-drops-last TIMEOUT 60)
