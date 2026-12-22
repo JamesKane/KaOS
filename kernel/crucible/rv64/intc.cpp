@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// The PLIC (LLD-01.4 §2.1, §4.2), SBI IPIs (§4.6) and their self-test: see intc.hpp.
+// The PLIC (LLD-01.4 §2.1, §4.2) with SBI IPIs, or the APLIC and the IMSIC (§2.2, §2.3, §4.3) with
+// their own, and the self-test: see intc.hpp.
 #include "intc.hpp"
 
 #include "boot.hpp"
@@ -30,22 +31,54 @@ using core::intc::LineSlot;
 constexpr u32 PLIC_MAX_SOURCES = 1023;
 constexpr u64 PLIC_ENABLES = 0x2000, PLIC_ENABLE_STRIDE = 0x80;
 constexpr u64 PLIC_CONTEXTS = 0x200000, PLIC_CONTEXT_STRIDE = 0x1000, PLIC_CLAIM = 4;
+constexpr u32 APLIC_MAX_SOURCES = 1023, IMSIC_MAX_IDS = 2047;
+constexpr u64 APLIC_DOMAINCFG = 0, APLIC_SOURCECFG = 0x4, APLIC_SETIENUM = 0x1EDC,
+              APLIC_CLRIENUM = 0x1FDC, APLIC_SETIPNUM_LE = 0x2000, APLIC_GENMSI = 0x3000,
+              APLIC_TARGET = 0x3004;
+constexpr u32 DOMAINCFG_IE = 1u << 8, DOMAINCFG_DM = 1u << 2, DOMAINCFG_BE = 1u << 0;
+constexpr u32 APLIC_HART_SHIFT = 18, GENMSI_BUSY = 1u << 12;
+constexpr u64 ISEL_EIDELIVERY = 0x70, ISEL_EITHRESHOLD = 0x72, ISEL_EIP = 0x80, ISEL_EIE = 0xC0;
 constexpr u32 PLIC_PRIO_MASKED = 0, PLIC_PRIO_ON = 1, PLIC_THRESHOLD_OPEN = 0;
 
 struct Plic {
 	uptr prio, enable, context; // the three windows' KVAs; 0: no PLIC
 };
 constinit Plic g_plic{};
+struct Aia {
+	uptr aplic;                 // the S-level domain's window; 0: no AIA
+	uptr file[boot::MAX_HARTS]; // each usable hart's interrupt file
+};
+constinit Aia g_aia{};
+constinit u16 g_eiid_map[layout::MAX_CORES][core::intc::EIID_COUNT]{};
 constinit LineSlot g_lines[PLIC_MAX_SOURCES + 1]{};
 constinit u64 g_line_table_lock = 0;
 constinit bool g_ipi_ready = false;
 constinit u64 g_stopped = 0; // cores that have obeyed a Stop
 
 #if KAOS_DEBUG
-constinit bool g_flaw_no_mask = false; // intc_selftest's control
+constinit bool g_flaw_no_mask = false;   // intc_selftest's controls
+constinit bool g_flaw_no_repend = false; // an ACK does not look at the level again
 constinit void (*g_kick_test)() = nullptr;
 constinit void (*g_line_test)(LineSlot&, u64) = nullptr;
 #endif
+
+// The hart's own interrupt file, a register at a time.
+void imsic_write(u64 reg, u64 v)
+{
+	asm volatile("csrw 0x150, %0\n\tcsrw 0x151, %1" : : "r"(reg), "r"(v));
+}
+u64 imsic_read(u64 reg)
+{
+	u64 v;
+	asm volatile("csrw 0x150, %1\n\tcsrr %0, 0x151" : "=r"(v) : "r"(reg));
+	return v;
+}
+u32 imsic_claim() // stopei: the best identity pending, which is not so any more; 0: none
+{
+	u64 v;
+	asm volatile("csrrw %0, 0x15C, zero" : "=r"(v) : : "memory");
+	return u32(v >> 16);
+}
 
 volatile u32* reg32(uptr at)
 {
@@ -100,8 +133,21 @@ struct KernelIntcPlatform {
 	void lock() { KernelWorld::lock(&g_line_table_lock); }
 	void unlock() { KernelWorld::unlock(&g_line_table_lock); }
 
-	u32 claim() { return mmio::read32(reg32(claim_reg(intc(self()).plic_ctx))); }
-	void line_complete(u32 s) { mmio::write32_relaxed(reg32(claim_reg(intc(self()).plic_ctx)), s); }
+	u32 claim()
+	{
+		if (g_aia.aplic != 0) {
+			const u32 id = imsic_claim();
+			io_full_fence(); // the claim before what its sender wrote is read
+			return id;
+		}
+		return mmio::read32(reg32(claim_reg(intc(self()).plic_ctx)));
+	}
+	void line_complete(u32 s)
+	{
+		if (g_aia.aplic == 0) { // else the claim was all
+			mmio::write32_relaxed(reg32(claim_reg(intc(self()).plic_ctx)), s);
+		}
+	}
 	// The priority, not the enable bit: one store, no lock, and the gateway holds what arrives.
 	void line_mask(u32 s)
 	{
@@ -110,25 +156,61 @@ struct KernelIntcPlatform {
 			return;
 		}
 #endif
+		if (g_aia.aplic != 0) {
+			mmio::write32_relaxed(reg32(g_aia.aplic + APLIC_CLRIENUM), s);
+			return;
+		}
 		mmio::write32_relaxed(reg32(g_plic.prio + 4 * u64(s)), PLIC_PRIO_MASKED);
 	}
-	void line_unmask(u32 s) { mmio::write32(reg32(g_plic.prio + 4 * u64(s)), PLIC_PRIO_ON); }
+	// The APLIC forgets a level when it has sent its message, so one that is up still is made
+	// pending by hand; the write does nothing if it is not.
+	void line_unmask(u32 s)
+	{
+		if (g_aia.aplic != 0) {
+			bool level = g_lines[s].trigger == core::intc::Trigger::LevelHigh ||
+			             g_lines[s].trigger == core::intc::Trigger::LevelLow;
+#if KAOS_DEBUG
+			level = level && !g_flaw_no_repend;
+#endif
+			if (level) {
+				mmio::write32(reg32(g_aia.aplic + APLIC_SETIPNUM_LE), s);
+			}
+			mmio::write32(reg32(g_aia.aplic + APLIC_SETIENUM), s);
+			return;
+		}
+		mmio::write32(reg32(g_plic.prio + 4 * u64(s)), PLIC_PRIO_ON);
+	}
 	// Under the line table lock: the enable word is shared by 32 sources. The complete after the
 	// enable frees a claim whose own complete an unroute cut off (the PLIC ignores a complete from
 	// a context where the source is not enabled); with nothing in flight it does nothing.
-	void line_route(u32 s, u32 core)
+	void line_route(u32 s, u32 core, u16 eiid)
 	{
+		if (g_aia.aplic != 0) {
+			mmio::write32(aplic_of(APLIC_SOURCECFG, s), u32(g_lines[s].trigger));
+			mmio::write32(aplic_of(APLIC_TARGET, s),
+			              intc(core).hart_index << APLIC_HART_SHIFT | eiid);
+			return;
+		}
 		const u32 ctx = intc(core).plic_ctx;
 		volatile u32* w = reg32(enable_word(ctx, s));
 		mmio::write32(w, mmio::read32(w) | 1u << (s % 32));
 		mmio::write32(reg32(claim_reg(ctx)), s);
 	}
+	static volatile u32* aplic_of(u64 table, u32 s)
+	{
+		return reg32(g_aia.aplic + table + 4 * u64(s - 1));
+	}
 	void line_unroute(u32 s, u32 core)
 	{
+		if (g_aia.aplic != 0) {
+			mmio::write32(aplic_of(APLIC_SOURCECFG, s), 0);
+			mmio::write32(aplic_of(APLIC_TARGET, s), 0);
+			return;
+		}
 		volatile u32* w = reg32(enable_word(intc(core).plic_ctx, s));
 		mmio::write32(w, mmio::read32(w) & ~(1u << (s % 32)));
 	}
-	[[noreturn]] void bad_source(u32 s) { kpanic("the PLIC claimed an unknown source", s); }
+	[[noreturn]] void bad_source(u32 s) { kpanic("an unknown interrupt source was claimed", s); }
 	void line_fired(LineSlot& l, u64 stamp)
 	{
 #if KAOS_DEBUG
@@ -142,12 +224,23 @@ struct KernelIntcPlatform {
 
 	void raise_ipi(u64 cores)
 	{
+		if (g_aia.aplic != 0) {
+			write_ipi(cores);
+			return;
+		}
 		full_fence(); // the kinds words before firmware's write
 		if (const long e = sbi_ipi(cores); e != 0) {
 			kpanic("SBI send_ipi failed", u64(e)); // a lost shootdown cannot be recovered
 		}
 	}
-	void clear_ipi()
+	// Each write comes after the kinds words (`fence w, o`).
+	void write_ipi(u64 cores)
+	{
+		for (u64 m = cores; m != 0; m &= m - 1) {
+			mmio::write32(reg32(intc(u32(__builtin_ctzll(m))).imsic_va), core::intc::EIID_IPI);
+		}
+	}
+	void clear_ipi() // AIA's was cleared by its claim
 	{
 		asm volatile("csrc sip, %0" : : "r"(SIP_SSIP) : "memory");
 		io_full_fence(); // the clear before the word is read
@@ -173,9 +266,95 @@ uptr map_window(u64 pa, u64 len, u64 perm)
 	const u64 page = pa & ~(PAGE_SIZE - 1);
 	const uptr va = kmap_device(page, (pa + len - page + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1), perm);
 	if (va == 0) {
-		kpanic("the PLIC cannot be mapped", pa);
+		kpanic("the interrupt controller cannot be mapped", pa);
 	}
 	return va + (pa - page);
+}
+
+// §4.3, steps 1 to 4. Nothing is active before a line is bound.
+void aplic_init(const boot::BootFacts& f, u64 perm)
+{
+	const boot::IntcFacts& in = f.intc;
+	if (in.aplic_sources == 0 || in.aplic_sources > APLIC_MAX_SOURCES) {
+		kpanic("APLIC source count", in.aplic_sources);
+	}
+	if (in.imsic_ids <= core::intc::EIID_FIRST || in.imsic_ids > IMSIC_MAX_IDS) {
+		kpanic("IMSIC identity count", in.imsic_ids);
+	}
+	for (u32 i = 0; i < f.hart_count; i++) {
+		if (f.harts[i].usable) {
+			g_aia.file[i] = map_window(f.harts[i].imsic_s_file_pa, PAGE_SIZE, perm);
+		}
+	}
+	const uptr aplic = map_window(in.aplic_base, APLIC_TARGET + 4 * u64(in.aplic_sources), perm);
+	mmio::write32(reg32(aplic + APLIC_DOMAINCFG), 0);
+	for (u32 s = 1; s <= in.aplic_sources; s++) { // those of another domain ignore it
+		mmio::write32(reg32(aplic + APLIC_CLRIENUM), s);
+		mmio::write32(reg32(aplic + APLIC_SOURCECFG + 4 * u64(s - 1)), 0);
+	}
+	mmio::write32(reg32(aplic + APLIC_DOMAINCFG), DOMAINCFG_IE | DOMAINCFG_DM);
+	const u32 cfg = mmio::read32(reg32(aplic + APLIC_DOMAINCFG));
+	if ((cfg & DOMAINCFG_DM) == 0 || (cfg & DOMAINCFG_BE) != 0) {
+		kpanic("the APLIC sends no messages", cfg);
+	}
+	g_aia.aplic = aplic;
+}
+
+// What the APLIC calls the hart whose file is at `pa` (the AIA specification §3.6).
+u32 hart_index_of(const boot::IntcFacts& in, u64 pa)
+{
+	const u64 groups = (u64(1) << in.group_bits) - 1, harts = (u64(1) << in.hart_bits) - 1;
+	const u32 low = 12 + in.guest_bits;
+	const u64 g = pa >> in.group_shift & groups, h = pa >> low & harts;
+	const u64 base = in.imsic_base[0] & ~(groups << in.group_shift);
+	if ((base | g << in.group_shift | h << low) != pa) {
+		kpanic("an interrupt file is not where the APLIC writes", pa);
+	}
+	return u32(g << in.hart_bits | h);
+}
+
+// This hart's file: every identity its map has is on from the start, and masking is the APLIC's.
+void imsic_init_core(const boot::BootFacts& f, u32 hart, CoreIntc& c)
+{
+	c.hart_index = hart_index_of(f.intc, f.harts[hart].imsic_s_file_pa);
+	c.imsic_va = g_aia.file[hart];
+	const u32 most = core::intc::EIID_COUNT - 1;
+	c.eiids = f.intc.imsic_ids < most ? f.intc.imsic_ids : most;
+	c.eiid_map = g_eiid_map[g_platform.self()];
+	imsic_write(ISEL_EIDELIVERY, 0);
+	for (u32 id = 0; id <= f.intc.imsic_ids; id += 64) {
+		u64 on = 0;
+		for (u32 b = 0; b < 64; b++) {
+			on |= id + b != 0 && id + b <= c.eiids ? u64(1) << b : 0;
+		}
+		imsic_write(ISEL_EIP + u64(id / 64) * 2, 0); // the even ones: 64 bits each
+		imsic_write(ISEL_EIE + u64(id / 64) * 2, on);
+	}
+	imsic_write(ISEL_EITHRESHOLD, 0);
+	imsic_write(ISEL_EIDELIVERY, 1);
+}
+
+// §4.3 step 5: a message of the APLIC's reaches this hart. Only M-mode can set where they go.
+void msi_check(const boot::BootFacts& f, const CoreIntc& c)
+{
+	u32 to = c.hart_index;
+#if KAOS_DEBUG
+	char wrong[8] = "";
+	to += test_option(f, "kaos.test.genmsi=", wrong, sizeof(wrong)) ? 1 : 0;
+#else
+	(void)f;
+#endif
+	volatile u32* const genmsi = reg32(g_aia.aplic + APLIC_GENMSI);
+	mmio::write32(genmsi, to << APLIC_HART_SHIFT | core::intc::EIID_PROBE);
+	const auto here = [] { return (imsic_read(ISEL_EIP) >> core::intc::EIID_PROBE & 1) != 0; };
+	const u64 end = core_clock().now() + 1'000'000;
+	while (((mmio::read32(genmsi) & GENMSI_BUSY) != 0 || !here()) && core_clock().now() < end) {
+	}
+	if (!here()) {
+		kpanic("INTC_MSI_ADDRESS: the APLIC's messages do not reach this hart", to);
+	}
+	while (imsic_claim() != 0) {
+	}
 }
 
 } // namespace
@@ -183,7 +362,17 @@ uptr map_window(u64 pa, u64 len, u64 perm)
 void intc_init(const boot::BootFacts& f, bool svpbmt)
 {
 	const boot::IntcFacts& in = f.intc;
-	if (in.kind != boot::IntcKind::Plic) {
+	const u64 perm = PTE_KERN_RW | (svpbmt ? sv::PBMT_IO << sv::PTE_PBMT_SHIFT : 0);
+	const bool aia = in.kind == boot::IntcKind::AiaMsi;
+	if (!aia && in.kind != boot::IntcKind::Plic) {
+		return;
+	}
+	g_intc.init(aia ? in.aplic_sources : in.plic_ndev);
+	for (u32 i = 0; i < f.n_irq_specs; i++) {
+		g_intc.set_trigger(f.irq_specs[i].source, core::intc::trigger_of(f.irq_specs[i].dt_type));
+	}
+	if (aia) {
+		aplic_init(f, perm);
 		return;
 	}
 	if (in.plic_ndev == 0 || in.plic_ndev > PLIC_MAX_SOURCES) {
@@ -195,15 +384,10 @@ void intc_init(const boot::BootFacts& f, bool svpbmt)
 			contexts = f.harts[i].plic_s_context + 1;
 		}
 	}
-	const u64 perm = PTE_KERN_RW | (svpbmt ? sv::PBMT_IO << sv::PTE_PBMT_SHIFT : 0);
 	g_plic.prio = map_window(in.plic_base, 4 * u64(in.plic_ndev + 1), perm);
 	g_plic.enable = map_window(in.plic_base + PLIC_ENABLES, PLIC_ENABLE_STRIDE * contexts, perm);
 	g_plic.context = map_window(in.plic_base + PLIC_CONTEXTS, PLIC_CONTEXT_STRIDE * contexts, perm);
 
-	g_intc.init(in.plic_ndev);
-	for (u32 i = 0; i < f.n_irq_specs; i++) {
-		g_intc.set_trigger(f.irq_specs[i].source, core::intc::trigger_of(f.irq_specs[i].dt_type));
-	}
 	for (u32 s = 1; s <= in.plic_ndev; s++) {
 		mmio::write32(reg32(g_plic.prio + 4 * u64(s)), PLIC_PRIO_MASKED);
 	}
@@ -228,7 +412,14 @@ void intc_init_core(const boot::BootFacts& f, u32 hart)
 		}
 		mmio::write32(reg32(claim_reg(c.plic_ctx) - PLIC_CLAIM), PLIC_THRESHOLD_OPEN);
 	}
-	asm volatile("csrs sie, %0" : : "r"(SIP_SSIP | (g_plic.prio != 0 ? SIP_SEIP : 0)));
+	if (g_aia.aplic != 0) {
+		imsic_init_core(f, hart, c);
+		if (hart == f.boot_index) {
+			msi_check(f, c);
+		}
+	}
+	const bool lines = g_plic.prio != 0 || g_aia.aplic != 0;
+	asm volatile("csrs sie, %0" : : "r"(SIP_SSIP | (lines ? SIP_SEIP : 0)));
 	__atomic_store_n(&g_ipi_ready, true, __ATOMIC_RELEASE);
 }
 
@@ -237,7 +428,7 @@ void intc_dispatch(u64 sip)
 	if (sip & SIP_SSIP) {
 		g_intc.take_ipi();
 	}
-	if ((sip & SIP_SEIP) && g_plic.prio != 0) {
+	if ((sip & SIP_SEIP) && (g_plic.prio != 0 || g_aia.aplic != 0)) {
 		g_intc.take_lines();
 	}
 }
@@ -292,8 +483,12 @@ void stop_others()
 		core::intc::ipi_post<KernelWorld>(&g_platform.intc(u32(__builtin_ctzll(m))).ipi_kinds,
 		                                  IpiKind::Stop);
 	}
-	full_fence();
-	(void)sbi_ipi(others); // best effort: this core is already panicking
+	if (g_aia.aplic != 0) {
+		g_platform.write_ipi(others);
+	} else {
+		full_fence();
+		(void)sbi_ipi(others); // best effort: this core is already panicking
+	}
 	const u64 until = core_clock().now() + 1'000'000;
 	while ((__atomic_load_n(&g_stopped, __ATOMIC_ACQUIRE) & others) != others &&
 	       core_clock().now() < until) {
@@ -410,16 +605,19 @@ const char* line_on(u32 core, u32 source)
 		return "the event names the wrong core or time";
 	}
 	// Asserted again while masked: nothing more until the ACK, which then finds it held. (A PLIC
-	// samples a level that stayed high again at the complete; QEMU's only sees it raised.)
-	console::uart_thre_irq(false);
-	console::uart_thre_irq(true);
+	// samples a level that stayed high again at the complete; QEMU's only sees it raised. With AIA
+	// it stays up, for the ACK alone to find.)
+	if (g_aia.aplic == 0) {
+		console::uart_thre_irq(false);
+		console::uart_thre_irq(true);
+	}
 	(void)serve_until(kQuiet, [] { return false; });
 	if (__atomic_load_n(&c.claims, __ATOMIC_RELAXED) != claims + 1) {
 		return "a line was claimed again before its ACK";
 	}
 	g_intc.ack(source);
 	if (!serve_until(kSoon, fired(2))) {
-		return "a line raised while masked did not fire after the ACK";
+		return "a line still up did not fire after the ACK";
 	}
 	g_intc.kill(source);
 	g_intc.unbind(source);
@@ -465,7 +663,8 @@ void intc_selftest(const boot::BootFacts& f)
 {
 	char opt[16] = "";
 	(void)test_option(f, "kaos.test.intc=", opt, sizeof(opt));
-	g_flaw_no_mask = opt[0] == 'n'; // no-mask
+	g_flaw_no_mask = opt[0] == 'n' && opt[3] == 'm';   // no-mask
+	g_flaw_no_repend = opt[0] == 'n' && opt[3] == 'r'; // no-repend
 	g_kick_test = answer_pings;
 	char rounds[8] = "";
 	if (test_option(f, "kaos.test.ipi_rounds=", rounds, sizeof(rounds))) {
@@ -481,7 +680,7 @@ void intc_selftest(const boot::BootFacts& f)
 	}
 	u32 deliveries = 0;
 	const bool lines =
-	    g_plic.prio != 0 && f.console.irq != 0 && console::sink() == console::Sink::Uart;
+	    g_intc.max_source() != 0 && f.console.irq != 0 && console::sink() == console::Sink::Uart;
 	const char* bad = g_unanswered != 0 ? "an IPI was not answered"
 	                  : lines           ? lines_test(f.console.irq, deliveries)
 	                                    : nullptr;

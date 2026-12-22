@@ -62,7 +62,7 @@ void IntcModel::mask(std::uint32_t line)
 	}
 }
 
-void IntcModel::unmask(std::uint32_t line)
+void IntcModel::unmask(std::uint32_t line, bool repend)
 {
 	if (line == 0 || line >= lines_.size()) {
 		return;
@@ -76,7 +76,7 @@ void IntcModel::unmask(std::uint32_t line)
 		error("line %u routed to core %u, which has not started", line, l.core);
 	}
 	// AIA: unmask of a level line whose input is still raised models SETIPNUM_LE.
-	if (kind_ == Intc::aia && l.level && l.input) {
+	if (repend && kind_ == Intc::aia && l.level && l.input) {
 		l.pending = true;
 	}
 }
@@ -113,7 +113,7 @@ std::optional<std::uint32_t> IntcModel::claim(std::uint32_t core)
 		if (!offer(l, core)) {
 			continue;
 		}
-		l.claimed = true;
+		l.claimed = kind_ == Intc::plic; // nothing is completed with AIA
 		l.claimed_by = core;
 		// PLIC: the gateway clears the pending bit at claim and samples a level input again at
 		// completion. AIA: forwarding the MSI clears it; only a new assertion sets it. Edge

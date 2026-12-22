@@ -5,7 +5,7 @@
 # the program's own, 200 times; the UART taken from the kernel, driven by its interrupt, and given
 # back (HLD-01 §4.11); a lease ended by DONE, by its deadline and at once, after which a load is a
 # page fault. The control lets the deadline take its whole second.
-configs   virt-plic-1 virt-plic-4 virt-plic-8 virt-sv48-4 virt-noext-4
+configs   virt-plic-1 virt-plic-4 virt-plic-8 virt-aia-8 virt-sv48-4 virt-noext-4
 kernel    debug
 bootfs    tests/qemu/manifests/lease.manifest
 cmdline   kaos.test.only=init

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// Interrupts on RV64 (LLD-01.4): the PLIC driver, IPIs through SBI, and the kernel's binding of
-// core::intc::Intc. S-mode never takes an interrupt (sstatus.SIE = 0): intc_dispatch runs at a
-// trap from U-mode and in the idle loop. On an AIA machine the lines wait for M9.aia; its IPIs go
-// through SBI too, which every firmware offers.
+// Interrupts on RV64 (LLD-01.4): the PLIC with IPIs through SBI, or AIA's APLIC and IMSIC, which
+// carry the IPIs too, and the kernel's binding of core::intc::Intc. S-mode never takes an interrupt
+// (sstatus.SIE = 0): intc_dispatch runs at a trap from U-mode and in the idle loop.
 #pragma once
 
 #include "layout.hpp"

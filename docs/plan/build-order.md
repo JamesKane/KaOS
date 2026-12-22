@@ -148,7 +148,7 @@ ticked.
 |---|---|---|---|---|---|
 | [x] | M9.facts | Boot facts for hardware objects: the kernel-owned range list, firmware-mediated ranges, the "SRST broken" quirk (an LLD-01.6 revision, then the code) | M | M1.dt | LLD-02.6 §9.1, LLD-01.6 |
 | [x] | M9.leases | Leases, windows, lines on the PLIC | L | M6.done, M3.plic, M8.signals, M9.facts, M10.panic | LLD-02.6 |
-| [ ] | M9.aia | AIA: APLIC, IMSIC, MSI lines | M | M9.leases | LLD-01.4 |
+| [x] | M9.aia | AIA: APLIC, IMSIC, MSI lines | M | M9.leases | LLD-01.4 |
 | [ ] | M9.streams | Direct streams, per-frame loans, the DMA handover | L | M9.leases, M6.faults | LLD-02.6, LLD-01.3 |
 | [ ] | M9.traps | Hardware traps | S | M9.leases, M9.facts, M10.panic | LLD-02.6 |
 | [ ] | M9.models | `hw.*` models H-3 to H-6 | M | M9.leases, B.model, M9.streams | LLD-02.6 §8.2 |
@@ -349,7 +349,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-61 | closed | M2.timer | Each core's `CoreClock` in its core record (LLD-02.5 §3.5's `armed`), with `timer_init` and `sie.STIE` on every hart; core 0's is a static until then (LLD-01.2 §4.14). Done: `core_clock()` at offset 2624, `timer_init` on each hart; the debug kernel fires each secondary's compare | M3.harts |
 | D-62 | closed | M2.timer | The support page's `timebase_hz`, `ticks_to_ns_mult` and `ticks_to_ns_shift` (LLD-02.1 §4.9, offsets 0x028-0x038) from `core_clock().clock()` (LLD-01.2 §4.14) | M5.calls |
 | D-63 | closed | M2.trap | The two-core lazy-restore test: a thread migrating A → B → A with an FP change on B sees it on A (LLD-01.2 §8); needs placement. Done: `sched.qtest`, with its control (LLD-02.5 §5.2) | M5.sched |
-| D-64 | open | M3.plic | `ipi_all_pairs` on `aia=aplic-imsic`: IPIs through the IMSIC (`IMSIC_SETEIPNUM_LE`, LLD-01.4 §4.6.1, §8) | M9.aia |
+| D-64 | closed | M3.plic | `ipi_all_pairs` on `aia=aplic-imsic`: IPIs through the IMSIC (`IMSIC_SETEIPNUM_LE`, LLD-01.4 §4.6.1, §8) | M9.aia |
 | D-65 | closed | M3.plic | `intc_destroy_race`: destroying a `Line` while it fires leaks no pin (LLD-01.4 §8); needs `Line` objects | M9.leases |
 | D-66 | open | M3.plic | `intc_virtio_qemu`: a user-space virtio-blk test driver's interrupts (LLD-01.4 §8) | M9.virtio |
 | D-67 | closed | M5.sched | `qemu.sched.realtime-denied` (`sched_create` at priority 200 without the right, LLD-02.5 §8): a user call | M5.calls |

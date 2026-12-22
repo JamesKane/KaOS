@@ -29,7 +29,7 @@ class IntcModel
 
 	// Crucible's side.
 	void mask(std::uint32_t line);
-	void unmask(std::uint32_t line);
+	void unmask(std::uint32_t line, bool repend = true); // Aia: with the write of SETIPNUM_LE
 	void route(std::uint32_t line, std::uint32_t core);
 	std::optional<std::uint32_t> claim(std::uint32_t core);
 	void complete(std::uint32_t core, std::uint32_t line);

@@ -215,9 +215,10 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 			if ((n.st & kLineDying) == 0) {
 				uint32_t to = 0;
 				const intc::Status b = P::line_bind(n.source, k().index_of(n.header), made.gen, to);
-				s = b == intc::Status::ok     ? uint32_t{KAOS_OK}
-				    : b == intc::Status::busy ? uint32_t{KAOS_BUSY}
-				                              : uint32_t{KAOS_INVALID};
+				s = b == intc::Status::ok      ? uint32_t{KAOS_OK}
+				    : b == intc::Status::busy  ? uint32_t{KAOS_BUSY}
+				    : b == intc::Status::limit ? uint32_t{KAOS_LIMIT}
+				                               : uint32_t{KAOS_INVALID};
 				if (s == KAOS_OK) {
 					n.core = uint16_t(to);
 					n.st |= kLineBound;

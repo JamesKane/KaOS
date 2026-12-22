@@ -527,10 +527,7 @@ KAOS_HOST_TEST(host_intc, aia, MachineBuilder::k3())
 			return;
 		}
 		if (auto l = m.claim()) {
-			claimed.push_back(*l);
-			if (*l < 0x8000'0000u) {
-				m.complete(*l);
-			}
+			claimed.push_back(*l); // and nothing to complete: the claim was all
 		}
 	});
 	m.on_core(0, [&] {

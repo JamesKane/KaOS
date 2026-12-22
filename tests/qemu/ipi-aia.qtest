@@ -1,9 +1,15 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026, The KaOS Authors
 #
-# ipi_all_pairs on an AIA machine, whose IPIs go through SBI until M9.aia.
+# ipi_all_pairs and the lines of ipi-all-pairs.qtest on an AIA machine: IPIs are written to the
+# cores' interrupt files, and the APLIC sends the UART's line there as messages (LLD-01.4 §4.3).
+# The controls: an ACK that does not make a level pending again; and `intc_genmsi_probe`, firmware
+# that has the APLIC's messages go to the wrong hart.
 configs   virt-aia-8
 kernel    debug
 timeout   60
-expect    ^KaOS intc: cores=8 kicks=5600 uart_line=no deliveries=0 selftest=ok$   within 40
+expect    ^KaOS intc: cores=8 kicks=5600 uart_line=yes deliveries=16 selftest=ok$   within 40
 forbid    ^PANIC
+forbid    selftest=FAIL
+control   no-repend cmdline+ kaos.test.intc=no-repend because a line still up did not fire after the ACK
+control   genmsi cmdline+ kaos.test.genmsi=wrong because INTC_MSI_ADDRESS

@@ -4,16 +4,17 @@
 // The core's interrupt side (LLD-01.4): the IPI kinds word (§4.6), wired lines with one holder
 // each, routed to the least-loaded core (§4.7), masked when delivered and armed again by the
 // holder's ACK (§4.4, §4.5), and the bounded claim loop with one timestamp per entry (§4.2, §4.8).
-// Portable over a platform `P`; the kernel binds it to the PLIC and SBI, Crucible-Host to its
-// model. The controller here has the PLIC's shape: claim, mask, complete. AIA's is M9.aia's.
+// Portable over a platform `P`; the kernel binds it to the PLIC and SBI or to AIA, Crucible-Host to
+// its model. A PLIC is claimed and completed by source. With AIA a core claims identities, of its
+// own numbering: 1 is every IPI, and the core's map names the source of a line's (§2.4, §4.3).
 //
 // P provides:
 //   using W = ...;                 a sync::BitWorld
 //   CoreIntc& intc(u32 core);      u32 self();        u64 started();       (a CoreMask)
 //   u64 now_ns();                  void lock();  void unlock();   (g_line_table_lock, a leaf)
-//   u32 claim();                   the next source for this core, 0 for none
+//   u32 claim();                   the next source for this core, or with AIA identity; 0: none
 //   void line_complete(u32 s);     void line_mask(u32 s);  void line_unmask(u32 s);
-//   void line_route(u32 s, u32 core);   void line_unroute(u32 s, u32 core);
+//   void line_route(u32 s, u32 core, u16 eiid);   void line_unroute(u32 s, u32 core);
 //   void bad_source(u32 s);        a claimed source the facts do not know: does not return
 //   void line_fired(LineSlot&, u64 stamp);   the holder's side (LLD-02.6): under its lock, fire()
 //   void raise_ipi(u64 mask);      the hardware's interrupt, after every earlier write
@@ -74,6 +75,8 @@ template <class W, class Clear> u32 ipi_collect(u32* kinds, Clear clear)
 
 inline constexpr u32 CLAIM_BUDGET = 32; // claims per kernel entry (Athanor K.7)
 inline constexpr u16 NO_CORE = 0xFFFF;
+inline constexpr u32 EIID_IPI = 1, EIID_PROBE = 2, EIID_FIRST = 3; // §2.4: the last is lines'
+inline constexpr u32 EIID_COUNT = 256; // the identities a core's map has; the others stay off
 
 enum class Trigger : u8 { Unknown = 0, EdgeRise = 4, EdgeFall = 5, LevelHigh = 6, LevelLow = 7 };
 // §2.7: the devicetree's IRQ_TYPE_* to the APLIC's code; no type given is level-high.
@@ -106,14 +109,15 @@ struct CoreIntc {
 	u64 imsic_va;
 	u32 hart_index;
 	u32 lines_bound; // under the line table lock
-	u64 eiid_map;
-	u32 stray;  // claims with no armed line
-	u32 claims; // claims taken
-	u32 pad[6];
+	u16* eiid_map;   // AIA: identity -> source, 0 if free; the identities are 1..`eiids`
+	u32 stray;       // claims with no armed line
+	u32 claims;      // claims taken
+	u32 eiids;       // 0 on a PLIC
+	u32 pad[5];
 };
 static_assert(sizeof(CoreIntc) == 64 && offsetof(CoreIntc, eiid_map) == 24);
 
-enum class Status : u8 { ok, out_of_range, busy };
+enum class Status : u8 { ok, out_of_range, busy, limit };
 
 // ---- The slot's state (§4.5), for its holder, under the holder's lock ------------------------
 
@@ -189,9 +193,21 @@ template <class P> class Intc
 	{
 		const u64 stamp = p_.now_ns(); // §4.8: once, so every line of this entry shares it
 		for (u32 n = 0; n < CLAIM_BUDGET; n++) {
-			const u32 s = p_.claim();
+			u32 s = p_.claim();
 			if (s == 0) {
 				return;
+			}
+			CoreIntc& c = p_.intc(p_.self());
+			if (c.eiids != 0) {
+				if (s == EIID_IPI) {
+					take_ipi();
+					continue;
+				}
+				s = s <= c.eiids ? c.eiid_map[s] : 0;
+				if (s == 0) { // of a line that ended, or a device's invention
+					c.stray++;
+					continue;
+				}
 			}
 			if (s > max_source_) {
 				p_.bad_source(s);
@@ -199,7 +215,6 @@ template <class P> class Intc
 			}
 			p_.line_mask(s);
 			p_.line_complete(s);
-			CoreIntc& c = p_.intc(p_.self());
 			c.claims++;
 			if (line_state(slots_[s]) != LineState::Armed) {
 				c.stray++; // a claim that raced its line's end, or no line at all: stays masked
@@ -222,12 +237,21 @@ template <class P> class Intc
 			return Status::busy;
 		}
 		const u32 c = least_loaded();
+		const u16 id = c != NO_CORE ? free_identity(c) : u16(0);
+		if (c == NO_CORE) {
+			p_.unlock();
+			return Status::limit;
+		}
 		l.core = u16(c);
+		l.eiid = id;
+		if (id != 0) {
+			p_.intc(c).eiid_map[id] = u16(s);
+		}
 		l.owner = owner;
 		l.owner_gen = owner_gen;
 		p_.intc(c).lines_bound++;
 		set_line_state(l, LineState::Armed); // before the unmask: the claim must see it
-		p_.line_route(s, c);
+		p_.line_route(s, c, id);
 		p_.line_unmask(s);
 		p_.unlock();
 		core_out = c;
@@ -257,6 +281,10 @@ template <class P> class Intc
 		p_.line_mask(s);
 		p_.line_unroute(s, l.core);
 		p_.intc(l.core).lines_bound--;
+		if (l.eiid != 0) {
+			p_.intc(l.core).eiid_map[l.eiid] = 0;
+			l.eiid = 0;
+		}
 		l.core = NO_CORE;
 		l.owner = 0;
 		l.owner_gen = 0;
@@ -265,13 +293,25 @@ template <class P> class Intc
 	}
 
   private:
-	// Fewest lines among the started cores; ties go to the lowest index.
+	// The lowest one free; 0 on a PLIC, which has none.
+	u16 free_identity(u32 core)
+	{
+		const CoreIntc& c = p_.intc(core);
+		for (u32 id = EIID_FIRST; id <= c.eiids; id++) {
+			if (c.eiid_map[id] == 0) {
+				return u16(id);
+			}
+		}
+		return 0;
+	}
+	// Fewest lines among the started cores; ties go to the lowest index. NO_CORE: none has room.
 	u32 least_loaded()
 	{
-		u32 best = 0, least = ~0u;
+		u32 best = NO_CORE, least = ~0u;
 		for (u64 m = p_.started(); m != 0; m &= m - 1) {
 			const u32 c = u32(__builtin_ctzll(m));
-			if (p_.intc(c).lines_bound < least) {
+			if (p_.intc(c).lines_bound < least &&
+			    (p_.intc(c).eiids == 0 || free_identity(c) != 0)) {
 				least = p_.intc(c).lines_bound;
 				best = c;
 			}

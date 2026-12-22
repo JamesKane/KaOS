@@ -472,6 +472,7 @@ kaos_add_ktest(shoot_test SOURCES ${S}/tests/host/crucible/shoot_test.cpp LIBS k
 # ---- M3.plic: the core's interrupt side on Crucible-Host (LLD-01.4 §8) ----
 kaos_add_ktest(intc_test SOURCES ${S}/tests/host/crucible/intc_test.cpp LIBS kaos_crucible_host kaos_sync LABELS h1)
 foreach(c "mask;KAOS_INTC_FLAW_NO_MASK;level_plic;claimed again before its ACK"
+          "repend;KAOS_INTC_FLAW_NO_REPEND;level_aia;a level still raised at its ACK never fired again"
           "coalesce;KAOS_INTC_FLAW_NO_COALESCE;edge_coalesce;three edges gave [23] events"
           "stamp;KAOS_INTC_FLAW_LATE_STAMP;timestamp;the event's stamp is not the entry's"
           "route;KAOS_INTC_FLAW_ROUTE;route_spread;lines are not spread")

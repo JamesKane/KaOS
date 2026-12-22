@@ -292,7 +292,7 @@ class HostKernel
 		void line_complete(uint32_t s) { g->m.complete(s); }
 		void line_mask(uint32_t s) { g->m.line_mask(s); }
 		void line_unmask(uint32_t s) { g->m.line_unmask(s); }
-		void line_route(uint32_t s, uint32_t core) { g->m.line_route(s, core); }
+		void line_route(uint32_t s, uint32_t core, uint16_t) { g->m.line_route(s, core); }
 		void line_unroute(uint32_t, uint32_t) {}
 		void bad_source(uint32_t) { g->m.halt("a source the facts do not know"); }
 		void line_fired(core::intc::LineSlot& l, uint64_t stamp)
