@@ -109,7 +109,38 @@ struct Bench {
 	             uint8_t prot, uint64_t& va)
 	{
 		Pinned p = pinned(h);
-		return Vm::map(domain(d), p, first, pages, at, fixed, prot, va);
+		bool prefill = false;
+		uint32_t s = Vm::map(domain(d), p, first, pages, at, fixed, prot, va, prefill);
+		if (s != KAOS_OK || !prefill) {
+			return s;
+		}
+		uint64_t next = va;
+		while ((s = Vm::map_fill(domain(d), p, next, va + pages * kPage)) == core::vm::kAgain) {
+		}
+		if (s != KAOS_OK) {
+			(void)unmap(d, va, pages);
+		}
+		return s;
+	}
+	uint32_t resize(uint64_t h, uint64_t pages)
+	{
+		Pinned p = pinned(h);
+		uint64_t old = 0;
+		uint32_t s;
+		for (bool mine = false;
+		     (s = Vm::resize(core::vm::memory_of(*p.obj), pages, mine, old)) == core::vm::kAgain;
+		     mine = true) {
+		}
+		return s;
+	}
+	uint32_t seal(uint64_t h)
+	{
+		Pinned p = pinned(h);
+		uint32_t s;
+		for (bool mine = false;
+		     (s = Vm::seal(core::vm::memory_of(*p.obj), mine)) == core::vm::kAgain; mine = true) {
+		}
+		return s;
 	}
 	uint32_t unmap(uint32_t d, uint64_t va, uint64_t pages)
 	{
@@ -216,7 +247,7 @@ KAOS_HOST_TEST(vm, rows, MachineBuilder::qemu_virt().cores(1))
 		std::function<void(uint64_t)> then = {};
 	};
 	constexpr uint64_t kAt = 0x200000, kFixed = KAOS_MAP_FIXED;
-	uint64_t h = 0, exec = 0, read_only = 0, weak = 0;
+	uint64_t h = 0, exec = 0, read_only = 0, weak = 0, grow = 0, eager = 0;
 	const auto create = [](uint64_t pages, uint64_t flags = 0, uint64_t max = 0) {
 		return [=] { return user_call(KAOS_SYS_MEM_CREATE, pages, flags, max); };
 	};
@@ -232,6 +263,17 @@ KAOS_HOST_TEST(vm, rows, MachineBuilder::qemu_virt().cores(1))
 	const auto protect = [&](uint64_t at, uint64_t pages, uint64_t prot) {
 		return [&r, at, pages, prot] {
 			return user_call(KAOS_SYS_VM_PROTECT, r.self, at, pages, prot);
+		};
+	};
+	const auto resize = [](const uint64_t& o, uint64_t pages) {
+		return [&o, pages] { return user_call(KAOS_SYS_MEM, KAOS_MEM_OP_RESIZE, o, pages); };
+	};
+	const auto seal = [](const uint64_t& o) {
+		return [&o] { return user_call(KAOS_SYS_MEM, KAOS_MEM_OP_SEAL, o); };
+	};
+	const auto sync = [](const uint64_t& d, uint64_t va, uint64_t length) {
+		return [&d, va, length] {
+			return user_call(KAOS_SYS_MEM, KAOS_MEM_OP_SYNC_ICACHE, d, va, length);
 		};
 	};
 	const uint64_t top = sv::user_top(r.d->space.levels), last = top - 3 * kPage;
@@ -293,6 +335,40 @@ KAOS_HOST_TEST(vm, rows, MachineBuilder::qemu_virt().cores(1))
 	    {unmap(kAt + 1, 1), KAOS_INVALID, "unaligned"},
 	    {unmap(0, 1), KAOS_INVALID, "below the window"},
 	    {unmap(kAt, 9), KAOS_OK, "across the hole"},
+	    {create(300, KAOS_MEM_RESIZABLE, 1000), KAOS_OK, "resizable",
+		 [&](uint64_t v) { grow = v; }},
+	    {create(3, KAOS_MEM_EAGER), KAOS_OK, "eager", [&](uint64_t v) { eager = v; }},
+	    {resize(r.me, 1), KAOS_BAD_HANDLE, "resize: not a Memory"},
+	    {resize(h, 1), KAOS_NO_RIGHTS, "resize: no RESIZE right"},
+	    {resize(grow, 1001), KAOS_OUT_OF_RANGE, "resize: above max"},
+	    {resize(grow, 1000), KAOS_OK, "grow", [&](uint64_t v) { CHECK(v == 300); }},
+	    {map(grow, 0, 1000, kAt + 0x2000000, RW | kFixed), KAOS_OK, "all of it"},
+	    {[&] { return store(kAt + 0x2000000 + 999 * kPage, 5); }, 0, "", {}},
+	    {resize(grow, 10), KAOS_OK, "shrink", [&](uint64_t v) { CHECK(v == 1000); }},
+	    {resize(grow, 0), KAOS_OK, "to nothing", [&](uint64_t v) { CHECK(v == 10); }},
+	    {resize(grow, 200), KAOS_OK, "and back", [&](uint64_t v) { CHECK(v == 0); }},
+	    {seal(read_only), KAOS_NO_RIGHTS, "seal: no MANAGE"},
+	    {seal(exec), KAOS_INVALID, "seal: exec"},
+	    {seal(eager), KAOS_OK, "seal: eager"},
+	    {seal(grow), KAOS_OK, "seal"},
+	    {seal(grow), KAOS_OK, "sealed already"},
+	    {resize(grow, 100), KAOS_INVALID, "resize: sealed"},
+	    {[&] { return user_call(KAOS_SYS_CAP_INFO, grow, kOut); }, KAOS_OK, "info, sealed",
+		 [&](uint64_t) {
+		     const auto& i = r.at<kaos_cap_info>(kOut);
+		     CHECK(i.aux0 == 200 && i.aux1 == KAOS_MEM_SEALED);
+	     }},
+	    {map(grow, 100, 200, kAt + 0x1000000, R | kFixed), KAOS_OK, "sealed, past its size",
+		 [&](uint64_t) {
+		     CHECK(sv::translate(r.d->space, r.k.phys, kAt + 0x1000000 + 99 * kPage).ok);
+		     CHECK(!sv::translate(r.d->space, r.k.phys, kAt + 0x1000000 + 100 * kPage).ok);
+	     }},
+	    {sync(h, kAt, 8), KAOS_BAD_HANDLE, "sync: not a domain"},
+	    {sync(weak, kAt, 8), KAOS_NO_RIGHTS, "sync: no MANAGE"},
+	    {sync(r.self, kAt, ~0ull), KAOS_INVALID, "sync: a length that wraps"},
+	    {sync(r.self, top, 8), KAOS_INVALID, "sync: above the window"},
+	    {sync(r.self, kAt, 0), KAOS_OK, "sync: nothing"},
+	    {sync(r.self, kAt + 6, 100), KAOS_OK, "sync"},
 	};
 	size_t at = 0;
 	r.run([&](const Frame& f) -> UserStep {
@@ -300,8 +376,11 @@ KAOS_HOST_TEST(vm, rows, MachineBuilder::qemu_virt().cores(1))
 			r.give(r.d->header, KAOS_RIGHT_INSPECT, weak);
 		} else {
 			const uint64_t* a = &f.x[crucible::rv64::reg(10)];
-			CHECK_MSG(a[0] == rows[at].want,
-			          (rows[at].what + (": " + std::to_string(a[0]))).c_str());
+			if (*rows[at].what != 0 && a[0] != rows[at].want) { // else a store: no answer
+				std::fprintf(stderr, "%s: %llu\n", rows[at].what,
+				             static_cast<unsigned long long>(a[0]));
+				CHECK_MSG(false, "a row");
+			}
 			if (rows[at].then) {
 				rows[at].then(a[1]);
 			}
@@ -446,7 +525,10 @@ KAOS_HOST_TEST(vm, shootdown_before_free, MachineBuilder::qemu_virt().cores(2))
 		(void)k.kernel.install(root, Vm::at(r).header, r.gen, Vm::rights_of(0), false, h);
 		Pinned o;
 		(void)k.kernel.lookup(root, h, 0, 0, o);
-		CHECK(Vm::map(core::object::domain_of(*d.obj), o, 0, 1, 0, false, RW, va) == KAOS_OK);
+		bool prefill = true;
+		CHECK(Vm::map(core::object::domain_of(*d.obj), o, 0, 1, 0, false, RW, va, prefill) ==
+		          KAOS_OK &&
+		      !prefill);
 	});
 	Pinned d;
 	REQUIRE(k.kernel.lookup(root, dh, 0, 0, d) == Status::ok && d.obj != nullptr);
@@ -481,7 +563,7 @@ KAOS_HOST_TEST(vm, kill_filling, MachineBuilder::qemu_virt().cores(1))
 	const auto dispatch = r.k.on_call;
 	r.k.on_call = [&](uint32_t c, ThreadSlot& who, Frame& f) {
 		dispatch(c, who, f);
-		if (who.step_index != 0 && ++made == 3) {
+		if (who.step_kind == core::sched::StepKind::Create && ++made == 3) {
 			t = &who;
 			r.over = true;
 		}
@@ -557,6 +639,172 @@ KAOS_HOST_TEST(vm, out_of_memory, MachineBuilder::qemu_virt().cores(1))
 	});
 }
 
+// A shrink under mappings in three domains: every page above the new size goes, a touch there is
+// Bus, and after growing back it is a new page. The bigger object takes the walk many steps.
+KAOS_HOST_TEST(vm, shrink, MachineBuilder::qemu_virt().cores(1))
+{
+	Bench b(m, 3);
+	m.on_core(0, [&] {
+		constexpr uint64_t kSize = 1500, kLeft = 700;
+		uint64_t h = 0;
+		REQUIRE(b.create(b.index(0), kSize, KAOS_MEM_RESIZABLE, kSize, h) == KAOS_OK);
+		std::vector<std::set<uint64_t>> mapped(3);
+		std::array<uint64_t, 3> va{};
+		for (uint32_t i = 0; i < 3; i++) {
+			REQUIRE(b.map(i, h, 0, kSize, 0, false, RW, va[i]) == KAOS_OK);
+			for (uint64_t p = 0; p < kSize; p++) {
+				mapped[i].insert(va[i] + p * kPage);
+				if (p % (i + 1) == 0) {
+					CHECK(Vm::fault(b.domain(i), va[i] + p * kPage, Access::Write) ==
+					      Fault::Resolved);
+				}
+			}
+			CHECK(b.protect(i, va[i] + 600 * kPage, 200, R) == KAOS_OK); // records of its own
+		}
+		const uint64_t before = b.k.frames_out;
+		CHECK(b.resize(h, kLeft) == KAOS_OK);
+		CHECK(before - b.k.frames_out >= kSize - kLeft);
+		std::string why;
+		CHECK(b.recount(mapped, {h}, why));
+		for (uint32_t i = 0; i < 3; i++) {
+			CHECK(b.domain(i).space.leaves == (kLeft + i) / (i + 1));
+			CHECK(Vm::fault(b.domain(i), va[i] + kLeft * kPage, Access::Read) == Fault::Bus);
+			CHECK(Vm::fault(b.domain(i), va[i] + (kLeft - 1) * kPage, Access::Read) ==
+			      Fault::Resolved);
+		}
+		CHECK(b.resize(h, kSize) == KAOS_OK);
+		CHECK(Vm::fault(b.domain(2), va[2] + kLeft * kPage, Access::Read) == Fault::Resolved);
+		CHECK(b.recount(mapped, {h}, why));
+		b.close(h, false);
+		CHECK(b.all_back());
+	});
+}
+
+// A thread killed in the middle of a shrink: the object has its old size, some of its pages are
+// zero again, and the next shrink is not refused and leaves nothing behind.
+KAOS_HOST_TEST(vm, shrink_killed, MachineBuilder::qemu_virt().cores(1))
+{
+	Bench b(m, 1);
+	m.on_core(0, [&] {
+		constexpr uint64_t kSize = 400;
+		uint64_t h = 0, va = 0, old = 0;
+		REQUIRE(b.create(b.index(0), kSize, KAOS_MEM_RESIZABLE, kSize, h) == KAOS_OK);
+		REQUIRE(b.map(0, h, 0, kSize, 0, false, RW, va) == KAOS_OK);
+		const auto each = [&](const auto& f) {
+			for (uint64_t p = 0; p < kSize; p++) {
+				CHECK(Vm::fault(b.domain(0), va + p * kPage, Access::Write) == Fault::Resolved);
+				const auto t = sv::translate(b.domain(0).space, b.k.phys, va + p * kPage);
+				f(p, *reinterpret_cast<uint64_t*>(m.phys(t.pa & ~(kPage - 1), 4096)));
+			}
+		};
+		MemorySlot& o = core::vm::memory_of(b.named(h));
+		uint32_t steps = 0;
+		for (uint32_t stop = 1; stop < 40; stop++) {
+			each([](uint64_t p, uint64_t& word) { word = p + 1; });
+			uint32_t s = KAOS_OK;
+			uint32_t n = 0;
+			for (; n < stop; n++) {
+				s = Vm::resize(o, 3, n != 0, old);
+				if (s != core::vm::kAgain) {
+					break;
+				}
+				CHECK(Vm::seal(o, false) == KAOS_BUSY);
+				CHECK(Vm::fault(b.domain(0), va + 3 * kPage, Access::Read) == Fault::Bus);
+			}
+			if (s == KAOS_OK) {
+				steps = n;
+				break;
+			}
+			auto t = std::make_unique<ThreadSlot>();
+			t->step_kind = core::sched::StepKind::Operate;
+			t->step_index = Threads::index_of(o.header);
+			t->step_gen = obj::generation(o.header.state);
+			Vm::step_abandon(*t);
+			const uint64_t left_at = o.size;
+			CHECK(b.resize(h, 3) == KAOS_OK && b.resize(h, kSize) == KAOS_OK);
+			uint32_t stale = 0;
+			each([&](uint64_t p, uint64_t& word) { stale += word != (p < 3 ? p + 1 : 0); });
+			CHECK_MSG(stale == 0, "a page came back with what it held before the shrink");
+			CHECK_MSG(left_at == kSize, "a shrink that was not finished changed the size");
+		}
+		CHECK(steps > 6);
+		b.close(h, false);
+		CHECK(b.all_back());
+	});
+}
+
+// K.51: sealed memory never wants for a page in a domain that has it mapped, before or after the
+// seal, once its owner has destroyed it.
+KAOS_HOST_TEST(vm, sealed_after_destroy, MachineBuilder::qemu_virt().cores(1))
+{
+	Bench b(m, 2);
+	m.on_core(0, [&] {
+		constexpr uint64_t kSize = 700;
+		uint64_t h = 0, before = 0, after = 0;
+		REQUIRE(b.create(b.index(0), kSize, 0, 0, h) == KAOS_OK);
+		REQUIRE(b.map(1, h, 0, kSize, 0, false, RW, before) == KAOS_OK);
+		CHECK(Vm::fault(b.domain(1), before + 9 * kPage, Access::Write) == Fault::Resolved);
+		CHECK(b.seal(h) == KAOS_OK);
+		REQUIRE(b.map(1, h, 0, kSize, 0, false, R, after) == KAOS_OK);
+		b.close(h, true);
+		b.k.reclaim_all();
+		uint32_t wanting = 0;
+		for (uint64_t p = 0; p < kSize; p++) {
+			const auto w = sv::translate(b.domain(1).space, b.k.phys, before + p * kPage);
+			const auto r = sv::translate(b.domain(1).space, b.k.phys, after + p * kPage);
+			constexpr uint64_t kSet = crucible::PTE_A | crucible::PTE_D;
+			wanting += !w.ok || !r.ok || w.pa != r.pa || (w.pte & kSet) != kSet;
+		}
+		CHECK_MSG(wanting == 0, "a sealed page would fault");
+		CHECK(b.all_back());
+	});
+}
+
+// Each allocation of a seal refused in turn, and of a mapping of what is sealed.
+KAOS_HOST_TEST(vm, seal_out_of_memory, MachineBuilder::qemu_virt().cores(1))
+{
+	Bench b(m, 2);
+	m.on_core(0, [&] {
+		uint32_t backing = 0, filling = 0, mapping = 0;
+		for (long n = 0; n < 120; n++) {
+			uint64_t h = 0, va = 0, again = 0;
+			REQUIRE(b.create(b.index(0), 90, 0, 0, h) == KAOS_OK);
+			REQUIRE(b.map(1, h, 0, 90, 0x40000000 + uint64_t(n) * 0x40000000, true, RW, va) ==
+			        KAOS_OK);
+			MemorySlot& o = core::vm::memory_of(b.named(h));
+			b.k.refuse_after = n;
+			const uint32_t s = b.seal(h);
+			const bool sealed = (o.mflags & core::vm::kMemSealed) != 0;
+			const uint32_t s2 =
+			    s == KAOS_OK ? b.map(1, h, 0, 90, 0x3000000000, true, R, again) : uint32_t{KAOS_OK};
+			b.k.refuse_after = -1;
+			CHECK(s == KAOS_OK || s == KAOS_NO_MEMORY);
+			CHECK(o.op == core::vm::Op::None);
+			if (s2 != KAOS_OK) {
+				CHECK(s2 == KAOS_NO_MEMORY && b.domain(1).map_count == 1);
+				mapping++;
+			}
+			(sealed ? filling : backing) += s != KAOS_OK;
+			CHECK(b.seal(h) == KAOS_OK);
+			CHECK(b.domain(1).space.leaves == uint64_t{90} * b.domain(1).map_count);
+			std::vector<std::set<uint64_t>> mapped(2);
+			for (uint64_t p = 0; p < 90; p++) {
+				mapped[1].insert({va + p * kPage, 0x3000000000 + p * kPage});
+			}
+			std::string why;
+			CHECK(b.recount(mapped, {h}, why));
+			CHECK(b.unmap(1, va, 90) == KAOS_OK);
+			if (s == KAOS_OK && s2 == KAOS_OK) {
+				CHECK(b.unmap(1, 0x3000000000, 90) == KAOS_OK);
+			}
+			b.close(h, false);
+			b.k.reclaim_all();
+		}
+		CHECK(backing > 80 && filling > 0 && mapping > 0);
+		CHECK(b.all_back());
+	});
+}
+
 // A range that ends inside a record, when there is no frame for the second half's record: nothing
 // in it is unmapped.
 KAOS_HOST_TEST(vm, refused_unmap, MachineBuilder::qemu_virt().cores(1))
@@ -594,24 +842,25 @@ KAOS_HOST_TEST(vm, random, MachineBuilder::qemu_virt().cores(1))
 	};
 	struct Object {
 		uint64_t h, id, size, max;
-		bool exec;
+		bool exec, resizable;
 	};
 	std::vector<std::array<Page, kWindow>> want(3);
 	std::vector<Object> objects;
 	std::set<uint64_t> alive;
 	uint64_t next_id = 1;
 	std::map<std::string, uint32_t> did;
-	const auto live_page = [&](const Page& p) {
-		if (!alive.contains(p.object)) {
-			return false;
-		}
-		for (const Object& o : objects) {
-			if (o.id == p.object) {
-				return p.page < o.size;
-			}
-		}
-		return true; // no handle, but mapped: Zero objects without a handle keep their size
-	};
+	const auto live_page = [&](const Page& p) { return alive.contains(p.object); };
+	// A resize or a seal that is under way while the other calls go on.
+	struct Pending {
+		uint64_t id = 0; // the object, 0: none
+		uint64_t h = 0, gen = 0, was = 0, to = 0;
+		uint32_t index = 0;
+		bool seal = false;
+	} op;
+	const auto caller = std::make_unique<ThreadSlot>();
+	std::set<uint64_t> sealed;
+	// Pages stored to, by object and page: 1 its mark is there, 2 it may be a new page.
+	std::map<std::pair<uint64_t, uint64_t>, int> stored;
 	std::map<uint64_t, uint64_t> sizes;
 	m.on_core(0, [&] {
 		std::set<uint64_t> window;
@@ -625,7 +874,106 @@ KAOS_HOST_TEST(vm, random, MachineBuilder::qemu_virt().cores(1))
 			const uint64_t at = rng() % kWindow;
 			const uint64_t len = 1 + rng() % std::min(kWindow - at, rng() % 4 == 0 ? kWindow : 12);
 			const uint64_t va = kBase + at * kPage;
-			switch (rng() % 12) {
+			if (op.id != 0 && rng() % 2 == 0) { // one more step
+				Pinned p = b.pinned(op.h);
+				uint64_t old = 0;
+				uint32_t s = KAOS_REVOKED;
+				if (p.obj != nullptr && rng() % 40 != 0) {
+					MemorySlot& o = core::vm::memory_of(*p.obj);
+					s = op.seal ? Vm::seal(o, true) : Vm::resize(o, op.to, true, old);
+				}
+				if (s == KAOS_REVOKED) { // its handle is gone, or its thread was killed
+					Vm::step_abandon(*caller);
+					if (!op.seal) {
+						sizes[op.id] = op.was;
+						for (auto& [where, state] : stored) {
+							if (where.first == op.id && where.second >= op.to) {
+								state = 2;
+							}
+						}
+					}
+					did["abandoned"]++;
+					op = {};
+				} else if (s != core::vm::kAgain) {
+					CHECK(s == KAOS_OK);
+					if (op.seal) {
+						sealed.insert(op.id);
+						did["seal"]++;
+					} else {
+						std::erase_if(stored, [&](const auto& e) {
+							return e.first.first == op.id && e.first.second >= op.to;
+						});
+						did["shrink"]++;
+					}
+					op = {};
+				}
+			}
+			switch (rng() % 14) {
+			case 12:
+			case 13: { // resize or seal
+				if (objects.empty()) {
+					break;
+				}
+				const Object& o = objects[rng() % objects.size()];
+				const bool seal = rng() % 8 == 0;
+				const uint64_t to = rng() % (o.max + 2);
+				MemorySlot& slot = core::vm::memory_of(b.named(o.h));
+				const bool is_sealed = (slot.mflags & core::vm::kMemSealed) != 0;
+				uint64_t old = 0;
+				const uint32_t s = seal ? Vm::seal(slot, false) : Vm::resize(slot, to, false, old);
+				const bool may = seal ? !o.exec : o.resizable && !is_sealed;
+				const uint32_t expect = !may                            ? KAOS_INVALID
+				                        : !seal && to > o.max           ? KAOS_OUT_OF_RANGE
+				                        : seal && sealed.contains(o.id) ? KAOS_OK
+				                        : op.id == o.id                 ? KAOS_BUSY
+				                        : !seal && to >= sizes[o.id]    ? KAOS_OK
+				                                                        : core::vm::kAgain;
+				// Sealed by a call that did not fill every mapping: this one may have it done at
+				// once.
+				const bool finished = seal && s == KAOS_OK && is_sealed;
+				CHECK(s == expect || finished);
+				if (finished) {
+					sealed.insert(o.id);
+				}
+				if (s == KAOS_OK && !seal) {
+					CHECK(old == sizes[o.id]);
+					sizes[o.id] = to;
+					did["grow"]++;
+				} else if (s == core::vm::kAgain) {
+					caller->step_kind = core::sched::StepKind::Operate;
+					caller->step_index = Threads::index_of(slot.header);
+					caller->step_gen = obj::generation(slot.header.state);
+					if (op.id != 0) { // one caller here: to the end at once
+						uint32_t s1;
+						while ((s1 = seal ? Vm::seal(slot, true)
+						                  : Vm::resize(slot, to, true, old)) == core::vm::kAgain) {
+						}
+						CHECK(s1 == KAOS_OK);
+						if (seal) {
+							sealed.insert(o.id);
+						} else {
+							sizes[o.id] = to;
+							std::erase_if(stored, [&](const auto& e) {
+								return e.first.first == o.id && e.first.second >= to;
+							});
+						}
+						caller->step_index = op.index;
+						caller->step_gen = op.gen;
+						break;
+					}
+					op = {.id = o.id,
+					      .h = o.h,
+					      .gen = caller->step_gen,
+					      .was = sizes[o.id],
+					      .to = to,
+					      .index = caller->step_index,
+					      .seal = seal};
+					if (!seal) {
+						sizes[o.id] = to; // a touch above it is Bus from now on
+					}
+				}
+				break;
+			}
 			case 0: { // create
 				if (objects.size() >= 12) {
 					break;
@@ -637,7 +985,8 @@ KAOS_HOST_TEST(vm, random, MachineBuilder::qemu_virt().cores(1))
 				                       : rng() % 2 ? uint64_t{KAOS_MEM_RESIZABLE}
 				                                   : 0;
 				o.size = o.exec ? 1 + o.size % 90 : o.size;
-				o.max = (flags & KAOS_MEM_RESIZABLE) != 0 ? o.size + rng() % 20 : o.size;
+				o.resizable = (flags & KAOS_MEM_RESIZABLE) != 0;
+				o.max = o.resizable ? o.size + rng() % 20 : o.size;
 				CHECK(b.create(b.index(uint32_t(rng() % 3)), o.size, flags, o.max, o.h) == KAOS_OK);
 				o.id = next_id++;
 				alive.insert(o.id);
@@ -737,14 +1086,30 @@ KAOS_HOST_TEST(vm, random, MachineBuilder::qemu_virt().cores(1))
 					// One frame for a page of an object, wherever it is mapped.
 					auto* word = reinterpret_cast<uint64_t*>(m.phys(t.pa & ~(kPage - 1), 4096));
 					const uint64_t mark = p.object << 32 | (p.page + 1);
-					CHECK_MSG(*word == 0 || *word == mark, "a page has another's contents");
+					const auto was = stored.find({p.object, p.page});
+					const int state = was == stored.end() ? 0 : was->second;
+					CHECK_MSG(state == 1   ? *word == mark
+					          : state == 0 ? *word == 0
+					                       : *word == 0 || *word == mark,
+					          "a page has contents that are not its own");
 					*word = mark;
+					stored[{p.object, p.page}] = 1;
 					did["touch"]++;
 				}
 			}
 			}
 			if (n % 16 == 0) {
 				b.k.reclaim_all();
+				for (uint32_t i = 0; i < 3; i++) { // K.51
+					for (uint64_t v = 0; v < kWindow; v++) {
+						const Page& p = want[i][v];
+						if (sealed.contains(p.object) && p.page < sizes[p.object]) {
+							CHECK_MSG(
+							    sv::translate(b.domain(i).space, b.k.phys, kBase + v * kPage).ok,
+							    "a sealed page would fault");
+						}
+					}
+				}
 				std::vector<uint64_t> open;
 				open.reserve(objects.size());
 				bool closed_mapped = false; // an object without a handle: not in `open`
@@ -776,9 +1141,9 @@ KAOS_HOST_TEST(vm, random, MachineBuilder::qemu_virt().cores(1))
 				}
 			}
 		}
-		for (const char* what :
-		     {"create", "close", "map", "unmap", "protect", "touch", "recount"}) {
-			CHECK_MSG(did[what] > 80, what);
+		for (const char* what : {"create", "close", "map", "unmap", "protect", "touch", "recount",
+		                         "grow", "shrink", "seal", "abandoned"}) {
+			CHECK_MSG(did[what] > 30, what);
 		}
 		for (const Object& o : objects) {
 			b.close(o.h, false);

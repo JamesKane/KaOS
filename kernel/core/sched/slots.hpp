@@ -126,6 +126,16 @@ inline constexpr uint16_t kNoCore = 0xFFFF; // `core`: between its waker and a q
 inline constexpr uint8_t kKernelThread = 1 << 1, kPinned = 1 << 2; // tflags: at creation
 inline constexpr uint32_t kDying = 1 << 0, kStopPending = 1 << 1;  // orders: atomic
 
+// What a thread's call that goes by steps has begun (LLD-02.4 §4.7, §4.10, §4.15), for its next
+// entry and for whoever clears up if there is none.
+enum class StepKind : uint8_t {
+	None,
+	Create,  // a Memory that only the thread names
+	Operate, // the step operation of a Memory
+	MapFill, // a mapping whose entries are being filled
+	MapUndo, // one that could not be
+};
+
 struct alignas(64) ThreadSlot {
 	ObjectHeader header;
 	uint64_t ctx_va; // the 4 KiB context frame (LLD-01.2 §3.3)
@@ -174,9 +184,10 @@ struct alignas(64) ThreadSlot {
 	uint64_t quantum_left; // a preempted Fixed thread's: the rest of its turn
 	uint64_t left_at;      // ns: when it last left a core to wait
 	uint64_t step_cursor; // a call that goes by steps (LLD-02.4 §4.7): where it is, 0: at its first
-	uint64_t step_gen;    // the object it is building, which only this names
-	uint32_t step_index;  // of that Memory, 0: none
-	uint8_t reserved3[92];
+	uint64_t step_gen;    // the object it is about; a mapping's: its address
+	uint32_t step_index;  // of that Memory
+	StepKind step_kind;
+	uint8_t reserved3[91];
 	uint8_t reserved4[512]; // LLD-02.2, LLD-02.4
 };
 static_assert(sizeof(ThreadSlot) == 1024);

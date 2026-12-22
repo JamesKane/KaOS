@@ -12,7 +12,7 @@
 	.option	norvc
 	.option	arch, +a
 	.balign	4096
-	.globl	uvm_image, uvm_remap, uvm_copy, uvm_toggle, uvm_exec, uvm_storm, uvm_end
+	.globl	uvm_image, uvm_remap, uvm_copy, uvm_toggle, uvm_exec, uvm_storm, uvm_patch, uvm_caller, uvm_end
 uvm_image:
 
 	/* a1 = a new Memory of \pages with \flags. */
@@ -58,6 +58,14 @@ uvm_image:
 	mv	a0, \mem
 	li	a1, 0
 	li	a7, 1
+	ecall
+	want	0
+	.endm
+	.macro	resize mem, pages
+	li	a0, 0
+	mv	a1, \mem
+	li	a2, \pages
+	li	a7, 34
 	ecall
 	want	0
 	.endm
@@ -148,6 +156,11 @@ uvm_toggle:
 1:	map	s3, 8, UVM_C, 3
 	li	t0, UVM_C + 2 * 4096
 	ld	t1, 0(t0)
+	resize	s3, 0
+	resize	s3, 8
+	li	t0, UVM_C + 7 * 4096
+	ld	a0, 0(t0)
+	want	0
 	unmap	8, UVM_C
 	li	a0, UVM_TOGGLE
 	mv	a1, s11
@@ -201,6 +214,63 @@ uvm_storm:
 	bnez	t1, 1b
 	li	a0, UVM_STORM
 	li	a2, UVM_E_PAGES
+
+	j	done
+
+	/*
+	 * A function that two other threads call gets a new first instruction, li a0, n; once
+	 * SYNC_ICACHE has returned, n is told (LLD-01.3 §8.5). No one calls it while it is stored to:
+	 * QEMU drops a page's translations before the store and not after it, so a core that translates
+	 * between the two runs the old code, whatever fence.i it executes.
+	 */
+uvm_patch:
+	begin
+	li	s4, UVM_F_NOW
+	li	s6, 1
+	li	s7, 0
+1:	ld	t0, 8(s4)
+	bne	t0, s7, 1b
+	fence	r, rw
+	li	t0, UVM_F
+	slli	t1, s6, 20
+	addi	t1, t1, 0x513
+	sw	t1, 0(t0)
+	li	a0, 6
+	mv	a1, s0
+	li	a2, UVM_G
+	li	a3, 4
+	li	a7, 34
+	ecall
+	want	0
+	fence	rw, w
+	sd	s6, 0(s4)
+	addi	s7, s7, 2
+	addi	s6, s6, 1
+	bleu	s6, s2, 1b
+	li	a0, UVM_PATCH
+	mv	a2, s2
+	j	done
+
+	/* Calls it once for each n told, and says so: it returns n. */
+uvm_caller:
+	begin
+	li	s4, UVM_F_NOW
+	li	s5, UVM_G
+	li	s6, 0
+1:	ld	s7, 0(s4)
+	beq	s7, s6, 1b
+	fence	r, rw
+	jalr	s5
+	xor	t6, a0, s7
+	snez	t6, t6
+	add	s11, s11, t6
+	mv	s6, s7
+	addi	t0, s4, 8
+	li	t1, 1
+	amoadd.d.rl	zero, t1, (t0)
+	bltu	s6, s2, 1b
+	li	a0, UVM_CALLER
+	li	a2, 1
 
 done:
 	mv	a1, s11

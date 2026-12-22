@@ -69,13 +69,15 @@ template <MemWorld W, class A> struct PageIndex {
 		return true;
 	}
 
-	// One step of the index's end: at most kPageUnits entries from `cursor` on, pages and emptied
-	// nodes given back. True: nothing is left, and root is kNoPfn.
-	static bool drop_step(Pfn& root, u8 height, u64& cursor, A& frames)
+	// One step of a cut: at most kPageUnits entries from `cursor` on, which starts at `floor`;
+	// pages and the nodes that hold nothing below `floor` are given back. True: nothing is left
+	// from `floor` on; at floor 0 the root is gone too. `pages` counts the pages.
+	static bool drop_step(Pfn& root, u8 height, u64& cursor, A& frames, u64 floor, u64& pages)
 	{
+		const u64 end = u64{1} << (kFanoutBits * height);
 		Pfn path[4]{};
 		for (u32 units = 0; units < kPageUnits; units++) {
-			if (root == kNoPfn) {
+			if (root == kNoPfn || cursor >= end) {
 				return true;
 			}
 			u8 l = height;
@@ -87,12 +89,14 @@ template <MemWorld W, class A> struct PageIndex {
 			if (below != kNoPfn) {
 				W::node_store(path[l], digit(cursor, l), 0);
 				frames.give(below);
+				pages++; // a level above 1 stops at holes only
 			}
 			// On to the next entry of this node; out of a node at its last.
 			const u64 span = u64{1} << (kFanoutBits * (l - 1U));
 			const u64 at = cursor;
 			cursor = (cursor | (span - 1)) + 1;
-			while (digit(at, l) == kFanout - 1) {
+			while (digit(at, l) == kFanout - 1 &&
+			       (at & ~((u64{1} << (kFanoutBits * l)) - 1)) >= floor) {
 				frames.give(path[l]);
 				if (l == height) {
 					root = kNoPfn;
@@ -102,7 +106,7 @@ template <MemWorld W, class A> struct PageIndex {
 				W::node_store(path[l], digit(at, l), 0);
 			}
 		}
-		return root == kNoPfn;
+		return root == kNoPfn || cursor >= end;
 	}
 };
 

@@ -124,7 +124,7 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | M6.objects | `Zero`, `Eager`, `Exec` objects; mappings; `vm_*`; the plain fault path | L | M3.shoot, M5.threads, M5.calls, M5.reclaim | LLD-02.4 |
-| [ ] | M6.faults | Resize, seal, prefill, the mapping walk, `SYNC_ICACHE` | M | M6.objects | LLD-02.4 |
+| [x] | M6.faults | Resize, seal, prefill, the mapping walk, `SYNC_ICACHE` | M | M6.objects | LLD-02.4 |
 | [ ] | M6.slice | `mem SLICE` (bootfs files as bounded `Memory`) | S | M6.objects, M1.bootfs | LLD-02.4 §4.9, LLD-01.7 |
 | [ ] | M6.spawn | A user-side loader: `domain_create`, a sliced ELF mapped into the child, its stack, data and message page, `thread_create`/`thread_start`, start handles; every two-domain test needs it | M | M6.faults, M5.first | LLD-01.7 §4.5 |
 | [ ] | M6.tlbstress | `tlb_stress_qemu`: threads of one domain on every core map, write, unmap and remap (Sv39 and Sv48, Svinval on and off) | S | M6.faults, M3.done, M5.sched | LLD-01.5 §8 |
@@ -297,7 +297,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-9 | closed | M2.barriers | Crucible-Host's cache operations go to a hook with a simple log; LLD-01.8's recorder and DMA model replace it, and the cache-model test of LLD-01.3 §8.4 runs against them. Done: the recorder and `DmaModel` replaced the hook; the Stream and libdriver half of §8.4 is D-10's | M2.host |
 | D-10 | open | M2.barriers | The non-coherent virtio handover recorder and its QEMU test (LLD-01.3 §8.4) | M9.virtio |
 | D-11 | open | M2.barriers | The K1 board tests: PDMA copy and the weaker fence (LLD-01.3 §8.4, Q-LLD-01.3.1), and the litmus runner's board results | P2.k1 |
-| D-12 | open | M2.barriers | Instruction-fetch sync across harts: the shootdown's `ICACHE` flag, `mem SYNC_ICACHE`, and the cross-hart code patch test (LLD-01.3 §4.9, §8.5) | M6.faults |
+| D-12 | closed | M2.barriers | Instruction-fetch sync across harts: the shootdown's `ICACHE` flag, `mem SYNC_ICACHE`, and the cross-hart code patch test (LLD-01.3 §4.9, §8.5) | M6.faults |
 | D-13 | closed | M2.barriers | Rule A-2 (every atomic names its order, no `seq_cst`) at the source level: the clang-tidy check `kaos-atomic-explicit-order` (LLD-01.3 §4.4) | B.checks |
 | D-14 | closed | M1.frames | The kernel's frame world (records through `KVA_FRAMES`, frames through the direct map); `boot_alloc_init` with the exclusion list from the boot facts; `frame_table_map` through the kernel mapping, `frame_table_fill`, closing the boot allocator; `g_mags` and the panicking wrappers (LLD-02.4 §4.1, §5.2) | M1.ktables |
 | D-15 | closed | M1.frames | `frames_total` and `frames_free` in the support page with `K.60`'s sequence protocol (LLD-02.4 §4.1 step 4) | M5.calls |
@@ -380,3 +380,4 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-92 | open | M5.calls | `thread_create`'s message page (`msg_memory`, `msg_page`): `UNSUPPORTED` until then (LLD-02.1 §4.2, LLD-02.2) | M7.call |
 | D-93 | open | M5.calls | `log_write` into the log ring, not straight to the console (LLD-02.7) | M10.panic |
 | D-94 | open | M6.objects | The frames of a domain's capability table charged to it (LLD-02.3 §3.5, LLD-02.4 §4.14) | M6.spawn |
+| D-95 | open | M6.faults | The cross-hart code patch test with harts calling the function while it is stored to, and its control without the IPI (LLD-01.3 §8.5): QEMU's translator gets this wrong | P2.k1 |

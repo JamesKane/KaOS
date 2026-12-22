@@ -95,6 +95,7 @@ class HostKernel
 			}
 		}
 		static bool unmap_all(core::object::DomainSlot& d) { return Vm::teardown_step(d); }
+		static void step_abandon(core::sched::ThreadSlot& t) { Vm::step_abandon(t); }
 		static uint64_t vec_frames() { return g->vec_frames(); }
 		static obj::Kernel<W, core::object::Kinds<W>>& objects() { return g->kernel; }
 		static uint64_t context_alloc() { return g->frame_alloc(); }

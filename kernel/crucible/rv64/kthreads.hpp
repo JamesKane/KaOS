@@ -55,6 +55,7 @@ struct KernelPlatform {
 	static FrameTables tables() { return {}; }
 	static KernelTlb& tlb() { return g_tlb; }
 	static bool unmap_all(core::object::DomainSlot& d);
+	static void step_abandon(ThreadSlot& t);
 
 	static void domain_empty(core::object::DomainSlot&) {} // the reap is M11's
 

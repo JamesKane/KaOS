@@ -24,6 +24,7 @@
 #include <kaos/object/kernel.hpp>
 #include <kaos/object/lock.hpp>
 #include <mm/tlb.hpp>
+#include <utility>
 
 namespace kaos::core::vm {
 
@@ -46,6 +47,17 @@ concept VmPlatform = mem::MemWorld<typename P::F> && requires(uint32_t domain, i
 inline constexpr bool kFlawEarlyFree = true;
 #else
 inline constexpr bool kFlawEarlyFree = false;
+#endif
+
+#ifdef KAOS_VM_FLAW_SIZE_FIRST // the control: a shrink stores its size before its last step
+inline constexpr bool kFlawSizeFirst = true;
+#else
+inline constexpr bool kFlawSizeFirst = false;
+#endif
+#ifdef KAOS_VM_FLAW_NO_PREFILL // the control: sealing leaves the mappings' entries to faults
+inline constexpr bool kFlawNoPrefill = true;
+#else
+inline constexpr bool kFlawNoPrefill = false;
 #endif
 
 template <VmPlatform P> class Vm
@@ -116,6 +128,12 @@ template <VmPlatform P> class Vm
 		}
 		return s;
 	}
+	// The frame of a page that is there: of an object whose pages stay (Eager, Exec, sealed).
+	static Pfn page_at(MemorySlot& m, uint64_t page)
+	{
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		return Index::lookup(m.root, m.height, page);
+	}
 	static bool filled(const MemorySlot& m)
 	{
 		return (m.backing != Backing::Eager && m.backing != Backing::Exec) || m.resident == m.size;
@@ -137,6 +155,133 @@ template <VmPlatform P> class Vm
 	}
 	// Gives back the reference `create` gave.
 	static void abandon(const ObjRef& r) { P::objects().release_ref(at(r).header, r.gen); }
+
+	// What a thread's call had begun when it ended without its last step (§4.10).
+	static void step_abandon(sched::ThreadSlot& t)
+	{
+		const ObjRef r{t.step_index, uint8_t(obj::Kind::memory), {}, t.step_gen};
+		const sched::StepKind kind = std::exchange(t.step_kind, sched::StepKind::None);
+		if (kind == sched::StepKind::Create) {
+			abandon(r);
+		} else if (kind == sched::StepKind::Operate) {
+			Pinned p;
+			if (pin(r, p)) {
+				MemorySlot& m = memory_of(*p.obj);
+				const ObjectGuard g(&m.header.lock, obj::kRankObject);
+				if (shrinking(m)) {
+					m.shrink_to = m.size; // the pages already gone are holes
+				}
+				end_op(m);
+			}
+		}
+	}
+
+	// ---- §4.10, §4.11, §4.8: the step operations
+	// -------------------------------------------------
+
+	// One step of RESIZE. `mine`: an earlier step of this call has set `op`.
+	static uint32_t resize(MemorySlot& m, uint64_t pages, bool mine, uint64_t& old)
+	{
+		{
+			const ObjectGuard g(&m.header.lock, obj::kRankObject);
+			old = m.size;
+			if (!mine) {
+				if ((m.mflags & kMemResizable) == 0) {
+					return KAOS_INVALID;
+				}
+				if (pages > m.max) {
+					return KAOS_OUT_OF_RANGE;
+				}
+				if (m.op != Op::None) {
+					return KAOS_BUSY;
+				}
+				m.shrink_to = pages;
+				if (pages >= m.size) {
+					m.size = pages;
+					return KAOS_OK;
+				}
+				if (kFlawSizeFirst) {
+					m.size = pages;
+				}
+				begin_walk(m, Op::ShrinkMaps, pages);
+			} else if (!shrinking(m) || pages != m.shrink_to) {
+				return KAOS_INVALID; // someone changed the call's arguments under it
+			}
+		}
+		// No fault puts a page at shrink_to or above back, so these ends stay the ends.
+		if (m.op == Op::ShrinkMaps) {
+			uint32_t s = KAOS_OK;
+			if (walk(m, pages, s,
+			         [](DomainSlot& d, const MapRecord& r, MemorySlot&, uint64_t& page) {
+				         const uint64_t from = r.va + (page - r.first) * mem::kPageSize;
+				         page += (unmap_leaves(d, from, r.end() - from) - from) / mem::kPageSize;
+				         return uint32_t{KAOS_OK};
+			         })) {
+				const ObjectGuard g(&m.header.lock, obj::kRankObject);
+				m.op = Op::ShrinkDrop;
+				m.op_page = pages;
+			}
+			return kAgain;
+		}
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		Frames frames{owner_of(m)};
+		uint64_t dropped = 0;
+		const bool done = Index::drop_step(m.root, m.height, m.op_page, frames, pages, dropped);
+		m.resident -= dropped;
+		if (!done) {
+			return kAgain;
+		}
+		m.size = pages;
+		end_op(m);
+		return KAOS_OK;
+	}
+
+	// One step of SEAL. NO_MEMORY before every page is there: not sealed, what was added stays.
+	// After that the object is sealed, and a SEAL that could not fill a mapping may be repeated.
+	static uint32_t seal(MemorySlot& m, bool mine)
+	{
+		{
+			const ObjectGuard g(&m.header.lock, obj::kRankObject);
+			if (!mine) {
+				if (m.backing != Backing::Zero && m.backing != Backing::Eager) {
+					return KAOS_INVALID;
+				}
+				if ((m.mflags & (unsigned{kMemSealed} | kMemUnfilled)) == kMemSealed) {
+					return KAOS_OK;
+				}
+				if (m.op != Op::None) {
+					return KAOS_BUSY;
+				}
+				if ((m.mflags & kMemSealed) != 0) {
+					begin_walk(m, Op::SealFill, 0);
+				} else {
+					m.op = Op::SealBack;
+					m.op_page = 0;
+				}
+			}
+			if (m.op == Op::SealBack) {
+				return back_step(m);
+			}
+			if (m.op != Op::SealFill) {
+				return KAOS_INVALID;
+			}
+		}
+		uint32_t s = KAOS_OK;
+		const bool done =
+		    kFlawNoPrefill ||
+		    walk(m, 0, s, [](DomainSlot& d, const MapRecord& r, MemorySlot& o, uint64_t& page) {
+			    return fill_range(d, r, o, page);
+		    });
+		if (!done && s == KAOS_OK) {
+			return kAgain;
+		}
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		if (s == KAOS_OK) {
+			m.mflags &= uint8_t(~unsigned{kMemUnfilled});
+		}
+		end_op(m);
+		return s;
+	}
 
 	static uint64_t abi_flags(const MemorySlot& m)
 	{
@@ -176,8 +321,9 @@ template <VmPlatform P> class Vm
 
 	// Maps `pages` pages of `target` from `first` on, at `hint` if `fixed`, else in the first gap
 	// at or above it. The caller has checked prot_ok, and that the handle's rights cover `prot`.
+	// `prefill`: the target is sealed, so the caller goes on with map_fill.
 	static uint32_t map(DomainSlot& d, Pinned& target, uint64_t first, uint64_t pages,
-	                    uint64_t hint, bool fixed, uint8_t prot, uint64_t& va)
+	                    uint64_t hint, bool fixed, uint8_t prot, uint64_t& va, bool& prefill)
 	{
 		const uint64_t most = (window_end(d) - crucible::layout::USER_BASE) / mem::kPageSize;
 		if (pages == 0 || pages > most || hint % mem::kPageSize != 0 ||
@@ -191,11 +337,46 @@ template <VmPlatform P> class Vm
 		if (const Status s = P::objects().add_ref(m.header); s != Status::ok) {
 			return uint32_t(s);
 		}
-		const uint32_t s = map_locked(d, target, first, pages, hint, fixed, prot, va);
+		const uint32_t s = map_locked(d, target, first, pages, hint, fixed, prot, va, prefill);
 		if (s != KAOS_OK) {
 			P::objects().release_ref(m.header, target.gen);
 		}
 		return s;
+	}
+
+	// One step of a new mapping's entries, from `at` on, up to `end`.
+	static uint32_t map_fill(DomainSlot& d, Pinned& target, uint64_t& at, uint64_t end)
+	{
+		if (kFlawNoPrefill) {
+			return KAOS_OK;
+		}
+		const SpaceGuard g(&d.space_lock, obj::kRankSpace);
+		const Idx n = first_over(d, at);
+		if (n == 0 || rec(d, n).va >= end) {
+			return KAOS_OK;
+		}
+		const MapRecord& r = rec(d, n);
+		if (r.target.index != index_of(*target.obj) || r.target.gen != target.gen) {
+			return KAOS_OK; // another thread has unmapped it and mapped something else
+		}
+		uint64_t page = r.first + (at > r.va ? (at - r.va) / mem::kPageSize : 0);
+		const uint32_t s = fill_range(d, r, memory_of(*target.obj), page);
+		at = r.va + (page - r.first) * mem::kPageSize;
+		return s != KAOS_OK ? s : at >= end ? uint32_t{KAOS_OK} : kAgain;
+	}
+
+	// §4.10's SYNC_ICACHE: every core that runs the space fetches what was stored before now.
+	static uint32_t sync_range(DomainSlot& d, uint64_t va, uint64_t length)
+	{
+		const uint64_t end = window_end(d);
+		if (va > end || length > end - va) {
+			return KAOS_INVALID;
+		}
+		if (length != 0) {
+			const SpaceGuard g(&d.space_lock, obj::kRankSpace);
+			sync_icache(d.space);
+		}
+		return KAOS_OK;
 	}
 
 	// One step. `resumed`: an earlier step has unmapped something, so nothing left is the end.
@@ -361,7 +542,8 @@ template <VmPlatform P> class Vm
 	{
 		MemorySlot& m = memory_of(o);
 		Frames frames{owner_of(m)};
-		return Index::drop_step(m.root, m.height, o.cursor, frames);
+		uint64_t pages = 0;
+		return Index::drop_step(m.root, m.height, o.cursor, frames, 0, pages);
 	}
 	// A zeroed frame at `page`, under the object's lock.
 	static Pfn add_page(MemorySlot& m, uint64_t page)
@@ -464,17 +646,19 @@ template <VmPlatform P> class Vm
 		rec(d, n).link.left = d.map_free;
 		d.map_free = n;
 	}
-	// At the head of its target's list; the target's lock is held.
-	static void link_target(DomainSlot& d, Idx n, MemorySlot& m)
+	// At the head of its target's list, before any walk's cursor, or after `prev` (whose other half
+	// it is: a walk that has yet to reach one has yet to reach both). The target's lock is held.
+	static void link_target(DomainSlot& d, Idx n, MemorySlot& m, uint64_t prev = 0)
 	{
 		MapRecord& r = rec(d, n);
 		const uint64_t id = map_id(index_of(d.header), n);
-		r.obj_prev = 0;
-		r.obj_next = m.maps_head;
-		if (m.maps_head != 0) {
-			rec(m.maps_head).obj_prev = id;
+		uint64_t& from = prev != 0 ? rec(prev).obj_next : m.maps_head;
+		r.obj_prev = prev;
+		r.obj_next = from;
+		if (from != 0) {
+			rec(from).obj_prev = id;
 		}
-		m.maps_head = id;
+		from = id;
 		m.maps_count++;
 	}
 	static void unlink_target(MapRecord& r)
@@ -485,7 +669,12 @@ template <VmPlatform P> class Vm
 		}
 		MemorySlot& m = memory_of(*p.obj);
 		const ObjectGuard g(&m.header.lock, obj::kRankObject);
-		(r.obj_prev != 0 ? rec(r.obj_prev).obj_next : m.maps_head) = r.obj_next;
+		uint64_t& from = r.obj_prev != 0 ? rec(r.obj_prev).obj_next : m.maps_head;
+		if (m.op_cursor == from) { // a walk was to go on here
+			m.op_cursor = r.obj_next;
+			m.op_page = 0;
+		}
+		from = r.obj_next;
 		if (r.obj_next != 0) {
 			rec(r.obj_next).obj_prev = r.obj_prev;
 		}
@@ -509,7 +698,7 @@ template <VmPlatform P> class Vm
 	}
 
 	static uint32_t map_locked(DomainSlot& d, Pinned& target, uint64_t first, uint64_t pages,
-	                           uint64_t hint, bool fixed, uint8_t prot, uint64_t& va)
+	                           uint64_t hint, bool fixed, uint8_t prot, uint64_t& va, bool& prefill)
 	{
 		constexpr uint64_t base = crucible::layout::USER_BASE;
 		const uint64_t len = pages * mem::kPageSize;
@@ -551,6 +740,8 @@ template <VmPlatform P> class Vm
 		MemorySlot& m = memory_of(*target.obj);
 		const ObjectGuard og(&m.header.lock, obj::kRankObject);
 		link_target(d, n, m);
+		// Under the lock SEAL sets the flag in: its walk fills this one, or map_fill does.
+		prefill = (m.mflags & kMemSealed) != 0;
 		return KAOS_OK;
 	}
 
@@ -581,7 +772,7 @@ template <VmPlatform P> class Vm
 		if (alive) {
 			MemorySlot& m = memory_of(*p.obj);
 			const ObjectGuard g(&m.header.lock, obj::kRankObject);
-			link_target(d, n2, m);
+			link_target(d, n2, m, map_id(index_of(d.header), n));
 		}
 		return KAOS_OK;
 	}
@@ -598,15 +789,31 @@ template <VmPlatform P> class Vm
 		return s;
 	}
 
+	// One step's entries gone from [va, va + len), then from every TLB, then their units given
+	// back. Where to go on. Whole leaves: no split, nothing to allocate.
+	static uint64_t unmap_leaves(DomainSlot& d, uint64_t va, uint64_t len)
+	{
+		auto&& ph = P::phys();
+		auto&& al = P::tables();
+		sv::Gather batch; // NOLINT(cppcoreguidelines-pro-type-member-init): its own rule
+		const sv::StepResult step = sv::unmap(d.space, ph, al, va, len, batch);
+		if (kFlawEarlyFree) {
+			for (uint32_t i = 0; i < batch.n_leaf_frames; i++) {
+				mem::map_unref<F>(mem::pfn_of(batch.leaf_frames[i]));
+			}
+			batch.n_leaf_frames = 0;
+		}
+		P::tlb().finish(batch, al, d.space.domain,
+		                [](uint64_t e) { mem::map_unref<F>(mem::pfn_of(e)); });
+		return step.next;
+	}
+
 	// Unmaps from the first records in [va, end) on: at most UNMAP_STEP_LEAVES pages and
 	// Released's records.
 	static uint32_t unmap_step(DomainSlot& d, uint64_t va, uint64_t end, bool resumed,
 	                           Released& gone)
 	{
 		const SpaceGuard g(&d.space_lock, obj::kRankSpace);
-		auto&& ph = P::phys();
-		auto&& al = P::tables();
-		sv::Gather batch; // NOLINT(cppcoreguidelines-pro-type-member-init): its own rule
 		// Cut the records at the range's ends first: that alone can fail, with nothing unmapped.
 		for (const uint64_t cut : {va, end}) {
 			const Idx n = resumed ? 0 : first_over(d, cut);
@@ -635,20 +842,11 @@ template <VmPlatform P> class Vm
 				}
 			}
 			MapRecord& r = rec(d, n);
-			const sv::StepResult step =
-			    sv::unmap(d.space, ph, al, r.va, r.end() - r.va, batch); // whole leaves: no split
-			if (kFlawEarlyFree) {
-				for (uint32_t i = 0; i < batch.n_leaf_frames; i++) {
-					mem::map_unref<F>(mem::pfn_of(batch.leaf_frames[i]));
-				}
-				batch.n_leaf_frames = 0;
-			}
-			P::tlb().finish(batch, al, d.space.domain,
-			                [](uint64_t e) { mem::map_unref<F>(mem::pfn_of(e)); });
-			if (step.next < r.end()) { // more of it next time: it keeps what is left
-				r.first += (step.next - r.va) / mem::kPageSize;
-				r.pages -= (step.next - r.va) / mem::kPageSize;
-				r.va = step.next;
+			const uint64_t next = unmap_leaves(d, r.va, r.end() - r.va);
+			if (next < r.end()) { // more of it next time: it keeps what is left
+				r.first += (next - r.va) / mem::kPageSize;
+				r.pages -= (next - r.va) / mem::kPageSize;
+				r.va = next;
 				return kAgain;
 			}
 			unlink_target(r);
@@ -696,7 +894,155 @@ template <VmPlatform P> class Vm
 		return KAOS_OK;
 	}
 
+	// ---- The walk of an object's mappings (§4.10) ----------------------------------------------
+
+	static bool shrinking(const MemorySlot& m)
+	{
+		return m.op == Op::ShrinkMaps || m.op == Op::ShrinkDrop;
+	}
+	static void begin_walk(MemorySlot& m, Op op, uint64_t from)
+	{
+		m.op = op;
+		m.op_cursor = m.maps_head;
+		m.op_page = from;
+	}
+	static void end_op(MemorySlot& m)
+	{
+		m.op = Op::None;
+		m.op_cursor = 0;
+		m.op_page = 0;
+	}
+
+	// One step: `f(domain, record, m, page)` for the mappings from op_cursor on, each from its
+	// first page at or above `from`; f moves `page` on, up to the record's end. True: past the last
+	// mapping. An `s` other than OK ends the step.
+	//
+	// The lock order is domain before object, so the object's lock is let go between: the pin keeps
+	// the domain, and whoever unlinks the record at the cursor moves the cursor on. A mapping made
+	// meanwhile is at the head, before the cursor, and made as the operation wants it.
+	template <class Fn> static bool walk(MemorySlot& m, uint64_t from, uint32_t& s, Fn&& f)
+	{
+		for (uint32_t i = 0; i < kWalkUnits; i++) {
+			Pinned who; // unpinned last, with no lock held
+			uint64_t id = 0;
+			ObjRef in{};
+			{
+				const ObjectGuard g(&m.header.lock, obj::kRankObject);
+				id = m.op_cursor;
+				if (id == 0) {
+					return true;
+				}
+				// A record that is linked keeps its domain's slot.
+				in = {uint32_t(id >> 32), uint8_t(obj::Kind::domain), {}, 0};
+				in.gen = obj::generation(
+				    W::load(&P::objects().header(in.kind, in.index).state, Order::relaxed));
+			}
+			if (!pin(in, who)) { // a dying domain takes its own mappings down
+				const ObjectGuard g(&m.header.lock, obj::kRankObject);
+				if (m.op_cursor == id) {
+					m.op_cursor = rec(id).obj_next;
+					m.op_page = 0;
+				}
+				continue;
+			}
+			DomainSlot& d = object::domain_of(*who.obj);
+			const SpaceGuard g(&d.space_lock, obj::kRankSpace);
+			uint64_t page = 0;
+			{
+				const ObjectGuard og(&m.header.lock, obj::kRankObject);
+				if (m.op_cursor != id) {
+					continue;
+				}
+				page = m.op_page;
+			}
+			const MapRecord& r = rec(id); // linked, and stays so under the domain's lock
+			page = page > r.first ? page : r.first;
+			page = page > from ? page : from;
+			const uint64_t end = r.first + r.pages;
+			if (page < end) {
+				s = f(d, r, m, page);
+			}
+			const ObjectGuard og(&m.header.lock, obj::kRankObject);
+			if (page >= end) {
+				m.op_cursor = r.obj_next;
+				page = 0;
+			}
+			m.op_page = page;
+			if (s != KAOS_OK || page != 0) {
+				return false;
+			}
+		}
+		return false;
+	}
+	static constexpr uint32_t kWalkUnits = 16; // mappings a step
+
+	// One step of the pages a sealed object must have. The lock is held.
+	static uint32_t back_step(MemorySlot& m)
+	{
+		for (uint32_t i = 0; i < mem::kPageUnits && m.op_page < m.size; i++, m.op_page++) {
+			if (Index::lookup(m.root, m.height, m.op_page) == mem::kNoPfn &&
+			    add_page(m, m.op_page) == mem::kNoPfn) {
+				end_op(m);
+				return KAOS_NO_MEMORY;
+			}
+		}
+		if (m.op_page == m.size) {
+			m.mflags = uint8_t((m.mflags & ~unsigned{kMemResizable}) | kMemSealed | kMemUnfilled);
+			begin_walk(m, Op::SealFill, 0);
+		}
+		return kAgain;
+	}
+
+	// One step of a record's entries, from `page` of its target on. The domain's lock is held.
+	static uint32_t fill_range(DomainSlot& d, const MapRecord& r, MemorySlot& m, uint64_t& page)
+	{
+		auto&& ph = P::phys();
+		uint32_t s = KAOS_OK;
+		{
+			const ObjectGuard g(&m.header.lock, obj::kRankObject);
+			const uint64_t most = r.first + r.pages, end = most < m.size ? most : m.size;
+			for (uint32_t i = 0; i < mem::kPageUnits && page < end && s == KAOS_OK; i++) {
+				const uint64_t va = r.va + (page - r.first) * mem::kPageSize;
+				if (!sv::translate(d.space, ph, va).ok) {
+					s = map_page(d, r, m, page, va);
+				}
+				page += s == KAOS_OK;
+			}
+			if (page >= end && s == KAOS_OK) {
+				page = most; // no page is there, nor will be, above a sealed object's size
+			}
+		}
+		if ((r.prot & sv::ProtX) != 0) {
+			sync_icache(d.space);
+		}
+		return s;
+	}
+
 	// ---- One page ------------------------------------------------------------------------------
+
+	// The entry at `va`, where there is none, for `page`: filled if it is a hole.
+	static uint32_t map_page(DomainSlot& d, const MapRecord& r, MemorySlot& m, uint64_t page,
+	                         uint64_t va)
+	{
+		auto&& ph = P::phys();
+		auto&& al = P::tables();
+		Pfn p = Index::lookup(m.root, m.height, page);
+		if (p == mem::kNoPfn) {
+			p = add_page(m, page);
+			if (p == mem::kNoPfn) {
+				return KAOS_NO_MEMORY;
+			}
+		}
+		if (!mem::map_ref<F>(p)) {
+			return KAOS_LIMIT;
+		}
+		if (sv::map(d.space, ph, al, va, mem::pa_of(p), mem::kPageSize, r.prot, sv::Attr(r.attr),
+		            sv::MAP_NO_LARGE, false) != sv::Status::ok) {
+			mem::map_unref<F>(p); // the object still holds it
+			return KAOS_NO_MEMORY;
+		}
+		return KAOS_OK;
+	}
 
 	static Fault fill(DomainSlot& d, const MapRecord& r, MemorySlot& m, uint64_t page_va)
 	{
@@ -714,22 +1060,8 @@ template <VmPlatform P> class Vm
 			(void)P::tlb().fix_spurious(d.space, ph, page_va, false, false); // this core's entry
 			return Fault::Resolved;
 		}
-		Pfn p = Index::lookup(m.root, m.height, page);
-		if (p == mem::kNoPfn) {
-			p = add_page(m, page);
-			if (p == mem::kNoPfn) {
-				return Fault::NoMemory;
-			}
-		}
-		if (!mem::map_ref<F>(p)) {
-			return Fault::Bus;
-		}
-		if (sv::map(d.space, ph, al, page_va, mem::pa_of(p), mem::kPageSize, r.prot,
-		            sv::Attr(r.attr), sv::MAP_NO_LARGE, false) != sv::Status::ok) {
-			mem::map_unref<F>(p); // the object still holds it
-			return Fault::NoMemory;
-		}
-		return Fault::Resolved;
+		const uint32_t s = map_page(d, r, m, page, page_va);
+		return s == KAOS_OK ? Fault::Resolved : s == KAOS_LIMIT ? Fault::Bus : Fault::NoMemory;
 	}
 
 	// Every core that may run the space fetches what was stored before now; one that joins it later

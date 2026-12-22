@@ -132,6 +132,10 @@ bool KernelPlatform::unmap_all(core::object::DomainSlot& d)
 {
 	return KernelVm::teardown_step(d);
 }
+void KernelPlatform::step_abandon(ThreadSlot& t)
+{
+	KernelVm::step_abandon(t);
+}
 
 bool KernelPlatform::copy_in(void* k, u64 va, u64 n)
 {

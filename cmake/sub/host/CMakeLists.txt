@@ -504,7 +504,9 @@ target_compile_definitions(calls_test PRIVATE KAOS_ABI_TESTS="${S}/tests/abi")
 # ---- M6.objects: memory objects, mappings and faults on Crucible-Host (LLD-02.4 §8.1). ----
 kaos_add_ktest(vm_test SOURCES ${S}/tests/host/core/vm_test.cpp LIBS kaos_core_host LABELS h1)
 foreach(c "early-free;KAOS_VM_FLAW_EARLY_FREE;shootdown_before_free;a core could still reach a freed frame"
-          "no-undo;KAOS_MEM_FLAW_NO_UNDO;count_limit;a refused count stayed")
+          "no-undo;KAOS_MEM_FLAW_NO_UNDO;count_limit;a refused count stayed"
+          "size-first;KAOS_VM_FLAW_SIZE_FIRST;shrink_killed;a page came back with what it held"
+          "no-prefill;KAOS_VM_FLAW_NO_PREFILL;sealed_after_destroy;a sealed page would fault")
   list(POP_FRONT c name def case regex)
   add_executable(vm_test_flaw_${name} ${S}/tests/host/core/vm_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
   target_link_libraries(vm_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)

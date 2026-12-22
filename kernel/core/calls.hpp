@@ -9,9 +9,10 @@
 // A copy out has no effect before it that would need undoing: only calls that change nothing else
 // write to user memory.
 //
-// A call that goes by steps (mem_create with EAGER, vm_unmap, vm_protect) puts the pc back on its
-// ecall between them, with its arguments as they were (§4.6): the thread can be preempted or killed
-// there. What it has done is in its slot (step_*).
+// A call that goes by steps (mem_create with EAGER, vm_map of sealed memory, vm_unmap, vm_protect,
+// mem's RESIZE and SEAL) puts the pc back on its ecall between them, with its arguments as they
+// were (§4.6): the thread can be preempted or killed there. What it has done is in its slot
+// (step_*).
 #pragma once
 
 #include "enter.hpp"
@@ -70,9 +71,8 @@ template <CallPlatform P> class Calls
 			return;
 		}
 		t.step_cursor = 0;
-		if (t.step_index != 0) { // refused before its last step
-			Vm::abandon({t.step_index, uint8_t(Kind::memory), {}, t.step_gen});
-			t.step_index = 0;
+		if (t.step_kind != StepKind::None) { // refused before its last step
+			Vm::step_abandon(t);
 		}
 		answer(f, r.status, r.r1, r.r2, r.r3, r.r4);
 		// The answer is in the frame before anything can save or resume it.
@@ -90,6 +90,7 @@ template <CallPlatform P> class Calls
 	using Kernel = std::remove_cvref_t<decltype(P::objects())>;
 	using Pinned = typename Kernel::Pinned;
 	using Kind = obj::Kind;
+	using StepKind = sched::StepKind;
 	using Status = obj::Status;
 	using Guard = obj::TicketGuard<W>;
 
@@ -168,6 +169,8 @@ template <CallPlatform P> class Calls
 			return sched_ctl(t, a);
 		case KAOS_SYS_THREAD_CTL:
 			return thread_ctl(t, a);
+		case KAOS_SYS_MEM:
+			return mem_ctl(t, a);
 		default:
 			return KAOS_UNSUPPORTED;
 		}
@@ -250,7 +253,7 @@ template <CallPlatform P> class Calls
 			return s;
 		}
 		vm::ObjRef r{t.step_index, uint8_t(Kind::memory), {}, t.step_gen};
-		if (r.index == 0) {
+		if (t.step_kind == StepKind::None) {
 			if (const Status s = Vm::create(t.domain, a.a0, a.a1, a.a2, P::koids(core), r);
 			    s != Status::ok) {
 				return s;
@@ -258,18 +261,15 @@ template <CallPlatform P> class Calls
 		}
 		vm::MemorySlot& m = Vm::at(r);
 		if (!Vm::filled(m)) {
+			begin_step(t, StepKind::Create, r.index, r.gen); // dispatch abandons it if this fails
 			if (!Vm::fill_step(m)) {
-				t.step_index = 0;
-				Vm::abandon(r);
 				return KAOS_NO_MEMORY;
 			}
 			if (!Vm::filled(m)) {
-				t.step_index = r.index;
-				t.step_gen = r.gen;
 				return vm::kAgain;
 			}
 		}
-		t.step_index = 0;
+		t.step_kind = StepKind::None;
 		uint64_t h = 0;
 		const Status s = k().install(table(t), m.header, r.gen, Vm::rights_of(a.a1), false, h);
 		if (s != Status::ok) {
@@ -294,10 +294,81 @@ template <CallPlatform P> class Calls
 		if (!Vm::prot_ok(prot)) {
 			return KAOS_INVALID;
 		}
-		uint64_t va = 0;
-		const uint32_t s = Vm::map(object::domain_of(*d.obj), m, a.a2, a.a3, a.a4,
-		                           (a.a5 & KAOS_MAP_FIXED) != 0, uint8_t(prot), va);
-		return {s, va};
+		object::DomainSlot& into = object::domain_of(*d.obj);
+		if (t.step_kind == StepKind::None) {
+			uint64_t va = 0;
+			bool prefill = false;
+			const uint32_t s = Vm::map(into, m, a.a2, a.a3, a.a4, (a.a5 & KAOS_MAP_FIXED) != 0,
+			                           uint8_t(prot), va, prefill);
+			if (s != KAOS_OK || !prefill) {
+				return {s, va};
+			}
+			begin_step(t, StepKind::MapFill, 0, va);
+			t.step_cursor = va;
+		}
+		// Sealed: a touch must never want for a page, nor for a table to put it in (K.51).
+		const uint64_t va = t.step_gen;
+		if (t.step_kind == StepKind::MapFill) {
+			const uint32_t s = Vm::map_fill(into, m, t.step_cursor, va + a.a3 * mem::kPageSize);
+			if (s == KAOS_OK) {
+				t.step_kind = StepKind::None;
+				return {s, va};
+			}
+			if (s != vm::kAgain) {
+				t.step_kind = StepKind::MapUndo;
+				t.step_cursor = s;
+			}
+			return vm::kAgain;
+		}
+		if (Vm::unmap(into, va, a.a3, true) == vm::kAgain) {
+			return vm::kAgain;
+		}
+		t.step_kind = StepKind::None;
+		return uint32_t(t.step_cursor); // why it could not be filled
+	}
+	static void begin_step(ThreadSlot& t, StepKind kind, uint32_t index, uint64_t gen)
+	{
+		t.step_kind = kind;
+		t.step_index = index;
+		t.step_gen = gen;
+	}
+	// LLD-02.1 §4.2, `mem`.
+	static Result mem_ctl(ThreadSlot& t, const Args& a)
+	{
+		switch (a.a0) {
+		case KAOS_MEM_OP_RESIZE:
+		case KAOS_MEM_OP_SEAL: {
+			const bool seal = a.a0 == KAOS_MEM_OP_SEAL;
+			Pinned p;
+			if (const Status s =
+			        find(t, a.a1, Kind::memory, seal ? KAOS_RIGHT_MANAGE : KAOS_RIGHT_RESIZE, p);
+			    s != Status::ok) {
+				return s;
+			}
+			vm::MemorySlot& m = vm::memory_of(*p.obj);
+			const uint32_t index = k().index_of(*p.obj);
+			const bool mine =
+			    t.step_kind == StepKind::Operate && t.step_index == index && t.step_gen == p.gen;
+			uint64_t old = 0;
+			const uint32_t s = seal ? Vm::seal(m, mine) : Vm::resize(m, a.a2, mine, old);
+			if (s == vm::kAgain) {
+				begin_step(t, StepKind::Operate, index, p.gen);
+			} else if (mine && s != KAOS_INVALID) {
+				t.step_kind = StepKind::None; // it has cleared up after itself
+			}
+			return {s, s == KAOS_OK ? old : 0};
+		}
+		case KAOS_MEM_OP_SYNC_ICACHE: {
+			Pinned d;
+			if (const Status s = find(t, a.a1, Kind::domain, KAOS_RIGHT_MANAGE, d);
+			    s != Status::ok) {
+				return s;
+			}
+			return Vm::sync_range(object::domain_of(*d.obj), a.a2, a.a3);
+		}
+		default:
+			return KAOS_UNSUPPORTED;
+		}
 	}
 	static Result vm_unmap(ThreadSlot& t, const Args& a)
 	{

@@ -58,6 +58,7 @@ concept ThreadPlatform =
 	    { P::charge_frames(domain, int64_t{}) } -> std::same_as<void>; // frames_used; 0: nobody's
 	    // One step of the end of a domain's mappings (LLD-02.4 §4.15); true: none is left.
 	    { P::unmap_all(std::declval<DomainSlot&>()) } -> std::same_as<bool>;
+	    { P::step_abandon(std::declval<ThreadSlot&>()) } -> std::same_as<void>;
 	    {
 		    P::domain_empty(std::declval<DomainSlot&>())
 	    } -> std::same_as<void>; // its last thread went
@@ -249,10 +250,8 @@ template <ThreadPlatform P> class Threads
 	// may be freed before this returns unless the caller pins it.
 	static void thread_exited(ThreadSlot& t)
 	{
-		if (t.step_index != 0) { // killed while it filled a Memory (LLD-02.4 §4.7)
-			P::objects().release_ref(P::objects().header(uint8_t(obj::Kind::memory), t.step_index),
-			                         t.step_gen);
-			t.step_index = 0;
+		if (t.step_kind != StepKind::None) { // killed between a call's steps
+			P::step_abandon(t);
 		}
 		const uint64_t gen = obj::generation(W::load(&t.header.state, Order::relaxed));
 		leave(t);

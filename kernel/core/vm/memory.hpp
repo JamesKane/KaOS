@@ -33,6 +33,17 @@ static_assert(sizeof(ObjRef) == 16);
 
 enum class Backing : uint8_t { Zero, Eager, Exec, Paged, Contiguous, Device, Slice };
 inline constexpr uint8_t kMemSealed = 1 << 0, kMemResizable = 1 << 1; // mflags
+// Sealed, but a SEAL has not yet filled the entries of every mapping made before.
+inline constexpr uint8_t kMemUnfilled = 1 << 2;
+
+// The step operation in progress on an object (§4.10): what its next step does.
+enum class Op : uint32_t {
+	None,
+	SealBack,   // a page in every hole
+	SealFill,   // every mapping's entries
+	ShrinkMaps, // the entries of the pages to go
+	ShrinkDrop, // those pages
+};
 
 // The object lock (header.lock, rank 40) covers the body.
 struct alignas(64) MemorySlot {
@@ -49,20 +60,23 @@ struct alignas(64) MemorySlot {
 	uint64_t other_first;
 	uint64_t maps_head; // MapId of the first mapping, 0: none
 	uint32_t maps_count;
-	uint32_t op; // the step operation in progress (§4.10), 0: none
-	uint64_t op_cursor;
+	Op op;
+	uint64_t op_cursor; // a walk of the mappings: the MapId of the next, 0: past the last
 	uint64_t shrink_to;
 	uint64_t resident; // pages in the index
 	uint32_t loaned;
 	uint32_t contig_pfn;
 	uint8_t contig_order;
-	uint8_t reserved[79];
+	uint8_t reserved0[7];
+	uint64_t op_page; // the next page: of the operation, or within the mapping at op_cursor
+	uint8_t reserved[64];
 };
 static_assert(sizeof(MemorySlot) == 256 && offsetof(MemorySlot, root) == 64 &&
               offsetof(MemorySlot, size) == 72 && offsetof(MemorySlot, pager) == 88 &&
               offsetof(MemorySlot, other_first) == 120 && offsetof(MemorySlot, maps_head) == 128 &&
               offsetof(MemorySlot, op) == 140 && offsetof(MemorySlot, shrink_to) == 152 &&
-              offsetof(MemorySlot, resident) == 160 && offsetof(MemorySlot, contig_order) == 176);
+              offsetof(MemorySlot, resident) == 160 && offsetof(MemorySlot, contig_order) == 176 &&
+              offsetof(MemorySlot, op_page) == 184);
 static_assert(alignof(MemorySlot) == 64);
 
 inline MemorySlot& memory_of(obj::ObjectHeader& o)

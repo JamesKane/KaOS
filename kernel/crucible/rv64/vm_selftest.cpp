@@ -23,7 +23,7 @@
 
 extern "C" {
 extern const char uvm_image[], uvm_remap[], uvm_copy[], uvm_toggle[], uvm_exec[], uvm_storm[],
-    uvm_end[];
+    uvm_patch[], uvm_caller[], uvm_end[];
 }
 
 namespace kaos::crucible {
@@ -33,8 +33,8 @@ using ull = unsigned long long;
 using object::Status;
 using KernelVm = core::vm::Vm<KernelPlatform>;
 
-constexpr u32 kThreads = 6;
-constexpr u64 kRemaps = 2000, kCopies = 5000, kExecs = 200;
+constexpr u32 kThreads = 9;
+constexpr u64 kRemaps = 2000, kCopies = 5000, kExecs = 200, kPatches = 1000;
 constexpr u64 kSecond = 1'000'000'000;
 
 constinit object::CapTable g_table; // the kernel's side of the test
@@ -42,8 +42,8 @@ constinit u64 g_domain_handle, g_context_handle;
 constinit core::object::DomainSlot* g_domain;
 constinit ThreadSlot* g_threads[kThreads];
 constinit u64 g_handles[kThreads], g_mine[kThreads]; // the threads', in the domain and here
-constinit u64 g_self, g_storm, g_toggle;             // the kernel's objects, in the domain's table
-constinit u64 g_n[5], g_missed;                      // by program: its count
+constinit u64 g_self, g_storm, g_toggle, g_code;     // the kernel's objects, in the domain's table
+constinit u64 g_n[7], g_missed;                      // by program: its count
 constinit u32 g_bad, g_running;                      // under g_lock
 constinit u32 g_lock;
 constinit bool g_enough; // the copies saw both answers
@@ -70,13 +70,14 @@ u64 give(object::ObjectHeader& o, u32 rights)
 	}
 	return h;
 }
-u64 memory(u64 pages)
+u64 memory(u64 pages, u64 flags)
 {
 	core::vm::ObjRef r{};
 	u64 h = 0;
-	if (KernelVm::create(0, pages, 0, 0, core_koids(), r) != Status::ok ||
-	    g_objects.install(g_domain->table, KernelVm::at(r).header, r.gen, KernelVm::rights_of(0),
-	                      false, h) != Status::ok) {
+	if (KernelVm::create(0, pages, flags, pages, core_koids(), r) != Status::ok ||
+	    !KernelVm::fill_step(KernelVm::at(r)) ||
+	    g_objects.install(g_domain->table, KernelVm::at(r).header, r.gen,
+	                      KernelVm::rights_of(flags), false, h) != Status::ok) {
 		kpanic("memory self-test: no object", pages);
 	}
 	return h;
@@ -113,6 +114,7 @@ bool finish()
 		}
 		(void)g_objects.cap_close(g_domain->table, g_storm, false);
 		(void)g_objects.cap_close(g_domain->table, g_toggle, false);
+		(void)g_objects.cap_close(g_domain->table, g_code, false);
 		(void)g_objects.cap_close(g_domain->table, g_self, false);
 		for (u32 i = 0; i < kThreads; i++) {
 			(void)g_objects.cap_close(g_domain->table, g_handles[i], false);
@@ -120,7 +122,9 @@ bool finish()
 		}
 	}
 	if (g_domain->map_count != 0) {
-		(void)KernelVm::unmap(*g_domain, UVM_E, UVM_E_PAGES, true);
+		for (const u64 at : {u64{UVM_F}, u64{UVM_G}, u64{UVM_E}}) {
+			(void)KernelVm::unmap(*g_domain, at, at == UVM_E ? UVM_E_PAGES : 2, true);
+		}
 		return false;
 	}
 	const char* why = leftover();
@@ -128,12 +132,12 @@ bool finish()
 		return false; // what was closed is still being taken apart
 	}
 	why = g_bad != 0 ? "a thread" : g_missed != 0 ? "a lost page" : why;
-	console::printf("KaOS vm: remaps=%llu copies=%llu/%llu execs=%llu pages=%llu errors=%u "
-	                "lost=%llu frames=%llu%s%s selftest=%s\n",
-	                ull(g_n[UVM_REMAP]), ull(g_n[UVM_COPY]), ull(g_n[UVM_TOGGLE]),
-	                ull(g_n[UVM_EXEC]), ull(g_n[UVM_STORM]), g_bad, ull(g_missed),
-	                ull(g_domain->frames_used), why ? " left=" : "", why ? why : "",
-	                why ? "FAIL" : "ok");
+	console::printf(
+	    "KaOS vm: remaps=%llu copies=%llu/%llu execs=%llu pages=%llu patches=%llu errors=%u "
+	    "lost=%llu frames=%llu%s%s selftest=%s\n",
+	    ull(g_n[UVM_REMAP]), ull(g_n[UVM_COPY]), ull(g_n[UVM_TOGGLE]), ull(g_n[UVM_EXEC]),
+	    ull(g_n[UVM_STORM]), ull(g_n[UVM_PATCH]), g_bad, ull(g_missed), ull(g_domain->frames_used),
+	    why ? " left=" : "", why ? why : "", why ? "FAIL" : "ok");
 	return true;
 }
 
@@ -209,20 +213,35 @@ void vm_selftest(const boot::BootFacts& f)
 		kpanic("memory self-test: no context", 0);
 	}
 	g_self = give(g_domain->header, KAOS_RIGHTS_COMMON);
-	g_storm = memory(UVM_E_PAGES);
-	g_toggle = memory(8);
+	g_storm = memory(UVM_E_PAGES, 0);
+	g_toggle = memory(8, KAOS_MEM_RESIZABLE);
+	g_code = memory(2, KAOS_MEM_EXEC);
 	ObjectKernel::Pinned storm;
 	u64 va = 0;
+	bool prefill = false;
 	if (g_objects.lookup(g_domain->table, g_storm, 0, 0, storm) != Status::ok ||
 	    KernelVm::map(*g_domain, storm, 0, UVM_E_PAGES, UVM_E, true,
-	                  KAOS_PROT_READ | KAOS_PROT_WRITE, va) != KAOS_OK) {
+	                  KAOS_PROT_READ | KAOS_PROT_WRITE, va, prefill) != KAOS_OK) {
 		kpanic("memory self-test: no storm", 0);
 	}
+	storm = {};
+	ObjectKernel::Pinned code;
+	if (g_objects.lookup(g_domain->table, g_code, 0, 0, code) != Status::ok ||
+	    KernelVm::map(*g_domain, code, 0, 2, UVM_F, true, KAOS_PROT_READ | KAOS_PROT_WRITE, va,
+	                  prefill) != KAOS_OK ||
+	    KernelVm::map(*g_domain, code, 0, 1, UVM_G, true, KAOS_PROT_EXEC, va, prefill) != KAOS_OK) {
+		kpanic("memory self-test: no code", 0);
+	}
+	const u32 first[2] = {0x513, 0x8067}; // li a0, 0; ret
+	memcpy(phys_to_virt(mem::pa_of(KernelVm::page_at(core::vm::memory_of(*code.obj), 0))), first,
+	       sizeof first);
+	code = {};
 	const struct {
 		const char* pc;
 		u64 turns;
-	} programs[kThreads] = {{uvm_storm, 0},       {uvm_storm, 0},  {uvm_copy, kCopies},
-	                        {uvm_remap, kRemaps}, {uvm_toggle, 0}, {uvm_exec, kExecs}};
+	} programs[kThreads] = {{uvm_storm, 0},        {uvm_storm, 0},         {uvm_copy, kCopies},
+	                        {uvm_remap, kRemaps},  {uvm_toggle, 0},        {uvm_exec, kExecs},
+	                        {uvm_patch, kPatches}, {uvm_caller, kPatches}, {uvm_caller, kPatches}};
 	const u32 cores = u32(__builtin_popcountll(started_cores()));
 	for (u32 i = 0; i < kThreads; i++) {
 		u64& h = g_mine[i];
