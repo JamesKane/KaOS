@@ -275,6 +275,7 @@ template <class P> class Tlb
 		if (ld(&c.shoot_in) == 0) {
 			return;
 		}
+		answering(true);
 		for (u64 m = W::exchange(&c.shoot_in, 0, Order::acquire); m != 0; m &= m - 1) {
 			const u32 i = u32(__builtin_ctzll(m));
 			ShootReq& r = p_.req(i);
@@ -304,6 +305,7 @@ template <class P> class Tlb
 			(void)W::fetch_add32(&r.pending, ~u32{0}, Order::release);
 			p_.answered(i);
 		}
+		answering(false);
 	}
 
 	// §4.4: a fault whose PTE now allows the access is a stale "invalid" or weaker entry on this
@@ -327,6 +329,13 @@ template <class P> class Tlb
   private:
 	static constexpr u64 PTE_U = crucible::PTE_U, PTE_W = crucible::PTE_W, PTE_X = crucible::PTE_X,
 	                     PTE_R = crucible::PTE_R, PAGE_SIZE = crucible::PAGE_SIZE;
+	// For a test's control, which fences for others only: a platform may ask to be told.
+	void answering(bool on)
+	{
+		if constexpr (requires { p_.answering(on); }) {
+			p_.answering(on);
+		}
+	}
 	static constexpr u64 bit(u32 core) { return u64(1) << core; }
 
 	u16 number_of(const sv::Space& s) const

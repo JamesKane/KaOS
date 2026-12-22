@@ -261,6 +261,13 @@ void first_program_prepare(const boot::BootFacts& f, boot::Report& report)
 	for (const Made& m : {stack, msg, start, tree, facts, seed, Made{image.memory}}) {
 		m.drop();
 	}
+#if KAOS_DEBUG
+	char fence[8] = "";
+	if (test_option(f, "kaos.test.fence=", fence, sizeof(fence)) && fence[0] == 's') {
+		g_skip_fences =
+		    SkipFences::Answers; // tlb_stress's control: the other cores keep what they have
+	}
+#endif
 	g_thread = &core::sched::thread_of(named(d.table, info.thread));
 	console::printf("KaOS init: entry 0x%llx, %llu pages of the image, %llu copied, text %s\n",
 	                ull(image.plan.entry), ull(pages.shared), ull(pages.copied),

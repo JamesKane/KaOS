@@ -125,9 +125,19 @@ void KernelTlbPlatform::unlock()
 }
 
 #if KAOS_DEBUG
+namespace {
+constinit bool g_answering[layout::MAX_CORES]; // each core its own
+}
 bool KernelTlbPlatform::skip_fence()
 {
-	return g_skip_remote_fence && self() != 0;
+	if (g_skip_fences == SkipFences::Answers) {
+		return g_answering[self()];
+	}
+	return g_skip_fences == SkipFences::ButCore0s && self() != 0;
+}
+void KernelTlbPlatform::answering(bool on)
+{
+	g_answering[self()] = on;
 }
 #endif
 

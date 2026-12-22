@@ -73,10 +73,13 @@ struct KernelTlbPlatform {
 	u64 wait_begin();
 	void wait_step(u64 began, u64 targets);
 	void answered(u32) {}
+#if KAOS_DEBUG
+	void answering(bool on);
+#endif
 
   private:
 #if KAOS_DEBUG
-	bool skip_fence(); // shoot_selftest's control: every core but 0
+	bool skip_fence(); // the controls' (g_skip_fences)
 #else
 	static constexpr bool skip_fence() { return false; }
 #endif
@@ -99,7 +102,13 @@ void space_destroy(sv::Space& s, void (*free_leaf)(u64 entry));
 // Every core's flushes against every other's, a rollover under load, and a kernel mapping's change:
 // prints `KaOS shoot:`. After intc_selftest, before any user space.
 void shoot_selftest(const boot::BootFacts& f, u32 asid_bits);
-extern bool g_skip_remote_fence; // its control
+// The controls of the tests that would see a stale translation: which fences are left out.
+enum class SkipFences : u8 {
+	None,
+	Answers,   // a core's for another
+	ButCore0s, // every one of the other cores'
+};
+extern SkipFences g_skip_fences;
 #else
 inline void shoot_selftest(const boot::BootFacts&, u32)
 {

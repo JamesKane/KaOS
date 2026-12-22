@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# tlb_stress_qemu (LLD-01.5 §8): a thread of one domain on every core maps, writes, reads all the
+# others' and unmaps, 120 rounds at the same addresses, by page and by the whole ASID; Sv39 and
+# Sv48, with Svinval and without. The control: the other cores skip their fences.
+configs   virt-plic-4 virt-sv48-4 virt-noinval-4 virt-noinval-sv48-4 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/tlbstress.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^tlbstress: threads=${harts} cores=${harts} rounds=120 reads=[0-9]+ stale=0 kept=[0-9]+ selftest=ok$
+forbid    ^PANIC
+forbid    ^KaOS fault:
+forbid    selftest=FAIL
+control   skip-fence cmdline+ kaos.test.fence=skip because ^tlbstress: wrong: a stale translation$

@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# tlb_stress as the first program.
+file system/init         files/tlbstress   exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init

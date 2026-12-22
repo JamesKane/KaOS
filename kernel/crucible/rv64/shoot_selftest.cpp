@@ -21,7 +21,7 @@
 
 namespace kaos::crucible {
 
-constinit bool g_skip_remote_fence = false; // tlb_flush*: read by the kernel's platform
+constinit SkipFences g_skip_fences = SkipFences::None; // tlb_flush*: read by the kernel's platform
 
 namespace {
 
@@ -246,7 +246,7 @@ void shoot_selftest(const boot::BootFacts& f, u32 asid_bits)
 	g_tlb.init(asid_bits, cores);
 	(void)on_each_core(flush_everything);
 
-	g_skip_remote_fence = skip;
+	g_skip_fences = skip ? SkipFences::ButCore0s : SkipFences::None;
 	make_spaces(64 - u32(__builtin_clzll(started_cores()))); // by core number: a core may be absent
 	(void)on_each_core(remap);
 	put(g_pages[0], 1);
@@ -254,7 +254,7 @@ void shoot_selftest(const boot::BootFacts& f, u32 asid_bits)
 	(void)on_each_core(cross);
 	(void)on_each_core(visit_all);
 	kernel_change();
-	g_skip_remote_fence = false;
+	g_skip_fences = SkipFences::None;
 	drop_spaces();
 
 	// Requests core 0 answered while it polled: their interrupts are still up, and the trap

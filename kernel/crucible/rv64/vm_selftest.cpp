@@ -269,7 +269,7 @@ void vm_selftest(const boot::BootFacts& f)
 
 void vm_selftest_start()
 {
-	g_skip_remote_fence = g_n[UVM_REMAP] != 0;
+	g_skip_fences = g_n[UVM_REMAP] != 0 ? SkipFences::ButCore0s : SkipFences::None;
 	g_n[UVM_REMAP] = 0;
 	set_test_call(test_call);
 	for (ThreadSlot* t : g_threads) {

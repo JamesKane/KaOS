@@ -16,6 +16,8 @@ BASE = "rv64,sv57=off"
 NOCBOM = "rv64,sv48=off,sv57=off,zicbom=off,zicboz=on,cboz_blocksize=64,svpbmt=on"
 NOCBOZ = "rv64,sv48=off,sv57=off,zicbom=on,zicboz=off,cbom_blocksize=64,svpbmt=on"
 NOPBMT = "rv64,sv48=off,sv57=off,zicbom=on,zicboz=on,cbom_blocksize=64,cboz_blocksize=64,svpbmt=off"
+NOINVAL = "rv64,sv48=off,sv57=off,svpbmt=on,sstc=on,svinval=off"
+NOINVAL_SV48 = "rv64,sv57=off,svpbmt=on,sstc=on,svinval=off"
 ZKR = "rv64,sv48=off,sv57=off,zkr=on"
 VEC256 = "rv64,sv57=off,v=on,vlen=256,svpbmt=on"
 VEC1024 = "rv64,sv57=off,v=on,vlen=1024"
@@ -100,3 +102,15 @@ mem = "512M"
 cpu = "ZKR"
 harts = 1
 mem = "512M"
+
+# No Svinval: the TLB tests' other half (LLD-01.5 §8).
+[config.virt-noinval-4]
+cpu = "NOINVAL"
+harts = 4
+mem = "1G"
+
+[config.virt-noinval-sv48-4]
+cpu = "NOINVAL_SV48"
+harts = 4
+mem = "1G"
+cmdline = "kaos.vm=sv48"
