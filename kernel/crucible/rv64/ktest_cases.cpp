@@ -8,6 +8,7 @@
 #include "harts.hpp"
 #include "kmem.hpp"
 #include "ktest_kernel.hpp"
+#include "objects.hpp"
 #include "sv/ktables.hpp"
 #include "time.hpp"
 
@@ -71,8 +72,8 @@ KTEST_CASE(boot, devicetree_copy)
 // LLD-02.4 §8.3, boot frame accounting: `frames_total` is the devicetree's RAM less every
 // exclusion (the reserved ranges, the image, the blob, the initrd, the panic record), each
 // rounded out to whole pages. After boot, what is in use stays within Ath-07 §4's budget: under
-// 16 MiB on a 1 GiB machine, of which the frame table (16 bytes a frame) is 4 MiB. The table
-// grows with RAM, so the bound is 12 MiB plus the table (no profile arenas yet).
+// 16 MiB plus the profile's arenas, of which the frame table (16 bytes a frame) is 4 MiB on a
+// 1 GiB machine. The table grows with RAM, so the bound is 12 MiB plus the table and the arenas.
 KTEST_CASE(mm, accounting)
 {
 	const auto& f = *g_ktest_env.facts;
@@ -119,8 +120,10 @@ KTEST_CASE(mm, accounting)
 	CHECK(frames_total() == bm.frames_total);
 	CHECK(frames_free() <= frames_total());
 	const u64 table_pages = up(frames_total() * 16) / kPage;
-	CHECK_MSG(frames_total() - frames_free() <= (u64{12} << 20) / kPage + table_pages,
-	          "more than 12 MiB plus the frame table in use after boot");
+	const u64 arena_pages = objects_committed() / kPage;
+	CHECK(arena_pages != 0);
+	CHECK_MSG(frames_total() - frames_free() <= (u64{12} << 20) / kPage + table_pages + arena_pages,
+	          "more than 12 MiB plus the frame table and arenas in use after boot");
 }
 
 KTEST_CASE(mm, frame_round_trip)

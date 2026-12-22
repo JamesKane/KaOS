@@ -6,6 +6,7 @@
 
 #include "boot.hpp"
 #include "harts.hpp"
+#include "kworld.hpp"
 #include "sbi_early.hpp"
 
 namespace kaos::crucible {
@@ -14,7 +15,7 @@ bool g_svinval;
 
 namespace {
 constinit KernelTlbPlatform g_platform{};
-u32 g_asid_lock;
+u64 g_asid_lock;
 
 u64 satp_mode()
 {
@@ -116,12 +117,11 @@ u64 KernelTlbPlatform::started()
 
 void KernelTlbPlatform::lock()
 {
-	while (__atomic_exchange_n(&g_asid_lock, 1, __ATOMIC_ACQUIRE)) {
-	}
+	KernelWorld::lock(&g_asid_lock);
 }
 void KernelTlbPlatform::unlock()
 {
-	__atomic_store_n(&g_asid_lock, 0, __ATOMIC_RELEASE);
+	KernelWorld::unlock(&g_asid_lock);
 }
 
 void KernelTlbPlatform::flush_all_others(u64 mask)

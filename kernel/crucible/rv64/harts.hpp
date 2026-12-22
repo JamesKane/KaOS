@@ -57,6 +57,14 @@ void harts_start(const boot::BootFacts& f, const HartProbe& core0, u64 load_pa, 
 
 u64 started_cores(); // bit i: core i is up
 
+#if KAOS_DEBUG
+// Until the scheduler (M5.sched): runs `fn(core)` on every started core at once, core 0 being
+// the caller; returns their number when all are done. The debug kernel's idle secondaries look
+// for work every millisecond until smp_quiet().
+u32 on_each_core(void (*fn)(u32 core));
+void smp_quiet();
+#endif
+
 // The words of a start block (§3.5).
 enum StartStatus : u64 {
 	StartNone = 0,

@@ -28,7 +28,9 @@
 #define CORE_TLB 1984
 #define CORE_REQ 2048
 #define CORE_CLOCK 2624
-#define CORE_RESERVED 2688
+#define CORE_KOIDS 2688
+#define CORE_DEBUG 2752
+#define CORE_RESERVED 3136
 #define CORE_SIZE 4096
 
 // The secondary start block (LLD-01.1 §3.5).
@@ -85,7 +87,9 @@ struct alignas(64) Core {
 	std::uint8_t intc_[CORE_TLB - CORE_INTC];        // CoreIntc, LLD-01.4 §3.2
 	std::uint8_t tlb_[CORE_REQ - CORE_TLB];          // CoreTlb, LLD-01.5 §3.2
 	std::uint8_t req_[CORE_CLOCK - CORE_REQ];        // ShootReq, LLD-01.5 §3.3
-	std::uint8_t clock_[CORE_RESERVED - CORE_CLOCK]; // CoreClock, LLD-01.2 §4.14
+	std::uint8_t clock_[CORE_KOIDS - CORE_CLOCK];    // CoreClock, LLD-01.2 §4.14
+	std::uint8_t koids_[CORE_DEBUG - CORE_KOIDS];    // KoidBlock, LLD-02.3 §4.14
+	std::uint8_t debug_[CORE_RESERVED - CORE_DEBUG]; // DebugCore, LLD-02.3 §4.16
 	std::uint8_t reserved_[CORE_SIZE - CORE_RESERVED];
 };
 
@@ -107,6 +111,8 @@ static_assert(offsetof(Core, intc_) == CORE_INTC);
 static_assert(offsetof(Core, tlb_) == CORE_TLB);
 static_assert(offsetof(Core, req_) == CORE_REQ);
 static_assert(offsetof(Core, clock_) == CORE_CLOCK);
+static_assert(offsetof(Core, koids_) == CORE_KOIDS);
+static_assert(offsetof(Core, debug_) == CORE_DEBUG);
 static_assert(offsetof(Core, reserved_) == CORE_RESERVED);
 static_assert(sizeof(Core) == CORE_SIZE);
 

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The boot profile's overrides (LLD-02.3 §4.15): the command line sets one arena's capacity, and
+# a word that names no arena is reported. The control asks for more than 2 % of RAM: the check
+# panics by name.
+configs   virt-base-1
+kernel    debug
+timeout   30
+cmdline   kaos.arena.memory=8000 kaos.arena.nosuch=1
+expect    ^KaOS arenas: G=1 D=[0-9]+ threads=2048 memory=8000 committed=[0-9]+ KiB$   within 20
+expect    kaos\.arena\.nosuch=1$
+expect    ^KTEST mm/accounting PASS
+expect    ^KaOS objects: cores=1 .* selftest=ok$
+forbid    ^PANIC
+control   over-two-percent cmdline+ kaos.arena.badge=1000000 because ^PANIC ARENAS_OVER_2_PERCENT

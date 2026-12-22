@@ -120,6 +120,7 @@ std::string dump_facts(const BootFacts& f, ParseResult r)
 	line(s, "irq_specs %u dropped=%u conflicts=%u%s", f.n_irq_specs, f.irq_specs_dropped,
 	     f.irq_type_conflicts, irqs.c_str());
 	line(s, "has_pcie %u", unsigned(f.has_pcie));
+	line(s, "device_nodes %u", f.device_nodes);
 	return s;
 }
 

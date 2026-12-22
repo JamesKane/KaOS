@@ -29,3 +29,4 @@ plic 0xc000000 0x600000 ndev=95
 console ns16550 0x10000000 0x100 shift=0 width=1 clock=3686400 baud=0
 irq_specs 10 dropped=0 conflicts=0 11:0 10:0 8:0 7:0 6:0 5:0 4:0 3:0 2:0 1:0
 has_pcie 1
+device_nodes 21

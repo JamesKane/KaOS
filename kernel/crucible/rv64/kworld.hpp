@@ -8,10 +8,12 @@
 // frames through the direct map.
 #pragma once
 
+#include "harts.hpp"
 #include "kmem.hpp"
 
 #include <cstdint>
 #include <kaos/memory/frame.hpp>
+#include <kaos/object/debug.hpp>
 #include <kaos/sync/world.hpp>
 
 namespace kaos::crucible {
@@ -76,14 +78,34 @@ struct KernelWorld {
 		return __atomic_fetch_add(p, v, detail::gnu_order(o));
 	}
 	static void fence(Order o) { __atomic_thread_fence(detail::gnu_order(o)); }
-	static void lock(void* p)
+	// Ranks are LLD-02.3 §7.1's; a lock with none is a leaf. The debug kernel checks them, and
+	// every pin, against the core record's DebugCore (§4.16).
+	static void lock(void* p) { lock(p, object::kRankLeaf); }
+	static void lock(void* p, [[maybe_unused]] u32 rank)
 	{
+#if KAOS_DEBUG
+		object::note_lock<KernelWorld>(p, rank);
+#endif
 		while (exchange(p, 1, Order::acquire) != 0) {
 			while (load(p, Order::relaxed) != 0) {
 			}
 		}
 	}
-	static void unlock(void* p) { store(p, 0, Order::release); }
+	static void unlock(void* p)
+	{
+#if KAOS_DEBUG
+		object::note_unlock<KernelWorld>(p);
+#endif
+		store(p, 0, Order::release);
+	}
+#if KAOS_DEBUG
+	static object::DebugCore& debug_core()
+	{
+		return *reinterpret_cast<object::DebugCore*>(this_core().debug_);
+	}
+	static void debug_max32(u32* p, u32 v) { __atomic_fetch_max(p, v, __ATOMIC_RELAXED); }
+	[[noreturn]] static void debug_failed(const char* what, const object::ObjectHeader* o);
+#endif
 	static void signal(unsigned) {}
 	[[noreturn]] static void assert_failed(const char* file, int line, const char* what)
 	{

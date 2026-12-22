@@ -231,6 +231,12 @@ const char* report_kind_name(u16 kind)
 		return "IRQ_SPECS_DROPPED";
 	case KAOS_REPORT_PROP_IGNORED:
 		return "PROP_IGNORED";
+	case KAOS_REPORT_ARENA:
+		return "ARENA";
+	case KAOS_REPORT_OBJECTS:
+		return "OBJECTS";
+	case KAOS_REPORT_OPTION_IGNORED:
+		return "OPTION_IGNORED";
 	case KAOS_REPORT_TRUNCATED:
 		return "TRUNCATED";
 	default:

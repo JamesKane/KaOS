@@ -54,6 +54,9 @@ enum {
 	KAOS_REPORT_IRQ_TYPE_CONFLICT = 27, /* source, first type, second type */
 	KAOS_REPORT_IRQ_SPECS_DROPPED = 28, /* -, specifiers dropped, MAX_IRQ_SPECS */
 	KAOS_REPORT_PROP_IGNORED = 29,      /* node offset, count of malformed properties, 0 */
+	KAOS_REPORT_ARENA = 30,             /* object kind, capacity in slots, bytes committed */
+	KAOS_REPORT_OBJECTS = 31,           /* -, bytes committed by every arena, pin headroom */
+	KAOS_REPORT_OPTION_IGNORED = 32,    /* -, 0, 0: a kaos.* option or property not usable */
 };
 
 struct kaos_report_header {

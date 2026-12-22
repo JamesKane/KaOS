@@ -22,6 +22,7 @@ set(KAOS_KERNEL_SOURCES
   ${R}/trap_selftest.cpp
   ${R}/time.cpp
   ${R}/harts.cpp
+  ${R}/objects.cpp
   ${R}/ktest_kernel.cpp
   ${R}/ktest_cases.cpp
   ${R}/utest.S
@@ -58,7 +59,7 @@ function(kaos_kernel_flavour target stem image debug opt flaws)
   target_include_directories(${target} PRIVATE
     ${KAOS_SRC}/kernel/include ${KAOS_SRC}/kernel/core ${KAOS_SRC}/kernel ${R}
     ${KAOS_SRC}/lib/memory/include ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/fdt/include
-    ${KAOS_SRC}/lib/ktest/include)
+    ${KAOS_SRC}/lib/ktest/include ${KAOS_SRC}/lib/object/include)
   target_link_libraries(${target} PRIVATE kaos_boot_facts)
   target_compile_definitions(${target} PRIVATE KAOS_DEBUG=${debug} KAOS_CRUCIBLE_DIR=crucible/rv64
     KAOS_TRAP_FLAWS=${flaws} KAOS_VERSION_STR="${KAOS_VERSION}" ${ARGN})
@@ -86,6 +87,8 @@ kaos_kernel_flavour(kaos_kernel_flaw kernel-flaw Image-flaw 1 -O1 1)
 # boot-qemu-1's E3 control (LLD-01.1 §8): the entry passes early_map a devicetree pointer with
 # no FDT magic behind it. QEMU refuses a -dtb without the magic, so the image does it.
 kaos_kernel_flavour(kaos_kernel_flaw_e3 kernel-flaw-e3 Image-flaw-e3 1 -O1 0 KAOS_ENTRY_FLAW_E3=1)
+# The object self-test's control (LLD-02.3 §8.3): a destroy that ends the object under its pins.
+kaos_kernel_flavour(kaos_kernel_flaw_pins kernel-flaw-pins Image-flaw-pins 1 -O1 0 KAOS_OBJECT_FLAW=1)
 
 # ---- The checks on the images (LLD-01.1 §8, LLD-12.6 §4.6) ----
 set(F ${KAOS_SRC}/tools/fixtures)

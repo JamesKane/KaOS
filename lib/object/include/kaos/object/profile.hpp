@@ -75,9 +75,9 @@ struct Override {
 inline constexpr u32 kMaxOverrides = kArenaCount;
 
 struct ProfileInput {
-	u64 ram_bytes; // after holes and the span ceiling
-	u32 devices;   // D
-	u32 cores;
+	u64 ram_bytes{}; // after holes and the span ceiling
+	u32 devices{};   // D
+	u32 cores{};
 	u32 step_units = kStepUnits;
 	Override overrides[kMaxOverrides]{};
 	u32 n_overrides = 0;

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The M4 boot self-test (LLD-02.3 §8.3): every core creates, pins, copies, destroys and reuses
+# objects of every kind for 200 ms with the debug checks (§4.16) on; some objects end while
+# another core holds them pinned. The controls: a destroy that frees under its pins, and one
+# broken rule for each kind of debug check.
+configs   virt-plic-4 virt-aia-8 virt-sv48-4 virt-noext-4
+kernel    debug
+timeout   30
+expect    ^KaOS arenas: G=[1-9][0-9]* D=[1-9][0-9]* threads=[0-9]+ memory=[0-9]+ committed=[0-9]+ KiB$   within 20
+expect    ^  arena supply_link: [0-9]+ of [0-9]+ slots used, retired 0, max_pins [0-9]+$
+expect    ^KaOS objects: cores=${harts} kinds=20 creates=[0-9]+ pins=[0-9]+ gone=[1-9][0-9]* ended-pinned=[1-9][0-9]* reclaim=[1-9][0-9]* max_pins=[0-9]+ selftest=ok$
+expect    ^KaOS trap: .* selftest=ok$
+forbid    ^PANIC
+forbid    ^KAOS E[0-9]+
+forbid    selftest=FAIL
+control   early-free kernel flaw-pins because a body changed under a pin
+control   pin-crosses cmdline+ kaos.test.objects=pin-crosses because a pin crosses a step
+control   seventeen-pins cmdline+ kaos.test.objects=pins because more than kP pins of one object in a step
+control   lock-rank cmdline+ kaos.test.objects=rank because a lock taken out of rank order

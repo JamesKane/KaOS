@@ -360,3 +360,21 @@ foreach(c "1;kill-claim;destroyers;the generation moved twice for one death"
   add_test(NAME pins_test.control-${name} COMMAND $<TARGET_FILE:pins_test_flaw${flaw}> --suite pins --case ${case})
   set_tests_properties(pins_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${msg}")
 endforeach()
+
+# ---- M4.boot: the debug checks, the boot profile's input, and the self-test's work on threads
+#      (LLD-02.3 §4.15, §4.16, §8.3) ----
+kaos_add_ktest(object_boot_test SOURCES ${S}/tests/host/object/object_boot_test.cpp
+  LIBS kaos_object kaos_boot_facts Threads::Threads LABELS h1)
+target_include_directories(object_boot_test PRIVATE ${S}/kernel/core)
+foreach(flaw 1 2)
+  add_executable(object_boot_test_flaw${flaw} ${S}/tests/host/object/object_boot_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_include_directories(object_boot_test_flaw${flaw} PRIVATE ${S}/kernel/core)
+  target_link_libraries(object_boot_test_flaw${flaw} PRIVATE kaos_object kaos_boot_facts kaos_ktest Threads::Threads)
+  target_compile_definitions(object_boot_test_flaw${flaw} PRIVATE KAOS_OBJECT_BOOT_FLAW=${flaw})
+endforeach()
+add_test(NAME object_boot_test.control-early-free COMMAND $<TARGET_FILE:object_boot_test_flaw1> --suite object_boot --case stress)
+set_tests_properties(object_boot_test.control-early-free PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "a body changed under a pin")
+add_test(NAME object_boot_test.control-lost-part2 COMMAND $<TARGET_FILE:object_boot_test_flaw2> --suite object_boot --case stress)
+set_tests_properties(object_boot_test.control-lost-part2 PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "a create was refused")

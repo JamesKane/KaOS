@@ -87,7 +87,9 @@ KTEST_CASE(layout, core_record)
 	CHECK(offsetof(Core, tlb_) == 1984);
 	CHECK(offsetof(Core, req_) == 2048);
 	CHECK(offsetof(Core, clock_) == 2624);
-	CHECK(offsetof(Core, reserved_) == 2688);
+	CHECK(offsetof(Core, koids_) == 2688);
+	CHECK(offsetof(Core, debug_) == 2752);
+	CHECK(offsetof(Core, reserved_) == 3136);
 	CHECK(sizeof(EarlyResult) == 40);
 }
 

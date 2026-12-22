@@ -240,6 +240,7 @@ struct BootFacts {
 	u32 ignored_props{};    // §6: a property with the wrong length
 	u32 reserved_ignored{}; // §4.3: dynamic /reserved-memory children
 	bool has_pcie{};        // for §4.10's AIA line
+	u32 device_nodes{};     // okay nodes with reg or interrupts: LLD-02.3 §4.15's D
 	Options opt{};
 	IrqSpec irq_specs[MAX_IRQ_SPECS]{};
 	u32 n_irq_specs{};

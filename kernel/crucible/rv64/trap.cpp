@@ -7,6 +7,7 @@
 #include "boot.hpp"
 #include "facts/facts.hpp"
 #include "kmem.hpp"
+#include "kworld.hpp"
 #include "sbi_early.hpp"
 #include "trap_kernel.hpp"
 
@@ -172,6 +173,7 @@ void ctx_enter(Core& c, ThreadContext& t, u64 koid)
 	// §4.4 steps 1, 2 and 4 belong to the caller until the core and M3 exist: ctx_enter for a
 	// thread that is not the core's last, the satp switch (M3.tables), the shootdown answer
 	// (M3.shoot).
+	object::step_end<KernelWorld>(); // LLD-02.3 §4.16 rule 3
 	const u64 s = compose_sstatus(csr_sstatus(), exit_fs(t), exit_vs(t));
 	c.cur_frame = reinterpret_cast<uptr>(&t.frame);
 	if (k == ExitKind::Short) {

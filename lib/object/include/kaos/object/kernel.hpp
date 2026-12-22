@@ -23,6 +23,7 @@
 #pragma once
 
 #include "kaos/object/arena.hpp"
+#include "kaos/object/debug.hpp"
 #include "kaos/object/flaws.hpp"
 #include "kaos/object/handle_table.hpp"
 #include "kaos/object/koid.hpp"
@@ -135,17 +136,29 @@ template <ObjectWorld W, KindTable K> class Kernel
 		const u64 old = W::fetch_add(&o.state, 1, Order::acquire);
 		// D8, release builds too: a carry out of the pin field would set dead.
 		if (!F.no_pin_guard && (old & kPinMask) >= W::pin_limit()) {
-			unpin(o);
+			uncount(o);
 			return PinResult::limit;
 		}
 		if ((old & kDead) == 0 && generation(old) == gen) {
+			if constexpr (DebugWorld<W>) {
+				note_pin<W>(o, kind_of(o), (old & kPinMask) + 1);
+			}
 			return PinResult::pinned;
 		}
-		unpin(o);
+		uncount(o);
 		return PinResult::gone;
 	}
 
 	void unpin(ObjectHeader& o)
+	{
+		if constexpr (DebugWorld<W>) {
+			note_unpin<W>(o);
+		}
+		uncount(o);
+	}
+
+	// The count alone: also try_pin's own, for a pin it refuses.
+	void uncount(ObjectHeader& o)
 	{
 		constexpr PinFlaws F = pin_flaws_of<W>();
 		const u64 old = W::fetch_add(&o.state, ~u64{0}, Order::acq_rel); // −1

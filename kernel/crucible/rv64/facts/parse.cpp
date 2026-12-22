@@ -798,6 +798,21 @@ void read_console(Ctx& c, u32 chosen)
 	con.kind = ConsoleKind::Ns16550;
 }
 
+// A node that is not okay hides its subtree.
+u32 count_devices(const Blob& b)
+{
+	u32 n = 0;
+	b.walk([&](u32 node, u32) {
+		if (!b.okay(node)) {
+			return false;
+		}
+		Prop p;
+		n += get(b, node, "reg", p) || get(b, node, "interrupts", p) ? 1 : 0;
+		return true;
+	});
+	return n;
+}
+
 bool find_pcie(const Blob& b)
 {
 	bool found = false;
@@ -966,6 +981,7 @@ ParseResult parse(std::span<const u8> dtb, u64 boot_hart, BootFacts& out, Report
 		read_console(c, chosen);
 	}
 	out.has_pcie = find_pcie(b);
+	out.device_nodes = count_devices(b);
 	return {Error::Ok, 0};
 }
 

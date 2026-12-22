@@ -17,6 +17,7 @@
 // then pin, release and destroy after the unlock.
 #pragma once
 
+#include "kaos/object/debug.hpp"
 #include "kaos/object/flaws.hpp"
 #include "kaos/object/object.hpp"
 #include "kaos/sync/world.hpp"
@@ -285,7 +286,7 @@ template <TableWorld W> Status table_info(const CapTable& t, u64 h, Resolved& ou
 template <TableWorld W>
 Status table_install(CapTable& t, u8 kind, u32 index, u64 gen, u32 rights, u64 koid, u64& h)
 {
-	W::lock(&t.lock);
+	lock_ranked<W>(&t.lock, kRankTable);
 	bool full;
 	const u32 s = detail::pop_free<W>(t, full);
 	if (s == 0) {
@@ -312,7 +313,7 @@ Status table_install(CapTable& t, u8 kind, u32 index, u64 gen, u32 rights, u64 k
 // With `destroy`, a handle without the DESTROY right is refused no_rights and left open.
 template <TableWorld W> Status table_close(CapTable& t, u64 h, bool destroy, Resolved& closed)
 {
-	W::lock(&t.lock);
+	lock_ranked<W>(&t.lock, kRankTable);
 	TableSlot* p;
 	u64 w0;
 	if (Status st = detail::locked_slot<W>(t, h, p, w0); st != Status::ok) {
@@ -343,7 +344,7 @@ template <TableWorld W> Status table_close(CapTable& t, u64 h, bool destroy, Res
 template <TableWorld W>
 Status table_attenuate(CapTable& t, u64 h, u32 mask, u32& dropped, Resolved* named = nullptr)
 {
-	W::lock(&t.lock);
+	lock_ranked<W>(&t.lock, kRankTable);
 	TableSlot* p;
 	u64 w0;
 	if (Status st = detail::locked_slot<W>(t, h, p, w0); st != Status::ok) {

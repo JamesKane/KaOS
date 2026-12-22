@@ -42,6 +42,9 @@ enum class ReportKind : u16 {
 	IrqTypeConflict = KAOS_REPORT_IRQ_TYPE_CONFLICT,
 	IrqSpecsDropped = KAOS_REPORT_IRQ_SPECS_DROPPED,
 	PropIgnored = KAOS_REPORT_PROP_IGNORED,
+	Arena = KAOS_REPORT_ARENA,
+	Objects = KAOS_REPORT_OBJECTS,
+	OptionIgnored = KAOS_REPORT_OPTION_IGNORED,
 	Truncated = KAOS_REPORT_TRUNCATED,
 };
 enum class Severity : u8 { Info = 0, Degraded = 1, Unsupported = 2, Error = 3 };

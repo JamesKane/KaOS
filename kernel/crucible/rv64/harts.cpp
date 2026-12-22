@@ -36,8 +36,12 @@ constinit u64 g_started = 1;
 constinit const boot::BootFacts* g_hart_facts = nullptr;
 constinit HartProbe g_core0_probe{};
 constinit u32 g_fake_mismatch = 0; // debug: core 1 pretends to differ (D-5)
-#if KAOS_TRAP_FLAWS
-constinit u32 g_recurse = 0; // boot-qemu-stack-guard: core 1 overflows its stack
+#if KAOS_DEBUG
+// on_each_core's work: `g_work_seq` moves on once per call, kQuiet ends it.
+constexpr u64 kQuiet = ~u64{0};
+constinit void (*g_work)(u32) = nullptr;
+constinit u64 g_work_seq = 0;
+constinit u32 g_work_done = 0;
 #endif
 
 // The hart in facts.harts[] that is core `core`, or hart_count.
@@ -204,7 +208,41 @@ bool start_one(const boot::BootFacts& f, u32 core, const SecondaryStart& common,
 	*depth = *depth + 1;
 	return recurse(depth) + frame[0];
 }
+void overflow_core1(u32 core)
+{
+	if (core == 1) { // boot-qemu-stack-guard
+		volatile u64 depth = 0;
+		depth = recurse(&depth);
+	}
+}
 #endif
+
+// The scheduler's idle loop replaces this (D-86). SIE is 0: interrupts only wake wfi.
+[[noreturn]] void idle([[maybe_unused]] u32 core)
+{
+#if KAOS_DEBUG
+	u64 seen = 0;
+	for (;;) {
+		const u64 seq = __atomic_load_n(&g_work_seq, __ATOMIC_ACQUIRE);
+		if (seq == kQuiet) {
+			break;
+		}
+		if (seq != seen) {
+			seen = seq;
+			g_work(core);
+			__atomic_fetch_add(&g_work_done, 1, __ATOMIC_RELEASE);
+			continue;
+		}
+		core_clock().arm(core_clock().now() + 1'000'000);
+		asm volatile("wfi");
+		(void)core_clock().take();
+	}
+	core_clock().arm(core::time::kNever);
+#endif
+	for (;;) {
+		asm volatile("wfi");
+	}
+}
 
 } // namespace
 
@@ -251,6 +289,25 @@ u64 started_cores()
 	return __atomic_load_n(&g_started, __ATOMIC_ACQUIRE);
 }
 
+#if KAOS_DEBUG
+u32 on_each_core(void (*fn)(u32 core))
+{
+	const u32 others = u32(__builtin_popcountll(started_cores())) - 1;
+	g_work = fn;
+	__atomic_store_n(&g_work_done, 0, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&g_work_seq, 1, __ATOMIC_RELEASE);
+	fn(0);
+	while (__atomic_load_n(&g_work_done, __ATOMIC_ACQUIRE) != others) {
+	}
+	return others + 1;
+}
+
+void smp_quiet()
+{
+	__atomic_store_n(&g_work_seq, kQuiet, __ATOMIC_RELEASE);
+}
+#endif
+
 void harts_start(const boot::BootFacts& f, const HartProbe& core0, u64 load_pa, u64 image_size,
                  boot::Report& report)
 {
@@ -291,8 +348,7 @@ void harts_start(const boot::BootFacts& f, const HartProbe& core0, u64 load_pa, 
 		if (test_option(f, "kaos.flaw=", flaw, sizeof(flaw)) && flaw[0] == '9') {
 			kmap_fresh(layout::percore(1), PAGE_SIZE); // the control: no guard below the stack
 		}
-		__atomic_store_n(&g_recurse, 1, __ATOMIC_RELEASE);
-		park_forever();
+		(void)on_each_core(overflow_core1);
 	}
 #endif
 }
@@ -334,15 +390,5 @@ extern "C" [[noreturn]] void secondary_main(u64 hartid, Core* core)
 		hart_stop();
 	}
 	__atomic_store_n(&b.status, u64(StartUp), __ATOMIC_RELEASE);
-	// The scheduler's idle loop replaces this (M5.sched). SIE is 0 and nothing is armed.
-	for (;;) {
-#if KAOS_TRAP_FLAWS
-		if (core->index == 1 && __atomic_load_n(&g_recurse, __ATOMIC_ACQUIRE) != 0) {
-			volatile u64 depth = 0;
-			depth = recurse(&depth);
-		}
-#else
-		asm volatile("wfi");
-#endif
-	}
+	idle(u32(core->index));
 }

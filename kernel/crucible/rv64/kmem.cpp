@@ -336,7 +336,8 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 	sfence_all();
 
 	// The upper half's fixed tables (LLD-01.1 §2.2): per-core areas and the first device
-	// entries. The frame window's come with the frame table below; the arenas' with M4.done.
+	// entries. The frame window's come with the frame table below; the arenas' with
+	// objects_init.
 	{
 		BootPhys ph;
 		const sv::KRoot r = kernel_root();
@@ -404,12 +405,24 @@ uptr kmap_device(u64 pa, u64 len, u64 perm)
 void kmap_fresh(uptr va, u64 len)
 {
 	DevicePhys ph;
-	for (u64 at = 0; at < len; at += PAGE_SIZE) {
-		const u32 p = frame_alloc(true);
-		if (p == 0 || sv::kmap(kernel_root(), ph, va + at, mem::pa_of(p), PAGE_SIZE, PTE_KERN_RW,
-		                       0) != sv::KStatus::ok) {
+	constexpr u8 kMegaOrder = 9;
+	static_assert(PAGE_SIZE << kMegaOrder == MEGA && kMegaOrder <= mem::kMaxOrder);
+	for (u64 at = 0; at < len;) {
+		// 2 MiB leaves where they fit and the node has a block that large.
+		u32 p = 0;
+		u64 size = MEGA;
+		if (((va + at) & (MEGA - 1)) == 0 && len - at >= MEGA) {
+			p = mem::alloc_block<FW>(g_node, kMegaOrder, mem::ZonePref::General, true);
+		}
+		if (p == 0) {
+			p = frame_alloc(true);
+			size = PAGE_SIZE;
+		}
+		if (p == 0 || sv::kmap(kernel_root(), ph, va + at, mem::pa_of(p), size, PTE_KERN_RW,
+		                       size == MEGA ? 1 : 0) != sv::KStatus::ok) {
 			kpanic("kmap_fresh", va + at);
 		}
+		at += size;
 	}
 	sfence_all();
 }
