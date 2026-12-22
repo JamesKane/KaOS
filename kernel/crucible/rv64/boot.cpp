@@ -171,7 +171,7 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 	g_facts.dtb_pa = dtb_pa;
 	g_facts.dtb_size = dtb_size;
 	kaos::boot::parse_options(kstd::StrView(g_facts.cmdline, g_facts.cmdline_len), g_facts.opt);
-	panic_options(g_facts.opt);
+	panic_options(g_facts);
 
 	// Steps 4 to 9.
 	const u64 image_size =

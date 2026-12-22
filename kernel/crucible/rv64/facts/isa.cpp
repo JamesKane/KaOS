@@ -205,6 +205,8 @@ const char* error_name(Error e)
 		return "NO_INTC";
 	case Error::ReservedOverLimit:
 		return "RESERVED_OVER_LIMIT";
+	case Error::OwnedOverLimit:
+		return "OWNED_OVER_LIMIT";
 	}
 	return "?";
 }

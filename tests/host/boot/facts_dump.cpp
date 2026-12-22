@@ -65,6 +65,13 @@ std::string dump_facts(const BootFacts& f, ParseResult r)
 	}
 	line(s, "reserved_ignored %u", f.reserved_ignored);
 	line(s, "panic_record %#llx", ull(f.panic_record_pa));
+	for (u32 i = 0; i < f.owned_count; ++i) {
+		line(s, "owned %#llx %#llx", ull(f.owned[i].base), ull(f.owned[i].size));
+	}
+	for (u32 i = 0; i < f.fw_range_count; ++i) {
+		line(s, "firmware %#llx %#llx", ull(f.fw_ranges[i].base), ull(f.fw_ranges[i].size));
+	}
+	line(s, "srst_broken %u", unsigned(f.srst_broken));
 	line(s, "initrd %#llx %#llx%s", ull(f.initrd.base), ull(f.initrd.size),
 	     f.initrd_rejected ? " rejected" : "");
 	line(s, "cmdline \"%.*s\"%s", int(f.cmdline_len), f.cmdline,

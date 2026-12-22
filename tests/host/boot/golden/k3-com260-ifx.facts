@@ -6,6 +6,16 @@ ram 0x100000000 0x400000000
 ram_dropped 0
 reserved_ignored 0
 panic_record 0
+owned 0xe0400000 0x200000
+owned 0xe0804000 0x4000
+owned 0xf1000000 0x10000
+owned 0xf1800000 0x4000
+owned 0xf1810000 0x4000
+owned 0xf1814000 0x8000
+owned 0xf181c000 0x4000
+owned 0xc0f00000 0x1000
+firmware 0xd4282000 0x1000
+srst_broken 0
 initrd 0 0
 cmdline "console=ttyS0,115200 kaos.vm=sv39"
 rng_seed_len 0

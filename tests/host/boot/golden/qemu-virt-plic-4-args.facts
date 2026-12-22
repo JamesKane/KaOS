@@ -6,6 +6,9 @@ ram 0x80000000 0x20000000
 ram_dropped 0
 reserved_ignored 0
 panic_record 0
+owned 0xc000000 0x600000
+owned 0x2000000 0x10000
+srst_broken 0
 initrd 0x90200000 0x1100
 cmdline "console=ttyS0 kaos.maxcpus=3 kaos.isa=+zkr,+bogus kaos.cbom=64 kaos.intc=plic kaos.vm=sv48"
 rng_seed_len 32

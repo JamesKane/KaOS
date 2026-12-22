@@ -29,7 +29,7 @@ using core::debug::PanicRecord;
 constexpr u64 SRST_SHUTDOWN = 0, SRST_COLD = 1, SRST_WARM = 2, SRST_FAILURE = 1;
 
 constinit u64 g_panicking = 0; // the core that panics, plus one
-constinit bool g_reset = false, g_booted = false;
+constinit bool g_reset = false, g_booted = false, g_srst = true;
 constinit PanicRecord* g_record = nullptr; // through a mapping that reaches memory
 #if KAOS_DEBUG
 constinit Found g_found = Found::None;
@@ -50,7 +50,9 @@ void to_memory(const PanicRecord& r)
 
 [[noreturn]] void finish(PanicReason reason)
 {
-	if (g_reset) {
+	if (!g_srst) {
+		// Nothing resets this board yet: its watchdog does, with a driver (HLD-01 §4.16).
+	} else if (g_reset) {
 		system_reset(SRST_WARM);
 		system_reset(SRST_COLD);
 	} else if (reason != PanicReason::KernelTrap && reason != PanicReason::KstackOverflow) {
@@ -130,8 +132,10 @@ void say_registers(const rv64::Frame& f)
 	panic(PanicReason::Assert, {}, nullptr, "%s %s:%u %s", what, file, u32(line), detail);
 }
 
-void panic_options(const boot::Options& opt)
+void panic_options(const boot::BootFacts& f)
 {
+	const boot::Options& opt = f.opt;
+	g_srst = !f.srst_broken;
 	g_reset = opt.panic_reset == 1;
 }
 void panic_booted()

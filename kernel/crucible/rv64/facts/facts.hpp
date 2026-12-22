@@ -27,6 +27,8 @@ inline constexpr u32 MAX_RESERVED = 32;
 inline constexpr u32 CMDLINE_MAX = 1024;
 inline constexpr u32 RNG_SEED_MAX = 64;
 inline constexpr u32 MAX_IMSIC_GROUPS = 4;
+inline constexpr u32 MAX_OWNED = 16;    // LLD-02.6 §4.1
+inline constexpr u32 MAX_FW_RANGES = 2; // LLD-02.6 §4.11.1
 inline constexpr u32 MAX_IRQ_SPECS = 512;
 
 // ---- §2.3 extensions -----------------------------------------------------------------------
@@ -225,6 +227,11 @@ struct BootFacts {
 	u64 panic_record_pa{}; // /reserved-memory kaos,panic-record, else panic_record_place's; 0 =
 	                       // none
 	bool qemu_virt{};      // the root node is compatible with riscv-virtio
+	bool srst_broken{};    // the board's firmware has SBI SRST, and it hangs (HLD-01 §4.16)
+	MemRange owned[MAX_OWNED]{}; // §4.15: registers only the kernel may use, whole pages
+	u32 owned_count{};
+	MemRange fw_ranges[MAX_FW_RANGES]{}; // §4.15: registers only firmware reaches
+	u32 fw_range_count{};
 	char cmdline[CMDLINE_MAX]{};
 	u32 cmdline_len{};
 	bool cmdline_truncated{};
@@ -261,6 +268,7 @@ enum class Error : u8 {
 	NoRam,
 	NoIntc,
 	ReservedOverLimit, // more reservations than MAX_RESERVED: refusing beats ignoring one
+	OwnedOverLimit,    // the same for MAX_OWNED
 };
 const char* error_name(Error e);
 
@@ -291,6 +299,10 @@ void check_initrd_overlap(BootFacts& f, u64 image_base, u64 image_size);
 // above the RAM's start on QEMU, at or below the last page of the first RAM bank elsewhere, clear
 // of everything in use. After check_initrd_overlap.
 void panic_record_place(BootFacts& f, u64 image_base, u64 image_size);
+
+// LLD-02.6 §4.1: whether [base, base + size) touches a page of `owned` or the panic record's. A
+// range that wraps does. RAM the direct map covers is the caller's to refuse.
+bool kernel_owned(const BootFacts& f, u64 base, u64 size);
 
 // §4.8: zero the value bytes of /chosen/rng-seed in a writable copy of the blob. The property
 // and its length stay. Returns the number of bytes zeroed.

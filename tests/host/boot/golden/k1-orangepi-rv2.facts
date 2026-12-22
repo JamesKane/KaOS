@@ -7,6 +7,9 @@ ram 0x100000000 0x180000000
 ram_dropped 0
 reserved_ignored 0
 panic_record 0
+owned 0xe0000000 0x4000000
+owned 0xe4000000 0x10000
+srst_broken 1
 initrd 0 0
 cmdline ""
 rng_seed_len 0

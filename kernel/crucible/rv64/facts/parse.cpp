@@ -16,6 +16,7 @@ using kstd::StrView;
 namespace {
 
 constexpr u64 PAGE = 4096;
+constexpr u32 EID_SRST = 0x53525354;
 constexpr u32 NONE = ~0u;
 constexpr u32 RAW_RAM_MAX = 128;               // reg pairs collected before merging
 constexpr u32 MAX_INTERRUPT_CONTROLLERS = 128; // the trees seen have at most 20
@@ -806,6 +807,80 @@ void read_console(Ctx& c, u32 chosen)
 	con.kind = ConsoleKind::Ns16550;
 }
 
+// ---- §4.15 facts for hardware objects ----------------------------------------------------
+
+constexpr StrView OWNED_COMPAT[] = {
+    "riscv,plic0", "sifive,plic-1.0.0", "spacemit,k1-plic", "riscv,aplic", "riscv,imsics",
+    // timers and software interrupts
+    "sifive,clint0", "riscv,clint0", "spacemit,k1-clint", "riscv,aclint-mtimer",
+    "riscv,aclint-mswi", "riscv,aclint-sswi", "spacemit,k3-aclint-mtimer",
+    "spacemit,k3-aclint-mswi", "spacemit,k3-aclint-sswi",
+    // IOMMUs: the kernel's from P4, nobody's before
+    "riscv,iommu", "spacemit,k3-iommu"};
+constexpr StrView SRST_BROKEN_BOARDS[] = {"xunlong,orangepi-rv2", "ky,x1"};
+constexpr MemRange K3_IOMMU = {0xC0F00000, 0x1000, 0, 0};
+constexpr MemRange K3_APMU = {0xD4282000, 0x1000, 0, 0};
+
+bool touches(const MemRange& r, u64 base, u64 size)
+{
+	return base < r.base + r.size && r.base < base + size;
+}
+
+// False when the ranges do not fit.
+bool add_owned(BootFacts& f, u64 base, u64 size)
+{
+	if (size == 0 || base + size < base) {
+		return true; // no such registers
+	}
+	const u64 lo = round_down(base, PAGE), hi = round_up(base + size, PAGE);
+	for (u32 i = 0; i < f.owned_count; ++i) {
+		if (lo >= f.owned[i].base && hi <= f.owned[i].base + f.owned[i].size) {
+			return true;
+		}
+	}
+	if (f.owned_count == MAX_OWNED) {
+		return false;
+	}
+	f.owned[f.owned_count++] = {lo, hi - lo, 0, 0};
+	return true;
+}
+
+// A node's status does not matter: M-mode's own controllers are `disabled` or `reserved`, and
+// their registers are there all the same.
+bool read_hardware(Ctx& c, u32 root)
+{
+	bool fits = true;
+	auto bus = [&](u32 parent) {
+		u32 ac, sc;
+		c.b.own_cells(parent, ac, sc);
+		children(c.b, parent, [&](u32 node) {
+			Prop reg;
+			if (!c.b.compatible(node, OWNED_COMPAT) || !get(c.b, node, "reg", reg)) {
+				return;
+			}
+			if (!reg_pairs(reg, ac, sc,
+			               [&](u64 base, u64 size) { fits &= add_owned(c.f, base, size); })) {
+				c.ignored(node);
+			}
+		});
+	};
+	bus(root);
+	u32 soc;
+	if (c.b.by_path("/soc", soc) == fdt::Error::Ok) {
+		bus(soc);
+	}
+	if (c.b.compatible(root, "spacemit,k3")) {
+		fits &= add_owned(c.f, K3_IOMMU.base, K3_IOMMU.size); // the mainline tree has no node
+		c.f.fw_ranges[c.f.fw_range_count++] = K3_APMU;
+	}
+	c.f.srst_broken = c.b.compatible(root, SRST_BROKEN_BOARDS);
+	if (c.f.srst_broken && c.r) {
+		c.r->add(ReportKind::SbiExtAbsent, Severity::Degraded, EID_SRST, 0, 1,
+		         "SBI SRST hangs on this board");
+	}
+	return fits;
+}
+
 // A node that is not okay hides its subtree.
 u32 count_devices(const Blob& b)
 {
@@ -940,6 +1015,9 @@ ParseResult parse(std::span<const u8> dtb, u64 boot_hart, BootFacts& out, Report
 	const bool has_chosen = b.by_path("/chosen", chosen) == fdt::Error::Ok;
 	u32 root;
 	out.qemu_virt = b.by_path("/", root) == fdt::Error::Ok && b.compatible(root, "riscv-virtio");
+	if (!read_hardware(c, Blob::ROOT)) {
+		return {Error::OwnedOverLimit, 0};
+	}
 	if (has_chosen) {
 		StrView args;
 		if (get_str(b, chosen, "bootargs", args)) {
@@ -993,6 +1071,22 @@ ParseResult parse(std::span<const u8> dtb, u64 boot_hart, BootFacts& out, Report
 	out.has_pcie = find_pcie(b);
 	out.device_nodes = count_devices(b);
 	return {Error::Ok, 0};
+}
+
+bool kernel_owned(const BootFacts& f, u64 base, u64 size)
+{
+	if (size == 0) {
+		return false;
+	}
+	if (base + size < base) {
+		return true;
+	}
+	for (u32 i = 0; i < f.owned_count; ++i) {
+		if (touches(f.owned[i], base, size)) {
+			return true;
+		}
+	}
+	return f.panic_record_pa != 0 && touches({f.panic_record_pa, PAGE, 0, 0}, base, size);
 }
 
 u64 apply_span(BootFacts& f, u8 vm_mode, Report* report)

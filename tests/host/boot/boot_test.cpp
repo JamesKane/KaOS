@@ -606,6 +606,65 @@ KTEST_CASE(ram_span, reservations)
 	CHECK(p.r->count() == 1 && p.r->entry(0).kind == KAOS_REPORT_RESERVED_IGNORED);
 }
 
+// LLD-01.6 §4.15: what a root lease does not cover, by board.
+KTEST_CASE(hardware_facts, boards)
+{
+	Parsed q = parse_bytes(load("qemu-virt-aia-4.dtb"));
+	REQUIRE(q.res.error == Error::Ok);
+	CHECK(q.f->owned_count == 5); // two APLICs, two IMSICs, the CLINT
+	CHECK(kernel_owned(*q.f, 0x2000000, 1) && kernel_owned(*q.f, 0xc000000, 4096));
+	CHECK(!kernel_owned(*q.f, 0x10001000, 4096)); // the first virtio device
+	CHECK(q.f->fw_range_count == 0 && !q.f->srst_broken);
+
+	Parsed k1 = parse_bytes(load("k1-orangepi-rv2.dtb"));
+	CHECK(kernel_owned(*k1.f, 0xe0000000, 4096) && kernel_owned(*k1.f, 0xe4000000, 4096));
+	CHECK(k1.f->srst_broken && k1.f->fw_range_count == 0);
+	CHECK(k1.r->count() >= 1 && k1.r->entry(0).kind == KAOS_REPORT_SBI_EXT_ABSENT);
+	CHECK(parse_bytes(load("rv2-uboot-control.dtb")).f->srst_broken);
+
+	for (const char* blob : {"k3-com260-ifx.dtb", "k3-vendor-pico-itx.dtb"}) {
+		Parsed k3 = parse_bytes(load(blob));
+		CHECK(kernel_owned(*k3.f, 0xe0400000, 4096) && kernel_owned(*k3.f, 0xe0804000, 4096));
+		CHECK(kernel_owned(*k3.f, 0xc0f00000, 4096)); // in one tree a disabled node, in one none
+		REQUIRE(k3.f->fw_range_count == 1);
+		CHECK(k3.f->fw_ranges[0].base == 0xd4282000 && k3.f->fw_ranges[0].size == 4096);
+		CHECK(!kernel_owned(*k3.f, 0xd4282000, 4096) && !k3.f->srst_broken);
+	}
+	// M-mode's own controllers count, though their nodes are `reserved`.
+	CHECK(kernel_owned(*parse_bytes(load("k3-com260-ifx.dtb")).f, 0xf1000000, 4096));
+}
+
+KTEST_CASE(hardware_facts, ranges)
+{
+	Parsed p = parse_bytes(ram_tree({0, 0x80000000, 0, 0x10000000}, true));
+	REQUIRE(p.res.error == Error::Ok);
+	const BootFacts& f = *p.f;
+	REQUIRE(f.owned_count == 1); // the PLIC, 0xc000000 to 0xc600000
+	CHECK(!kernel_owned(f, 0xbfff000, 0x1000) && kernel_owned(f, 0xbfff000, 0x1001));
+	CHECK(kernel_owned(f, 0xc5fffff, 1) && !kernel_owned(f, 0xc600000, 0x1000));
+	CHECK(kernel_owned(f, 0, 0x100000000));      // around it
+	CHECK(kernel_owned(f, 0x8ffff800, 8));       // the panic record's page
+	CHECK(kernel_owned(f, 0x10000000, ~u64(0))); // a range that wraps
+	CHECK(!kernel_owned(f, 0xc000000, 0));
+
+	auto tree = [](u32 n) {
+		FdtBuilder b;
+		b.begin("").u32s("#address-cells", {1}).u32s("#size-cells", {1});
+		for (u32 i = 0; i < n; ++i) {
+			b.begin("clint@" + std::to_string(i))
+			    .str("compatible", {"riscv,clint0"})
+			    .u32s("reg", {0x2000800 + i * 0x10000, 0x1000})
+			    .end();
+		}
+		b.end();
+		return parse_bytes(b.finish());
+	};
+	Parsed full = tree(16);
+	CHECK(full.f->owned_count == 16 && full.res.error != Error::OwnedOverLimit);
+	CHECK(full.f->owned[0].base == 0x2000000 && full.f->owned[0].size == 0x2000); // whole pages
+	CHECK(tree(17).res.error == Error::OwnedOverLimit);
+}
+
 // HLD-01 §4.15's places for the panic record, clear of whatever is there.
 KTEST_CASE(ram_span, panic_record_place)
 {

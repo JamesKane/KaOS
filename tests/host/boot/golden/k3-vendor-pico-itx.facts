@@ -27,6 +27,11 @@ reserved 0x101b00000 0x280000 no-map
 reserved 0x101d80000 0x280000 no-map
 reserved_ignored 1
 panic_record 0
+owned 0xe0400000 0x400000
+owned 0xe0804000 0x4000
+owned 0xc0f00000 0x1000
+firmware 0xd4282000 0x1000
+srst_broken 0
 initrd 0 0
 cmdline "earlycon=sbi console=ttyS0,115200 loglevel=8 random.trust_bootloader=1 unaligned_scalar_speed=fast unaligned_vector_speed=fast"
 rng_seed_len 32

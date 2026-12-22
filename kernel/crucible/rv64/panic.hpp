@@ -27,7 +27,7 @@ using core::debug::PanicTrap;
 void panic(PanicReason reason, const PanicTrap& trap, const rv64::Frame* regs, const char* fmt,
            ...);
 
-void panic_options(const boot::Options& opt); // kaos.panic.reset; before this: turned off
+void panic_options(const boot::BootFacts& f); // kaos.panic.reset; before this: turned off
 void panic_booted();                          // the first program is next: kpanic is INVARIANT now
 
 // After the console and this hart's cache facts, before the upper half is sealed: maps the
