@@ -52,28 +52,37 @@ concept VmPlatform = mem::MemWorld<typename P::F> && requires(uint32_t domain, i
 	{ P::charge_frames(domain, n) } -> std::same_as<void>; // frames_used; 0: the kernel
 };
 
-#ifdef KAOS_VM_FLAW_EARLY_FREE // the control: a mapping's frames go before the shootdown
-inline constexpr bool kFlawEarlyFree = true;
-#else
-inline constexpr bool kFlawEarlyFree = false;
+// The deliberate breaks of the controls and the models (§8), all false in the kernel. A test's
+// build sets one by its macro, a model by its world.
+struct VmFlaws {
+	bool early_free = false;          // a mapping's frames go before the shootdown
+	bool size_first = false;          // a shrink stores its size before its last step
+	bool no_prefill = false;          // sealing leaves the mappings' entries to faults
+	bool supply_past_shrink = false;  // a SUPPLY does not look at a shrink's end
+	bool fault_past_shrink = false;   // nor does a fault
+	bool unlink_keeps_cursor = false; // a walk is not told that its next mapping goes
+};
+template <class W> consteval VmFlaws vm_flaws_of()
+{
+	if constexpr (requires { W::vm_flaws; }) {
+		return W::vm_flaws;
+	} else {
+		VmFlaws f;
+#ifdef KAOS_VM_FLAW_EARLY_FREE
+		f.early_free = true;
 #endif
-
-#ifdef KAOS_VM_FLAW_SIZE_FIRST // the control: a shrink stores its size before its last step
-inline constexpr bool kFlawSizeFirst = true;
-#else
-inline constexpr bool kFlawSizeFirst = false;
+#ifdef KAOS_VM_FLAW_SIZE_FIRST
+		f.size_first = true;
 #endif
-#ifdef KAOS_VM_FLAW_NO_PREFILL // the control: sealing leaves the mappings' entries to faults
-inline constexpr bool kFlawNoPrefill = true;
-#else
-inline constexpr bool kFlawNoPrefill = false;
+#ifdef KAOS_VM_FLAW_NO_PREFILL
+		f.no_prefill = true;
 #endif
-
-#ifdef KAOS_VM_FLAW_SUPPLY_PAST_SHRINK // the control: a SUPPLY does not look at a shrink's end
-inline constexpr bool kFlawSupplyPastShrink = true;
-#else
-inline constexpr bool kFlawSupplyPastShrink = false;
+#ifdef KAOS_VM_FLAW_SUPPLY_PAST_SHRINK
+		f.supply_past_shrink = true;
 #endif
+		return f;
+	}
+}
 
 template <VmPlatform P> class Vm
 {
@@ -84,6 +93,7 @@ template <VmPlatform P> class Vm
 	using Pinned = typename Kernel::Pinned;
 	using Order = sync::Order;
 	using Status = obj::Status;
+	static constexpr VmFlaws kFlaws = vm_flaws_of<W>();
 
 	static void init()
 	{
@@ -324,7 +334,7 @@ template <VmPlatform P> class Vm
 					m.size = pages;
 					return KAOS_OK;
 				}
-				if (kFlawSizeFirst) {
+				if (kFlaws.size_first) {
 					m.size = pages;
 				}
 				begin_walk(m, Op::ShrinkMaps, pages);
@@ -392,7 +402,7 @@ template <VmPlatform P> class Vm
 		}
 		uint32_t s = KAOS_OK;
 		const bool done =
-		    kFlawNoPrefill ||
+		    kFlaws.no_prefill ||
 		    walk(m, 0, s, [](DomainSlot& d, const MapRecord& r, MemorySlot& o, uint64_t& page) {
 			    return fill_range(d, r, o, page);
 		    });
@@ -506,7 +516,7 @@ template <VmPlatform P> class Vm
 	// One step of a new mapping's entries, from `at` on, up to `end`.
 	static uint32_t map_fill(DomainSlot& d, Pinned& target, uint64_t& at, uint64_t end)
 	{
-		if (kFlawNoPrefill) {
+		if (kFlaws.no_prefill) {
 			return KAOS_OK;
 		}
 		const SpaceGuard g(&d.space_lock, obj::kRankSpace);
@@ -876,7 +886,7 @@ template <VmPlatform P> class Vm
 		MemorySlot& m = memory_of(*p.obj);
 		const ObjectGuard g(&m.header.lock, obj::kRankObject);
 		uint64_t& from = r.obj_prev != 0 ? rec(r.obj_prev).obj_next : m.maps_head;
-		if (m.op_cursor == from) { // a walk was to go on here
+		if (m.op_cursor == from && !kFlaws.unlink_keeps_cursor) { // a walk was to go on here
 			m.op_cursor = r.obj_next;
 			m.op_page = 0;
 		}
@@ -1003,7 +1013,7 @@ template <VmPlatform P> class Vm
 		auto&& al = P::tables();
 		sv::Gather batch; // NOLINT(cppcoreguidelines-pro-type-member-init): its own rule
 		const sv::StepResult step = sv::unmap(d.space, ph, al, va, len, batch);
-		if (kFlawEarlyFree) {
+		if (kFlaws.early_free) {
 			for (uint32_t i = 0; i < batch.n_leaf_frames; i++) {
 				mem::map_unref<F>(mem::pfn_of(batch.leaf_frames[i]));
 			}
@@ -1264,7 +1274,7 @@ template <VmPlatform P> class Vm
 	static uint32_t supply_page(MemorySlot& m, uint64_t page, Pfn source, uint64_t& filled)
 	{
 		const ObjectGuard g(&m.header.lock, obj::kRankObject);
-		if (page >= (kFlawSupplyPastShrink ? m.size : end_of(m)) ||
+		if (page >= (kFlaws.supply_past_shrink ? m.size : end_of(m)) ||
 		    Index::lookup(m.root, m.height, page) != mem::kNoPfn) {
 			return KAOS_OK;
 		}
@@ -1314,7 +1324,7 @@ template <VmPlatform P> class Vm
 		const uint64_t page = r.first + (page_va - r.va) / mem::kPageSize;
 		const Source from(m);
 		const ObjectGuard g(&m.header.lock, obj::kRankObject);
-		if (page >= end_of(m)) {
+		if (page >= (kFlaws.fault_past_shrink ? m.size : end_of(m))) {
 			return Fault::Bus;
 		}
 		if (sv::translate(d.space, ph, page_va).ok) { // there with less than the record now allows

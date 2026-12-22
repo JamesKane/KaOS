@@ -36,11 +36,23 @@ template <class W> u32 count_limit()
 	}
 }
 
-#ifdef KAOS_MEM_FLAW_NO_UNDO // the overflow test's control: a refused add stays
-inline constexpr bool kFlawNoUndo = true;
+// The deliberate breaks of the controls and the models (§8), all false in the kernel. A test's
+// build sets one by its macro, a model by its world.
+struct UnitFlaws {
+	bool no_undo = false; // a refused add stays
+};
+template <class W> consteval UnitFlaws unit_flaws_of()
+{
+	if constexpr (requires { W::unit_flaws; }) {
+		return W::unit_flaws;
+	} else {
+#ifdef KAOS_MEM_FLAW_NO_UNDO
+		return {.no_undo = true};
 #else
-inline constexpr bool kFlawNoUndo = false;
+		return {};
 #endif
+	}
+}
 
 namespace detail {
 template <class W> bool count_up(u32* count, u32& old)
@@ -49,7 +61,7 @@ template <class W> bool count_up(u32* count, u32& old)
 	if (old < count_limit<W>()) {
 		return true;
 	}
-	if (!kFlawNoUndo) {
+	if (!unit_flaws_of<W>().no_undo) {
 		(void)W::fetch_add32(count, ~u32{0}, Order::relaxed);
 	}
 	return false;

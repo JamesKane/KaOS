@@ -129,7 +129,7 @@ ticked.
 | [x] | M6.spawn | A user-side loader: `domain_create`, a sliced ELF mapped into the child, its stack, data and message page, `thread_create`/`thread_start`, start handles; every two-domain test needs it | M | M6.faults, M5.first | LLD-01.7 §4.5 |
 | [x] | M6.tlbstress | `tlb_stress_qemu`: threads of one domain on every core map, write, unmap and remap (Sv39 and Sv48, Svinval on and off) | S | M6.faults, M3.done, M5.sched | LLD-01.5 §8 |
 | [x] | M6.paged | `Paged` objects, served through the kernel-originated `PAGE` call | M | M6.faults, M7.call, M7.tokens | LLD-02.4, LLD-02.2 |
-| [ ] | M6.models | Memory models M-5 to M-10, smallest shapes (M-1 to M-4 are P2's, with `CLONE_COW`) | M | M6.faults, B.model, M6.paged | LLD-02.4 §8.2 |
+| [x] | M6.models | Memory models M-5 to M-10, smallest shapes (M-1 to M-4 are P2's, with `CLONE_COW`) | M | M6.faults, B.model, M6.paged | LLD-02.4 §8.2 |
 | [ ] | M6.done | **M6: memory** | gate | M6.paged, M6.models, M6.spawn, M6.tlbstress | HLD-02 §4.9 |
 
 ### M8: Signals, waits, doorbells, rings

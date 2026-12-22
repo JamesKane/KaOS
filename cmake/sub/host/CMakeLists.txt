@@ -126,6 +126,18 @@ kaos_add_model(model_frames SOURCES ${S}/tests/model/mm/frames.cpp LIBS kaos_syn
   FLAWS mm.m7.flaw.refill-unlocked mm.m7.flaw.flush-drops-last TIMEOUT 60)
 target_include_directories(model_frames PRIVATE ${S}/lib/memory/include)
 
+# LLD-02.4 §8.2's M-5 and M-6 on the frames' units, M-8 to M-10 on the kernel's Vm.
+kaos_add_model(model_units SOURCES ${S}/tests/model/mm/units.cpp LIBS kaos_sync
+  FLAWS mm.m5.flaw.unit-late mm.m5.flaw.map-unlocked mm.m6.flaw.no-undo TIMEOUT 60)
+target_include_directories(model_units PRIVATE ${S}/lib/memory/include)
+kaos_add_model(model_memory SOURCES ${S}/tests/model/mm/memory.cpp LIBS kaos_object
+  FLAWS mm.m8.flaw.fault-past-shrink mm.m8.unmap.flaw.cursor-stays mm.m9.flaw.early-free
+        mm.m9.flaw.free-before-flush mm.m10.flaw.no-pin mm.m10.shrink.flaw.no-end-check
+  TIMEOUT 60 mm.m8=300 mm.m10=300 mm.m10.shrink=300)  # not yet recorded: a release candidate's
+target_include_directories(model_memory PRIVATE ${S}/kernel/core ${S}/kernel ${S}/kernel/include
+  ${S}/kernel/crucible/rv64 ${S}/lib/memory/include)
+target_compile_definitions(model_memory PRIVATE KAOS_CRUCIBLE_DIR=crucible/host)
+
 # LLD-02.3 §8.2's O-1 to O-8, O-10 and obj.handle-table on kernel.hpp at the production layout.
 kaos_add_model(model_objects SOURCES ${S}/tests/model/object/objects.cpp LIBS kaos_object
   FLAWS obj.o1.flaw.check-then-count obj.o1.flaw.free-ignoring-pins obj.o1.flaw.drain-in-part1

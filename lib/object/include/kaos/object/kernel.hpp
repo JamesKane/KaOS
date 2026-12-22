@@ -314,6 +314,7 @@ template <ObjectWorld W, KindTable K> class Kernel
 	// False if the queue was empty.
 	bool reclaim_run_one(u32 core)
 	{
+		KAOS_WORLD_ASSERT(W, reclaim != nullptr);
 		ReclaimQueue& q = reclaim[core];
 		W::lock(&q.lock);
 		const u32 head = W::load32(&q.head, Order::relaxed);
