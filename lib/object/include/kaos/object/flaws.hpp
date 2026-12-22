@@ -71,6 +71,7 @@ struct LifeFlaws {
 	bool side_kept_on_attenuate = false; // O-9: attenuate drops a counted right, keeps its count
 	bool help_leaves_queued = false; // O-10: the helper works on an object the queue still holds
 	bool pushed_twice = false;       // O-10: a torn object is queued twice
+	bool owner_unheld = false;       // O-12: an object has no reference on its owner
 };
 
 template <class W> consteval LifeFlaws life_flaws_of()

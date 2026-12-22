@@ -82,6 +82,19 @@ inline constexpr bool kFlawJoinDying = true;
 inline constexpr bool kFlawJoinDying = false;
 #endif
 
+struct ThreadFlaws {
+	bool life_unlocked = false; // O-11: a parent's life is looked at before its lock is taken
+	bool linked_unborn = false; // O-11: a child is on its parent's list before it can be pinned
+};
+template <class W> consteval ThreadFlaws thread_flaws_of()
+{
+	if constexpr (requires { W::thread_flaws; }) {
+		return W::thread_flaws;
+	} else {
+		return {};
+	}
+}
+
 template <ThreadPlatform P> class Threads
 {
   public:
@@ -138,8 +151,12 @@ template <ThreadPlatform P> class Threads
 			obj::table_release<W>(table);
 			return Status::no_memory;
 		}
+		constexpr bool kUnborn = thread_flaws_of<W>().linked_unborn;
 		bool made = false, refused = false;
-		const Status s = k.create(
+		const auto link = [&](DomainSlot& d) {
+			refused = owner != 0 && !link_child(domain_at(owner), d);
+		};
+		const Status s = k.create_entered(
 		    uint8_t(obj::Kind::domain), owner,
 		    [&](ObjectHeader& o) {
 			    DomainSlot& d = object::domain_of(o);
@@ -152,16 +169,21 @@ template <ThreadPlatform P> class Threads
 			    W::store(&d.frames_used, uint64_t{space.tables} + 1, Order::relaxed);
 			    d.life = Life::live;
 			    d.authorities = authorities;
-			    refused = owner != 0 && !link_child(domain_at(owner), d);
 			    made = true;
+			    if (kUnborn) {
+				    link(d);
+			    }
+		    },
+		    [&](ObjectHeader& o) {
+			    if (!kUnborn) {
+				    link(object::domain_of(o));
+			    }
+			    return refused ? Status::revoked : Status::ok;
 		    },
 		    rights, into, kb, h, 1, koid);
 		if (!made) { // else its teardown gives them back
 			P::space_destroy(space);
 			obj::table_release<W>(table);
-		} else if (refused && s == Status::ok) {
-			(void)k.cap_close(into, h, false);
-			return Status::revoked;
 		}
 		return s;
 	}
@@ -200,10 +222,9 @@ template <ThreadPlatform P> class Threads
 		crucible::frame_init_entry(ctx.frame, e.pc, e.sp, e.arg0, e.arg1, 0, e.tp);
 		W::fetch_add32(&sc.bound_threads, 1, Order::relaxed);
 
-		ObjectHeader* made = nullptr;
-		bool refused = false;
+		bool made = false;
 		obj::KoidBlock newest{}; // join_domain wants the koids to grow, whatever core makes them
-		const Status s = k.create(
+		const Status s = k.create_entered(
 		    uint8_t(obj::Kind::thread), index_of(d.header),
 		    [&](ObjectHeader& o) {
 			    ThreadSlot& t = thread_of(o);
@@ -213,25 +234,21 @@ template <ThreadPlatform P> class Threads
 			    for (uint32_t i = 0; e.name != nullptr && i < kThreadNameMax; i++) {
 				    t.name[i] = e.name[i];
 			    }
-			    refused = !join_domain(d, t);
-			    made = &o;
+			    made = true;
+		    },
+		    [&](ObjectHeader& o) {
+			    if (join_domain(d, thread_of(o))) {
+				    return Status::ok;
+			    }
+			    unbind(sc); // born Exited: its teardown gives back the rest
+			    return Status::revoked;
 		    },
 		    rights, into, newest, h,
 		    kFlawNoSelfRef ? 1 : 2, // the handle's, and its own until it exits
 		    koid);
-		if (made == nullptr) {
+		if (!made) {
 			unbind(sc);
 			free_frames(domain, ctx);
-			return s;
-		}
-		if (refused) { // born Exited: nobody can start it, and nothing but this ends it
-			unbind(sc);
-			if (s == Status::ok) {
-				const uint64_t gen = obj::generation(W::load(&made->state, Order::relaxed));
-				(void)k.cap_close(into, h, false);
-				k.release_ref(*made, gen);
-			}
-			return Status::revoked;
 		}
 		return s;
 	}
@@ -404,9 +421,10 @@ template <ThreadPlatform P> class Threads
 			return false;
 		}
 		const uint32_t me = index_of(d.header);
+		const bool early = thread_flaws_of<W>().life_unlocked && live(parent.header);
 		{
 			const LifeLock g(&parent.header.lock, obj::kRankLife);
-			if (kFlawChildOfDying || parent.life == Life::live) {
+			if (kFlawChildOfDying || early || parent.life == Life::live) {
 				d.parent = index_of(parent.header);
 				d.next_sibling = parent.first_child;
 				if (parent.first_child != 0) {
@@ -545,6 +563,7 @@ template <ThreadPlatform P> class Threads
 		}
 		give_back(d);
 		KAOS_WORLD_ASSERT(W, W::load(&d.frames_used, Order::relaxed) == 0);
+		KAOS_WORLD_ASSERT(W, W::load32(&d.charged, Order::relaxed) == 0); // each held a reference
 		unlink_child(d);
 		return true;
 	}

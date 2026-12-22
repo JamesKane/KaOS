@@ -115,7 +115,8 @@ kaos_add_model(model_tlb SOURCES ${S}/tests/model/mm/tlb.cpp LIBS kaos_core_host
 kaos_add_model(model_sched SOURCES ${S}/tests/model/sched/sched.cpp LIBS kaos_core_host_checked
   FLAWS sched.load-words.flaw.plain-sequence sched.timer-cancel.flaw.unchecked
         sched.timer-cancel.flaw.expire-dead
-        sched.early-wake.flaw.ignore-on-core TIMEOUT 60)
+        sched.early-wake.flaw.ignore-on-core sched.slice-budget.flaw.give-back-blind
+        sched.refill-vs-throttle.flaw.throttle-blind TIMEOUT 60)
 
 # LLD-01.8 §4.10's checked build: kernel/core is templates over a platform and a world, so this is
 # what its models compile with; the world is each one's own, over kaos::check::CheckedWorld.
@@ -181,6 +182,11 @@ kaos_add_model(model_wait SOURCES ${S}/tests/model/wait/wait.cpp LIBS kaos_core_
         aw.wake-all-steps.flaw.resume-blind
         ipc.readable-lost.flaw.posted-early
   TIMEOUT 300)  # the full runs are not yet recorded: a release candidate's
+
+# LLD-02.3 §8.2's O-11 to O-13: the ends of domains, on the kernel's reap.
+kaos_add_model(model_reap SOURCES ${S}/tests/model/domain/reap.cpp LIBS kaos_core_host_checked
+  FLAWS obj.o11.flaw.life-unlocked obj.o11.flaw.linked-unborn obj.o12.flaw.owner-unheld obj.o13.flaw.kick-lost
+  TIMEOUT 300)  # not yet recorded: a release candidate's
 
 # LLD-02.4 §8.2's M-7 on the kernel's buddy and magazines.
 kaos_add_model(model_frames SOURCES ${S}/tests/model/mm/frames.cpp LIBS kaos_sync

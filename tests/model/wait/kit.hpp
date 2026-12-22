@@ -25,6 +25,7 @@
 #include <debug/debug.hpp>
 #include <ipc/ipc.hpp>
 #include <memory>
+#include <sched/reap.hpp>
 #include <wait/addr.hpp>
 #include <wait/doorbell.hpp>
 
@@ -158,6 +159,8 @@ struct Flaws {
 	sched::SchedFlaws sched{};
 	obj::LifeFlaws life{};
 	kaos::core::debug::DebugFlaws debug{};
+	sched::ThreadFlaws threads{};
+	sched::ReapFlaws reap{};
 	bool space_unlocked = false; // an address is translated, and its space let go
 	bool serial_kept = false;    // a queue's join and leave do not count as new waits
 };
@@ -172,6 +175,8 @@ inline Pollers g_pollers;
 inline bool g_frame_freed;                         // the first memory's frame
 alignas(8) inline std::array<uint32_t, 4> g_words; // word 0: the first memory's; 2: the second's
 
+inline bool g_reaps; // the scenario is about domains: they can be made, and are reaped
+
 template <Flaws F> struct World : CheckedWorld {
 	static constexpr wait::WaitFlaws wait_flaws = F.wait;
 	static constexpr wait::BellFlaws bell_flaws = F.bell;
@@ -180,6 +185,8 @@ template <Flaws F> struct World : CheckedWorld {
 	static constexpr sched::SchedFlaws sched_flaws = F.sched;
 	static constexpr obj::LifeFlaws life_flaws = F.life;
 	static constexpr kaos::core::debug::DebugFlaws debug_flaws = F.debug;
+	static constexpr sched::ThreadFlaws thread_flaws = F.threads;
+	static constexpr sched::ReapFlaws reap_flaws = F.reap;
 	static constexpr bool space_unlocked = F.space_unlocked;
 	static constexpr bool serial_kept = F.serial_kept;
 	static constexpr uint32_t wake_units = 2;
@@ -263,6 +270,12 @@ template <Flaws F> struct World : CheckedWorld {
 	}
 	static void* table_frame(uint64_t n) { return g_tables[n - 1].bytes.data(); }
 	static void table_frame_free(uint64_t) {}
+	static void table_frame_charge(uint32_t d, std::int64_t n)
+	{
+		if (g_reaps && d != 0) {
+			CheckedWorld::fetch_add(&domain(d).frames_used, uint64_t(n), sync::Order::relaxed);
+		}
+	}
 };
 
 inline sched::ThreadSlot& thread(uint32_t i)
@@ -333,12 +346,17 @@ template <class M> struct Platform {
 	static uint64_t vec_alloc() { return 0; }
 	static void vec_free(uint64_t) {}
 	static uint64_t vec_frames() { return 0; }
-	static bool space_create(kaos::crucible::sv::Space&, uint32_t) { return false; }
+	static bool space_create(kaos::crucible::sv::Space&, uint32_t) { return g_reaps; }
 	static void space_destroy(kaos::crucible::sv::Space&) {}
-	static void charge_frames(uint32_t, std::int64_t) {}
+	static void charge_frames(uint32_t d, std::int64_t n) { W::table_frame_charge(d, n); }
 	static bool unmap_all(DomainSlot&) { return true; }
 	static void step_abandon(ThreadSlot&) {}
-	static void domain_empty(DomainSlot&) {}
+	static void domain_empty(DomainSlot& d)
+	{
+		if (g_reaps) {
+			sched::Reap<Platform>::kick(d);
+		}
+	}
 	static void write_exit_word(ThreadSlot&) {}
 	static void poll(uint32_t) {}
 
@@ -557,6 +575,7 @@ template <class W, template <class> class Sched = Mini> struct Kit {
 		g_mapped_gen = 1;
 		g_translated = {};
 		g_copies_to_fail = 0;
+		g_reaps = false;
 		std::memset(g_events, 0, sizeof(g_events));
 		g_locks = {};
 		k().reclaim = g_reclaim.data();
@@ -640,12 +659,12 @@ template <class W, template <class> class Sched = Mini> struct Kit {
 	}
 
 	// An object with one reference and nothing in it; its one handle will have `rights`.
-	static Name make(obj::Kind kind, uint32_t rights = 0)
+	static Name make(obj::Kind kind, uint32_t rights = 0, uint32_t owner = 0)
 	{
 		obj::ObjectHeader* o = nullptr;
 		Name n{.kind = kind};
 		const obj::Status s = k().make(
-		    uint8_t(kind), 0,
+		    uint8_t(kind), owner,
 		    [&](obj::ObjectHeader& h) {
 			    const uint32_t bytes = k().arena(uint8_t(kind))->slot_bytes;
 			    std::memset(reinterpret_cast<std::byte*>(&h) + obj::kHeaderBytes, 0,

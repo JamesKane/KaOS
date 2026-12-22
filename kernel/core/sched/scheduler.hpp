@@ -91,6 +91,7 @@ struct SchedFlaws {
 	bool kill_leaves_parked = false; // a kill does not end a park
 	bool stop_ends_calls = false;    // a stop ends a call that will be answered
 	bool rewind_blind = false;       // a stop ends a park as it ends a wait, and rewinds it again
+	bool throttle_blind = false;     // a thread is throttled without a second look at the budget
 	bool reclaim_starves = false;    // a reclaim thread that got nothing in a period waits on
 };
 template <class W> consteval SchedFlaws sched_flaws_of()
@@ -999,8 +1000,9 @@ template <SchedPlatform P> class Scheduler
 		{
 			const Guard g(&x.ctx_lock, obj::kRankContext);
 			// Under the refill's lock: one that came since the take is not missed.
-			spent = (params(x).cflags & kUnlimited) == 0 &&
-			        (W::load(&x.budget, Order::acquire) & kBudgetLeft) == 0;
+			spent =
+			    (params(x).cflags & kUnlimited) == 0 &&
+			    (kFlaws.throttle_blind || (W::load(&x.budget, Order::acquire) & kBudgetLeft) == 0);
 			if (spent) {
 				const Idx i = Threads::index_of(t.header);
 				t.rq_next = kNull;

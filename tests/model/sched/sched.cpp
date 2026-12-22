@@ -9,6 +9,10 @@
 // sched.timer-cancel: core 0's timer expires a context's node while core 1 drops the context's
 // last reference and makes another, in the same slot if that is free: the node is taken once, and
 // the expiry never touches the new one.
+// sched.slice-budget: three cores take slices of one budget and give back what they do not use, as
+// a refill comes: in no period is more used than the budget. sched.refill-vs-throttle: core 0 finds
+// a thread's budget spent as core 1 refills it: the thread runs, now or by the refill, and is not
+// left throttled with time to spend.
 //
 // The model's words are the locks, the object headers and kick_pending. What the locks cover is
 // plain: it follows from their order. The hints that placement reads without a lock (nr_queued,
@@ -294,7 +298,7 @@ template <class W> Result early_wake()
 			    t.state = sched::State::Created;
 		    },
 		    0, g_koids[0], 1, o, gen);
-		(void)Sched<P>::start(sched::thread_of(*o));
+		(void)Sched<P>::start(slot_at<sched::ThreadSlot>(g_threads, 1));
 		Sched<P>::schedule(0);
 	};
 	m.threads = {[] {
@@ -353,6 +357,95 @@ template <class W> Result timer_cancel()
 			return "a context was lost";
 		}
 		return std::nullopt;
+	};
+	return ck::check(m);
+}
+
+// The budget word, and what was used of each period.
+constexpr uint64_t kBudget = 4;
+uint64_t g_budget;
+std::array<uint64_t, 2> g_used;
+
+template <class W, bool Blind> void spend(uint64_t want, uint64_t use)
+{
+	const uint64_t w = sched::budget_take<W>(&g_budget, want);
+	const uint64_t slice = w & sched::kBudgetLeft, used = slice < use ? slice : use;
+	g_used[w >> 48] += used;
+	sched::budget_give_back<W, Blind>(&g_budget, w >> 48, slice - used);
+}
+template <class W, bool Blind> Result slice_budget()
+{
+	Model m;
+	m.name = "sched.slice-budget";
+	m.regions = {words(g_budget, sizeof(g_budget), "budget")};
+	m.reset = [] {
+		g_budget = kBudget;
+		g_used = {};
+	};
+	m.threads = {[] { spend<W, Blind>(kBudget, 1); },
+	             [] {
+		             spend<W, Blind>(3, 3);
+		             spend<W, Blind>(kBudget, kBudget);
+	             },
+	             [] { spend<W, Blind>(kBudget, 2); },
+	             [] { sched::budget_refill<W>(&g_budget, kBudget); }};
+	m.final = [](std::span<const bool> done,
+	             std::span<const std::int64_t>) -> std::optional<std::string> {
+		if (auto why = unfinished(done)) {
+			return why;
+		}
+		const uint64_t w = ck::peek(&g_budget);
+		if (w >> 48 != 1 || g_used[0] > kBudget ||
+		    g_used[1] + (w & sched::kBudgetLeft) != kBudget) {
+			return "a period had more than its budget";
+		}
+		return std::nullopt;
+	};
+	return ck::check(m);
+}
+
+template <class W> Result refill_vs_throttle()
+{
+	using P = Platform<W>;
+	Model m;
+	m.name = "sched.refill-vs-throttle";
+	common(m);
+	m.regions.push_back(words(slot_at<sched::SchedContextSlot>(g_contexts, 1).budget, 8, "budget"));
+	m.reset = [] {
+		reset_state<P>();
+		uint64_t gen = 0;
+		sched::SchedContextSlot& x = make_context<P>(gen);
+		g_setup_core = 1; // the refill is core 1's
+		set_budget<P>(x);
+		g_setup_core = 0;
+		x.budget = sched::budget_word(0, 0);
+		obj::ObjectHeader* o = nullptr;
+		(void)P::objects().make(
+		    uint8_t(obj::Kind::thread), 0,
+		    [](obj::ObjectHeader& h) {
+			    sched::ThreadSlot& t = sched::thread_of(h);
+			    t.sched = 1;
+			    t.state = sched::State::Created;
+		    },
+		    0, g_koids[0], 1, o, gen);
+		(void)Sched<P>::start(slot_at<sched::ThreadSlot>(g_threads, 1));
+		g_saved = true; // it has not run since
+		g_now = 100 * kMs;
+	};
+	m.threads = {[] { Sched<P>::schedule(0); },
+	             [] {
+		             Sched<P>::on_timer(1);
+		             Sched<P>::schedule(1);
+	             }};
+	m.final = [](std::span<const bool> done,
+	             std::span<const std::int64_t>) -> std::optional<std::string> {
+		if (slot_at<sched::ThreadSlot>(g_threads, 1).state == sched::State::Throttled) {
+			return "a thread is throttled, and has a budget";
+		}
+		if (auto why = unfinished(done)) {
+			return why;
+		}
+		return g_runs == 1 ? std::nullopt : std::optional<std::string>("it did not run once");
 	};
 	return ck::check(m);
 }
@@ -417,6 +510,12 @@ const Case kCases[] = {
     {"sched.early-wake", E::pass, early_wake<World<{}>>, nullptr, true},
     {"sched.early-wake.flaw.ignore-on-core", E::flaw,
 	 early_wake<World<sched::SchedFlaws{.ignore_on_core = true}>>, "before its core had saved it"},
+    {"sched.slice-budget", E::pass, slice_budget<CheckedWorld, false>, nullptr, true},
+    {"sched.slice-budget.flaw.give-back-blind", E::flaw, slice_budget<CheckedWorld, true>,
+	 "more than its budget"},
+    {"sched.refill-vs-throttle", E::pass, refill_vs_throttle<World<{}>>, nullptr, true},
+    {"sched.refill-vs-throttle.flaw.throttle-blind", E::flaw,
+	 refill_vs_throttle<World<sched::SchedFlaws{.throttle_blind = true}>>, "is throttled"},
 };
 
 } // namespace

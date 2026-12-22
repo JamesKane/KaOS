@@ -382,10 +382,26 @@ template <ObjectWorld W, KindTable K> class Kernel
 	Status create(u8 kind, u32 owner, Init&& init, u32 rights, CapTable& into, KoidBlock& kb,
 	              u64& h, u32 refs = 1, u64* koid_out = nullptr)
 	{
+		return create_entered(
+		    kind, owner, init, [](ObjectHeader&) { return Status::ok; }, rights, into, kb, h, refs,
+		    koid_out);
+	}
+	// `enter(header)` puts it, alive and without a handle, where others find it: a list. What is
+	// put there by `init` cannot be pinned yet, and looks to a finder as if it were dying. Its
+	// refusal ends the object.
+	template <class Init, class Enter>
+	Status create_entered(u8 kind, u32 owner, Init&& init, Enter&& enter, u32 rights,
+	                      CapTable& into, KoidBlock& kb, u64& h, u32 refs = 1,
+	                      u64* koid_out = nullptr)
+	{
 		ObjectHeader* o = nullptr;
 		u64 gen = 0;
 		if (Status s = make(kind, owner, init, rights, kb, refs, o, gen, koid_out);
 		    s != Status::ok) {
+			return s;
+		}
+		if (Status s = enter(*o); s != Status::ok) {
+			destroy(*o, gen);
 			return s;
 		}
 		const u64 koid = W::load(&o->koid, Order::relaxed);
@@ -420,7 +436,7 @@ template <ObjectWorld W, KindTable K> class Kernel
 			}
 			return Status::no_memory;
 		}
-		if (ow) {
+		if (ow && !life_flaws_of<W>().owner_unheld) {
 			if (Status s = add_ref(*ow); s != Status::ok) {
 				arena_give<W>(*a, i); // dead and never named: straight back
 				K::uncharge(*ow, 1);
@@ -432,7 +448,7 @@ template <ObjectWorld W, KindTable K> class Kernel
 		ObjectHeader& o = *arena_header(*a, i);
 		W::store32(&o.meta, make_meta(kind, 0), Order::relaxed);
 		const u64 koid = next_koid<W>(koids, kb);
-		W::store(&o.koid, koid, Order::relaxed); // before init, which may put it in a list by koid
+		W::store(&o.koid, koid, Order::relaxed); // before init
 		init(o);
 		if (koid_out != nullptr) {
 			*koid_out = koid;
@@ -755,7 +771,7 @@ template <ObjectWorld W, KindTable K> class Kernel
 		}
 		// A Domain record ends only at its last reference, so the owner is alive at the
 		// generation its state word holds now.
-		if (ow) {
+		if (ow && !life_flaws_of<W>().owner_unheld) {
 			release_ref(*ow, generation(W::load(&ow->state, Order::relaxed)));
 		}
 		W::signal(kReclaimStep);

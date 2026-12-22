@@ -31,12 +31,13 @@ template <sync::BitWorld W> uint64_t budget_take(uint64_t* word, uint64_t want)
 	}
 }
 
-template <sync::BitWorld W> void budget_give_back(uint64_t* word, uint64_t epoch, uint64_t unused)
+template <sync::BitWorld W, bool Blind = false>
+void budget_give_back(uint64_t* word, uint64_t epoch, uint64_t unused)
 {
 	while (unused != 0) {
 		const uint64_t w = W::load(word, sync::Order::relaxed);
 #ifndef KAOS_SCHED_FLAW_EPOCH // the control: the old period's time spent in the new one
-		if (w >> 48 != epoch) {
+		if (!Blind && w >> 48 != epoch) {
 			return;
 		}
 #else

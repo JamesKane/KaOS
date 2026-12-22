@@ -16,6 +16,7 @@
 // A REFERENCE of the reap's own keeps the record from the kill to the reap's end.
 #pragma once
 
+#include "core.hpp"
 #include "threads.hpp"
 
 namespace kaos::core::sched {
