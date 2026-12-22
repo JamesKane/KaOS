@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Core 0 outlives secondaries that never arrive (LLD-01.1 §4.7 step 4): each of the three is
+# reported and the boot goes on with one core. The release kernel ignores the option.
+configs   virt-plic-4
+kernel    debug
+timeout   30
+cmdline   kaos.test.skip_trampoline_identity=1
+expect    ^HART_NO_ARRIVAL hart [0-9]+ error 0 state 0$   within 20
+expect    ^HART_NO_ARRIVAL hart [0-9]+ error 0 state 0$
+expect    ^HART_NO_ARRIVAL hart [0-9]+ error 0 state 0$
+expect    ^KaOS harts: up 1 of 4
+expect    ^KaOS trap: .* selftest=ok$
+forbid    ^PANIC
+forbid    ^KaOS harts: up 4 of 4
+control   all-arrive kernel release because forbid .* matched

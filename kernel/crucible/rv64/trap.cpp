@@ -27,7 +27,6 @@ void fp_zero();
 void vec_save(VecCsrs*, void* regs, u64 vlenb);
 void vec_restore(const VecCsrs*, const void* regs, u64 vlenb);
 void vec_zero();
-u64 read_vlenb();
 u64 guarded_cbo_clean(void*);
 u64 guarded_cbo_zero(void*);
 u64 guarded_load(const void*);
@@ -41,7 +40,6 @@ namespace kaos::crucible {
 
 namespace {
 constinit EnterFn g_enter = nullptr;
-alignas(16) u8 g_core0_estack[layout::ESTACK_SIZE];
 
 inline u64 csr_sstatus()
 {
@@ -131,28 +129,16 @@ void set_enter(EnterFn fn)
 
 void trap_init(Core& c)
 {
-	c.kstack_top = reinterpret_cast<uptr>(g_boot_stack_top);
-	c.kstack_limit = reinterpret_cast<uptr>(g_boot_stack);
-	c.emergency_top = reinterpret_cast<uptr>(g_core0_estack + sizeof g_core0_estack);
 	c.fp_owner = OWNER_NONE;
 	c.vec_owner = OWNER_NONE;
 	asm volatile("csrw sscratch, zero\n\tcsrw stvec, %0" : : "r"(&trap_entry) : "memory");
 }
 
-u64 probe_vlenb(bool hart_has_v)
+void set_vlenb(u64 v)
 {
-	g_vlenb = 0;
-	if (!hart_has_v) {
-		return 0;
-	}
-	const u64 v = read_vlenb();
 	// §3.4: boot refuses V past 64 KiB of registers; until thread_create takes contiguous frames
 	// (M5.threads), one frame is the most an external area holds.
-	if (v == 0 || v > 128) {
-		return v;
-	}
-	g_vlenb = v;
-	return v;
+	g_vlenb = v > 128 ? 0 : v;
 }
 
 void ctx_leave(Core& c, ThreadContext& t, u64 koid)
@@ -204,10 +190,10 @@ bool user_range_ok(uptr u, std::size_t n)
 
 // LLD-01.3 §4.7, §4.8 on this hart: each CMO under the guard; senvcfg for U-mode; the Svpbmt
 // probe through a scratch NC translation of a fresh frame.
-CacheFacts cache_probe(const boot::BootFacts& f)
+CacheFacts cache_probe(const boot::BootFacts& f, u32 hart)
 {
 	CacheFacts out{};
-	const boot::HartFacts& h = f.harts[f.boot_index];
+	const boot::HartFacts& h = f.harts[hart];
 	const u32 p = frame_alloc(true);
 	if (p == 0) {
 		kpanic("cache probe: no frame", 0);
@@ -287,7 +273,7 @@ void trap_kernel(Core*, Frame* f)
 	panic_frame("kernel trap", *f);
 }
 
-[[noreturn]] void panic_stack_overflow(Core*)
+[[noreturn]] void panic_stack_overflow(Core* c)
 {
 	u64 sepc, stval;
 	asm volatile("csrr %0, sepc\n\tcsrr %1, stval" : "=r"(sepc), "=r"(stval));
@@ -295,6 +281,8 @@ void trap_kernel(Core*, Frame* f)
 	sbi_early::puthex(sepc);
 	sbi_early::puts(" stval=");
 	sbi_early::puthex(stval);
+	sbi_early::puts(" core=");
+	sbi_early::puthex(c->index);
 	sbi_early::puts("\r\n");
 	park_forever();
 }

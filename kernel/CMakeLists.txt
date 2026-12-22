@@ -21,6 +21,7 @@ set(KAOS_KERNEL_SOURCES
   ${R}/console.cpp
   ${R}/trap_selftest.cpp
   ${R}/time.cpp
+  ${R}/harts.cpp
   ${R}/ktest_kernel.cpp
   ${R}/ktest_cases.cpp
   ${R}/utest.S

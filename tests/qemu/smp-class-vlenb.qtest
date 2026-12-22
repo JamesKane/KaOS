@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# KD-19's second line (LLD-01.1 §4.7): core 1 finds another vlenb than core 0's (faked by a debug
+# option), says so and stops itself (HSM state 1, stopped); the others run. The release kernel
+# ignores the option, so all four come up.
+configs   virt-plic-4
+kernel    debug
+timeout   30
+cmdline   kaos.test.fake_mismatch=vlenb
+expect    ^HART_CLASS_MISMATCH hart [0-9]+: vlenb state 1$   within 20
+expect    ^KaOS harts: up 3 of 4
+expect    ^KaOS trap: .* selftest=ok$
+forbid    ^PANIC
+forbid    ^KaOS core 1:
+control   no-mismatch kernel release because forbid .* matched

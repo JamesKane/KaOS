@@ -41,6 +41,8 @@ inline u64 dmap_pa(uptr va)
 // LLD-01.5 §5.1: a table or frame by physical address. Before the direct map exists, only the
 // image and the boot window's frames are reachable.
 void* phys_to_virt(u64 pa);
+// The image is linked at KERNEL_LINK_BASE and loaded elsewhere (LLD-01.1 §4.5).
+u64 image_pa(const void* p);
 void zero_page(void* p);
 
 // The kernel's root for sv:: (Sv39: g_kernel_root; Sv48: the L3 root over it).
@@ -63,7 +65,7 @@ struct BootMemory {
 // Steps 4-9 of LLD-01.1 §4.6, after the devicetree is parsed into `f` (step 2) and the command
 // line into f.opt (step 3): the mode (and the switch to Sv48), the span, the boot allocator, the
 // direct map, the blob copy, the early window's removal, the upper half's fixed tables and the
-// frame table. Panics on any failure. Per-core areas are M3.harts' (LLD-01.1 §3.3).
+// frame table. Panics on any failure. The per-core areas follow (percore_init, harts.hpp).
 BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Report* report);
 
 // LLD-02.4 §5.2. boot_alloc panics if it cannot give the frames, or after the frame table closed
@@ -71,15 +73,21 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 u32 boot_alloc(u64 pages, u64 align = 1);
 u32 frame_alloc(bool zero); // 0: none left
 void frame_free(u32 pfn);
+// Gives this core's cached frames back: a hart about to stop would strand them.
+void frame_cache_drain();
 u64 frames_total(); // the node's counts now (LLD-02.4 §4.1)
 u64 frames_free();
 
-// One page at KVA_BOOT_WINDOW's last slot with the leaf bits `perm` (the boot probes' scratch
-// translation, LLD-01.3 §4.8), and its removal. One at a time.
 // Step 10 and the kernel's own devices (LLD-01.1 §4.8): [pa, pa + len) mapped at the next free
 // KVA_DEVICE address with `perm` (PTE_KERN_RW, PBMT IO where the hart has Svpbmt); 0 when a
 // table cannot be had. Before the seal only: the tables below the fixed device entries.
 uptr kmap_device(u64 pa, u64 len, u64 perm);
+// Fresh zeroed frames, charged to the kernel, mapped RW at [va, va + len) in the upper half.
+// Panics when there are none.
+void kmap_fresh(uptr va, u64 len);
+// One page at this core's own slot of KVA_BOOT_WINDOW with the leaf bits `perm` (the probes'
+// scratch translation, LLD-01.3 §4.8), and its removal. Fenced on this hart only: no other uses
+// the slot.
 uptr scratch_map(u64 pa, u64 perm);
 void scratch_unmap();
 

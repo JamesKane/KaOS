@@ -2,7 +2,7 @@
 /* Copyright (c) 2026, The KaOS Authors */
 /*
  * The boot hart's entry (LLD-01.1 §3.1, §4.1, §6): the Image header, the hart lottery, .bss,
- * early_map, the switch to Sv39 and the jump to the link address. Everything in .text.head runs
+ * early_map, the switch to Sv39 and the jump to the link address; and the secondary harts' (§4.7). Everything in .text.head runs
  * at the load address first, so it uses only PC-relative addresses (check-boot-relocs).
  *
  * In the upper half, stvec becomes LLD-01.2's trap_entry (trap.S), with sscratch = 0.
@@ -114,6 +114,45 @@ _start:
 	mv	a2, s2
 	call	kernel_main			/* [[noreturn]] */
 
+	/*
+	 * §4.7: a secondary, started by SBI HSM. a0 = hart id, a1 = its start block's PA, satp = 0,
+	 * S-mode, interrupts off. The trampoline root maps the image at its load address and the
+	 * whole upper half; the kernel root has no identity, so it is loaded from the upper half.
+	 */
+	.balign	4
+	.globl	_secondary_start
+_secondary_start:
+	csrw	sie, zero
+	csrw	sip, zero
+	lla	t0, early_trap
+	csrw	stvec, t0
+	mv	s0, a0
+	mv	s1, a1
+	ld	t0, START_SATP_TRAMPOLINE(s1)
+	ld	t1, START_KERNEL_OFFSET(s1)
+	sfence.vma
+	csrw	satp, t0
+	sfence.vma
+	add	s1, s1, t1			/* the start block, by its VA */
+	lla	t2, 5f
+	add	t2, t2, t1
+	jr	t2				/* into the upper half */
+5:	ld	t0, START_SATP_KERNEL(s1)
+	csrw	satp, t0
+	sfence.vma
+	csrw	sscratch, zero			/* LLD-01.2 §4.1: 0 in S-mode */
+	ld	sp, START_STACK_TOP(s1)
+	ld	tp, START_CORE(s1)
+	lla	t0, trap_entry			/* after tp and sp: it uses both */
+	csrw	stvec, t0
+	fence	rw, w
+	li	t0, START_ARRIVED
+	sd	t0, START_STATUS(s1)
+	ld	t0, START_ENTRY(s1)
+	mv	a0, s0				/* secondary_main(hartid, core) */
+	mv	a1, tp
+	jalr	t0				/* [[noreturn]] */
+
 	.globl	park_forever
 park_forever:
 1:	wfi
@@ -217,7 +256,7 @@ switch_stack:
 g_hart_lottery:
 	.word	0
 
-	/* The boot stack (§2.3), used by core 0 until §4.6 step 9. */
+	/* The boot stack (§2.3), used by core 0 until §4.6 step 9 moves it to percore(0). */
 	.section .bss.boot_stack, "aw", @nobits
 	.balign	16
 	.globl	g_boot_stack

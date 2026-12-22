@@ -24,8 +24,7 @@ using rv64::ThreadContext;
 using EnterFn = void (*)(Core&, const Cause&, Frame&); // must not return: it exits to a user
 void set_enter(EnterFn fn);
 
-// stvec, sscratch = 0 and the core's stack words (core 0: the boot stack, until M3.harts'
-// per-core areas).
+// On each hart: stvec, sscratch = 0, no FP or vector owner. The record has its stack words.
 void trap_init(Core& c);
 
 enum class ExitKind : std::uint8_t { Full, Short, Restart };
@@ -34,9 +33,9 @@ enum class ExitKind : std::uint8_t { Full, Short, Restart };
 void ctx_leave(Core& c, ThreadContext& t, std::uint64_t koid);
 void ctx_enter(Core& c, ThreadContext& t, std::uint64_t koid);
 
-// The hart's vlenb if it has V (0 without); g_vlenb is set only when the kernel can save that
-// much (≤ 128 bytes, one frame for an external area).
-std::uint64_t probe_vlenb(bool hart_has_v);
+// The harts' vlenb (0 without V); g_vlenb is set only when the kernel can save that much
+// (≤ 128 bytes, one frame for an external area).
+void set_vlenb(std::uint64_t vlenb);
 extern std::uint64_t g_vlenb;
 inline std::size_t vec_area_bytes()
 {
@@ -58,7 +57,8 @@ struct TrapStats {
 };
 extern TrapStats g_trap_stats;
 
-CacheFacts cache_probe(const boot::BootFacts& f);
+// On this hart, facts.harts[hart]; sets its senvcfg.
+CacheFacts cache_probe(const boot::BootFacts& f, std::uint32_t hart);
 
 } // namespace kaos::crucible
 

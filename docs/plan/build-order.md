@@ -81,7 +81,7 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | M3.tables | Sv39/48 table code, `PBMT`, A/D, ASID generations | L | M1.ktables, M2.host | LLD-01.5 |
-| [ ] | M3.harts | HSM bring-up of the secondary harts, per-core records | M | M2.trap, M1.dt | LLD-01.1 |
+| [x] | M3.harts | HSM bring-up of the secondary harts, per-core records | M | M2.trap, M1.dt | LLD-01.1 |
 | [ ] | M3.plic | PLIC and IPIs | M | M2.trap, M1.dt, M3.harts | LLD-01.4 |
 | [ ] | M3.shoot | TLB shootdown; `tlb.order` and `asid.fastpath` models | M | M3.tables, M3.plic, B.model, M3.harts | LLD-01.5, LLD-02.8 |
 | [ ] | M3.done | **M3: SMP on 4 and 8 harts** | gate | M2.done, M3.harts, M3.shoot | HLD-02 §4.9 |
@@ -286,11 +286,11 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 
 | Tracker | Status | Deferred from | What | Lands in |
 |---|---|---|---|---|
-| D-1 | open | M1.entry | `_secondary_start`, the start blocks and the trampoline root (LLD-01.1 §3.5, §4.7), written where they can be tested on several harts | M3.harts |
+| D-1 | closed | M1.entry | `_secondary_start`, the start blocks and the trampoline root (LLD-01.1 §3.5, §4.7), written where they can be tested on several harts. Done: harts.cpp and entry.S; `boot-qemu-smp` on 4 and 8 harts, Sv39 and Sv48 | M3.harts |
 | D-2 | closed | M1.entry | The stand-in `kernel_trap_entry` in `entry.S`, which reports like `early_trap`, replaced by LLD-01.2's vector. Done: `entry.S` installs `trap_entry` (trap.S) with `sscratch` = 0 | M2.trap |
 | D-3 | closed | M1.entry | `kernel_main` is a stub that prints where it runs and parks; the boot order of LLD-01.1 §4.6 steps 1–3 replaces it, linking the boot facts into the kernel and retiring the `kernel.facts-undefined` test | M1.console |
 | D-4 | closed | M1.entry | The QEMU smoke tests `kernel.entry-qemu.*` (a fixed 5 s timeout, the stub's output line) replaced by `boot-qemu-1` through the runner | M1.qtest |
-| D-5 | open | M1.entry | A test of `secondary_main`'s self-stop (`status = 0xBAD`, `HART_CLASS_MISMATCH`). The K3 never exercises it: the vendor tree's A100 harts lack `h` and list the same vector extensions as the X100s, so check 5 of LLD-01.6 §4.5 rejects them before they are started. The test must force a mismatch, such as a debug `kaos.test.*` option faking `vlenb` on one secondary | M3.harts |
+| D-5 | closed | M1.entry | A test of `secondary_main`'s self-stop (`status = 0xBAD`, `HART_CLASS_MISMATCH`). The K3 never exercises it: the vendor tree's A100 harts lack `h` and list the same vector extensions as the X100s, so check 5 of LLD-01.6 §4.5 rejects them before they are started. The test must force a mismatch, such as a debug `kaos.test.*` option faking `vlenb` on one secondary. Done: `kaos.test.fake_mismatch=`, `smp-class-vlenb.qtest` and `smp-class-asid.qtest` | M3.harts |
 | D-6 | closed | M2.barriers | `cache::probe()` (LLD-01.3 §4.7, §4.8): the CMO and `PBMT` probes under a trap guard, `senvcfg`, and `set_facts` from the boot facts; until then the facts stay at their defaults (no `Zicbom`, coherent). Done: `cache_probe` (trap.cpp) runs each CMO and the `Svpbmt` load under the `.ex_guard` trap guard, writes `senvcfg` and reads it back, and `kernel_main` passes the result to `set_facts`; on the boot hart only (D-39) | M2.trap |
 | D-7 | open | M2.barriers | The support page's `dma_fence`, `user_cbo`, `cbom_block` and `cboz_block` words (LLD-01.3 §2.5) | M5.calls |
 | D-8 | open | M2.barriers | The probe tests on QEMU with `zicbom`, `zicboz`, `svpbmt` on and off, U-mode `cbo.inval` faulting and `cbo.clean` per `user_cbo` (LLD-01.3 §8.6) | M5.first |
@@ -319,12 +319,12 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-31 | open | M4.pins | The `Domain` kind's hooks for `Kernel` (`domain_table`, `domain_live`, `charge`, `uncharge` with §4.13's counters) and its body (LLD-02.3 §3.6, §5.5) | M5.threads |
 | D-32 | open | M4.pins | LLD-02.1's call table gives `cap_close` only `a0 h`, but LLD-02.3 §4.9 closes with a `DESTROY` flag: add the flags argument to the ABI | M5.calls |
 | D-33 | closed | M1.ktables | `sv/`'s user-space interface (LLD-01.5 §5.2) beside `ktables.hpp`; `g_upper_sealed` set at boot step 13 and the debug check at every `space_create` that a user root's kernel entries equal the kernel root's (`sv_upper_half`, LLD-01.5 §4.8, §8) | M3.tables |
-| D-34 | open | M1.ktables | Boot step 9's per-core areas for every usable core and core 0's move to its per-core stack (`switch_stack`, LLD-01.1 §3.3, §4.6) | M3.harts |
+| D-34 | closed | M1.ktables | Boot step 9's per-core areas for every usable core and core 0's move to its per-core stack (`switch_stack`, LLD-01.1 §3.3, §4.6). Done: `percore_init`; ktest `space/percore_areas`; `boot-qemu-stack-guard` | M3.harts |
 | D-35 | closed | M1.ktables | `kernel_main` parses the devicetree and applies the span with no `Report`, and prints through the legacy SBI console: the console of steps 1 and 10, the boot lines, and the report entries `parse` and `apply_span` give (RAM_DROPPED, RESERVED_IGNORED...) | M1.console |
 | D-36 | closed | M1.ktables | `kernel.memory-qemu.*` (the memory line and its self-test) move to `tools/qemu-run` with `boot-qemu-1`, as `kernel.entry-qemu.*` do | M1.qtest |
 | D-37 | open | M1.ktables | `frames_total` and `frames_free` into the support page (LLD-02.4 §4.1 step 4, LLD-02.1 §4.9) | M5.calls |
 | D-38 | open | M2.trap | The core's side of the exits (LLD-01.2 §4.4, §5): `exit_to_user(Core&, Thread&, ExitKind)` over the core's thread, with step 1 (`ctx_enter` for a thread that is not the core's last), step 2 (the `satp` switch) and `cur_frame`; `enter` replaces `set_enter`'s self-test upcall; vector areas past one frame (`vlenb` > 128) taken contiguous at `thread_create` (§3.4); the trap self-test's three threads become real threads | M5.threads |
-| D-39 | open | M2.trap | Per hart: `trap_init` with each core's own stacks and emergency stack, `cache_probe` and the probe facts' agreement rule (LLD-01.3 §4.7 step 4), `probe_vlenb` against the boot hart's (the two-core lazy-restore test moved to its own tracker: it migrates a thread) | M3.harts |
+| D-39 | closed | M2.trap | Per hart: `trap_init` with each core's own stacks and emergency stack, `cache_probe` and the probe facts' agreement rule (LLD-01.3 §4.7 step 4), `probe_vlenb` against the boot hart's (the two-core lazy-restore test moved to its own tracker: it migrates a thread). Done: `hart_probe` and `compare_probes` on every hart | M3.harts |
 | D-40 | open | M2.trap | §4.4 step 4: the exit answers a pending shootdown (`tlb_answer_remote`) before `sret`, and the idle loop's check (§4.5) | M3.shoot |
 | D-41 | closed | M2.trap | The timer interrupt among the round trip's trap kinds (LLD-01.2 §8 Register round trip). Done: the self-test's program fills every register and spins until the compare fires; the frame and the dump after the full exit match, with the `kaos.flaw=8` control (LLD-01.2 §4.14) | M2.timer |
 | D-42 | open | M2.trap | `copy_in`'s resolve-and-retry loop over `resolve_user_fault` (§4.7) and the user-copy test into an unbacked `Zero` page | M6.faults |
@@ -337,7 +337,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-49 | closed | B.qemu | `tests/qemu/selftest.qtest` (`KTEST-END kernel … fail=0`, control `kaos.test.inject_failure=1`) and `release-boot.qtest` once the kernel runs its `ktest` cases at boot (LLD-12.6 §4.7, §8) | M1.qtest |
 | D-50 | open | M3.tables | Page tables charged to the domain's budget: LLD-02.4's `TableAlloc` in place of `frame_alloc` in `kspace.cpp`, and the tables of a failed `map` kept charged until the space dies (LLD-01.5 §4.3, Q-LLD-01.5.2) | M6.objects |
 | D-51 | open | M3.tables | The remote halves: `Platform::shootdown` and `flush_all_others` (they panic on core 0 now); `tlb_checks` (10⁵ random operations, T1–T5 with one control each), `shoot_no_deadlock`; decide whether the rollover's eager remote `FLUSH_ALL` stays, since the join fence already keeps T4, and restate the T4 controls of LLD-01.5 §8 and LLD-01.8 §8 accordingly. (`tlb_stress_qemu` moved to M6.tlbstress: it needs user threads and `vm_*`.) | M3.shoot |
-| D-52 | open | M3.tables | The ASID width probed on each secondary and a disagreeing hart stopped; `ASID_BITS` in LLD-01.6's report (`asid_probe_qemu`) | M3.harts |
+| D-52 | closed | M3.tables | The ASID width probed on each secondary and a disagreeing hart stopped; `ASID_BITS` in LLD-01.6's report (`asid_probe_qemu`). Done: `hart_probe`; `smp-class-asid.qtest`; `boot-qemu-smp` checks 16 | M3.harts |
 | D-53 | open | M3.tables | `sv::clear_ad` (LLD-01.5 §5.2), for LLD-02.4's P2 `SCAN` | P2.memops |
 | D-54 | open | M1.console | Entropy at boot: the `seed` CSR probe, `rng-seed`'s bytes, timer jitter, the `ENTROPY` report entry and its place in the `platform:` line, and `__stack_chk_guard` reseeded from it (HLD-01 §4.12, LLD-01.6 §3.4, LLD-12.6 §4.2) | M5.first |
 | D-55 | open | M1.console | The panic path's console: SBI DBCN if present, else the UART's registers directly, ignoring the console lock and leases (HLD-01 §4.11); `kpanic` still writes through the legacy SBI console | M10.panic |
@@ -346,8 +346,8 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-58 | closed | B.checks | The TSan tree green: `lib/check`'s fibers switch stacks without `__tsan_create_fiber`/`__tsan_switch_to_fiber`, so `check.fiber.drop-no-leak` and the `model-short` cases `s1.early-timeouts`, `s2.counted.flaw.drain-in-part1`, `s2.counted.flaw.skip-part2-on-last-unpin`, `s2.d8-retire.counted` and `s2.weak.counted` crash under TSan (they did before B.checks). Done: `__tsan_create_fiber` per run and `__tsan_switch_to_fiber` at every switch; the TSan tree passes, `model-full` included (LLD-12.6 §4.16) | B.ci |
 | D-59 | open | B.checks | `check-regimes` rule 4 on `user-p1`'s compile commands (`-ffreestanding` on regime S), registered once `user-p1` builds an object (LLD-12.6 §4.14) | M5.first |
 | D-60 | open | M1.qtest | `tests/qemu/release-boot.qtest`: the release kernel boots `init` and reaches `KAOS DONE status=0` on every configuration, with its `debug-kernel` control (LLD-12.6 §8, §4.15); `release.qtest` holds the no-`KTEST` half until then | M12.variants |
-| D-61 | open | M2.timer | Each core's `CoreClock` in its core record (LLD-02.5 §3.5's `armed`), with `timer_init` and `sie.STIE` on every hart; core 0's is a static until then (LLD-01.2 §4.14) | M3.harts |
-| D-62 | open | M2.timer | The support page's `timebase_hz`, `ticks_to_ns_mult` and `ticks_to_ns_shift` (LLD-02.1 §4.9, offsets 0x028-0x038) from `core0_clock().clock()` (LLD-01.2 §4.14) | M5.calls |
+| D-61 | closed | M2.timer | Each core's `CoreClock` in its core record (LLD-02.5 §3.5's `armed`), with `timer_init` and `sie.STIE` on every hart; core 0's is a static until then (LLD-01.2 §4.14). Done: `core_clock()` at offset 2624, `timer_init` on each hart; the debug kernel fires each secondary's compare | M3.harts |
+| D-62 | open | M2.timer | The support page's `timebase_hz`, `ticks_to_ns_mult` and `ticks_to_ns_shift` (LLD-02.1 §4.9, offsets 0x028-0x038) from `core_clock().clock()` (LLD-01.2 §4.14) | M5.calls |
 | D-63 | open | M2.trap | The two-core lazy-restore test: a thread migrating A → B → A with an FP change on B sees it on A (LLD-01.2 §8); needs placement | M5.sched |
 | D-64 | open | M3.plic | `ipi_all_pairs` on `aia=aplic-imsic`: IPIs through the IMSIC (`IMSIC_SETEIPNUM_LE`, LLD-01.4 §4.6.1, §8) | M9.aia |
 | D-65 | open | M3.plic | `intc_destroy_race`: destroying a `Line` while it fires leaks no pin (LLD-01.4 §8); needs `Line` objects | M9.leases |
@@ -370,3 +370,5 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-82 | open | M3.tables | `sv::dmap_remove_block`/`dmap_restore_block` (LLD-01.5 §5.2), for LLD-02.4's attribute pool | P2.reach |
 | D-83 | open | M2.barriers | The weaker fence's 10⁶ runs and the litmus results on the K3 (LLD-01.3 §8.4) | P4.k3 |
 | D-84 | open | P4.audio | The 5 ms glitch test while the board builds LLVM on every core for an hour (HLD-08 §7) | P5.build |
+| D-85 | open | M1.entry | `boot-qemu-lottery` (LLD-01.1 §8): a tiny test firmware releases every hart into `_start` at once; one banner, `lottery=4` reported | M3.plic |
+| D-86 | open | M3.harts | The secondaries' `wfi` loop at the end of `secondary_main` replaced by joining the scheduler (LLD-01.1 §4.7) | M5.sched |

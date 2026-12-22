@@ -45,6 +45,8 @@ struct CacheFacts {
 	bool user_zero = false;        // senvcfg.CBZE took effect
 	bool svpbmt = false;           // PBMT bits accepted
 	bool coherent_dma = true;      // the devicetree's dma-coherent / dma-noncoherent
+
+	bool operator==(const CacheFacts&) const = default;
 };
 
 } // namespace kaos::crucible

@@ -34,8 +34,7 @@ struct FrameTables { // stands for LLD-02.4's charged TableAlloc
 	void give(u32, u64 pa) { frame_free(u32(pa >> 12)); }
 };
 
-// The platform of core::mm::Tlb on RV64. One core until M3.harts; the remote halves are
-// M3.shoot's.
+// The platform of core::mm::Tlb on RV64. The remote halves are M3.shoot's.
 struct KernelTlbPlatform {
 	u32 self();
 	core::mm::CoreTlb& core_tlb(u32 core);
@@ -61,8 +60,8 @@ struct KernelTlbPlatform {
 using KernelTlb = core::mm::Tlb<KernelTlbPlatform>;
 extern KernelTlb g_tlb;
 
-// Boot: the ASID probe and the allocator (LLD-01.5 §4.6), then the seal (§4.8, boot step 13).
-void tlb_init(u32 cores_online);
+// Boot: the allocator from core 0's probe (LLD-01.5 §4.6), then the seal (§4.8, boot step 13).
+void tlb_init(u32 asid_bits, u32 cores);
 void seal_upper_half();
 
 // §4.8: a root with the kernel's entries; the debug build checks the copy (`sv_upper_half`).

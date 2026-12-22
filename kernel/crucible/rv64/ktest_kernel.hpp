@@ -24,9 +24,16 @@ struct KtestEnv {
 };
 extern KtestEnv g_ktest_env;
 
+// The value of `key` (which ends in `=`) among the command line's words, copied into `out`;
+// false if the key is absent, and always in the release kernel.
 #if KAOS_DEBUG
+bool test_option(const boot::BootFacts& f, const char* key, char* out, u32 cap);
 void ktest_run(const boot::BootFacts& f, const BootMemory& bm);
 #else
+inline bool test_option(const boot::BootFacts&, const char*, char*, u32)
+{
+	return false;
+}
 inline void ktest_run(const boot::BootFacts&, const BootMemory&)
 {
 }

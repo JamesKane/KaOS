@@ -27,8 +27,22 @@
 #define CORE_INTC 1920
 #define CORE_TLB 1984
 #define CORE_REQ 2048
-#define CORE_RESERVED 2624
+#define CORE_CLOCK 2624
+#define CORE_RESERVED 2688
 #define CORE_SIZE 4096
+
+// The secondary start block (LLD-01.1 §3.5).
+#define START_SATP_TRAMPOLINE 0
+#define START_SATP_KERNEL 8
+#define START_STACK_TOP 16
+#define START_CORE 24
+#define START_ENTRY 32
+#define START_KERNEL_OFFSET 40
+#define START_STATUS 48
+#define START_CLAIM 56
+#define START_DETAIL 60
+#define START_SIZE 64
+#define START_ARRIVED 1
 
 #define EARLY_SATP 0
 #define EARLY_OFFSET 8
@@ -67,10 +81,11 @@ struct alignas(64) Core {
 	std::uint64_t hartid;
 	std::uint64_t current; // thread record VA, or 0 (LLD-02.5)
 	std::uint8_t head_pad_[CORE_SCHED - 104];
-	std::uint8_t sched_[CORE_INTC - CORE_SCHED]; // LLD-02.5 §3.5
-	std::uint8_t intc_[CORE_TLB - CORE_INTC];    // CoreIntc, LLD-01.4 §3.2
-	std::uint8_t tlb_[CORE_REQ - CORE_TLB];      // CoreTlb, LLD-01.5 §3.2
-	std::uint8_t req_[CORE_RESERVED - CORE_REQ]; // ShootReq, LLD-01.5 §3.3
+	std::uint8_t sched_[CORE_INTC - CORE_SCHED];     // LLD-02.5 §3.5
+	std::uint8_t intc_[CORE_TLB - CORE_INTC];        // CoreIntc, LLD-01.4 §3.2
+	std::uint8_t tlb_[CORE_REQ - CORE_TLB];          // CoreTlb, LLD-01.5 §3.2
+	std::uint8_t req_[CORE_CLOCK - CORE_REQ];        // ShootReq, LLD-01.5 §3.3
+	std::uint8_t clock_[CORE_RESERVED - CORE_CLOCK]; // CoreClock, LLD-01.2 §4.14
 	std::uint8_t reserved_[CORE_SIZE - CORE_RESERVED];
 };
 
@@ -91,8 +106,33 @@ static_assert(offsetof(Core, sched_) == CORE_SCHED);
 static_assert(offsetof(Core, intc_) == CORE_INTC);
 static_assert(offsetof(Core, tlb_) == CORE_TLB);
 static_assert(offsetof(Core, req_) == CORE_REQ);
+static_assert(offsetof(Core, clock_) == CORE_CLOCK);
 static_assert(offsetof(Core, reserved_) == CORE_RESERVED);
 static_assert(sizeof(Core) == CORE_SIZE);
+
+// One per core in .bss; its physical address is the HSM opaque argument (LLD-01.1 §3.5).
+struct alignas(64) SecondaryStart {
+	std::uint64_t satp_trampoline;
+	std::uint64_t satp_kernel;
+	std::uint64_t stack_top;     // VA
+	std::uint64_t core;          // VA of the Core record
+	std::uint64_t entry;         // VA of secondary_main
+	std::uint64_t kernel_offset; // KERNEL_LINK_BASE - load_pa
+	std::uint64_t status;        // StartStatus, written by the secondary
+	std::uint32_t claim;         // StartClaim: the first exchange decides who gave up on whom
+	std::uint32_t detail;        // with status Mismatch: the Mismatch bits (harts.hpp)
+};
+
+static_assert(offsetof(SecondaryStart, satp_trampoline) == START_SATP_TRAMPOLINE);
+static_assert(offsetof(SecondaryStart, satp_kernel) == START_SATP_KERNEL);
+static_assert(offsetof(SecondaryStart, stack_top) == START_STACK_TOP);
+static_assert(offsetof(SecondaryStart, core) == START_CORE);
+static_assert(offsetof(SecondaryStart, entry) == START_ENTRY);
+static_assert(offsetof(SecondaryStart, kernel_offset) == START_KERNEL_OFFSET);
+static_assert(offsetof(SecondaryStart, status) == START_STATUS);
+static_assert(offsetof(SecondaryStart, claim) == START_CLAIM);
+static_assert(offsetof(SecondaryStart, detail) == START_DETAIL);
+static_assert(sizeof(SecondaryStart) == START_SIZE);
 
 // What early_map hands the entry assembly (LLD-01.1 §4.2). In .bss.
 struct EarlyResult {

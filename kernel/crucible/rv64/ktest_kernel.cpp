@@ -33,9 +33,24 @@ bool glob(const char* g, const char* s)
 	return *s != '\0' && (*g == '?' || *g == *s) && glob(g + 1, s + 1);
 }
 
-// The value of `key` (which ends in `=`) among the command line's words, copied into `out`;
-// false if the key is absent.
-bool option(const boot::BootFacts& f, const char* key, char* out, u32 cap)
+inline u64 rdtime()
+{
+	u64 t = 0;
+	asm volatile("rdtime %0" : "=r"(t));
+	return t;
+}
+
+u64 ticks_to_ns(u64 ticks, u64 hz)
+{
+	if (hz == 0) {
+		return 0;
+	}
+	return ticks / hz * 1'000'000'000 + ticks % hz * 1'000'000'000 / hz;
+}
+
+} // namespace
+
+bool test_option(const boot::BootFacts& f, const char* key, char* out, u32 cap)
 {
 	u32 klen = 0;
 	while (key[klen] != '\0') {
@@ -56,30 +71,13 @@ bool option(const boot::BootFacts& f, const char* key, char* out, u32 cap)
 	return false;
 }
 
-inline u64 rdtime()
-{
-	u64 t = 0;
-	asm volatile("rdtime %0" : "=r"(t));
-	return t;
-}
-
-u64 ticks_to_ns(u64 ticks, u64 hz)
-{
-	if (hz == 0) {
-		return 0;
-	}
-	return ticks / hz * 1'000'000'000 + ticks % hz * 1'000'000'000 / hz;
-}
-
-} // namespace
-
 void ktest_run(const boot::BootFacts& f, const BootMemory& bm)
 {
 	char suite[64] = "*";
-	(void)option(f, "kaos.test.suite=", suite, sizeof(suite));
+	(void)test_option(f, "kaos.test.suite=", suite, sizeof(suite));
 	char inject[4] = "";
 	g_ktest_env = {&f, &bm,
-	               option(f, "kaos.test.inject_failure=", inject, sizeof(inject)) &&
+	               test_option(f, "kaos.test.inject_failure=", inject, sizeof(inject)) &&
 	                   inject[0] == '1'};
 
 	u32 pass = 0, fail = 0, skip = 0;

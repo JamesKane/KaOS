@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// Core 0's record, the stack protector, and kernel_main: LLD-01.1 §4.6's steps 1-11 as far as
+// Core 0's record, the stack protector, and kernel_main: LLD-01.1 §4.6's steps 1-14 as far as
 // they exist. Step 1 is the early console and the banner (with the entry line, which proves the
 // kernel runs in the upper half and says where it was loaded); steps 2-3 the devicetree and the
 // command line; 4-9 the VM mode, the direct map, the blob copy and the frame table, checked and
-// printed in one line; 10 the kernel console on the stdout-path UART; 11 the trap path, the
-// probes and the platform report's console summary. Then the trap self-test (M2.trap), which
-// prints its own lines and parks.
+// printed in one line, then the per-core areas and core 0's move to its own stack; 10 the kernel
+// console on the stdout-path UART; 11 the trap path, the probes and the platform report's console
+// summary; 14 the secondaries (harts.cpp). Then the trap self-test (M2.trap), which prints its
+// own lines and parks.
 #include "boot.hpp"
 
 #include "console.hpp"
 #include "facts/facts.hpp"
 #include "facts/report.hpp"
+#include "harts.hpp"
 #include "kmem.hpp"
 #include "kspace.hpp"
 #include "ktest_kernel.hpp"
@@ -29,6 +31,7 @@ namespace {
 
 constinit kaos::boot::BootFacts g_facts{};
 constinit kaos::boot::Report g_report{}; // LLD-01.6 §3.4: frozen when init starts
+constinit BootMemory g_boot_memory{};
 
 #ifndef KAOS_VERSION_STR
 #define KAOS_VERSION_STR "dev"
@@ -38,7 +41,7 @@ using ull = unsigned long long;
 
 // The platform line of the console summary (LLD-01.6 §3.4): mode, RAM, cores, the interrupt
 // controller, the timer, the console.
-void platform_line(const BootMemory& bm, bool sstc)
+void platform_line(const BootMemory& bm)
 {
 	using kaos::boot::IntcKind;
 	const char* intc = g_facts.intc.kind == IntcKind::Plic     ? "plic"
@@ -47,7 +50,7 @@ void platform_line(const BootMemory& bm, bool sstc)
 	console::printf("platform: %s ram %llu MiB cores %u/%u intc %s timer %s %llu Hz console %s\n",
 	                g_vm_mode == VmMode::Sv48 ? "sv48" : "sv39",
 	                ull((bm.frames_total * 4096) >> 20), g_facts.cores, g_facts.hart_count, intc,
-	                sstc ? "sstc" : "sbi", ull(g_facts.timebase_hz),
+	                timer_sstc() ? "sstc" : "sbi", ull(g_facts.timebase_hz),
 	                console::sink_name(console::sink()));
 }
 
@@ -89,6 +92,8 @@ const char* memory_selftest(const BootMemory& bm)
 	return "ok";
 }
 
+[[noreturn]] void boot_core_continue();
+
 } // namespace
 
 extern "C" {
@@ -111,6 +116,10 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 	g_core0.self = reinterpret_cast<uptr>(&g_core0);
 	g_core0.index = 0;
 	g_core0.hartid = boot_hart;
+	// Until step 9: the boot stack. A panic is the end of it, so it is the emergency stack too.
+	g_core0.kstack_top = reinterpret_cast<uptr>(g_boot_stack_top);
+	g_core0.kstack_limit = reinterpret_cast<uptr>(g_boot_stack);
+	g_core0.emergency_top = g_core0.kstack_top;
 	// Step 1: the early console and the banner.
 	console::early_init();
 	console::printf("\nKaOS %s boot hart %llu console %s\n", KAOS_VERSION_STR, ull(boot_hart),
@@ -139,7 +148,7 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 	// Steps 4 to 9.
 	const u64 image_size =
 	    u64(reinterpret_cast<uptr>(__image_end) - reinterpret_cast<uptr>(__image_start));
-	const BootMemory bm = boot_memory(g_facts, load_pa, image_size, &g_report);
+	const BootMemory& bm = g_boot_memory = boot_memory(g_facts, load_pa, image_size, &g_report);
 	const u32 copy_magic =
 	    __builtin_bswap32(*reinterpret_cast<const volatile u32*>(dmap_va(g_facts.dtb_copy_pa)));
 	console::printf("KaOS memory: %s dmap=0x%016llx dmap_pa=0x%016llx ranges=0x%016llx "
@@ -153,41 +162,56 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 	                memory_selftest(bm));
 	console::printf("MS vm mode=%s\n", g_vm_mode == VmMode::Sv48 ? "sv48" : "sv39");
 
+	percore_init(g_facts);
+	switch_stack(g_core0.kstack_top, boot_core_continue);
+}
+}
+
+namespace {
+
+// Steps 10 on, on core 0's own stack.
+[[noreturn]] void boot_core_continue()
+{
+	using kaos::boot::Ext;
+	using kaos::boot::ReportKind;
+	using kaos::boot::Severity;
+	const BootMemory& bm = g_boot_memory;
+
 	// Step 10: the kernel console.
 	const auto& hart = g_facts.harts[g_facts.boot_index];
-	console::kernel_init(g_facts, hart.ext.has(kaos::boot::Ext::svpbmt));
+	console::kernel_init(g_facts, hart.ext.has(Ext::svpbmt));
 
-	// M2.trap: the trap path's stack words, the CMO and Svpbmt probes, vlenb, then the trap
-	// self-test in U-mode (it prints its line and parks).
+	// Step 11: the trap path, then what this hart finds out about itself (each secondary repeats
+	// these and must agree); the timer (LLD-01.4 §4.1); the ASID allocator (LLD-01.5 §4.6).
 	trap_init(g_core0);
-	// M2.timer: the clock from the timebase, the compare disarmed, STIE on (LLD-01.4 §4.1).
-	timer_init(g_facts.timebase_hz, hart.ext.has(kaos::boot::Ext::sstc));
-	sbi_early::puts("KaOS timer: ");
-	sbi_early::puts(timer_kind());
-	sbi_early::puts("\r\n");
-	const CacheFacts cache = cache_probe(g_facts);
-	cache::set_facts(cache);
-	probe_vlenb(hart.ext.has(kaos::boot::Ext::v));
+	const HartProbe probe = hart_probe(g_facts, g_facts.boot_index);
+	cache::set_facts(probe.cache);
+	set_vlenb(probe.vlenb);
+	timer_choose(probe.sstc);
+	timer_init(g_facts.timebase_hz);
+	console::printf("KaOS timer: %s\n", timer_kind());
+	g_svinval = hart.ext.has(Ext::svinval);
+	tlb_init(probe.asid_bits, g_facts.cores);
 
-	// M3.tables: the ASID probe and allocator; the upper half is sealed before the first user
-	// space (LLD-01.5 §4.6, §4.8; boot step 13's place).
-	g_svinval = hart.ext.has(kaos::boot::Ext::svinval);
-	tlb_init(1);
-
-	// Step 11's report: the facts, the SBI, the probes; the console summary.
+	// The report: the facts, the SBI, the probes; the console summary.
 	kaos::boot::report_facts(g_facts, g_report);
 	console::report_boot(g_report, g_hart_lottery);
-	g_report.add(kaos::boot::ReportKind::Vlenb, kaos::boot::Severity::Info, 0, 0, g_vlenb,
-	             "vlenb %llu", ull(g_vlenb));
-	g_report.add(kaos::boot::ReportKind::AsidBits,
-	             g_tlb.asid_bits() ? kaos::boot::Severity::Info : kaos::boot::Severity::Degraded, 0,
-	             g_tlb.asid_bits(), 0, "%u ASID bits", g_tlb.asid_bits());
-	platform_line(bm, hart.ext.has(kaos::boot::Ext::sstc));
+	if (hart.ext.has(Ext::sstc) && !probe.sstc) {
+		g_report.add(ReportKind::ExtProbed, Severity::Degraded, u32(Ext::sstc), 0, 0,
+		             "sstc listed but not usable");
+	}
+	g_report.add(ReportKind::Vlenb, Severity::Info, 0, 0, g_vlenb, "vlenb %llu", ull(g_vlenb));
+	g_report.add(ReportKind::AsidBits, probe.asid_bits ? Severity::Info : Severity::Degraded, 0,
+	             probe.asid_bits, 0, "%u ASID bits", probe.asid_bits);
+	platform_line(bm);
 	g_report.summary(console::line_sink, nullptr);
 
+	// Step 13's end: the upper half is sealed before the first user space (LLD-01.5 §4.8). Then
+	// the debug kernel's ktest cases (LLD-12.6 §4.7), and step 14.
 	seal_upper_half();
-	// The debug kernel's ktest cases (LLD-12.6 §4.7): after step 13, before step 14.
 	ktest_run(g_facts, bm);
-	trap_selftest(g_core0, g_facts, cache);
+	harts_start(g_facts, probe, bm.load_pa, bm.image_size, g_report);
+	trap_selftest(g_core0, g_facts, probe.cache);
 }
-}
+
+} // namespace

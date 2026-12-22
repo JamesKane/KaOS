@@ -243,7 +243,7 @@ void space_checks()
 		for (u64 n = 1; n < 32; n++) {
 			g_timer_saved[n - 1] = f.x[n - 1];
 		}
-		core0_clock().arm(core0_clock().now() + 5'000'000);
+		core_clock().arm(core_clock().now() + 5'000'000);
 		g_timer_phase = 2;
 		run(c, A);
 	case 2:
@@ -256,7 +256,7 @@ void space_checks()
 		if (g_trap_flaw != 8) // flaw 8: the timer is not taken, so it fires again at once
 #endif
 		{
-			expect(core0_clock().take(), "timer-due", core0_clock().now());
+			expect(core_clock().take(), "timer-due", core_clock().now());
 		}
 		f.pc = uva(ua_after_spin);
 		f.x[reg(10)] = UTEST_DATA;

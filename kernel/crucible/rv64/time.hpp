@@ -28,12 +28,14 @@ struct KernelTimePlatform {
 };
 using KernelClock = core::time::CoreClock<KernelTimePlatform>;
 
-// Core 0's clock until the per-core records exist (M3.harts).
-KernelClock& core0_clock();
+// This core's clock, in its record at CORE_CLOCK. timer_init makes it.
+KernelClock& core_clock();
 
-// Boot: the clock from the devicetree's timebase, the compare through Sstc if the hart has it
-// (else SBI TIME, else the legacy set_timer), disarmed, and STIE on.
-void timer_init(u64 timebase_hz, bool sstc);
+// Core 0, once: how every hart's compare is written: Sstc if the harts have it, else SBI TIME,
+// else the legacy set_timer.
+void timer_choose(bool sstc);
+// On each hart: the core's clock from the devicetree's timebase, the compare disarmed, STIE on.
+void timer_init(u64 timebase_hz);
 bool timer_sstc();
 const char* timer_kind();
 

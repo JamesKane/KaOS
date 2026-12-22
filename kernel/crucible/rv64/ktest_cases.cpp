@@ -5,6 +5,7 @@
 // boot left behind, checked on the machine itself. The release kernel has none of them.
 #include "boot.hpp"
 #include "facts/facts.hpp"
+#include "harts.hpp"
 #include "kmem.hpp"
 #include "ktest_kernel.hpp"
 #include "sv/ktables.hpp"
@@ -163,18 +164,45 @@ KTEST_CASE(space, kernel_image)
 	CHECK((data.pte & (PTE_R | PTE_W | PTE_X | PTE_G)) == (PTE_R | PTE_W | PTE_G));
 }
 
+// LLD-01.1 §3.3: every core's stacks and record mapped RW, a guard below each; this code runs on
+// core 0's own stack.
+KTEST_CASE(space, percore_areas)
+{
+	KernelPh ph;
+	const auto mapped = [&](uptr va) {
+		const auto t = sv::ktranslate(kernel_root(), ph, va);
+		return t.ok && (t.pte & (PTE_R | PTE_W | PTE_X | PTE_U)) == (PTE_R | PTE_W);
+	};
+	const auto guard = [&](uptr va) { return !sv::ktranslate(kernel_root(), ph, va).ok; };
+	const u32 cores = g_ktest_env.facts->cores;
+	for (u32 i = 0; i < cores; i++) {
+		const uptr area = layout::percore(i);
+		CHECK(guard(area) && guard(area + 0x5000) && guard(area + 0x7000) && guard(area + 0x9000));
+		for (u32 page = 1; page < 5; page++) {
+			CHECK(mapped(area + page * kPage));
+		}
+		CHECK(mapped(area + 0x6000));
+		CHECK(mapped(area + 0x8000) == (i != 0));
+		const Core& c = core_record(i);
+		CHECK(c.index == i && c.self == reinterpret_cast<uptr>(&c));
+		CHECK(c.kstack_top == area + 0x5000 && c.emergency_top == area + 0x7000);
+	}
+	const uptr here = reinterpret_cast<uptr>(__builtin_frame_address(0));
+	CHECK(here > layout::percore(0) + 0x1000 && here < layout::percore(0) + 0x5000);
+}
+
 // The clock runs at the devicetree's rate: one second of ticks is 10^9 ns, give or take the
 // rounding of `mult`; it never goes back.
 KTEST_CASE(time, clock)
 {
-	const auto& clk = core0_clock().clock();
+	const auto& clk = core_clock().clock();
 	CHECK(clk.hz == g_ktest_env.facts->timebase_hz);
 	CHECK(clk.shift == 32);
 	const u64 s = kaos::core::time::ticks_to_ns(clk, clk.hz);
 	CHECK(s >= 999'999'999 && s <= 1'000'000'001);
-	u64 last = core0_clock().now();
+	u64 last = core_clock().now();
 	for (int i = 0; i < 1000; i++) {
-		const u64 t = core0_clock().now();
+		const u64 t = core_clock().now();
 		CHECK(t >= last);
 		last = t;
 	}
@@ -185,7 +213,7 @@ KTEST_CASE(time, clock)
 KTEST_CASE(time, timer_fires)
 {
 	constexpr u64 kStip = u64{1} << 5;
-	auto& clk = core0_clock();
+	auto& clk = core_clock();
 	const u64 start = clk.now();
 	const u64 when = start + 1'000'000;
 	clk.arm(when);
@@ -209,7 +237,7 @@ KTEST_CASE(time, timer_fires)
 // the compare armed.
 KTEST_CASE(time, stale_take)
 {
-	auto& clk = core0_clock();
+	auto& clk = core_clock();
 	const u64 later = clk.now() + 10'000'000'000;
 	clk.arm(later);
 	CHECK(!clk.take());

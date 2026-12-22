@@ -175,6 +175,17 @@ guarded_load_end:
 	ret
 	GUARD(guarded_load_start, guarded_load_end, guard_landing)
 
+	/* Sstc: stimecmp (0x14d) readable from S-mode (LLD-01.6 §4.9). */
+	.balign	4
+	.globl	guarded_stimecmp
+guarded_stimecmp:
+guarded_stimecmp_start:
+	csrr	a0, 0x14d
+guarded_stimecmp_end:
+	li	a0, 0
+	ret
+	GUARD(guarded_stimecmp_start, guarded_stimecmp_end, guard_landing)
+
 	/* Faults inside the kernel's own test of the guard path (trap_selftest.cpp). */
 	.balign	4
 	.globl	guarded_ebreak

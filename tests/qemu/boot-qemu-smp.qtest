@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# boot-qemu-smp (LLD-01.1 §8): every hart up (status=2), core order = hart order with the boot
+# hart first, and the ASID width and vlenb all agree. The control leaves the image's identity out
+# of the trampoline root: no secondary survives its first satp write, and core 0 goes on alone.
+configs   virt-plic-4 virt-aia-8 virt-sv48-4 virt-noext-4
+kernel    debug
+timeout   30
+expect    ^KaOS core 1: hart [0-9]+ status=2$   within 20
+expect    ^KaOS harts: up ${harts} of ${harts} order=ok asid_bits=16 vlenb=(32|0)$
+expect    ^KaOS trap: .* selftest=ok$
+forbid    ^PANIC
+forbid    ^KAOS E[0-9]+
+forbid    ^KTEST \S+ FAIL
+forbid    ^HART_
+forbid    selftest=FAIL
+control   no-identity cmdline+ kaos.test.skip_trampoline_identity=1 because ^HART_NO_ARRIVAL hart [0-9]+ error 0 state 0$

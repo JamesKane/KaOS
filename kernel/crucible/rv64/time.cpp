@@ -5,27 +5,22 @@
 #include "time.hpp"
 
 #include "console.hpp"
+#include "harts.hpp"
+#include "sbi.hpp"
+
+#include <new>
 
 namespace kaos::crucible {
 namespace {
 
 constexpr u64 kSieStie = u64{1} << 5;
-constexpr u64 kEidTime = 0x54494D45, kEidLegacySetTimer = 0;
+constexpr u64 kEidLegacySetTimer = 0;
 
 enum class Path : u8 { Sstc, SbiTime, SbiLegacy };
 
 constinit Path g_path = Path::SbiLegacy;
 constinit KernelTimePlatform g_platform{};
-constinit KernelClock g_clock0{g_platform, {}};
-
-void sbi_set_timer(u64 eid, u64 ticks)
-{
-	register u64 a0 asm("a0") = ticks;
-	register u64 a1 asm("a1") = 0;
-	register u64 a6 asm("a6") = 0;
-	register u64 a7 asm("a7") = eid;
-	asm volatile("ecall" : "+r"(a0), "+r"(a1) : "r"(a6), "r"(a7) : "memory");
-}
+static_assert(sizeof(KernelClock) <= sizeof(Core::clock_));
 
 } // namespace
 
@@ -36,23 +31,27 @@ void timer_arm(u64 ticks)
 		asm volatile("csrw 0x14d, %0" : : "r"(ticks)); // stimecmp (Sstc)
 		break;
 	case Path::SbiTime:
-		sbi_set_timer(kEidTime, ticks);
+		sbi_call(EID_TIME, 0, ticks);
 		break;
 	case Path::SbiLegacy:
-		sbi_set_timer(kEidLegacySetTimer, ticks);
+		sbi_call(kEidLegacySetTimer, 0, ticks);
 		break;
 	}
 }
 
-KernelClock& core0_clock()
+KernelClock& core_clock()
 {
-	return g_clock0;
+	return *std::launder(reinterpret_cast<KernelClock*>(this_core().clock_));
 }
 
-void timer_init(u64 timebase_hz, bool sstc)
+void timer_choose(bool sstc)
 {
 	g_path = sstc ? Path::Sstc : console::sbi().time ? Path::SbiTime : Path::SbiLegacy;
-	g_clock0.set_clock(core::time::clock_for(timebase_hz));
+}
+
+void timer_init(u64 timebase_hz)
+{
+	::new (this_core().clock_) KernelClock(g_platform, core::time::clock_for(timebase_hz));
 	timer_arm(core::time::kNever);
 	asm volatile("csrs sie, %0" : : "r"(kSieStie));
 }

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# boot-qemu-stack-guard (LLD-01.1 §8): core 1 recurses into the guard page below its stack
+# (percore(1) = 0xffffffec00010000) and panics on its emergency stack. The control maps the
+# guard: the overflow runs through it and faults only in the area below, core 0's.
+configs   virt-plic-4
+kernel    flaw
+timeout   30
+cmdline   kaos.test=guard
+expect    ^PANIC kernel stack overflow sepc=0xffffffff8[0-9a-f]+ stval=0xffffffec00010[0-9a-f]{3} core=0x0+1$   within 20
+forbid    stval=0xffffffec0000
+control   guard-mapped cmdline+ kaos.flaw=9 because stval=0xffffffec0000f[0-9a-f]{3} core=0x0+1$

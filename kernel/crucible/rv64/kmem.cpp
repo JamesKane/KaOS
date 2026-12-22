@@ -30,6 +30,11 @@ bool g_dmap_ready;
 bool g_upper_sealed;
 u32 g_first_pfn;
 
+u64 image_pa(const void* p)
+{
+	return reinterpret_cast<u64>(p) - g_early_result.offset;
+}
+
 namespace {
 
 using FW = KernelFrameWorld;
@@ -67,11 +72,6 @@ inline void write_satp(u64 v)
 	asm volatile("csrw satp, %0" : : "r"(v) : "memory");
 }
 
-// The image is linked at KERNEL_LINK_BASE and loaded at load_pa (LLD-01.1 §4.5).
-inline u64 image_pa(const void* p)
-{
-	return reinterpret_cast<u64>(p) - g_early_result.offset;
-}
 inline bool in_image(u64 pa)
 {
 	const u64 lo = image_pa(__image_start);
@@ -237,6 +237,17 @@ void frame_free(u32 pfn)
 	mem::free0<FW>(g_node, g_mags[c->index], pfn);
 }
 
+void frame_cache_drain()
+{
+	Core* c;
+	asm("mv %0, tp" : "=r"(c));
+	for (mem::Batch& b : g_mags[c->index].b) {
+		if (b.count != 0) {
+			mem::flush<FW>(g_node, b);
+		}
+	}
+}
+
 BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Report* report)
 {
 	BootMemory bm{};
@@ -390,9 +401,34 @@ uptr kmap_device(u64 pa, u64 len, u64 perm)
 	return va;
 }
 
+void kmap_fresh(uptr va, u64 len)
+{
+	DevicePhys ph;
+	for (u64 at = 0; at < len; at += PAGE_SIZE) {
+		const u32 p = frame_alloc(true);
+		if (p == 0 || sv::kmap(kernel_root(), ph, va + at, mem::pa_of(p), PAGE_SIZE, PTE_KERN_RW,
+		                       0) != sv::KStatus::ok) {
+			kpanic("kmap_fresh", va + at);
+		}
+	}
+	sfence_all();
+}
+
+namespace {
+// The window's last MAX_CORES slots, one per core.
+u32 scratch_slot()
+{
+	Core* c;
+	asm("mv %0, tp" : "=r"(c));
+	return sv::kPtes - 1 - u32(c->index);
+}
+} // namespace
+
+// The window's table stays linked once used (every core writes the same value); an empty slot
+// translates nothing.
 uptr scratch_map(u64 pa, u64 perm)
 {
-	constexpr u32 slot = sv::kPtes - 1;
+	const u32 slot = scratch_slot();
 	g_image_l1[kWindowL1] = pte_table(image_pa(g_boot_window));
 	g_boot_window[slot] = pte_leaf(pa, perm);
 	sfence_all();
@@ -401,8 +437,7 @@ uptr scratch_map(u64 pa, u64 perm)
 
 void scratch_unmap()
 {
-	g_boot_window[sv::kPtes - 1] = 0;
-	g_image_l1[kWindowL1] = 0;
+	g_boot_window[scratch_slot()] = 0;
 	sfence_all();
 }
 

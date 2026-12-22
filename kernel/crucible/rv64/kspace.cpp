@@ -5,6 +5,7 @@
 #include "kspace.hpp"
 
 #include "boot.hpp"
+#include "harts.hpp"
 #include "sbi_early.hpp"
 
 namespace kaos::crucible {
@@ -104,16 +105,13 @@ u32 KernelTlbPlatform::self()
 
 core::mm::CoreTlb& KernelTlbPlatform::core_tlb(u32 core)
 {
-	if (core != 0) {
-		kpanic("core_tlb: no core", core); // M3.harts: the per-core records
-	}
 	static_assert(sizeof(core::mm::CoreTlb) <= sizeof(Core::tlb_));
-	return *reinterpret_cast<core::mm::CoreTlb*>(g_core0.tlb_);
+	return *reinterpret_cast<core::mm::CoreTlb*>(core_record(core).tlb_);
 }
 
 u64 KernelTlbPlatform::started()
 {
-	return 1;
+	return started_cores();
 }
 
 void KernelTlbPlatform::lock()
@@ -135,9 +133,9 @@ void KernelTlbPlatform::shootdown(u64 mask, const sv::Gather&)
 	kpanic("shootdown before M3.shoot", mask);
 }
 
-void tlb_init(u32 cores_online)
+void tlb_init(u32 asid_bits, u32 cores)
 {
-	g_tlb.init(probe_asid_bits(), cores_online);
+	g_tlb.init(asid_bits, cores);
 }
 
 void seal_upper_half()
