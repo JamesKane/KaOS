@@ -76,3 +76,69 @@ Athanor's list stands unchanged: the main models are sequentially consistent and
 release is not showable (load buffering); one slot, no table or slot generation, at most two
 deaths and three threads; rules 4 and 5 are not enforced by a debug check; the locked version
 holds its lock across no step; pruning by state hash is sound up to collision.
+
+# The scenarios on the kernel's code (M4.models)
+
+Spec: [LLD-02.3](../../../docs/lld/02.3-objects-and-handles.md) §8.2 (O-1 to O-8) and §5.6;
+LLD-02.8 §8.2 (`obj.handle-table`). Source: `objects.cpp`, executable `model_objects`.
+Unlike S2 above, these run `kernel.hpp` and `handle_table.hpp` themselves, at the production
+layout, with handles in a real table. Same toolchain and host, 2026-12-21, plain build.
+
+## Verdict
+
+**Every scenario passes, and every deliberate flaw is caught for its reason.** The kernel's
+paths are much longer than the spike's: an owner's close and create are 56 steps. So the
+pass cases that do not end unbounded carry a preemption bound (LLD-02.3 §5.6). Within those
+bounds the searches are exhaustive.
+
+## Sound models
+
+| Case | Threads | Bound | Result | States | Seconds |
+|---|---|---|---|---|---|
+| `obj.o1` | owner (close with DESTROY, create), reader (2 steps), waiter | 4 | pass | 15,985,611 | 59.4 |
+| `obj.o2` | two deaths and reuses; the reader tries generations 1 to 3 | 4 | pass | 4,181,120 | 12.2 |
+| `obj.o3.retire` | death into the maximum generation (2) | none | pass | 262,766 | 1.2 |
+| `obj.o3.overflow` | two pinners at the limit and an observer | none | pass | 90 | 0.0 |
+| `obj.o4.weak` | O-1 without the waiter, weak | none | pass | 3,924 | 0.0 |
+| `obj.o4.weak.reader-of-reused` | the reader pins B | none | pass | 4,033 | 0.0 |
+| `obj.o5` / `.weak` | last reference against add_ref | none | pass | 78,059 / 1,647 | 0.2 / 0.0 |
+| `obj.o6` | three destroyers, two reuses, a late destroyer | 3 | pass | 74,674,949 | 272.5 |
+| `obj.o7` / `.weak` | close and reinstall against lookups by both handles | 4 / none | pass | 168,279 / 8,079 | 0.6 / 0.1 |
+| `obj.o8` | a close of a handle to a dead incarnation | 4 | pass | 405,246 | 1.2 |
+| `obj.handle-table` / `.weak` | close and reinstall, cap_copy, lookup | 4 / 4 | pass | 13,011,401 / 3,756,138 | 48.0 / 32.7 |
+| `obj.o4.gap.relaxed-unpin-release` | **known gap**, as `s2.gap` | none | passes | 3,924 | 0.0 |
+
+## Deliberate flaws (bound 2; each must fail for its reason)
+
+| Flaw | Case | Caught as | States |
+|---|---|---|---|
+| `try_pin` checks, then counts | `obj.o1.flaw.check-then-count` | a pinned object scrubbed | 21,547 |
+| destroy frees at once | `obj.o1.flaw.free-ignoring-pins` | a pinned object scrubbed | 50,861 |
+| waiters drained by part 1 | `obj.o1.flaw.drain-in-part1` | stranded waiter | 58,488 |
+| last unpin skips part 2 | `obj.o1.flaw.skip-part2-on-last-unpin` | slot leaked, owner stranded | 24 |
+| scrub in part 1 | `obj.o1.flaw.scrub-in-part1` | a pinned object scrubbed | 4,916 |
+| step resumes by slot index | `obj.o1.flaw.resume-by-index` | acted on the next occupant | 58 |
+| plain claim flag | `obj.o2.flaw.plain-claim-flag` | a pinned object scrubbed | 681 |
+| claim by equality | `obj.o2.flaw.equality-claim` | a pinned object scrubbed | 14,015 |
+| D8: wraps at max | `obj.o3.retire.flaw.never-retire` | freed for reuse | 38 |
+| D8: no pin guard | `obj.o3.overflow.flaw.no-pin-guard` | granted above the limit | 6 |
+| D8: short headroom (limit `0xFFFE`) | `obj.o3.overflow.flaw.short-headroom` | a carry set the dead mark | 22 |
+| `create` relaxed | `obj.o4.weak.flaw.relaxed-create` | use after free | 63 |
+| pin relaxed | `obj.o4.weak.flaw.relaxed-pin-acquire` | use after free | 63 |
+| `add_ref` revives | `obj.o5.flaw.add-ref-revives` | the death not after B's reference | 486 |
+| `release_ref` relaxed | `obj.o5.weak.flaw.release-ref-relaxed` | the same | 1,217 |
+| no `kill_claim` | `obj.o6.flaw.no-kill-claim` | one incarnation ended twice | 31 |
+| `kill_claim` by equality | `obj.o6.flaw.equality-kill-claim` | 3 deaths, not 2 (the late destroyer ended C) | 143 |
+| claim after the state add | `obj.o6.flaw.kill-claim-after-add` | the generation moved twice for one death | 32 |
+| lookup without the re-read | `obj.o7.flaw.lookup-no-reread` | the old handle pinned the new object | 1,835 |
+| install publishes `w0` first | `obj.o7.flaw.install-w0-first` | the new handle read the slot torn | 249 |
+| no acquire in lookup | `obj.o7.weak.flaw.no-reader-acquire` | the new handle pinned the old object | 63 |
+| close releases without a pin | `obj.o8.flaw.close-releases-unpinned` | Y's count touched | 1,098 |
+| close keeps the slot generation | `obj.handle-table.flaw.close-keeps-generation` | the stale handle resolved to the new object | 75 |
+
+## Not covered
+
+O-9 to O-12 (endpoints, the reclaim helper, reaping) wait for their code. One kind, no counted
+right and no domain owner: `side_add`, `cap_attenuate`, `charge` and the reclaim queue are
+not exercised here. `pins_test` covers them on the host. As in S2, load buffering is not
+modelled, and pruning by state hash is sound up to collision.

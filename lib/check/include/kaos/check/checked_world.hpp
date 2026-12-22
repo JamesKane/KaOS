@@ -19,11 +19,15 @@ namespace detail {
 std::uint64_t world_load(const void* p, Order o);
 void world_store(void* p, std::uint64_t v, Order o);
 std::uint64_t world_rmw(void* p, int kind, std::uint64_t v, Order o); // 0 add, 1 exchange, 2 max
-void world_fence(Order o);
+void world_fence(Order o); // acquire, release, acq_rel or seq_cst
+std::uint32_t world_load32(const std::uint32_t* p, Order o);
+std::uint32_t world_rmw32(std::uint32_t* p, int kind, std::uint32_t v, Order o); // 0 add, 1 store
 void world_lock(void* p, Order o);
 void world_copy(void* to, const void* from, std::size_t n);
 [[noreturn]] void world_assert_failed(const char* file, int line, const char* what);
 } // namespace detail
+
+inline constexpr std::uint64_t kDefaultPinLimit = 0xFFFF - 9;
 
 // The orders the code names.
 struct CheckedWorld {
@@ -49,6 +53,20 @@ struct CheckedWorld {
 	{
 		detail::world_assert_failed(f, l, w);
 	}
+	static std::uint32_t load32(const std::uint32_t* p, Order o)
+	{
+		return detail::world_load32(p, o);
+	}
+	static void store32(std::uint32_t* p, std::uint32_t v, Order o)
+	{
+		detail::world_rmw32(p, 1, v, o);
+	}
+	static std::uint32_t fetch_add32(std::uint32_t* p, std::uint32_t v, Order o)
+	{
+		return detail::world_rmw32(p, 0, v, o);
+	}
+	// The kernel's pin limit on 4 cores (LLD-02.3 §2.2: 0xFFFF - (2 x cores + 1)).
+	static std::uint64_t pin_limit() { return kDefaultPinLimit; }
 	static void copy(void* to, const void* from, std::size_t n) { detail::world_copy(to, from, n); }
 };
 
@@ -83,10 +101,25 @@ struct SCWorld {
 	{
 		detail::world_assert_failed(f, l, w);
 	}
+	static std::uint32_t load32(const std::uint32_t* p, Order)
+	{
+		return detail::world_load32(p, Order::seq_cst);
+	}
+	static void store32(std::uint32_t* p, std::uint32_t v, Order)
+	{
+		detail::world_rmw32(p, 1, v, Order::seq_cst);
+	}
+	static std::uint32_t fetch_add32(std::uint32_t* p, std::uint32_t v, Order)
+	{
+		return detail::world_rmw32(p, 0, v, Order::seq_cst);
+	}
+	static std::uint64_t pin_limit() { return kDefaultPinLimit; }
 	static void copy(void* to, const void* from, std::size_t n) { detail::world_copy(to, from, n); }
 };
 
 static_assert(sync::RingWorld<CheckedWorld>);
 static_assert(sync::RingWorld<SCWorld>);
+static_assert(sync::World32<CheckedWorld>);
+static_assert(sync::World32<SCWorld>);
 
 } // namespace kaos::check

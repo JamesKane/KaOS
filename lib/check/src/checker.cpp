@@ -43,7 +43,10 @@ enum class OpKind : std::uint8_t {
 struct Op {
 	OpKind kind = OpKind::sync;
 	Order order = Order::relaxed;
-	std::uint8_t rmw = 0; // 0 add, 1 exchange, 2 max
+	// 0 add, 1 exchange, 2 max; 3, 4 a 32-bit add to lane 0, 1 of the word; 5, 6 a 32-bit
+	// exchange (a 32-bit store) to lane 0, 1. The lanes share the word, so a 32-bit write is a
+	// read-modify-write of it that leaves the other lane as the newest write had it.
+	std::uint8_t rmw = 0;
 	bool can_timeout = false;
 	std::uintptr_t address = 0;
 	std::uint64_t value = 0;
@@ -66,6 +69,11 @@ struct ThreadState {
 	std::uint64_t result = 0;
 	bool done = false;
 	std::vector<std::int32_t> view;
+	// Fences other than seq_cst (§4.3): what the writes read by this thread's non-acquire loads
+	// carried, for a later acquire fence to join; and the view at the last release fence, which
+	// this thread's later relaxed writes carry (-1: none).
+	std::vector<std::int32_t> read_views;
+	std::int32_t fence_release = -1;
 	std::uint32_t operations = 0;
 	std::uint64_t history = 0xcbf29ce484222325;
 	std::uint8_t timeouts_left = 0;
@@ -421,6 +429,8 @@ std::pair<std::vector<Choice>, Outcome> Checker::run(const std::vector<int>& pre
 		t.result = 0;
 		t.done = false;
 		t.view.assign(static_cast<std::size_t>(words_), 0);
+		t.read_views.assign(static_cast<std::size_t>(words_), 0);
+		t.fence_release = -1;
 		t.operations = 0;
 		t.history = 0xcbf29ce484222325;
 		t.timeouts_left = model_.timeouts;
@@ -670,6 +680,8 @@ std::uint64_t Checker::perform(const Op& op, ThreadState& t, int i, int choice)
 		    op.order == Order::seq_cst || (sync::is_acquire(op.order) && !(m.relax_acquires & bit));
 		if (acquire && w.view >= 0) {
 			join_into(t.view, w.view);
+		} else if (w.view >= 0) {
+			join_into(t.read_views, w.view);
 		}
 		return w.value;
 	}
@@ -684,6 +696,8 @@ std::uint64_t Checker::perform(const Op& op, ThreadState& t, int i, int choice)
 			fence_sc(t);
 		} else if (sync::is_release(op.order) && !(m.relax_releases & bit)) {
 			h.back().view = attach_view(t.view);
+		} else {
+			h.back().view = t.fence_release; // a release fence before orders it too
 		}
 		return 0;
 	}
@@ -714,8 +728,22 @@ std::uint64_t Checker::perform(const Op& op, ThreadState& t, int i, int choice)
 		return 0;
 	}
 	case OpKind::fence:
-		if (!(m.drop_fences & bit)) {
+		if (m.drop_fences & bit) {
+			return 0;
+		}
+		if (op.order == Order::seq_cst) {
 			fence_sc(t);
+			return 0;
+		}
+		// An acquire fence: what the earlier non-acquire loads read now synchronizes. A release
+		// fence: the later relaxed writes carry this view.
+		if (sync::is_acquire(op.order) && !(m.relax_acquires & bit)) {
+			for (std::size_t k = 0; k < t.view.size(); ++k) {
+				t.view[k] = std::max(t.view[k], t.read_views[k]);
+			}
+		}
+		if (sync::is_release(op.order) && !(m.relax_releases & bit)) {
+			t.fence_release = attach_view(t.view);
 		}
 		return 0;
 	case OpKind::kernel_add:
@@ -753,14 +781,27 @@ std::uint64_t Checker::read_modify_write(ThreadState& t, int i, int loc, Order o
 	bool acquire = (sc || sync::is_acquire(order)) && !(m.relax_acquires & bit);
 	if (acquire && last.view >= 0) {
 		join_into(t.view, last.view);
+	} else if (last.view >= 0) {
+		join_into(t.read_views, last.view);
 	}
-	std::uint64_t updated = kind == 1   ? value
-	                        : kind == 2 ? std::max(last.value, value)
-	                                    : last.value + value;
+	std::uint64_t updated = 0;
+	if (kind >= 3) {
+		const unsigned shift = (kind == 4 || kind == 6) ? 32 : 0;
+		const std::uint64_t mask = std::uint64_t{0xFFFF'FFFF} << shift;
+		const std::uint64_t lane =
+		    kind <= 4 ? ((last.value >> shift) + value) & 0xFFFF'FFFF : value & 0xFFFF'FFFF;
+		updated = (last.value & ~mask) | lane << shift;
+	} else {
+		updated = kind == 1 ? value : kind == 2 ? std::max(last.value, value) : last.value + value;
+	}
 	t.view[static_cast<std::size_t>(loc)] = static_cast<std::int32_t>(h.size());
 	std::int32_t carried = last.view;
 	if (sc || (sync::is_release(order) && !(m.relax_releases & bit))) {
 		carried = attach_joined(carried, t.view);
+	} else if (t.fence_release >= 0) {
+		const std::int32_t* f = pool_.data() + static_cast<std::size_t>(t.fence_release) *
+		                                           static_cast<std::size_t>(words_);
+		carried = attach_joined(carried, std::vector<std::int32_t>(f, f + words_));
 	}
 	h.push_back({updated, carried, static_cast<std::int8_t>(i)});
 	if (sc) {
@@ -800,6 +841,11 @@ Fingerprint Checker::fingerprint() const
 		for (std::int32_t x : t.view) {
 			h.add(static_cast<std::uint32_t>(x));
 		}
+		for (std::int32_t x : t.read_views) {
+			h.add(static_cast<std::uint32_t>(x));
+		}
+		h.add(t.fence_release < 0 ? 0x5bd1e995
+		                          : pool_hash_[static_cast<std::size_t>(t.fence_release)]);
 	}
 	return {h.a, h.b | 1}; // never the empty marker
 }
@@ -831,7 +877,8 @@ std::string Checker::describe_address(std::uintptr_t address) const
 
 std::string Checker::describe(const Op& op) const
 {
-	static const char* rmw_names[] = {"fetch_add", "exchange", "fetch_max"};
+	static const char* rmw_names[] = {"fetch_add",   "exchange", "fetch_max", "fetch_add32",
+	                                  "fetch_add32", "store32",  "store32"};
 	switch (op.kind) {
 	case OpKind::load:
 		return "load " + describe_address(op.address) + " " + sync::order_name(op.order);
@@ -843,7 +890,7 @@ std::string Checker::describe(const Op& op) const
 	case OpKind::plain_store:
 		return "plain store " + describe_address(op.address) + " = " + std::to_string(op.value);
 	case OpKind::fence:
-		return "fence";
+		return std::string("fence ") + sync::order_name(op.order);
 	case OpKind::rmw:
 		return std::string(rmw_names[op.rmw]) + " " + describe_address(op.address) + " " +
 		       std::to_string(op.value) + " " + sync::order_name(op.order);
@@ -1008,7 +1055,8 @@ void world_store(void* p, std::uint64_t v, Order o)
 std::uint64_t world_rmw(void* p, int kind, std::uint64_t v, Order o)
 {
 	Checker* c = active_in_thread();
-	if (c == nullptr) { // `reset`: the hardware's
+	if (c == nullptr || c->region_of(reinterpret_cast<std::uintptr_t>(p)) == nullptr) {
+		// `reset`, or memory that is not the model's: the hardware's
 		std::uint64_t old;
 		std::memcpy(&old, p, 8);
 		std::uint64_t updated = kind == 1 ? v : kind == 2 ? std::max(old, v) : old + v;
@@ -1024,25 +1072,59 @@ std::uint64_t world_rmw(void* p, int kind, std::uint64_t v, Order o)
 	return c->submit(op);
 }
 
+// 32-bit accesses (sync::World32): a load of the word, a lane taken; writes as above.
+std::uint32_t world_load32(const std::uint32_t* p, Order o)
+{
+	auto a = reinterpret_cast<std::uintptr_t>(p);
+	Checker* c = active_in_thread();
+	if (c == nullptr || c->region_of(a) == nullptr) {
+		return sync::NativeWorld::load32(p, o);
+	}
+	const std::uint64_t w = world_load(reinterpret_cast<const void*>(a & ~std::uintptr_t{7}), o);
+	return static_cast<std::uint32_t>(w >> ((a & 4) * 8));
+}
+
+std::uint32_t world_rmw32(std::uint32_t* p, int kind, std::uint32_t v, Order o)
+{
+	auto a = reinterpret_cast<std::uintptr_t>(p);
+	Checker* c = active_in_thread();
+	if (c == nullptr || c->region_of(a) == nullptr) {
+		if (kind == 0) {
+			return sync::NativeWorld::fetch_add32(p, v, o);
+		}
+		const std::uint32_t old = sync::NativeWorld::load32(p, Order::relaxed);
+		sync::NativeWorld::store32(p, v, o);
+		return old;
+	}
+	const bool high = (a & 4) != 0;
+	const std::uint64_t old = world_rmw(reinterpret_cast<void*>(a & ~std::uintptr_t{7}),
+	                                    kind == 0 ? (high ? 4 : 3) : (high ? 6 : 5), v, o);
+	return static_cast<std::uint32_t>(old >> (high ? 32U : 0U));
+}
+
 void world_fence(Order o)
 {
 	Checker* c = active_in_thread();
 	if (c == nullptr) {
 		return;
 	}
-	if (o != Order::seq_cst) {
-		c->fail(std::string("a ") + sync::order_name(o) +
-		        " fence: the checker models seq_cst fences only");
+	if (o == Order::relaxed) {
+		c->fail("a relaxed fence orders nothing");
 		return;
 	}
 	Op op;
 	op.kind = OpKind::fence;
+	op.order = o;
 	c->submit(op);
 }
 
 void world_lock(void* p, Order o)
 {
 	Checker* c = active_in_thread();
+	if (c == nullptr || c->region_of(reinterpret_cast<std::uintptr_t>(p)) == nullptr) {
+		sync::NativeWorld::lock(p); // `reset`, or a lock that is not the model's
+		return;
+	}
 	Op op;
 	op.kind = OpKind::lock;
 	op.address = reinterpret_cast<std::uintptr_t>(p);

@@ -22,10 +22,10 @@ concept World = requires(void* p, const void* cp, std::uint64_t v, Order o, unsi
 	{ W::fetch_add(p, v, o) } -> std::same_as<std::uint64_t>; // wrapping; returns the old value
 	{ W::exchange(p, v, o) } -> std::same_as<std::uint64_t>;
 	{ W::fetch_max(p, v, o) } -> std::same_as<std::uint64_t>; // unsigned (amomaxu.d)
-	{ W::fence(o) } -> std::same_as<void>;                    // P1 code names only seq_cst
-	{ W::lock(p) } -> std::same_as<void>;                     // acquire
-	{ W::unlock(p) } -> std::same_as<void>;                   // release
-	{ W::signal(n) } -> std::same_as<void>;                   // wake sleepers on doorbell n
+	{ W::fence(o) } -> std::same_as<void>;  // acquire, release, acq_rel or seq_cst
+	{ W::lock(p) } -> std::same_as<void>;   // acquire
+	{ W::unlock(p) } -> std::same_as<void>; // release
+	{ W::signal(n) } -> std::same_as<void>; // wake sleepers on doorbell n
 	{ W::assert_failed(s, line, s) } -> std::same_as<void>;
 };
 

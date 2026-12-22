@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026, The KaOS Authors
 #
-# kaos_add_model(<exe> SOURCES ... [LIBS ...] [FLAWS case...] [SMOKE_BOUND k]
+# kaos_add_model(<exe> SOURCES ... [LIBS ...] [FLAWS case...] [SMOKE_BOUND [k] [case=k ...]]
 #                [TIMEOUT [s] [case=s ...]] [FULL_ONLY case...] [LITMUS])  (LLD-02.8 §5.4)
 #
 # Builds one executable and registers its cases, read from the source's case table (lines of
 # the form `    {"<name>", E::<expect>`), so the table is the one list:
 #   - a pass or gap case <c>: <c> (model-full, the whole search) and <c>.smoke (model-short,
-#     run with --bound k, a preemption bound of SMOKE_BOUND, default 2);
+#     run with --bound k, a preemption bound of SMOKE_BOUND, default 2, or the case's own
+#     `case=k` where one case's smoke run would be too slow at the default);
 #   - a flaw case <c>: <c> (model-short, unbounded: flaws are found in few executions); it
 #     passes only if the checker fails for the case's reason (tests/model/harness.hpp).
 # FULL_ONLY names cases too big for model-short: a pass case gets no .smoke, a flaw case is
@@ -87,10 +88,19 @@ function(kaos_model_launcher out size)
 endfunction()
 
 function(kaos_add_model exe)
-  cmake_parse_arguments(M "LITMUS" "SMOKE_BOUND" "SOURCES;LIBS;FLAWS;TIMEOUT;FULL_ONLY" ${ARGN})
-  if(NOT DEFINED M_SMOKE_BOUND)
-    set(M_SMOKE_BOUND 2)
-  endif()
+  cmake_parse_arguments(M "LITMUS" "" "SOURCES;LIBS;FLAWS;TIMEOUT;FULL_ONLY;SMOKE_BOUND" ${ARGN})
+  set(smoke_bound 2)
+  set(smoke_cases "")
+  foreach(b IN LISTS M_SMOKE_BOUND)
+    if(b MATCHES "^([A-Za-z0-9_.-]+)=([0-9]+)$")
+      set(smoke_${CMAKE_MATCH_1} ${CMAKE_MATCH_2})
+      list(APPEND smoke_cases ${CMAKE_MATCH_1})
+    elseif(b MATCHES "^[0-9]+$")
+      set(smoke_bound ${b})
+    else()
+      message(FATAL_ERROR "kaos_add_model(${exe}): SMOKE_BOUND wants <k> or <case>=<k>, not ${b}")
+    endif()
+  endforeach()
   add_executable(${exe} ${M_SOURCES})
   target_link_libraries(${exe} PRIVATE kaos_check ${M_LIBS})
   target_include_directories(${exe} PRIVATE ${KAOS_SRC}/tests/model)
@@ -126,6 +136,11 @@ function(kaos_add_model exe)
                           "flaw cases are\n  ${table_flaws}")
     endif()
   endif()
+  foreach(c IN LISTS smoke_cases)
+    if(NOT c IN_LIST cases)
+      message(FATAL_ERROR "kaos_add_model(${exe}): SMOKE_BOUND names ${c}, not in the case table")
+    endif()
+  endforeach()
   foreach(c IN LISTS M_FULL_ONLY)
     if(NOT c IN_LIST cases)
       message(FATAL_ERROR "kaos_add_model(${exe}): FULL_ONLY names ${c}, not in the case table")
@@ -168,8 +183,11 @@ function(kaos_add_model exe)
       add_test(NAME ${c} COMMAND ${full_launch} $<TARGET_FILE:${exe}> ${c})
       list(APPEND full_tests ${c})
       if(NOT c IN_LIST M_FULL_ONLY)
-        add_test(NAME ${c}.smoke
-                 COMMAND ${short_launch} $<TARGET_FILE:${exe}> --bound ${M_SMOKE_BOUND} ${c})
+        set(k ${smoke_bound})
+        if(DEFINED smoke_${c})
+          set(k ${smoke_${c}})
+        endif()
+        add_test(NAME ${c}.smoke COMMAND ${short_launch} $<TARGET_FILE:${exe}> --bound ${k} ${c})
         list(APPEND short_tests ${c}.smoke)
       endif()
     endif()

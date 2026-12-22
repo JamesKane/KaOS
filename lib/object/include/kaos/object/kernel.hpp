@@ -171,6 +171,9 @@ template <ObjectWorld W, KindTable K> class Kernel
 		Pinned(const Pinned&) = delete;
 		Pinned& operator=(const Pinned&) = delete;
 		Pinned(Pinned&& p) noexcept { *this = std::move(p); }
+		// The kernel's world never throws. The checker's may, if its search runs out of memory,
+		// and that ends the run anyway.
+		// NOLINTNEXTLINE(bugprone-exception-escape)
 		Pinned& operator=(Pinned&& p) noexcept
 		{
 			if (this != &p) {
@@ -183,6 +186,8 @@ template <ObjectWorld W, KindTable K> class Kernel
 			}
 			return *this;
 		}
+		// As operator= above.
+		// NOLINTNEXTLINE(bugprone-exception-escape)
 		~Pinned() { reset(); }
 		void reset()
 		{

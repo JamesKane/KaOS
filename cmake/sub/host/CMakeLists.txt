@@ -100,6 +100,23 @@ kaos_add_model(model_s2 SOURCES ${S}/tests/model/object/s2.cpp LIBS kaos_object
   # 3x the last recorded time (2026-12-21, plain), 10 s at least
   TIMEOUT 10 s2.two-deaths=18)
 
+# LLD-02.3 §8.2's O-1 to O-8 and obj.handle-table on kernel.hpp at the production layout.
+kaos_add_model(model_objects SOURCES ${S}/tests/model/object/objects.cpp LIBS kaos_object
+  FLAWS obj.o1.flaw.check-then-count obj.o1.flaw.free-ignoring-pins obj.o1.flaw.drain-in-part1
+        obj.o1.flaw.skip-part2-on-last-unpin obj.o1.flaw.scrub-in-part1
+        obj.o1.flaw.resume-by-index obj.o2.flaw.plain-claim-flag obj.o2.flaw.equality-claim
+        obj.o3.retire.flaw.never-retire obj.o3.overflow.flaw.no-pin-guard
+        obj.o3.overflow.flaw.short-headroom obj.o4.weak.flaw.relaxed-create
+        obj.o4.weak.flaw.relaxed-pin-acquire obj.o5.flaw.add-ref-revives
+        obj.o5.weak.flaw.release-ref-relaxed obj.o6.flaw.no-kill-claim
+        obj.o6.flaw.equality-kill-claim obj.o6.flaw.kill-claim-after-add
+        obj.o7.flaw.lookup-no-reread obj.o7.flaw.install-w0-first
+        obj.o7.weak.flaw.no-reader-acquire obj.o8.flaw.close-releases-unpinned
+        obj.handle-table.flaw.close-keeps-generation
+  SMOKE_BOUND 2 obj.o6=1
+  # 3x the last recorded time (2026-12-21, plain), 10 s at least
+  TIMEOUT 10 obj.o1=180 obj.o2=40 obj.o6=820 obj.handle-table=150 obj.handle-table.weak=100)
+
 # ---- M1.dt: the devicetree reader, boot facts and the platform report (LLD-01.6) ----
 include(${S}/cmake/KaosKtest.cmake)
 

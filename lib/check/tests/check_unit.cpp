@@ -538,6 +538,130 @@ void bound_zero_serial()
 	          "the unbounded search saw " + std::to_string(all.seen.size()) + " outcomes, not 6");
 }
 
+// ---- fence.* and word32.* ----------------------------------------------------------------------
+// Message passing through relaxed accesses and the fences LLD-02.3's table seqlock names: a
+// release fence before the flag's store, an acquire fence after its load. With both, the flag
+// never comes without the data; drop either and the checker must find the weak outcome.
+
+Result fenced_mp(bool release_fence, bool acquire_fence)
+{
+	alignas(64) std::array<std::byte, 64> words{};
+	u64 r1 = 0, r2 = 0;
+	std::byte* x = words.data();
+	std::byte* f = words.data() + 8;
+	Model m;
+	m.name = "fenced-mp";
+	m.regions.push_back(Region{words, -1, false, "w"});
+	m.reset = [&] { r1 = r2 = 0; };
+	m.threads = {
+	    [=] {
+		    CheckedWorld::store(x, 1, Order::relaxed);
+		    if (release_fence) {
+			    CheckedWorld::fence(Order::release);
+		    }
+		    CheckedWorld::store(f, 1, Order::relaxed);
+	    },
+	    [&, x, f] {
+		    r1 = CheckedWorld::load(f, Order::relaxed);
+		    if (acquire_fence) {
+			    CheckedWorld::fence(Order::acquire);
+		    }
+		    if (r1 == 1) {
+			    r2 = CheckedWorld::load(x, Order::relaxed);
+		    }
+	    },
+	};
+	m.final = [&](std::span<const bool>,
+	              std::span<const std::int64_t>) -> std::optional<std::string> {
+		if (r1 == 1 && r2 == 0) {
+			return "weak outcome: the flag without the data";
+		}
+		return std::nullopt;
+	};
+	return kaos::check::check(m);
+}
+
+void fence_mp()
+{
+	CHECK_MSG(fenced_mp(true, true).ok, "both fences, and still the flag without the data");
+	CHECK_MSG(!fenced_mp(false, true).ok, "no release fence, and no weak outcome found");
+	CHECK_MSG(!fenced_mp(true, false).ok, "no acquire fence, and no weak outcome found");
+}
+
+// A release fence also orders a later relaxed read-modify-write (the flag as a counter).
+void fence_rmw()
+{
+	alignas(64) std::array<std::byte, 64> words{};
+	u64 r1 = 0, r2 = 0;
+	std::byte* x = words.data();
+	std::byte* f = words.data() + 8;
+	Model m;
+	m.name = "fenced-rmw";
+	m.regions.push_back(Region{words, -1, false, "w"});
+	m.reset = [&] { r1 = r2 = 0; };
+	m.threads = {
+	    [=] {
+		    CheckedWorld::store(x, 1, Order::relaxed);
+		    CheckedWorld::fence(Order::release);
+		    CheckedWorld::fetch_add(f, 1, Order::relaxed);
+	    },
+	    [&, x, f] {
+		    r1 = CheckedWorld::load(f, Order::acquire);
+		    if (r1 == 1) {
+			    r2 = CheckedWorld::load(x, Order::relaxed);
+		    }
+	    },
+	};
+	m.final = [&](std::span<const bool>,
+	              std::span<const std::int64_t>) -> std::optional<std::string> {
+		return r1 == 1 && r2 == 0 ? std::optional<std::string>("weak") : std::nullopt;
+	};
+	CHECK_MSG(kaos::check::check(m).ok,
+	          "a fenced relaxed fetch_add did not carry the fence's view");
+}
+
+// Two 32-bit counts in one word (an object header's refs and owner): each thread's adds and
+// stores land in its lane only, whatever the interleaving.
+void word32_lanes()
+{
+	alignas(64) std::array<std::byte, 64> words{};
+	auto* lo = reinterpret_cast<std::uint32_t*>(words.data());
+	auto* hi = lo + 1;
+	Model m;
+	m.name = "word32-lanes";
+	m.regions.push_back(Region{words, -1, false, "w"});
+	m.reset = [lo, hi] {
+		*lo = 0xFFFF'FFFF; // the add below wraps in its lane: no carry into the other
+		*hi = 7;
+	};
+	m.threads = {
+	    [lo] {
+		    CheckedWorld::fetch_add32(lo, 1, Order::relaxed);
+		    CheckedWorld::fetch_add32(lo, 5, Order::acq_rel);
+	    },
+	    [hi] {
+		    CheckedWorld::store32(hi, 40, Order::release);
+		    CheckedWorld::fetch_add32(hi, 2, Order::relaxed);
+	    },
+	    [lo, hi] {
+		    const std::uint32_t a = CheckedWorld::load32(lo, Order::acquire);
+		    const std::uint32_t b = CheckedWorld::load32(hi, Order::relaxed);
+		    kaos::check::expect(a == 0xFFFF'FFFF || a == 0 || a == 5, "lane 0 torn");
+		    kaos::check::expect(b == 7 || b == 40 || b == 42, "lane 1 torn");
+	    },
+	};
+	m.final = [&](std::span<const bool>,
+	              std::span<const std::int64_t>) -> std::optional<std::string> {
+		const u64 w = kaos::check::peek(words.data());
+		if (w != (u64{42} << 32 | 5)) {
+			return "word " + std::to_string(w);
+		}
+		return std::nullopt;
+	};
+	const Result r = kaos::check::check(m);
+	CHECK_MSG(r.ok, "the 32-bit lanes interfered: " + r.failure);
+}
+
 // ---- the table ------------------------------------------------------------------------------
 
 struct Test {
@@ -555,6 +679,9 @@ const Test kTests[] = {
     {"replay.violation", &replay_violation},
     {"bound.needs-two", &bound_needs_two},
     {"bound.zero-serial", &bound_zero_serial},
+    {"fence.mp", &fence_mp},
+    {"fence.rmw", &fence_rmw},
+    {"word32.lanes", &word32_lanes},
 };
 
 } // namespace
