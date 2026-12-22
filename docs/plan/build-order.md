@@ -94,13 +94,13 @@ ticked.
 | [x] | M4.pins | Pins and the two-part destroy in the kernel, over `NativeWorld` | M | M4.arenas | LLD-02.3 |
 | [x] | M4.models | `obj.handle-table`; `s2.*` at the production layout | S | M4.pins, B.model | LLD-02.8 §8.2 |
 | [x] | M4.boot | The kernel's object bring-up (arenas committed from the boot profile, its checks and report lines, per-core koid blocks), the debug-build checks, and the M4 boot self-test on 4 harts | L | M4.models, M3.harts, M1.ktables | LLD-02.3 §4.15, §4.16, §8.3 |
-| [ ] | M4.done | **M4: objects (host model check and QEMU)** | gate | M4.models, M2.done, M4.boot | HLD-02 §4.9 |
+| [x] | M4.done | **M4: objects (host model check and QEMU)** | gate | M4.models, M2.done, M4.boot | HLD-02 §4.9 |
 
 ### M5: Domains, threads, the first program
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | M5.threads | Domains and threads; U-mode entry and exit | L | M3.tables, M4.boot | LLD-01.2, LLD-02.5 |
+| [ ] | M5.threads | Domains and threads; U-mode entry and exit | L | M3.done, M4.done | LLD-01.2, LLD-02.5 |
 | [ ] | M5.sched | Scheduler: run queues, `Fixed` and `Timeshare`, block, wake, placement | L | M5.threads, M3.plic, M2.timer, M3.harts | LLD-02.5 |
 | [ ] | M5.reclaim | The per-core reclaim queue and reclaim thread (on a `Fixed` context); scenario O-10, reclaim with a helper | M | M5.sched, M4.done, B.model | LLD-02.3 §4.7, LLD-02.5 §4.8 |
 | [ ] | M5.calls | Call dispatch and the support page | M | B.abi, M5.threads, M5.sched, M3.harts | LLD-02.1 |
