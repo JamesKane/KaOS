@@ -114,7 +114,7 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | M7.call | Endpoints, call and reply, the message page, the short frame | L | M5.done, M6.objects, M6.spawn, M5.reclaim | LLD-02.2 |
-| [ ] | M7.tokens | Badges, reply tokens, the deadline path (`K.59`) | L | M7.call | LLD-02.2 |
+| [x] | M7.tokens | Badges, reply tokens, the deadline path (`K.59`) | L | M7.call | LLD-02.2 |
 | [ ] | M7.models | `ipc.*` models (not `ipc.k59-read`, M10, or `ipc.readable-lost`, M8), `wait.deadline-vs-wake`, `obj.badge-last-close`, O-9 (the endpoint cycle) | M | M7.call, B.model, M7.tokens | LLD-02.2 §8 |
 | [ ] | M7.timing | Round-trip timing recorded on QEMU | S | M7.tokens | HLD-02 §4.9 |
 | [ ] | M7.done | **M7: IPC** | gate | M7.tokens, M7.models, M7.timing | HLD-02 §4.9 |
@@ -194,7 +194,7 @@ ticked.
 | [ ] | P2.hw | Hardware objects' P2 half: spec, division, `Part`, `DMA_DIRECT` with `K.49` and quarantine, `Supply`, `LINE_MASK`/`MODERATE` | L | P1.exit, P2.spikes | LLD-02.6, HLD-02 §4.1 |
 | [ ] | P2.reach | `Contiguous` with reach, the contiguous pool, `WITHIN_REACH`, the attribute pool (`WC`, `Uncached`) | M | P1.exit | LLD-02.4 |
 | [ ] | P2.memops | `mem SCAN`, `DISCARD`, `SUPPLY` with `MOVE`, `sv::clear_ad` | M | P1.exit | HLD-02 §4.3, LLD-02.4 |
-| [ ] | P2.revoke | `badge_revoke` (call 40) | S | P1.exit | LLD-02.1, HLD-04 |
+| [ ] | P2.revoke | `badge_revoke` (call 40), with the endpoint's list of its badges | S | P1.exit | LLD-02.1, HLD-04 |
 | [ ] | P2.timelines | Timeline-mode `Signal`, `signal_ctl` `ADVANCE`/`POISON` | M | P1.exit | LLD-02.9 §4.3 |
 | [ ] | P2.deadline | `Deadline` contexts and lending | M | P1.exit | LLD-02.5 |
 | [ ] | P2.budgets | Object budgets enforced; pressure | M | P1.exit | LLD-02.3 §4.13, LLD-02.4 |

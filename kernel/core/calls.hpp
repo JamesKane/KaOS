@@ -177,6 +177,8 @@ template <CallPlatform P> class Calls
 			return sched_create(core, t, a);
 		case KAOS_SYS_ENDPOINT_CREATE:
 			return endpoint_create(core, t, a);
+		case KAOS_SYS_BADGE_MINT:
+			return badge_mint(core, t, a);
 		case KAOS_SYS_THREAD_CREATE:
 			return thread_create(core, t, a);
 		case KAOS_SYS_THREAD_START:
@@ -563,6 +565,20 @@ template <CallPlatform P> class Calls
 		uint64_t h = 0;
 		const Status s =
 		    Ipc::endpoint_create(core, t.domain, uint32_t(a.a0), kEndpointRights, table(t), h);
+		return {uint32_t(s), h};
+	}
+	static Result badge_mint(uint32_t core, ThreadSlot& t, const Args& a)
+	{
+		Pinned e;
+		if (const Status s = find(t, a.a0, Kind::endpoint, KAOS_RIGHT_MANAGE, e); s != Status::ok) {
+			return s;
+		}
+		if (a.a1 == 0) {
+			return KAOS_INVALID; // what a call by the endpoint's own handle has
+		}
+		uint64_t h = 0;
+		const Status s =
+		    Ipc::badge_mint(core, e, a.a1, KAOS_RIGHT_CALL | KAOS_RIGHT_GRANT, table(t), h);
 		return {uint32_t(s), h};
 	}
 	static Result thread_start(ThreadSlot& t, const Args& a)

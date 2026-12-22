@@ -533,7 +533,9 @@ endforeach()
 kaos_add_ktest(ipc_test SOURCES ${S}/tests/host/core/ipc_test.cpp LIBS kaos_core_host LABELS h1)
 foreach(c "busy-caps;KAOS_IPC_FLAW_BUSY_KEEPS_CAPS;refusals;a refused call kept a reference"
           "stale-token;KAOS_IPC_FLAW_TOKEN_UNCHECKED;stale_token;an old token ended a later call"
-          "lifo;KAOS_IPC_FLAW_LIFO_CALLERS;order;not in the order of the calls")
+          "lifo;KAOS_IPC_FLAW_LIFO_CALLERS;order;not in the order of the calls"
+          "notice-queued;KAOS_IPC_FLAW_NOTICE_QUEUED;badges;the server that waits was not told"
+          "kernel-limited;KAOS_IPC_FLAW_KERNEL_LIMITED;kernel_calls;the queue's limit held the kernel")
   list(POP_FRONT c name def case regex)
   add_executable(ipc_test_flaw_${name} ${S}/tests/host/core/ipc_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
   target_link_libraries(ipc_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)

@@ -34,6 +34,9 @@ enum class IpcState : uint8_t {
 	RecvWaiting, // on an endpoint's stack of receivers
 	Delivering,  // off it, the caller's to fill
 };
+// What the kernel asked for a thread (§4.11); 0: the thread's own call.
+enum class KCall : uint8_t { None, Fault, Page };
+inline constexpr uint32_t kKCalls = 3;
 struct IpcCap {        // a capability in flight: a reference by name, and a side count if `counted`
 	uint64_t gen_kind; // generation | kind << 48 | counted << 56
 	uint32_t index;

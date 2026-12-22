@@ -457,6 +457,11 @@ template <ObjectWorld W, KindTable K> class Kernel
 		if (Status s = resolve<W>(t, h, kind, need, r); s != Status::ok) {
 			return s;
 		}
+		return pin_named(r, out);
+	}
+	// The pin on what `r` names.
+	Status pin_named(const Resolved& r, Pinned& out)
+	{
 		ObjectHeader& o = header(r.kind, r.index);
 		switch (try_pin(o, r.gen)) {
 		case PinResult::pinned:
@@ -556,24 +561,40 @@ template <ObjectWorld W, KindTable K> class Kernel
 		}
 	}
 
-	// Rights become `rights & mask`; a mask that is not a subset is refused no_rights.
+	// Rights become `rights & mask`; a mask that is not a subset is refused no_rights. A dropped
+	// counted right is given back with a reference held: the last one's hook may need the object
+	// (a Badge's notice, LLD-02.2 §4.17), and the handle may be closed meanwhile.
 	Status cap_attenuate(CapTable& t, u64 h, u32 mask)
 	{
-		u32 dropped;
 		Resolved r{};
-		if (Status s = table_attenuate<W>(t, h, mask, dropped, &r); s != Status::ok) {
+		if (Status s = resolve<W>(t, h, 0, 0, r); s != Status::ok) {
 			return s;
 		}
-		if constexpr (!life_flaws_of<W>().side_kept_on_attenuate) {
-			if (dropped & K::counted_right(r.kind)) {
-				ObjectHeader& o = header(r.kind, r.index);
-				if (try_pin(o, r.gen) == PinResult::pinned) { // dead: nothing to release
-					side_release(o);
-					unpin(o);
+		Pinned held;
+		const u32 counted = K::counted_right(r.kind);
+		if ((r.rights & ~mask & counted) != 0) {
+			Status s = pin_named(r, held); // revoked: dead, and nothing to give back
+			if (s == Status::ok) {
+				s = add_ref(*held.obj);
+				if (s != Status::ok) {
+					held.reset();
 				}
 			}
+			if (s == Status::limit) {
+				return s;
+			}
 		}
-		return Status::ok;
+		u32 dropped = 0;
+		const Status s = table_attenuate<W>(t, h, mask, dropped);
+		if (held.obj != nullptr) {
+			if constexpr (!life_flaws_of<W>().side_kept_on_attenuate) {
+				if (s == Status::ok && (dropped & counted) != 0) {
+					side_release(*held.obj);
+				}
+			}
+			release_ref(*held.obj, r.gen);
+		}
+		return s;
 	}
 
 	// A copy of `h` with `rights` (a subset of its own) into the table of the Domain that

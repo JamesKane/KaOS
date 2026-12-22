@@ -14,6 +14,10 @@
 // exactly while its thread is CallTaken with that generation, and both change under its lock. So
 // it needs no pins and no references, and a handle to an earlier call's token finds it moved on.
 //
+// A BADGE is one session: a second kind of handle to the endpoint, whose value the server is told
+// with each call. When its last CALL goes, the server is told that, once (§4.17). A call of the
+// KERNEL's for a thread (§4.11) is a call like any other, but its answer goes to the asker's hook.
+//
 // Locks: an endpoint's or a token's, never both; a domain's table lock with neither. Nothing is
 // released, destroyed or woken under one.
 #pragma once
@@ -34,6 +38,7 @@ using sched::Idx;
 using sched::IpcCap;
 using sched::IpcState;
 using sched::IpcThread;
+using sched::KCall;
 using sched::kNull;
 using sched::ThreadSlot;
 using std::uint32_t;
@@ -44,6 +49,8 @@ inline constexpr uint32_t kQueueLimitDefault = 64, kQueueLimitMax = 4096;
 inline constexpr uint32_t kWordsMax = 32, kCapsMax = 3;
 inline constexpr uint32_t kReserve = kCapsMax + 1; // and a reply token
 inline constexpr uint32_t kDrainUnits = 16;        // waiters a step of an endpoint's end
+inline constexpr uint32_t kKernelWords = 8;        // of a kernel's call
+inline constexpr uint32_t kSessionsMax = 65'536;   // an endpoint's; the Badge arena may be smaller
 
 // §3.1. The header's lock covers the body.
 struct alignas(64) EndpointSlot {
@@ -77,6 +84,23 @@ inline EndpointSlot& endpoint_of(obj::ObjectHeader& o)
 	return reinterpret_cast<EndpointSlot&>(o);
 }
 
+// §3.2. The reference on the endpoint is by name: it may die first.
+struct alignas(64) BadgeSlot {
+	obj::ObjectHeader header;
+	uint64_t ep_gen;
+	uint32_t ep_index;
+	uint32_t side; // holders of CALL
+	uint64_t value;
+	Idx notice_next;
+	uint32_t reserved[9];
+};
+static_assert(sizeof(BadgeSlot) == 128);
+
+inline BadgeSlot& badge_of(obj::ObjectHeader& o)
+{
+	return reinterpret_cast<BadgeSlot&>(o);
+}
+
 template <class P>
 concept IpcPlatform = sched::SchedPlatform<P> && vm::VmPlatform<P> && requires(uint32_t pfn) {
 	{ P::message_words(pfn) } -> std::same_as<uint64_t*>; // a frame's first words
@@ -89,6 +113,8 @@ struct IpcFlaws {
 	bool token_unchecked = false; // a closed token's handle ends whatever call its thread is in
 	bool kill_unchecked = false;  // a taken caller's kill is not looked for
 	bool lifo_callers = false;
+	bool notice_queued = false;  // a notice does not look for a waiting receiver
+	bool kernel_limited = false; // the queue's limit holds for the kernel's calls
 };
 template <class W> consteval IpcFlaws ipc_flaws_of()
 {
@@ -105,6 +131,12 @@ template <class W> consteval IpcFlaws ipc_flaws_of()
 #ifdef KAOS_IPC_FLAW_LIFO_CALLERS
 		f.lifo_callers = true;
 #endif
+#ifdef KAOS_IPC_FLAW_NOTICE_QUEUED
+		f.notice_queued = true;
+#endif
+#ifdef KAOS_IPC_FLAW_KERNEL_LIMITED
+		f.kernel_limited = true;
+#endif
 		return f;
 	}
 }
@@ -115,6 +147,8 @@ template <IpcPlatform P> class Ipc
 	using W = typename P::W;
 	using Order = sync::Order;
 	using Status = obj::Status;
+	using Kernel = std::remove_cvref_t<decltype(P::objects())>;
+	using Pinned = typename Kernel::Pinned;
 
 	static void init()
 	{
@@ -126,6 +160,12 @@ template <IpcPlatform P> class Ipc
 		    .on_kill = endpoint_dies,
 		    .teardown_small = no_callers,
 		    .teardown_step = drain,
+		};
+		K::ops[uint8_t(obj::Kind::badge)] = {
+		    .counted_right = KAOS_RIGHT_CALL,
+		    .side = [](obj::ObjectHeader& o) { return &badge_of(o).side; },
+		    .on_side_zero = last_call_gone,
+		    .teardown_step = badge_ends,
 		};
 		K::ops[uint8_t(obj::Kind::reply_token)] = {.on_close = token_closed};
 		Sched::register_queue(uint8_t(obj::Kind::endpoint), {.expire = expire, .unlink = unlink});
@@ -186,6 +226,70 @@ template <IpcPlatform P> class Ipc
 		    rights, into, P::koids(core), h);
 	}
 
+	// §4.17. `limit` past the arena's size is the arena's to refuse. The badge is charged to the
+	// endpoint's owner, whom the pin keeps.
+	static Status badge_mint(uint32_t core, Pinned& ep, uint64_t value, uint32_t rights,
+	                         obj::CapTable& into, uint64_t& h)
+	{
+		EndpointSlot& e = endpoint_of(*ep.obj);
+		if (const Status s = k().add_ref(*ep.obj); s != Status::ok) {
+			return s;
+		}
+		Status s = session_begin(e);
+		if (s != Status::ok) {
+			k().release_ref(*ep.obj, ep.gen);
+			return s;
+		}
+		obj::ObjectHeader* b = nullptr;
+		uint64_t gen = 0;
+		s = k().make(
+		    uint8_t(obj::Kind::badge), W::load32(&ep.obj->owner, Order::relaxed),
+		    [&](obj::ObjectHeader& o) {
+			    BadgeSlot& n = badge_of(o);
+			    n.ep_gen = ep.gen;
+			    n.ep_index = k().index_of(*ep.obj);
+			    n.side = 0;
+			    n.value = value;
+			    n.notice_next = kNull;
+			    for (uint32_t& w : n.reserved) {
+				    w = 0;
+			    }
+		    },
+		    rights, P::koids(core), 1, b, gen);
+		if (s != Status::ok) {
+			session_end(e);
+			k().release_ref(*ep.obj, ep.gen);
+			return s;
+		}
+		s = k().install(into, *b, gen, rights, false, h);
+		if (s != Status::ok) {
+			k().destroy(*b, gen); // which ends the session: no one ever had it
+		}
+		return s;
+	}
+
+	// What the asker does with the answer to its call: OK with the reply's tag and words, or the
+	// status the call ended with. The thread is the hook's alone, its registers as they were.
+	using KernelAnswer = void (*)(ThreadSlot&, uint32_t status, uint64_t tag, const uint64_t* words,
+	                              uint32_t n);
+	static inline constinit KernelAnswer kernel_answer[sched::kKCalls]{};
+
+	// §4.11: a call for the current thread, to incarnation `gen` of an endpoint. OK: it waits, or
+	// is answered already; the hook has or will have the answer, and `t` is not the caller's to
+	// look at. Else nothing happened, and the hook is not called.
+	static uint32_t kernel_call(uint32_t core, ThreadSlot& t, uint32_t endpoint, uint64_t gen,
+	                            uint64_t badge, KCall what, uint64_t tag, const uint64_t* words,
+	                            uint32_t n)
+	{
+		const Out o = ask(core, t, endpoint, gen, badge, what, tag, words, n);
+		if (o.now == Now::Waits) {
+			Sched::block(core, t);
+			return KAOS_OK;
+		}
+		sched::ipc_of(t).wait.kcall = uint8_t(KCall::None);
+		return o.status;
+	}
+
 	// A thread's end (§4.15): it is on no queue. What its call had not handed over goes back.
 	static void thread_end(ThreadSlot& t)
 	{
@@ -197,8 +301,6 @@ template <IpcPlatform P> class Ipc
   private:
 	using Threads = sched::Threads<P>;
 	using Sched = sched::Scheduler<P>;
-	using Kernel = std::remove_cvref_t<decltype(P::objects())>;
-	using Pinned = typename Kernel::Pinned;
 	using Guard = obj::TicketGuard<W>;
 	using WakeHint = sched::WakeHint;
 	static constexpr IpcFlaws kFlaws = ipc_flaws_of<W>();
@@ -224,16 +326,32 @@ template <IpcPlatform P> class Ipc
 	static void set_state(IpcThread& c, IpcState s) { c.wait.ipc_state = uint8_t(s); }
 	static IpcState state(const IpcThread& c) { return IpcState(c.wait.ipc_state); }
 
+	static KCall kcall(const IpcThread& c) { return KCall(c.wait.kcall); }
+
 	// The answer of a thread the caller owns.
 	static void complete(ThreadSlot& t, uint64_t status, uint64_t r1 = 0, uint64_t r2 = 0,
 	                     uint64_t r3 = 0, uint64_t r4 = 0)
 	{
+		if (kcall(sched::ipc_of(t)) != KCall::None) {
+			complete_kernel(t, uint32_t(status), 0, nullptr, 0);
+			return;
+		}
 		set_state(sched::ipc_of(t), IpcState::Idle);
 		crucible::Frame& f = Threads::saved(t).frame;
 		answer(f, status, r1, r2, r3, r4);
 		if constexpr (requires { P::answered(uint64_t{}, uint64_t{}, f); }) {
 			P::answered(crucible::frame_call_number(f), 0, f);
 		}
+	}
+
+	static void complete_kernel(ThreadSlot& t, uint32_t status, uint64_t tag, const uint64_t* words,
+	                            uint32_t n)
+	{
+		IpcThread& c = sched::ipc_of(t);
+		const KCall what = kcall(c);
+		c.wait.kcall = uint8_t(KCall::None);
+		set_state(c, IpcState::Idle);
+		kernel_answer[uint8_t(what)](t, status, tag, words, n);
 	}
 
 	// ---- Messages (§4.1, §4.2) ---------------------------------------------------------------
@@ -385,6 +503,11 @@ template <IpcPlatform P> class Ipc
 	// ---- An endpoint's queues (§4.4), under its lock -----------------------------------------
 
 	static uint32_t& next_of(ThreadSlot& t) { return sched::wait_record(t).q_next; }
+	// The kernel's calls have a count of their own, without a limit.
+	static uint32_t& queued(EndpointSlot& e, ThreadSlot& c)
+	{
+		return kcall(sched::ipc_of(c)) == KCall::None ? e.queued : e.kqueued;
+	}
 	static void push_caller(EndpointSlot& e, ThreadSlot& c)
 	{
 		const Idx i = index_of(c);
@@ -398,7 +521,7 @@ template <IpcPlatform P> class Ipc
 			                         : e.callers_head) = i;
 			e.callers_tail = i;
 		}
-		e.queued++;
+		queued(e, c)++;
 	}
 	static ThreadSlot* pop_caller(EndpointSlot& e)
 	{
@@ -410,7 +533,7 @@ template <IpcPlatform P> class Ipc
 		if (e.callers_head == kNull) {
 			e.callers_tail = kNull;
 		}
-		e.queued--;
+		queued(e, c)--;
 		off(c, IpcState::Taking);
 		return &c;
 	}
@@ -446,7 +569,7 @@ template <IpcPlatform P> class Ipc
 		                        : e.recv_head;
 		to = next_of(t);
 		if (caller) {
-			e.queued--;
+			queued(e, t)--;
 			if (e.callers_tail == me) {
 				e.callers_tail = prev;
 			}
@@ -467,14 +590,47 @@ template <IpcPlatform P> class Ipc
 		return sched::queue_ref(uint8_t(obj::Kind::endpoint), k().index_of(*e.obj));
 	}
 
+	// What a call may be made to: an endpoint, or a session of one.
+	static Status find_endpoint(ThreadSlot& t, uint64_t h, Pinned& e, uint64_t& badge)
+	{
+		obj::Resolved r{};
+		if (const Status s = obj::resolve<W>(table(t), h, 0, 0, r); s != Status::ok) {
+			return s;
+		}
+		const bool session = r.kind == uint8_t(obj::Kind::badge);
+		if (!session && r.kind != uint8_t(obj::Kind::endpoint)) {
+			return Status::bad_handle;
+		}
+		if ((r.rights & KAOS_RIGHT_CALL) == 0) {
+			return Status::no_rights;
+		}
+		if (!session) {
+			return k().pin_named(r, e);
+		}
+		Pinned b;
+		if (const Status s = k().pin_named(r, b); s != Status::ok) {
+			return s;
+		}
+		const BadgeSlot& s = badge_of(*b.obj);
+		badge = s.value;
+		return k().pin_named(endpoint_name(s.ep_index, s.ep_gen), e);
+	}
+	static obj::Resolved endpoint_name(uint32_t index, uint64_t gen)
+	{
+		obj::Resolved r{};
+		r.kind = uint8_t(obj::Kind::endpoint);
+		r.index = index;
+		r.gen = gen;
+		return r;
+	}
+
 	// §4.5.
 	static Out call(uint32_t core, ThreadSlot& t, uint64_t h, uint64_t tag, uint64_t meta,
 	                uint64_t deadline)
 	{
 		Pinned e;
-		if (const Status s =
-		        k().lookup(table(t), h, uint8_t(obj::Kind::endpoint), KAOS_RIGHT_CALL, e);
-		    s != Status::ok) {
+		uint64_t badge = 0;
+		if (const Status s = find_endpoint(t, h, e, badge); s != Status::ok) {
 			return s;
 		}
 		if (!meta_ok(t, meta)) {
@@ -492,12 +648,40 @@ template <IpcPlatform P> class Ipc
 		}
 		c.tag = tag;
 		c.meta = meta;
-		c.badge = 0;
+		c.badge = badge;
+		const Out o = go(core, t, e, deadline);
+		if (o.now == Now::Refused && (o.status != KAOS_BUSY || !kFlaws.busy_keeps_caps)) {
+			release_caps(c);
+		}
+		return o;
+	}
+	// §4.11.
+	static Out ask(uint32_t core, ThreadSlot& t, uint32_t endpoint, uint64_t gen, uint64_t badge,
+	               KCall what, uint64_t tag, const uint64_t* words, uint32_t n)
+	{
+		KAOS_WORLD_ASSERT(W, n <= kKernelWords);
+		Pinned e;
+		if (const Status s = k().pin_named(endpoint_name(endpoint, gen), e); s != Status::ok) {
+			return s;
+		}
+		if (token_gen(token_at(index_of(t))) >= obj::kGenMax) {
+			return KAOS_LIMIT;
+		}
+		IpcThread& c = sched::ipc_of(t);
+		for (uint32_t i = 0; i < n; i++) {
+			c.kmsg[i] = words[i];
+		}
+		c.wait.kcall = uint8_t(what);
+		c.tag = tag;
+		c.meta = n;
+		c.badge = badge;
+		return go(core, t, e, 0);
+	}
+	// The call in `t`'s record, to a receiver that waits or onto the queue.
+	static Out go(uint32_t core, ThreadSlot& t, const Pinned& e, uint64_t deadline)
+	{
 		ThreadSlot* server = nullptr;
 		if (const uint32_t s = send(endpoint_of(*e.obj), e, t, deadline, server); s != KAOS_OK) {
-			if (s != KAOS_BUSY || !kFlaws.busy_keeps_caps) {
-				release_caps(c);
-			}
 			return s;
 		}
 		if (server != nullptr) {
@@ -527,7 +711,8 @@ template <IpcPlatform P> class Ipc
 		if (deadline == 1) {
 			return KAOS_WOULD_BLOCK;
 		}
-		if (e.queued >= e.limit) {
+		const bool limited = kFlaws.kernel_limited || kcall(sched::ipc_of(t)) == KCall::None;
+		if (limited && e.queued >= e.limit) {
 			e.busy_total++;
 			return KAOS_BUSY;
 		}
@@ -556,8 +741,9 @@ template <IpcPlatform P> class Ipc
 		}
 		// All of the caller's that is needed later: it may be gone once it is on its token.
 		uint64_t body[kWordsMax];
+		const bool kernels = kcall(from) != KCall::None;
 		for (uint32_t i = 0; i < n - count; i++) {
-			body[i] = read_word(words(c) + i);
+			body[i] = kernels ? from.kmsg[i % kKernelWords] : read_word(words(c) + i);
 		}
 		IpcCap caps[kCapsMax];
 		for (uint32_t i = 0; i < count && i < kCapsMax; i++) {
@@ -589,7 +775,7 @@ template <IpcPlatform P> class Ipc
 		}
 		const obj::Named named{uint8_t(obj::Kind::reply_token), i, gen, 0, koid};
 		const uint64_t h = deliver(body, s, n, caps, count, &named);
-		complete(s, KAOS_OK, tag, received(n, count), badge, h);
+		complete(s, KAOS_OK, tag, received(n, count) | (kernels ? KAOS_META_KERNEL : 0), badge, h);
 		return KAOS_OK;
 	}
 
@@ -611,13 +797,15 @@ template <IpcPlatform P> class Ipc
 	{
 		EndpointSlot& e = endpoint_of(*pin.obj);
 		ThreadSlot* c = nullptr;
+		BadgeSlot* gone = nullptr;
 		{
 			const Guard g(&e.header.lock, obj::kRankObject);
 			if (e.dead != 0) {
 				return KAOS_REVOKED;
 			}
-			c = pop_caller(e);
-			if (c == nullptr) {
+			gone = pop_notice(e); // before any call
+			c = gone == nullptr ? pop_caller(e) : nullptr;
+			if (gone == nullptr && c == nullptr) {
 				if (deadline == 1) {
 					return KAOS_WOULD_BLOCK;
 				}
@@ -629,7 +817,11 @@ template <IpcPlatform P> class Ipc
 				                 when(deadline));
 				return Now::Waits;
 			}
-			e.calls_total++;
+			e.calls_total += c != nullptr;
+		}
+		if (gone != nullptr) {
+			tell(t, *gone);
+			return Now::Written;
 		}
 		if (const uint32_t s = take(core, *c, t); s != KAOS_OK) {
 			complete(*c, s);
@@ -655,12 +847,20 @@ template <IpcPlatform P> class Ipc
 		}
 		obj::ObjectHeader& token = token_at(r.index);
 		ThreadSlot* c = nullptr;
+		bool kernels = false;
 		{
 			const Guard g(&token.lock, obj::kRankObject);
 			if (token_alive(token, r.gen)) {
 				c = &Threads::thread_at(r.index);
-				untake(token, r.gen, *c, IpcState::Replying);
+				kernels = kcall(sched::ipc_of(*c)) != KCall::None;
+				if (!kernels || held == 0) {
+					untake(token, r.gen, *c, IpcState::Replying);
+				}
 			}
+		}
+		if (kernels && held != 0) { // the kernel has no table for them
+			release(caps, held);
+			return {.refused = Status::invalid};
 		}
 		obj::Resolved closed{};
 		(void)obj::table_close<W>(table(t), token_h, false, closed);
@@ -669,6 +869,14 @@ template <IpcPlatform P> class Ipc
 			return {.status = KAOS_REVOKED};
 		}
 		const uint32_t n = kaos_meta_words(meta);
+		if (kernels) {
+			uint64_t body[kWordsMax];
+			for (uint32_t i = 0; i < n; i++) {
+				body[i] = read_word(words(t) + i);
+			}
+			complete_kernel(*c, KAOS_OK, tag, body, n);
+			return {.caller = c};
+		}
 		if (n != 0 && sched::ipc_of(*c).msg_pfn == 0) {
 			release(caps, held);
 			complete(*c, KAOS_LIMIT);
@@ -735,6 +943,99 @@ template <IpcPlatform P> class Ipc
 			Sched::wake(*r.caller, o.now == Now::Waits ? WakeHint::Sync : WakeHint::None);
 		}
 		return o;
+	}
+
+	// ---- Sessions (§4.17) --------------------------------------------------------------------
+
+	static Status session_begin(EndpointSlot& e)
+	{
+		const Guard g(&e.header.lock, obj::kRankObject);
+		if (e.dead != 0) {
+			return Status::revoked;
+		}
+		if (e.sessions >= kSessionsMax) {
+			return Status::limit;
+		}
+		e.sessions++;
+		return Status::ok;
+	}
+	static void session_end(EndpointSlot& e)
+	{
+		const Guard g(&e.header.lock, obj::kRankObject);
+		e.sessions--;
+	}
+	static BadgeSlot& badge_at(Idx i) { return badge_of(k().header(uint8_t(obj::Kind::badge), i)); }
+	static BadgeSlot* pop_notice(EndpointSlot& e)
+	{
+		if (e.notice_head == kNull) {
+			return nullptr;
+		}
+		BadgeSlot& b = badge_at(e.notice_head);
+		e.notice_head = b.notice_next;
+		if (e.notice_head == kNull) {
+			e.notice_tail = kNull;
+		}
+		e.notices--;
+		return &b;
+	}
+	static void push_notice(EndpointSlot& e, BadgeSlot& b)
+	{
+		const Idx i = k().index_of(b.header);
+		b.notice_next = kNull;
+		(e.notice_tail != kNull ? badge_at(e.notice_tail).notice_next : e.notice_head) = i;
+		e.notice_tail = i;
+		e.notices++;
+	}
+	// The notice in a receiver's registers. Its reference on the badge goes.
+	static void tell(ThreadSlot& s, BadgeSlot& b)
+	{
+		complete(s, KAOS_OK, KAOS_KMSG_BADGE_GONE, KAOS_META_KERNEL, b.value, 0);
+		drop_notice(b);
+	}
+	static void drop_notice(BadgeSlot& b)
+	{
+		k().release_ref(b.header, obj::generation(W::load(&b.header.state, Order::relaxed)));
+	}
+	// The badge's last CALL went; whoever dropped it still has a reference. To a receiver that
+	// waits, or before the calls.
+	static void last_call_gone(obj::ObjectHeader& o)
+	{
+		BadgeSlot& b = badge_of(o);
+		Pinned ep;
+		if (k().pin_named(endpoint_name(b.ep_index, b.ep_gen), ep) != Status::ok ||
+		    k().add_ref(o) != Status::ok) {
+			return; // the server is gone
+		}
+		EndpointSlot& e = endpoint_of(*ep.obj);
+		ThreadSlot* s = nullptr;
+		bool dead = false;
+		{
+			const Guard g(&e.header.lock, obj::kRankObject);
+			dead = e.dead != 0;
+			if (!dead) {
+				s = kFlaws.notice_queued ? nullptr : pop_receiver(e);
+				if (s == nullptr) {
+					push_notice(e, b);
+				}
+			}
+		}
+		if (s != nullptr) {
+			tell(*s, b);
+			Sched::wake(*s);
+		} else if (dead) {
+			drop_notice(b);
+		}
+	}
+	// The end of a badge, after its notice was taken: its place among the endpoint's sessions.
+	static bool badge_ends(obj::ObjectHeader& o)
+	{
+		const BadgeSlot& b = badge_of(o);
+		Pinned ep;
+		if (k().pin_named(endpoint_name(b.ep_index, b.ep_gen), ep) == Status::ok) {
+			session_end(endpoint_of(*ep.obj));
+			k().release_ref(*ep.obj, ep.gen);
+		}
+		return true;
 	}
 
 	// ---- The ends (§4.14, §4.15) -------------------------------------------------------------
@@ -817,10 +1118,16 @@ template <IpcPlatform P> class Ipc
 		EndpointSlot& e = endpoint_of(o);
 		for (uint32_t i = 0; i < kDrainUnits; i++) {
 			ThreadSlot* t = nullptr;
+			BadgeSlot* b = nullptr;
 			{
 				const Guard g(&o.lock, obj::kRankObject);
-				t = pop_caller(e);
-				t = t != nullptr ? t : pop_receiver(e);
+				b = pop_notice(e);
+				t = b != nullptr ? nullptr : pop_caller(e);
+				t = b != nullptr || t != nullptr ? t : pop_receiver(e);
+			}
+			if (b != nullptr) {
+				drop_notice(*b);
+				continue;
 			}
 			if (t == nullptr) {
 				return true;

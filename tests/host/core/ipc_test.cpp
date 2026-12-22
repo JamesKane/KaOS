@@ -6,6 +6,7 @@
 // frame back.
 #include "host_kernel.hpp"
 
+#include <array>
 #include <deque>
 #include <memory>
 
@@ -216,7 +217,7 @@ struct Rig {
 		});
 		bool ok = k.frames_out == k.frames_at_start;
 		for (const obj::Kind kind : {obj::Kind::thread, obj::Kind::sched_context, obj::Kind::domain,
-		                             obj::Kind::memory, obj::Kind::endpoint}) {
+		                             obj::Kind::memory, obj::Kind::endpoint, obj::Kind::badge}) {
 			if (k.slots_out(kind) != 0) {
 				std::fprintf(stderr, "kind %u: %u slots out\n", uint32_t(kind), k.slots_out(kind));
 				ok = false;
@@ -575,6 +576,188 @@ KAOS_HOST_TEST(ipc, deadlines, MachineBuilder::qemu_virt().cores(1))
 	CHECK(r.all_back());
 }
 
+// §4.17: a session's value with each call; and its end told once, before any call, whoever has the
+// last CALL and however it goes.
+KAOS_HOST_TEST(ipc, badges, MachineBuilder::qemu_virt().cores(1))
+{
+	Rig r(m);
+	Party &s = r.party(), &c = r.party();
+	const uint64_t e = r.endpoint(s);
+	core::ipc::EndpointSlot& slot = r.slot(s, e);
+	const auto mint = [&](uint64_t value) {
+		const Answer a = r.run(s, user_call(KAOS_SYS_BADGE_MINT, e, value));
+		CHECK(a.status == KAOS_OK);
+		return a.r1;
+	};
+	// Moved: the client's handle is the session's only one.
+	const auto to_client = [&](uint64_t h, uint32_t rights) {
+		const uint64_t to = r.give(c, *r.named(h, &s.d->table), rights);
+		const uint64_t gone = r.slot(s, e).notices;
+		CHECK(r.run(s, close(h)).status == KAOS_OK);
+		CHECK(r.slot(s, e).notices == gone);
+		return to;
+	};
+	const auto told = [&](const Answer& a, uint64_t value) {
+		return a.status == KAOS_OK && a.r1 == KAOS_KMSG_BADGE_GONE && a.r2 == KAOS_META_KERNEL &&
+		       a.r3 == value && a.r4 == 0;
+	};
+	CHECK(r.run(s, user_call(KAOS_SYS_BADGE_MINT, e, 0)).status == KAOS_INVALID);
+	CHECK(r.run(s, user_call(KAOS_SYS_BADGE_MINT, 0, 1)).status == KAOS_BAD_HANDLE);
+	const uint64_t plain = r.give(c, slot.header, KAOS_RIGHT_CALL);
+	CHECK(r.run(c, user_call(KAOS_SYS_BADGE_MINT, plain, 1)).status == KAOS_NO_RIGHTS);
+	constexpr uint32_t kSession = KAOS_RIGHT_CALL | KAOS_RIGHT_GRANT;
+	const uint64_t a1 = to_client(mint(71), kSession), a2 = to_client(mint(71), kSession);
+	CHECK(slot.sessions == 2);
+	// The value, both ways to a server.
+	CHECK(r.run(c, call(a1, 5)).status == 999);
+	Answer a = r.run(s, recv(e));
+	CHECK(a.r1 == 5 && a.r3 == 71 && a.r2 == 0);
+	CHECK(r.run(s, reply_recv(a.r4, 0, 0, e)).status == 999);
+	CHECK(r.run(c, call(plain, 6)).status == 999);
+	CHECK(!s.busy && s.last.r1 == 6 && s.last.r3 == 0);
+	CHECK(r.run(s, reply(s.last.r4, 0)).status == KAOS_OK);
+	CHECK(r.run(c, recv(a1)).status == KAOS_BAD_HANDLE);
+	// A copy keeps the session. The last one's end comes before a call that waits.
+	const Answer copy = r.run(c, user_call(KAOS_SYS_CAP_COPY, a1, KAOS_RIGHT_CALL, 0));
+	CHECK(r.run(c, close(a1)).status == KAOS_OK && slot.notices == 0);
+	Party& c2 = r.party(c.d);
+	CHECK(r.run(c2, call(a2, 7)).status == 999);
+	CHECK(r.run(c, close(copy.r1)).status == KAOS_OK);
+	CHECK(slot.notices == 1 && slot.sessions == 2); // the server does not know yet
+	CHECK(told(r.run(s, recv(e, 1)), 71));
+	CHECK(slot.notices == 0 && slot.sessions == 1);
+	a = r.run(s, recv(e));
+	CHECK(a.r1 == 7 && a.r3 == 71);
+	// A right given up is as good as a handle closed. The server waits: it is told at once.
+	CHECK(r.run(s, reply_recv(a.r4, 0, 0, e)).status == 999);
+	CHECK(r.run(c, user_call(KAOS_SYS_CAP_ATTENUATE, a2, KAOS_RIGHT_GRANT)).status == KAOS_OK);
+	r.settle();
+	CHECK_MSG(!s.busy && told(s.last, 71), "the server that waits was not told");
+	if (s.busy) {
+		return; // the control
+	}
+	CHECK(slot.sessions == 1); // the handle is there still
+	CHECK(r.run(c, call(a2, 1)).status == KAOS_NO_RIGHTS);
+	CHECK(r.run(c, close(a2)).status == KAOS_OK);
+	CHECK(slot.sessions == 0 && slot.notices == 0);
+	// One in a message that is never taken: the endpoint it was for told of it.
+	const uint64_t other = r.endpoint(s);
+	const uint64_t b = mint(9);
+	s.page[0] = b;
+	Party& s2 = r.party(s.d);
+	s2.page[0] = b;
+	CHECK(r.run(s2, call(other, 1, kaos_meta(1, 1))).status == 999);
+	CHECK(r.run(s, close(b)).status == KAOS_OK && slot.notices == 0);
+	r.kill(s2);
+	CHECK(told(r.run(s, recv(e, 1)), 9));
+	// The endpoint first: its notices go with it, and a session's calls are refused.
+	const uint64_t x = to_client(mint(10), kSession), y = to_client(mint(11), kSession);
+	CHECK(r.run(c, close(x)).status == KAOS_OK && slot.notices == 1);
+	CHECK(r.run(s, close(e)).status == KAOS_OK);
+	r.m.on_core(0, [&] { r.k.reclaim_all(); });
+	CHECK(r.run(c, call(y, 1)).status == KAOS_REVOKED);
+	CHECK(r.run(c, close(y)).status == KAOS_OK);
+	CHECK(r.k.slots_out(obj::Kind::badge) == 0);
+	CHECK(r.all_back());
+}
+
+namespace {
+
+// What the hook was told, last.
+struct Verdict {
+	ThreadSlot* t = nullptr;
+	uint32_t status = 0, n = 0, count = 0;
+	uint64_t tag = 0, word = 0;
+} g_verdict;
+constexpr uint64_t kAsk = 1004; // a "fault": a0 = the endpoint's handle in its own table
+
+} // namespace
+
+// §4.11: calls the kernel makes for a thread.
+KAOS_HOST_TEST(ipc, kernel_calls, MachineBuilder::qemu_virt().cores(1))
+{
+	Rig r(m);
+	using Ipc = HostKernel::Ipc;
+	g_verdict = {};
+	Ipc::kernel_answer[uint8_t(core::sched::KCall::Fault)] =
+	    [](ThreadSlot& t, uint32_t status, uint64_t tag, const uint64_t* words, uint32_t n) {
+		    g_verdict = {&t, status, n, g_verdict.count + 1, tag, n != 0 ? words[n - 1] : 0};
+		    core::answer(Threads::saved(t).frame, KAOS_OK, 4242 + tag);
+	    };
+	r.k.on_call = [&](uint32_t core, ThreadSlot& t, Frame& f) {
+		if (crucible::frame_call_number(f) != kAsk) {
+			HostKernel::Calls::dispatch(core, t, f);
+			return;
+		}
+		const uint64_t words[8] = {1, 2, 3, 4, 5, 6, 7, 88};
+		obj::ObjectHeader& o =
+		    *r.named(crucible::frame_arg(f, 0), &Threads::domain_at(t.domain).table);
+		const uint64_t gen = obj::generation(o.state) - crucible::frame_arg(f, 1);
+		if (const uint32_t s =
+		        Ipc::kernel_call(core, t, r.k.kernel.index_of(o), gen, 31,
+		                         core::sched::KCall::Fault, KAOS_KMSG_FAULT, words, 8);
+		    s != KAOS_OK) {
+			core::answer(f, s);
+		}
+	};
+	Party &s = r.party(), &c = r.party(nullptr, false), &d = r.party();
+	const uint64_t e = r.endpoint(s, 1);
+	core::ipc::EndpointSlot& slot = r.slot(s, e);
+	const uint64_t to = r.give(c, slot.header, KAOS_RIGHT_CALL);
+	const uint64_t to_d = r.give(d, slot.header, KAOS_RIGHT_CALL);
+	const auto asked = [](const Answer& a) {
+		return a.status == KAOS_OK && a.r1 == KAOS_KMSG_FAULT && a.r2 == (KAOS_META_KERNEL | 8) &&
+		       a.r3 == 31 && a.r4 != 0;
+	};
+	CHECK(r.run(c, user_call(kAsk, to, 1)).status == KAOS_REVOKED); // an endpoint before this one
+	CHECK(g_verdict.count == 0);
+	// Behind a full queue: the limit is not the kernel's.
+	CHECK(r.run(d, call(to_d, 1)).status == 999);
+	CHECK_MSG(r.run(c, user_call(kAsk, to)).status == 999, "the queue's limit held the kernel");
+	CHECK(slot.queued == 1 && slot.kqueued == 1);
+	Answer a = r.run(s, recv(e));
+	CHECK(a.r1 == 1 && r.run(s, reply(a.r4, 0)).status == KAOS_OK);
+	s.page[7] = 0;
+	a = r.run(s, recv(e));
+	CHECK(asked(a) && s.page[0] == 1 && s.page[7] == 88 && slot.kqueued == 0);
+	// Capabilities are refused, and the token is good still.
+	const uint64_t mem = r.memory(s);
+	const uint32_t refs = r.named(mem, &s.d->table)->refs;
+	s.page[0] = mem;
+	CHECK(r.run(s, reply(a.r4, 1, kaos_meta(1, 1))).status == KAOS_INVALID);
+	CHECK(r.named(mem, &s.d->table)->refs == refs && g_verdict.count == 0 && c.busy);
+	s.page[2] = 99;
+	CHECK(r.run(s, reply(a.r4, 3, 3)).status == KAOS_OK);
+	CHECK(g_verdict.t == c.t && g_verdict.status == KAOS_OK && g_verdict.tag == 3 &&
+	      g_verdict.n == 3 && g_verdict.word == 99);
+	r.settle();
+	CHECK(!c.busy && c.last.r1 == 4245); // the hook's registers, not a call's
+	// To a server that waits; and the token closed.
+	CHECK(r.run(s, recv(e)).status == 999);
+	CHECK(r.run(c, user_call(kAsk, to)).status == 999);
+	CHECK(!s.busy && asked(s.last));
+	CHECK(r.run(s, close(s.last.r4)).status == KAOS_OK);
+	CHECK(g_verdict.status == KAOS_CANCELED && g_verdict.count == 2 && !c.busy);
+	// The thread's own calls are its own again.
+	CHECK(r.run(c, call(to, 5)).status == 999);
+	a = r.run(s, recv(e));
+	CHECK(a.r1 == 5 && a.r2 == 0 && r.run(s, reply(a.r4, 6)).status == KAOS_OK);
+	CHECK(!c.busy && c.last.status == KAOS_OK && c.last.r1 == 6);
+	// Killed with its question taken: the answer is too late, and the hook hears nothing.
+	Party& k = r.party(c.d, false);
+	CHECK(r.run(k, user_call(kAsk, to)).status == 999);
+	a = r.run(s, recv(e));
+	r.kill(k);
+	CHECK(r.run(s, reply(a.r4, 0)).status == KAOS_REVOKED && g_verdict.count == 2);
+	// The endpoint's end, with the question on its queue.
+	CHECK(r.run(c, user_call(kAsk, to)).status == 999);
+	CHECK(r.run(s, close(e)).status == KAOS_OK);
+	r.m.on_core(0, [&] { r.k.reclaim_all(); });
+	r.settle();
+	CHECK(g_verdict.status == KAOS_REVOKED && g_verdict.count == 3 && !c.busy);
+	CHECK(r.all_back());
+}
+
 // §4.3: a table that cannot give the four slots fails its own thread's call.
 KAOS_HOST_TEST(ipc, reserved_slots, MachineBuilder::qemu_virt().cores(1))
 {
@@ -737,5 +920,120 @@ KAOS_HOST_TEST(threaded, storm, MachineBuilder::qemu_virt().cores(4).mode(host::
 	CHECK(r.k.resumed_unsaved == 0u);
 	CHECK(core::ipc::endpoint_of(*r.named(sh.e, &sd->table)).calls_total >= kClients * kCalls);
 	CHECK(r.held(r.parties[0]) <= 4); // the endpoint, and what a killed caller's call brought
+	CHECK(r.all_back());
+}
+
+// Four cores: two holders of a session drop it at once, one by giving up the right and then
+// closing, while servers take calls and notices. Each session's end is told once.
+KAOS_HOST_TEST(threaded, sessions, MachineBuilder::qemu_virt().cores(4).mode(host::Mode::threaded))
+{
+	Rig r(m, 4);
+	r.k.slow_save = true;
+	constexpr uint32_t kPairs = 2;
+	constexpr uint64_t kRounds = 3000;
+	DomainSlot *sd = nullptr, *cd = nullptr;
+	uint64_t e = 0, to = 0;
+	m.on_core(0, [&] {
+		sd = &r.domain();
+		cd = &r.domain();
+		(void)HostKernel::Ipc::endpoint_create(0, 0, 0, kBoth, sd->table, e);
+		obj::ObjectHeader& o = *r.named(e, &sd->table);
+		(void)r.k.kernel.install(cd->table, o, obj::generation(o.state), KAOS_RIGHT_MANAGE, true,
+		                         to);
+	});
+	struct Pair {
+		std::atomic<uint64_t> second = 0; // the copy, for the other thread to close
+		std::vector<std::atomic<uint32_t>> told = std::vector<std::atomic<uint32_t>>(kRounds + 1);
+	};
+	std::array<Pair, kPairs> pairs;
+	std::atomic<uint32_t> wrong = 0, notices = 0;
+	const auto regs = [](const Frame& f) { return &f.x[crucible::rv64::reg(10)]; };
+	const auto server = [&](const Frame& f) {
+		const uint64_t* a = regs(f);
+		if (a[0] == KAOS_OK && a[2] == KAOS_META_KERNEL) {
+			pairs[a[3] >> 32].told[uint32_t(a[3])]++;
+			notices++;
+		} else if (a[0] == KAOS_OK && a[4] != 0) {
+			wrong += a[1] != a[3]; // the tag a holder gives is its session's value
+			return reply_recv(a[4], 0, 0, e);
+		}
+		return recv(e);
+	};
+	const auto holder = [&](uint32_t i) {
+		return [&, i, step = 0, h = uint64_t{0}, n = uint64_t{0}](const Frame& f) mutable {
+			const uint64_t* a = regs(f);
+			const uint64_t value = uint64_t{i} << 32 | n;
+			switch (step++) {
+			case 0:
+				if (pairs[i].second != 0) { // the last round's is not closed yet
+					step = 0;
+					return user_call(KAOS_SYS_SCHED, KAOS_SCHED_OP_YIELD);
+				}
+				if (n == kRounds) {
+					return user_call(KAOS_SYS_THREAD_EXIT, 0);
+				}
+				n++;
+				return user_call(KAOS_SYS_BADGE_MINT, to, value + 1);
+			case 1:
+				wrong += a[0] != KAOS_OK;
+				h = a[1];
+				return user_call(KAOS_SYS_CAP_COPY, h, KAOS_RIGHT_CALL, 0);
+			case 2:
+				wrong += a[0] != KAOS_OK;
+				pairs[i].second = a[1];
+				return n % 4 == 0 ? call(h, value) : user_call(KAOS_SYS_CAP_ATTENUATE, h, 0);
+			default:
+				wrong += a[0] != KAOS_OK;
+				step = 0;
+				return close(h);
+			}
+		};
+	};
+	const auto closer = [&](uint32_t i) {
+		return [&, i, had = false, n = uint64_t{0}](const Frame&) mutable {
+			if (had) {
+				had = false;
+				n++;
+				pairs[i].second = 0;
+			}
+			const uint64_t h = pairs[i].second;
+			if (n == kRounds) {
+				return user_call(KAOS_SYS_THREAD_EXIT, 0);
+			}
+			had = h != 0;
+			return had ? close(h) : user_call(KAOS_SYS_SCHED, KAOS_SCHED_OP_YIELD);
+		};
+	};
+	const auto add = [&](DomainSlot& d, std::function<UserStep(const Frame&)> script) {
+		const uint64_t pc = r.next_pc += 0x1000;
+		m.script_for_entry(pc, std::make_unique<LambdaThread>(std::move(script)));
+		Party& p = r.parties.emplace_back();
+		m.on_core(0, [&] {
+			p.d = &d;
+			(void)Threads::thread_create(d, *r.x, {.pc = pc}, kAll, r.root, r.k.koids[0], r.keep());
+			p.t = &core::sched::thread_of(*r.named(r.handles.back()));
+		});
+	};
+	add(*sd, server);
+	add(*sd, server);
+	for (uint32_t i = 0; i < kPairs; i++) {
+		add(*cd, holder(i));
+		add(*cd, closer(i));
+	}
+	m.on_core(0, [&] {
+		for (const Party& p : r.parties) {
+			(void)Sched::start(*p.t);
+		}
+		Sched::schedule(0);
+	});
+	const bool done = r.k.run_threaded([&] { return notices >= kPairs * kRounds; }, 20'000'000);
+	CHECK_MSG(done, "a session's end was not told");
+	CHECK(wrong == 0);
+	for (const Pair& p : pairs) {
+		CHECK_MSG(std::ranges::all_of(p.told.begin() + 1, p.told.end(),
+		                              [](const auto& n) { return n == 1; }),
+		          "a session's end told twice, or not");
+	}
+	CHECK(core::ipc::endpoint_of(*r.named(e, &sd->table)).notices == 0);
 	CHECK(r.all_back());
 }

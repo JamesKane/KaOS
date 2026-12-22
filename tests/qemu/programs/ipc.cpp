@@ -19,6 +19,7 @@ namespace {
 
 constexpr u32 kMaxPeers = 4;
 constexpr u64 kRoundsEach = 400;
+constexpr u64 kSession = 0x5E55'0000; // and the caller's number: its badge's value
 constexpr u64 kStack = 4 * kPage;
 
 alignas(16) u8 g_stack[kStack];
@@ -37,13 +38,16 @@ void wrong(const char* what)
 }
 
 // Checks an echo's words and capabilities, and inverts the words.
-void turn(volatile u64* m, u64 tag, u32 n, u32 caps)
+void turn(volatile u64* m, u64 tag, u32 n, u32 caps, u64 badge)
 {
 	const u64 who = m[0] >> 32, round = tag >> 8;
 	bool same = shape(round).words == n && shape(round).caps == caps;
 	for (u32 i = 0; i < n - caps; i++) {
 		same = same && m[i] == word(who, round, i);
 		m[i] = ~m[i];
+	}
+	if (n != 0 && caps < n && who + kSession != badge) {
+		wrong("another caller's session");
 	}
 	if (n != 0 && !same) {
 		wrong("a message's words");
@@ -87,14 +91,14 @@ void serve(u64 page)
 			}
 			r = call_short(KAOS_SYS_IPC_RECV, g_endpoint);
 		} else if (caps == 0) {
-			turn(m, tag, n, 0);
+			turn(m, tag, n, 0, r.r3);
 			r = call_short(KAOS_SYS_IPC_REPLY_RECV, token, tag, kaos_meta(n, 0), g_endpoint);
 		} else {
 			kaos_handle_t sent[3];
 			for (u32 i = 0; i < caps; i++) {
 				sent[i] = m[n - caps + i];
 			}
-			turn(m, tag, n, caps);
+			turn(m, tag, n, caps, r.r3);
 			bump(g_caps, caps);
 			if (call(KAOS_SYS_IPC_REPLY, token, tag, kaos_meta(n, caps)).status != KAOS_OK) {
 				wrong("a reply");
@@ -127,11 +131,34 @@ Child peer(Loader& l, kaos_handle_t e, u64 number, u64 rounds)
 	if (l.load("system/test/ipcpeer", KAOS_AUTH_LOG, c) != nullptr) {
 		give_up("no caller");
 	}
-	c.start->word[kEndpoint] = Loader::grant(c, e, KAOS_RIGHT_CALL);
+	// Its own session, whose only handle it has.
+	const kaos_sysret s = call(KAOS_SYS_BADGE_MINT, e, kSession + number);
+	check(s.status == KAOS_OK, "badge_mint");
+	c.start->word[kEndpoint] = Loader::grant(c, s.r1, KAOS_RIGHT_CALL);
+	close(s.r1);
 	c.start->word[kNumber] = number;
 	c.start->word[kRounds] = rounds;
 	check(Loader::start(c, KAOS_INIT_PRIORITY, rounds != 0), "a caller did not start");
 	return c;
+}
+
+// A session's end is told once, before the calls and when its last CALL has gone.
+void sessions()
+{
+	const kaos_handle_t e = endpoint(0);
+	check(call(KAOS_SYS_BADGE_MINT, e, 0).status == KAOS_INVALID, "a session without a value");
+	const kaos_sysret a = call(KAOS_SYS_BADGE_MINT, e, 77);
+	const kaos_sysret b = call(KAOS_SYS_CAP_COPY, a.r1, KAOS_RIGHT_CALL, 0);
+	check(a.status == KAOS_OK && b.status == KAOS_OK, "badge_mint");
+	close(a.r1);
+	check(call_short(KAOS_SYS_IPC_RECV, e, 1).status == KAOS_WOULD_BLOCK, "a session that lives");
+	close(b.r1);
+	const kaos_sysret r = call_short(KAOS_SYS_IPC_RECV, e, 1);
+	check(r.status == KAOS_OK && r.r1 == KAOS_KMSG_BADGE_GONE && r.r2 == KAOS_META_KERNEL &&
+	          r.r3 == 77 && r.r4 == 0,
+	      "a session's end");
+	check(call_short(KAOS_SYS_IPC_RECV, e, 1).status == KAOS_WOULD_BLOCK, "told twice");
+	close(e);
 }
 
 // Refusals a program can bring about alone; two threads' are the host tests'.
@@ -175,6 +202,9 @@ void ends(Loader& l)
 	      "the kill");
 	check(Loader::finish(a) == -7, "the killed caller's code");
 	check(call(KAOS_SYS_IPC_REPLY, r.r4).status == KAOS_REVOKED, "a reply to the dead");
+	const kaos_sysret gone = call_short(KAOS_SYS_IPC_RECV, e); // its domain's handles are closed
+	check(gone.status == KAOS_OK && gone.r1 == KAOS_KMSG_BADGE_GONE && gone.r3 == kSession,
+	      "a dead caller's session");
 	Child b = peer(l, e, 0, 0);
 	for (u32 i = 0; i < 100; i++) {
 		yield();
@@ -226,6 +256,7 @@ extern "C" [[noreturn]] void p1_main(const kaos_start_info* start, const kaos_su
 		give_up("no image");
 	}
 	refusals();
+	sessions();
 	ends(l);
 	const u64 frames = frames_used();
 	g_endpoint = endpoint(0);
