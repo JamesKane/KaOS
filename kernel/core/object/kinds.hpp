@@ -42,6 +42,8 @@ template <class W> struct Kinds {
 	static constexpr uint32_t kSlots = 48;
 	static inline constinit KindOps ops[kSlots]{};
 	static inline constinit DomainOps domain{};
+	// The wait sets' (LLD-02.9 §4.8): part of the teardown of every kind that can be watched.
+	static inline constinit void (*source_ends)(ObjectHeader&) = nullptr;
 
 	static uint8_t kind_of(ObjectHeader& o)
 	{

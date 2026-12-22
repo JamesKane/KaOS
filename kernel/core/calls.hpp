@@ -20,6 +20,7 @@
 #include "ipc/paging.hpp"
 #include "sched/scheduler.hpp"
 #include "vm/vm.hpp"
+#include "wait/wait.hpp"
 
 #include <kaos/abi/calls.h>
 #include <kaos/abi/rights.h>
@@ -83,6 +84,10 @@ template <CallPlatform P> class Calls
 			crucible::frame_rewind_call(f);
 			return;
 		}
+		if (r.status == wait::kWaits) { // its waker answers, or has it make the call again
+			Sched::block(core, t);
+			return;
+		}
 		t.step_cursor = 0;
 		if (t.step_kind != StepKind::None) { // refused before its last step
 			Vm::step_abandon(t);
@@ -104,6 +109,7 @@ template <CallPlatform P> class Calls
 	using Threads = sched::Threads<P>;
 	using Sched = sched::Scheduler<P>;
 	using Vm = vm::Vm<P>;
+	using Wait = wait::Wait<P>;
 	using Ipc = ipc::Ipc<P>;
 	using SchedContextSlot = sched::SchedContextSlot;
 	using W = typename P::W;
@@ -134,6 +140,10 @@ template <CallPlatform P> class Calls
 	static constexpr uint32_t kThreadRights = KAOS_RIGHTS_COMMON | KAOS_RIGHT_START;
 	static constexpr uint32_t kEndpointRights =
 	    uint32_t{KAOS_RIGHTS_COMMON} | KAOS_RIGHT_CALL | KAOS_RIGHT_REPLY;
+	static constexpr uint32_t kSignalRights =
+	    uint32_t{KAOS_RIGHTS_COMMON} | KAOS_RIGHT_RAISE | KAOS_RIGHT_WAIT;
+	static constexpr uint32_t kSetRights =
+	    uint32_t{KAOS_RIGHTS_COMMON} | KAOS_RIGHT_WATCH | KAOS_RIGHT_WAIT;
 	static constexpr uint32_t kContextRights =
 	    uint32_t{KAOS_RIGHTS_COMMON} | KAOS_RIGHT_BIND | KAOS_RIGHT_CONFIGURE;
 
@@ -193,6 +203,18 @@ template <CallPlatform P> class Calls
 			return domain_create(core, t, a);
 		case KAOS_SYS_DOMAIN_INFO:
 			return domain_info(t, a);
+		case KAOS_SYS_SIGNAL_CREATE:
+			return signal_create(core, t, a);
+		case KAOS_SYS_SIGNAL_RAISE:
+			return signal_raise(t, a);
+		case KAOS_SYS_SIGNAL_WAIT:
+			return signal_wait(t, a);
+		case KAOS_SYS_WAITSET_CREATE:
+			return waitset_create(core, t);
+		case KAOS_SYS_WAITSET_WATCH:
+			return waitset_watch(core, t, a);
+		case KAOS_SYS_WAITSET_WAIT:
+			return waitset_wait(t, a);
 		case KAOS_SYS_LOG_WRITE:
 			return log_write(t, a);
 		case KAOS_SYS_SCHED:
@@ -721,6 +743,85 @@ template <CallPlatform P> class Calls
 		i.frames_reserve = d.frames_reserve;
 		i.frames_limit = d.frames_limit;
 		return write(a.a1, i) ? KAOS_OK : KAOS_BAD_ADDRESS;
+	}
+
+	// ---- Signals and wait sets (LLD-02.9) ----------------------------------------------------
+
+	static Result signal_create(uint32_t core, ThreadSlot& t, const Args& a)
+	{
+		if (a.a0 != 0) {
+			return a.a0 == KAOS_SIGNAL_TIMELINE ? KAOS_UNSUPPORTED : KAOS_INVALID;
+		}
+		uint64_t h = 0;
+		const Status s = Wait::signal_create(core, t.domain, a.a1, kSignalRights, table(t), h);
+		return {uint32_t(s), h};
+	}
+	static Result signal_raise(ThreadSlot& t, const Args& a)
+	{
+		Pinned p;
+		if (const Status s = find(t, a.a0, Kind::signal, KAOS_RIGHT_RAISE, p); s != Status::ok) {
+			return s;
+		}
+		return Wait::raise(wait::signal_of(*p.obj), a.a1);
+	}
+	static Result signal_wait(ThreadSlot& t, const Args& a)
+	{
+		Pinned p;
+		if (const Status s = find(t, a.a0, Kind::signal, KAOS_RIGHT_WAIT, p); s != Status::ok) {
+			return s;
+		}
+		uint64_t taken = 0;
+		const uint32_t s = Wait::signal_wait(t, p, a.a1, a.a2, taken);
+		return {s, taken};
+	}
+	static Result waitset_create(uint32_t core, ThreadSlot& t)
+	{
+		uint64_t h = 0;
+		const Status s = Wait::set_create(core, t.domain, kSetRights, table(t), h);
+		return {uint32_t(s), h};
+	}
+	static Result waitset_watch(uint32_t core, ThreadSlot& t, const Args& a)
+	{
+		Pinned set, src;
+		if (const Status s = find(t, a.a0, Kind::wait_set, KAOS_RIGHT_WATCH, set);
+		    s != Status::ok) {
+			return s;
+		}
+		obj::Resolved r{};
+		if (const Status s = obj::resolve<W>(table(t), a.a1, 0, 0, r); s != Status::ok) {
+			return s;
+		}
+		const uint32_t right = Wait::sources[r.kind].right;
+		if (right == 0) {
+			return KAOS_BAD_HANDLE;
+		}
+		if ((r.rights & right) == 0) {
+			return KAOS_NO_RIGHTS;
+		}
+		if (const Status s = k().pin_named(r, src); s != Status::ok) {
+			return s;
+		}
+		return a.a2 != 0 ? Wait::watch(core, set, src, a.a2, a.a3) : Wait::unwatch(set, src);
+	}
+	static Result waitset_wait(ThreadSlot& t, const Args& a)
+	{
+		Pinned p;
+		if (const Status s = find(t, a.a0, Kind::wait_set, KAOS_RIGHT_WAIT, p); s != Status::ok) {
+			return s;
+		}
+		if (a.a2 == 0 || a.a2 > KAOS_WAITSET_MAX_EVENTS) {
+			return KAOS_INVALID;
+		}
+		// Whether it can be written is found when there is something to write.
+		const uint64_t first = a.a1 & ~(mem::kPageSize - 1);
+		const uint64_t last = (a.a1 + a.a2 * sizeof(kaos_wait_event) - 1) & ~(mem::kPageSize - 1);
+		if (a.a1 % 8 != 0 || last < first ||
+		    !crucible::sv::user_range(domain(t).space, first, last - first + mem::kPageSize)) {
+			return KAOS_BAD_ADDRESS;
+		}
+		uint32_t n = 0;
+		const uint32_t s = Wait::set_wait(t, p, a.a1, a.a2, a.a3, n);
+		return {s, n};
 	}
 
 	static Result log_write(ThreadSlot& t, const Args& a)

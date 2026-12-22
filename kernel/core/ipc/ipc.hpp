@@ -25,6 +25,7 @@
 #include "../enter.hpp"
 #include "../sched/scheduler.hpp"
 #include "../vm/vm.hpp"
+#include "../wait/wait.hpp"
 
 #include <kaos/abi/calls.h>
 #include <kaos/abi/ipc.h>
@@ -102,7 +103,7 @@ inline BadgeSlot& badge_of(obj::ObjectHeader& o)
 }
 
 template <class P>
-concept IpcPlatform = sched::SchedPlatform<P> && vm::VmPlatform<P> && requires(uint32_t pfn) {
+concept IpcPlatform = wait::WaitPlatform<P> && vm::VmPlatform<P> && requires(uint32_t pfn) {
 	{ P::message_words(pfn) } -> std::same_as<uint64_t*>; // a frame's first words
 	{ P::koids(pfn) } -> std::same_as<obj::KoidBlock&>;
 };
@@ -168,6 +169,12 @@ template <IpcPlatform P> class Ipc
 		    .teardown_step = badge_ends,
 		};
 		K::ops[uint8_t(obj::Kind::reply_token)] = {.on_close = token_closed};
+		Wait::sources[uint8_t(obj::Kind::endpoint)] = {
+		    .right = KAOS_RIGHT_REPLY,
+		    .head = [](obj::ObjectHeader& o) { return &endpoint_of(o).watch_head; },
+		    .count = [](obj::ObjectHeader& o) { return &endpoint_of(o).watch_count; },
+		    .now = readable,
+		};
 		Sched::register_queue(uint8_t(obj::Kind::endpoint), {.expire = expire, .unlink = unlink});
 		Sched::register_queue(uint8_t(obj::Kind::reply_token), {.unlink = unlink});
 	}
@@ -335,6 +342,7 @@ template <IpcPlatform P> class Ipc
   private:
 	using Threads = sched::Threads<P>;
 	using Sched = sched::Scheduler<P>;
+	using Wait = wait::Wait<P>;
 	using Guard = obj::TicketGuard<W>;
 	using WakeHint = sched::WakeHint;
 	static constexpr IpcFlaws kFlaws = ipc_flaws_of<W>();
@@ -711,9 +719,12 @@ template <IpcPlatform P> class Ipc
 	static Out go(uint32_t core, ThreadSlot& t, const Pinned& e, uint64_t deadline)
 	{
 		ThreadSlot* server = nullptr;
-		if (const uint32_t s = send(endpoint_of(*e.obj), e, t, deadline, server); s != KAOS_OK) {
+		typename Wait::Watchers told;
+		if (const uint32_t s = send(endpoint_of(*e.obj), e, t, deadline, server, told);
+		    s != KAOS_OK) {
 			return s;
 		}
+		Wait::post(told, KAOS_WS_READABLE, 0, WakeHint::Sync); // §4.10
 		if (server != nullptr) {
 			if (const uint32_t s = take(core, t, *server); s != KAOS_OK) {
 				complete(*server, s);
@@ -726,7 +737,7 @@ template <IpcPlatform P> class Ipc
 	}
 	// Onto the endpoint's list, or a receiver off it for the caller to deliver to.
 	static uint32_t send(EndpointSlot& e, const Pinned& pin, ThreadSlot& t, uint64_t deadline,
-	                     ThreadSlot*& server)
+	                     ThreadSlot*& server, typename Wait::Watchers& told)
 	{
 		const Guard g(&e.header.lock, obj::kRankObject);
 		if (e.dead != 0) {
@@ -749,7 +760,15 @@ template <IpcPlatform P> class Ipc
 		push_caller(e, t);
 		set_state(sched::ipc_of(t), IpcState::CallQueued);
 		Sched::wait_join(t, queue_of(pin), pin.gen, sched::WaitKind::Committed, when(deadline));
+		Wait::watchers(e.header, uint8_t(obj::Kind::endpoint), told);
 		return KAOS_OK;
+	}
+
+	// §4.10, under its lock.
+	static uint64_t readable(obj::ObjectHeader& o)
+	{
+		const EndpointSlot& e = endpoint_of(o);
+		return e.callers_head != kNull || e.notice_head != kNull ? uint64_t{KAOS_WS_READABLE} : 0;
 	}
 
 	static Status reserve(ThreadSlot& t)
@@ -1038,6 +1057,7 @@ template <IpcPlatform P> class Ipc
 		}
 		EndpointSlot& e = endpoint_of(*ep.obj);
 		ThreadSlot* s = nullptr;
+		typename Wait::Watchers told;
 		bool dead = false;
 		{
 			const Guard g(&e.header.lock, obj::kRankObject);
@@ -1046,6 +1066,7 @@ template <IpcPlatform P> class Ipc
 				s = kFlaws.notice_queued ? nullptr : pop_receiver(e);
 				if (s == nullptr) {
 					push_notice(e, b);
+					Wait::watchers(e.header, uint8_t(obj::Kind::endpoint), told);
 				}
 			}
 		}
@@ -1055,6 +1076,7 @@ template <IpcPlatform P> class Ipc
 		} else if (dead) {
 			drop_notice(b);
 		}
+		Wait::post(told, KAOS_WS_READABLE);
 	}
 	// The end of a badge, after its notice was taken: its place among the endpoint's sessions.
 	static bool badge_ends(obj::ObjectHeader& o)
@@ -1160,6 +1182,7 @@ template <IpcPlatform P> class Ipc
 				continue;
 			}
 			if (t == nullptr) {
+				Wait::source_ends(o);
 				return true;
 			}
 			release_caps(sched::ipc_of(*t));

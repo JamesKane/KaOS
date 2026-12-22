@@ -19,6 +19,7 @@ static_assert(core::EntryPlatform<KernelPlatform>);
 static_assert(core::CallPlatform<KernelPlatform>);
 
 using KernelVm = core::vm::Vm<KernelPlatform>;
+using KernelWait = core::wait::Wait<KernelPlatform>;
 using KernelIpc = core::ipc::Ipc<KernelPlatform>;
 using KernelPaging = core::ipc::Paging<KernelPlatform>;
 
@@ -72,6 +73,7 @@ void threads_init()
 {
 	KernelSched::init();
 	KernelVm::init();
+	KernelWait::init();
 	KernelIpc::init();
 	KernelPaging::init();
 	for (u64 m = started_cores(); m != 0; m &= m - 1) {

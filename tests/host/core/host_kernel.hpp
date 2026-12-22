@@ -239,6 +239,7 @@ class HostKernel
 	using Sched = core::sched::Scheduler<P>;
 	using Calls = core::Calls<P>;
 	using Vm = core::vm::Vm<P>;
+	using Wait = core::wait::Wait<P>;
 	using Ipc = core::ipc::Ipc<P>;
 	using Paging = core::ipc::Paging<P>;
 
@@ -268,6 +269,7 @@ class HostKernel
 		kernel.cores = cores;
 		Threads::init();
 		Vm::init();
+		Wait::init();
 		Ipc::init();
 		Paging::init();
 		struct Tables {
@@ -317,6 +319,7 @@ class HostKernel
 			o = {};
 		}
 		K::domain = {};
+		K::source_ends = nullptr;
 		g = nullptr;
 	}
 
@@ -516,8 +519,12 @@ class HostKernel
 	}
 	void reclaim_all()
 	{
-		for (uint32_t c = 0; c < kernel.cores; c++) {
-			while (kernel.reclaim_run_one(c)) {
+		for (bool any = true; any;) { // a step may queue more, on this core's
+			any = false;
+			for (uint32_t c = 0; c < kernel.cores; c++) {
+				while (kernel.reclaim_run_one(c)) {
+					any = true;
+				}
 			}
 		}
 	}

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Signals and wait sets on real cores (LLD-02.9 §8.3): `sig.workqueue`, eight threads that take
+# 1000 raises of one bit, each once; `ws.63`, 63 signals in one set and the 64th refused; two
+# threads that wake each other through a set each; a server asleep on its endpoint through a set
+# (LLD-02.2 §4.10); deadlines, a bad buffer and the ends of both kinds.
+configs   virt-plic-1 virt-plic-4 virt-aia-8 virt-sv48-4
+kernel    debug
+bootfs    tests/qemu/manifests/waits.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^waits: took=1000 events=63 rounds=1000 calls=400 selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL

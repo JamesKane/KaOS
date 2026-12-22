@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A first program whose threads wait on signals and wait sets.
+file system/init          files/waits     exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init

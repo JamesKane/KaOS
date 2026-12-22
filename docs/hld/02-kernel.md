@@ -168,14 +168,14 @@ free (`K.60`); per-core load (up to 64 cores, four words each).
 
 ```
 lib/sync/     the world concepts, `Order`, atomics wrappers (LLD-02.8)
-lib/wait/     signals, wait sets, address waits, doorbells, the ring's wait side (LLD-02.9)
 lib/object/   handle tables, the state word, pins, two-part destroy (Ath-01 §1, §3)
 lib/ring/     the ring protocol (Ath-02 §2, §3)
 lib/memory/   frame record, page index, clone by index nodes, boot sizing (Ath-04)
 lib/supply/   supplies and leases' ordered end (Ath-05 §1, §4)
 lib/stream/   loans and quarantine (Ath-05 §5)
 lib/debug/    stop, hold, interposer (Ath-10)
-kernel/core/  objects, calls, scheduler, IPC, fault paths; uses lib/* and crucible
+kernel/core/  objects, calls, scheduler, IPC, signals and waits (LLD-02.9), fault paths; uses lib/*
+              and crucible
 kernel/crucible/{rv64,host}/   HLD-01 §4.18
 ```
 

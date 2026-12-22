@@ -219,8 +219,10 @@ struct Rig {
 			obj::table_release<World>(root);
 		});
 		bool ok = k.frames_out == k.frames_at_start;
-		for (const obj::Kind kind : {obj::Kind::thread, obj::Kind::sched_context, obj::Kind::domain,
-		                             obj::Kind::memory, obj::Kind::endpoint, obj::Kind::badge}) {
+		for (const obj::Kind kind :
+		     {obj::Kind::thread, obj::Kind::sched_context, obj::Kind::domain, obj::Kind::memory,
+		      obj::Kind::endpoint, obj::Kind::badge, obj::Kind::signal, obj::Kind::wait_set,
+		      obj::Kind::registration}) {
 			if (k.slots_out(kind) != 0) {
 				std::fprintf(stderr, "kind %u: %u slots out\n", uint32_t(kind), k.slots_out(kind));
 				ok = false;

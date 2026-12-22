@@ -472,6 +472,9 @@ template <ThreadPlatform P> class Threads
 		if (!P::unmap_all(d)) {
 			return false;
 		}
+		if (K::source_ends != nullptr) {
+			K::source_ends(o);
+		}
 		obj::table_release<W>(d.table);
 		P::space_destroy(d.space);
 		KAOS_WORLD_ASSERT(W, W::load(&d.frames_used, Order::relaxed) == 0);

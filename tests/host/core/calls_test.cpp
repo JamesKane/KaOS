@@ -254,7 +254,8 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 				ok[number]++;
 				if (number == KAOS_SYS_CAP_COPY || number == KAOS_SYS_SCHED_CREATE ||
 				    number == KAOS_SYS_THREAD_CREATE || number == KAOS_SYS_DOMAIN_CREATE ||
-				    number == KAOS_SYS_ENDPOINT_CREATE) {
+				    number == KAOS_SYS_ENDPOINT_CREATE || number == KAOS_SYS_SIGNAL_CREATE ||
+				    number == KAOS_SYS_WAITSET_CREATE) {
 					handles.push_back(a[1]);
 				}
 			}
@@ -277,7 +278,7 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 		c.kind = uint8_t(rng() % 4);
 		c.priority = uint8_t(rng());
 		const auto good = [&]() -> UserStep {
-			switch (rng() % 17) {
+			switch (rng() % 20) {
 			case 0:
 				return user_call(KAOS_SYS_CAP_CLOSE, handles.back(), rng() % 3);
 			case 1:
@@ -312,6 +313,19 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 				const uint64_t n = KAOS_SYS_IPC_CALL + rng() % 4;
 				return user_call(n, handle(), rng() % 2, rng() % 4 != 0 ? 0 : any(), handle(), 1);
 			}
+			case 16:
+				return user_call(KAOS_SYS_SIGNAL_CREATE, rng() % 16 == 0, rng() % 4);
+			case 17:
+				return user_call(KAOS_SYS_WAITSET_CREATE);
+			case 18: {
+				const uint64_t n = KAOS_SYS_SIGNAL_RAISE + rng() % 5;
+				return n == KAOS_SYS_WAITSET_CREATE
+				           ? user_call(KAOS_SYS_SIGNAL_RAISE, handle(), rng() % 4)
+					   : n == KAOS_SYS_WAITSET_WATCH
+				           ? user_call(n, handle(), handle(), rng() % 4, rng())
+					   : n == KAOS_SYS_WAITSET_WAIT ? user_call(n, handle(), pointer(), rng() % 10)
+						                            : user_call(n, handle(), rng() % 4);
+			}
 			default:
 				return user_call(rng() % 70, any(), any(), any(), any(), any(), any());
 			}
@@ -324,6 +338,8 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 				last.args[number == KAOS_SYS_IPC_CALL ? 4 : 2] = 1;
 			} else if (number == KAOS_SYS_IPC_REPLY_RECV) {
 				last.args[5] = 1;
+			} else if (number == KAOS_SYS_SIGNAL_WAIT || number == KAOS_SYS_WAITSET_WAIT) {
+				last.args[number == KAOS_SYS_SIGNAL_WAIT ? 3 : 4] = 1;
 			}
 			// Not its own end, nor that of the domain or what it runs on.
 		} while (last.args[0] == KAOS_SYS_THREAD_EXIT ||

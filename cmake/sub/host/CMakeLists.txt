@@ -556,6 +556,20 @@ foreach(c "busy-caps;KAOS_IPC_FLAW_BUSY_KEEPS_CAPS;refusals;a refused call kept 
   set_tests_properties(ipc_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
+# ---- M8.signals: signals and wait sets (LLD-02.9 §8.1). ----
+kaos_add_ktest(wait_test SOURCES ${S}/tests/host/core/wait_test.cpp LIBS kaos_core_host LABELS h1)
+foreach(c "raise-to-all;KAOS_WAIT_FLAW_RAISE_TO_ALL;raises;one raise was taken twice"
+          "copy-fail;KAOS_WAIT_FLAW_COPY_FAIL_DROPS;bad_buffer;events lost with a bad buffer"
+          "wake-forgotten;KAOS_WAIT_FLAW_WAKE_FORGOTTEN;sleeps;a thread sleeps on a set that has an event"
+          "initial-unseen;KAOS_WAIT_FLAW_INITIAL_UNSEEN;watches;bits from before the watch were not shown")
+  list(POP_FRONT c name def case regex)
+  add_executable(wait_test_flaw_${name} ${S}/tests/host/core/wait_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(wait_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
+  target_compile_definitions(wait_test_flaw_${name} PRIVATE ${def}=1)
+  add_test(NAME wait_test.control-${name} COMMAND $<TARGET_FILE:wait_test_flaw_${name}> --suite wait --case ${case})
+  set_tests_properties(wait_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
+
 # ---- M6.paged: Paged memory and its pager (LLD-02.4 §4.17, §4.18). ----
 kaos_add_ktest(paging_test SOURCES ${S}/tests/host/core/paging_test.cpp LIBS kaos_core_host LABELS h1)
 add_executable(paging_test_flaw_shrink ${S}/tests/host/core/paging_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
