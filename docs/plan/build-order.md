@@ -74,7 +74,7 @@ ticked.
 | [x] | M2.trap | Trap entry and exit, the saved frame, FP and vector state | L | M1.entry, M2.barriers | LLD-01.2 |
 | [x] | M2.timer | The timer and the kernel clock | S | M2.trap | LLD-01.2, LLD-02.5 |
 | [x] | M2.host | Crucible-Host: fixtures, virtual clock, software page table, TLB recorder | L | M2.barriers, M1.dt | LLD-01.8 |
-| [ ] | M2.done | **M2: traps and timer; host tests run the same core paths** | gate | M1.done, M2.timer, M2.host, B.ci | HLD-02 §4.9 |
+| [x] | M2.done | **M2: traps and timer; host tests run the same core paths** | gate | M1.done, M2.timer, M2.host, B.ci | HLD-02 §4.9 |
 
 ### M3: SMP
 
