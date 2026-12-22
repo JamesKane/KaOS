@@ -159,7 +159,7 @@ constexpr Case kCases[] = {
     // Numbers and operations with nothing behind them.
     holds(plain(0, KAOS_UNSUPPORTED), all_zero),
     plain(KAOS_SYS_IPC_CALL, KAOS_UNSUPPORTED),
-    plain(KAOS_SYS_DOMAIN_CREATE, KAOS_UNSUPPORTED),
+    plain(KAOS_SYS_DOMAIN_KILL, KAOS_UNSUPPORTED),
     plain(KAOS_SYS_SUPPLY, KAOS_UNSUPPORTED),
     plain(KAOS_SYS_SIGNAL_CTL, KAOS_UNSUPPORTED),
     plain(KAOS_SYS_BADGE_REVOKE, KAOS_UNSUPPORTED),

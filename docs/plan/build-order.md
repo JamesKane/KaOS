@@ -126,7 +126,7 @@ ticked.
 | [x] | M6.objects | `Zero`, `Eager`, `Exec` objects; mappings; `vm_*`; the plain fault path | L | M3.shoot, M5.threads, M5.calls, M5.reclaim | LLD-02.4 |
 | [x] | M6.faults | Resize, seal, prefill, the mapping walk, `SYNC_ICACHE` | M | M6.objects | LLD-02.4 |
 | [x] | M6.slice | `mem SLICE` (bootfs files as bounded `Memory`) | S | M6.objects, M1.bootfs | LLD-02.4 §4.9, LLD-01.7 |
-| [ ] | M6.spawn | A user-side loader: `domain_create`, a sliced ELF mapped into the child, its stack, data and message page, `thread_create`/`thread_start`, start handles; every two-domain test needs it | M | M6.faults, M5.first | LLD-01.7 §4.5 |
+| [x] | M6.spawn | A user-side loader: `domain_create`, a sliced ELF mapped into the child, its stack, data and message page, `thread_create`/`thread_start`, start handles; every two-domain test needs it | M | M6.faults, M5.first | LLD-01.7 §4.5 |
 | [ ] | M6.tlbstress | `tlb_stress_qemu`: threads of one domain on every core map, write, unmap and remap (Sv39 and Sv48, Svinval on and off) | S | M6.faults, M3.done, M5.sched | LLD-01.5 §8 |
 | [ ] | M6.paged | `Paged` objects, served through the kernel-originated `PAGE` call | M | M6.faults, M7.call, M7.tokens | LLD-02.4, LLD-02.2 |
 | [ ] | M6.models | Memory models M-5 to M-10, smallest shapes (M-1 to M-4 are P2's, with `CLONE_COW`) | M | M6.faults, B.model, M6.paged | LLD-02.4 §8.2 |
@@ -379,7 +379,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-91 | open | M5.calls | The calling convention of the short-frame calls: `sp`, `gp`, `tp`, FP and vector survive, every clobbered register is the caller's or zero, and the control that skips the zeroing (LLD-02.1 §8) | M7.call |
 | D-92 | open | M5.calls | `thread_create`'s message page (`msg_memory`, `msg_page`): `UNSUPPORTED` until then (LLD-02.1 §4.2, LLD-02.2) | M7.call |
 | D-93 | open | M5.calls | `log_write` into the log ring, not straight to the console (LLD-02.7) | M10.panic |
-| D-94 | open | M6.objects | The frames of a domain's capability table charged to it (LLD-02.3 §3.5, LLD-02.4 §4.14) | M6.spawn |
+| D-94 | closed | M6.objects | The frames of a domain's capability table charged to it (LLD-02.3 §3.5, LLD-02.4 §4.14). Done: `CapTable::domain` (LLD-02.3 §5.10) | M6.spawn |
 | D-95 | open | M6.faults | The cross-hart code patch test with harts calling the function while it is stored to, and its control without the IPI (LLD-01.3 §8.5): QEMU's translator gets this wrong | P2.k1 |
 | D-96 | open | M5.first | `boot_secret`, the 64 bits `addr_wait`'s buckets are hashed with (LLD-02.9): derived from the boot key in `entropy.cpp` before `entropy_hand_over` wipes it | M8.addr |
 | D-97 | open | M5.first | The first program's thread bound to the message page the kernel maps for it (`kaos_start_info.msg_page`, LLD-02.1 §4.8) | M7.call |

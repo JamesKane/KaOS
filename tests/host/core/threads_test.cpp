@@ -287,6 +287,58 @@ KAOS_HOST_TEST(threads, dying_domain, MachineBuilder::qemu_virt().cores(1))
 	CHECK_MSG(lost == nullptr, lost);
 }
 
+// The domain tree: a child holds its parent, leaves its list from the middle and the ends, and
+// is refused under a dying one, with nothing kept.
+KAOS_HOST_TEST(threads, domain_tree, MachineBuilder::qemu_virt().cores(1))
+{
+	Rig r(m);
+	const uint32_t parent = Threads::index_of(r.d->header);
+	const uint32_t refs = r.d->header.refs;
+	uint64_t h[4], late = 0, koid = 0;
+	const auto create = [&](uint64_t& x) {
+		Status s{};
+		m.on_core(0, [&] {
+			s = Threads::domain_create(parent, 0, kAll, r.root, r.k.koids[0], x, &koid);
+		});
+		return s;
+	};
+	const auto listed = [&] {
+		uint32_t n = 0;
+		for (uint32_t i = r.d->first_child, prev = 0; i != 0 && n < 9; n++) {
+			DomainSlot& c = Threads::domain_at(i);
+			CHECK(c.prev_sibling == prev && c.parent == parent);
+			prev = i;
+			i = c.next_sibling;
+		}
+		return n;
+	};
+	for (uint64_t& x : h) {
+		CHECK(create(x) == Status::ok);
+		const DomainSlot& c = Threads::domain_at(r.d->first_child);
+		CHECK(c.header.koid == koid);
+		CHECK(c.frames_used == c.space.tables + 1); // and its table's directory
+	}
+	CHECK(listed() == 4u && r.d->header.refs == refs + 8); // the link's, and the owner's
+	uint32_t left = 4;
+	for (const uint32_t i : {2u, 0u, 3u}) {
+		r.close(h[i]);
+		m.on_core(0, [&] { r.k.reclaim_all(); });
+		CHECK(listed() == --left);
+	}
+	r.d->life = Life::dying;
+	if (create(late) != Status::revoked) {
+		kt_.fail(__FILE__, __LINE__, "a child of a dying domain");
+		return;
+	}
+	m.on_core(0, [&] { r.k.reclaim_all(); });
+	CHECK(listed() == 1u);
+	r.close(h[1]);
+	m.on_core(0, [&] { r.k.reclaim_all(); });
+	CHECK(r.d->first_child == 0 && r.d->header.refs == refs);
+	const char* lost = r.leaks();
+	CHECK_MSG(lost == nullptr, lost);
+}
+
 // The list of a domain's threads, as threads leave from its middle and its ends.
 KAOS_HOST_TEST(threads, domain_list, MachineBuilder::qemu_virt().cores(1))
 {

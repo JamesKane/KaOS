@@ -97,7 +97,7 @@ const char* leftover()
 	const u64 maps = 1 + (d.map_next - 1) / core::vm::kLeafRecords + 1;
 	const u64 context = 1 + (g_vlenb > kVecInlineMaxVlenb ? KernelPlatform::vec_frames() : 0);
 	return KernelWorld::load(&d.frames_used, sync::Order::relaxed) ==
-	               d.space.tables + maps + context
+	               d.space.tables + d.table.leaves + 1 + maps + context
 	           ? nullptr
 			   : "frames";
 }

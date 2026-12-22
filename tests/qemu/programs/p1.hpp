@@ -2,7 +2,7 @@
 // Copyright (c) 2026, The KaOS Authors
 //
 // What P1's freestanding test programs have for a runtime (LLD-12.6 §4.2): lines through
-// log_write, and nothing else.
+// log_write, checks that print one, and threads of their own.
 #pragma once
 
 #include <cstdint>
@@ -11,6 +11,7 @@
 #include <kaos/abi/status.h>
 #include <kaos/abi/support.h>
 #include <kaos/abi/syscall.h>
+#include <kaos/abi/version.h>
 #include <kstd/str_view.hpp>
 
 namespace p1 {
@@ -82,4 +83,55 @@ class Line
 	__builtin_trap();
 }
 
+inline constexpr u64 kPage = KAOS_PAGE_SIZE;
+inline constexpr u32 kReadWrite = u32{KAOS_PROT_READ} | KAOS_PROT_WRITE;
+
+extern const char* const kProgram; // each program's own: what its lines start with
+extern const kaos_start_info* g_start;
+extern const kaos_support_page* g_support;
+extern u32 g_bad;
+
+void check(bool ok, const char* what); // counts what is wrong, and says it
+// The program's last line: `<program>: selftest=FAIL`, if it cannot go on.
+[[noreturn]] void give_up(const char* what);
+
+// `memory`'s pages in this program's space; 0: refused.
+u64 map(kaos_handle_t memory, u64 first, u64 pages, u32 prot);
+void unmap(u64 va, u64 pages);
+template <class T> const T* view(kaos_handle_t memory, u64 pages)
+{
+	const u64 va = map(memory, 0, pages, KAOS_PROT_READ);
+	if (va == 0) {
+		give_up("a start handle cannot be mapped");
+	}
+	return reinterpret_cast<const T*>(va);
+}
+void close(kaos_handle_t h);
+// What `h` must be; its aux0.
+u64 handle(kaos_handle_t h, u32 kind, u32 rights, const char* what);
+u64 frames_used(); // charged to this program's domain
+void yield();
+u64 now(); // timebase ticks
+
+// The exit code of `thread`, once it has one.
+std::int64_t wait(kaos_handle_t thread);
+// Does a thread that runs `body(a0)`, one of start.S's, get past it?
+bool survives(void (*body)(), u64 a0);
+
 } // namespace p1
+
+// ---- start.S ----------------------------------------------------------------------------------
+extern "C" {
+void _start();
+// It calls this with a0 and a1 as at the entry, and every other register's bits in `others`.
+[[noreturn]] void p1_main(const kaos_start_info* start, const kaos_support_page* support,
+                          p1::u64 others);
+void try_clean();
+void try_flush();
+void try_inval();
+void try_zero();
+void try_store();
+void try_load();
+void try_jump();
+p1::u64 leaf(p1::u64);
+}

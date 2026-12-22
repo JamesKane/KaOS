@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# A second program, loaded by the first (LLD-01.7 §4.5, tests/qemu/programs/loader.hpp): its own
+# domain, its text and constants the boot image's pages, its data a copy, a stack, a message page
+# and a start page with its handles. Four of one file run at once and check that their data is
+# their own; a fifth is killed; all of it ten times, and every frame comes back. A child has no
+# authority its maker lacks. A file that is no program is refused. The control: the child's file
+# with a byte flipped after the build.
+configs   virt-plic-1 virt-plic-4 virt-aia-8 virt-sv48-4
+kernel    debug
+bootfs    tests/qemu/manifests/spawn.manifest
+cmdline   kaos.test.only=init
+timeout   40
+expect    ^spawn: children=40 killed=10 frames=[0-9]+ refused=NotElf selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   digest bootfs tests/qemu/manifests/spawn-corrupt.manifest because ^spawn: refused system/test/child: BadDigest$

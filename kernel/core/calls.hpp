@@ -50,6 +50,13 @@ constexpr bool has_operation(uint64_t number)
 	       number == KAOS_SYS_THREAD_CTL;
 }
 
+// The host tests' control.
+#ifdef KAOS_CALLS_FLAW_KEEPS_AUTHORITIES
+inline constexpr bool kFlawKeepsAuthorities = true;
+#else
+inline constexpr bool kFlawKeepsAuthorities = false;
+#endif
+
 template <CallPlatform P> class Calls
 {
   public:
@@ -109,6 +116,8 @@ template <CallPlatform P> class Calls
 		// NOLINTEND(google-explicit-constructor)
 	};
 
+	static constexpr uint32_t kDomainRights = uint32_t{KAOS_RIGHTS_COMMON} | KAOS_RIGHT_KILL;
+	static constexpr uint64_t kAuthorities = uint32_t(~KAOS_AUTH_RESERVED);
 	static constexpr uint32_t kThreadRights = KAOS_RIGHTS_COMMON | KAOS_RIGHT_START;
 	static constexpr uint32_t kContextRights =
 	    uint32_t{KAOS_RIGHTS_COMMON} | KAOS_RIGHT_BIND | KAOS_RIGHT_CONFIGURE;
@@ -161,6 +170,8 @@ template <CallPlatform P> class Calls
 			return thread_start(t, a);
 		case KAOS_SYS_THREAD_INFO:
 			return thread_info(t, a);
+		case KAOS_SYS_DOMAIN_CREATE:
+			return domain_create(core, t, a);
 		case KAOS_SYS_DOMAIN_INFO:
 			return domain_info(t, a);
 		case KAOS_SYS_LOG_WRITE:
@@ -600,6 +611,18 @@ template <CallPlatform P> class Calls
 	{
 		return object::Life(
 		    __atomic_load_n(reinterpret_cast<const uint8_t*>(&d.life), __ATOMIC_ACQUIRE));
+	}
+	// A child of the caller's domain, with no more authority than it has (LLD-02.1 §2.6).
+	static Result domain_create(uint32_t core, ThreadSlot& t, const Args& a)
+	{
+		if ((a.a0 & ~kAuthorities) != 0 || a.a1 != 0) {
+			return KAOS_INVALID;
+		}
+		const uint32_t mine = kFlawKeepsAuthorities ? ~0u : domain(t).authorities;
+		uint64_t h = 0, koid = 0;
+		const Status s = Threads::domain_create(t.domain, uint32_t(a.a0) & mine, kDomainRights,
+		                                        table(t), P::koids(core), h, &koid);
+		return {uint32_t(s), h, koid};
 	}
 	static Result domain_info(ThreadSlot& t, const Args& a)
 	{

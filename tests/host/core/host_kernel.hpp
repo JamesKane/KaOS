@@ -46,6 +46,7 @@ class HostKernel
 		static uint64_t table_frame_alloc() { return g->frame_alloc(); }
 		static void* table_frame(uint64_t pfn) { return g->m.phys(pfn << 12, 4096); }
 		static void table_frame_free(uint64_t pfn) { g->frame_free(pfn); }
+		static void table_frame_charge(uint32_t domain, int64_t n) { P::charge_frames(domain, n); }
 		static uint64_t pin_limit() { return 0xFFFF - 2 * 64 - 1; }
 		static uint32_t core()
 		{

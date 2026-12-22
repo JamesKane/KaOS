@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# spawn.manifest with a byte of the child flipped after the build.
+file system/boot/hello   files/hello.txt   config type=text/plain
+file system/init         files/spawn       exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/test/child   files/child       exec type=application/x-vnd.kaos-elf-executable
+corrupt 250000

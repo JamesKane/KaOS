@@ -70,6 +70,11 @@ inline constexpr bool kFlawNoSelfRef = true;
 #else
 inline constexpr bool kFlawNoSelfRef = false;
 #endif
+#ifdef KAOS_THREADS_FLAW_CHILD_OF_DYING
+inline constexpr bool kFlawChildOfDying = true;
+#else
+inline constexpr bool kFlawChildOfDying = false;
+#endif
 #ifdef KAOS_THREADS_FLAW_JOIN_DYING
 inline constexpr bool kFlawJoinDying = true;
 #else
@@ -116,11 +121,13 @@ template <ThreadPlatform P> class Threads
 
 	// ---- Domains -----------------------------------------------------------------------------
 
-	// A live domain with an empty table and an address space, with one handle in `into`. A child
-	// is linked to its parent by the caller (M11's domain_create).
+	// A live domain with an empty table and an address space, with one handle in `into`. Its owner
+	// is its parent in the domain tree, unless that is 0. `revoked`: the parent is dying (§4.12).
 	static Status domain_create(uint32_t owner, uint32_t authorities, uint32_t rights,
-	                            obj::CapTable& into, obj::KoidBlock& kb, uint64_t& h)
+	                            obj::CapTable& into, obj::KoidBlock& kb, uint64_t& h,
+	                            uint64_t* koid = nullptr)
 	{
+		Kernel& k = P::objects();
 		obj::CapTable table;
 		if (Status s = obj::table_init<W>(table); s != Status::ok) {
 			return s;
@@ -130,24 +137,30 @@ template <ThreadPlatform P> class Threads
 			obj::table_release<W>(table);
 			return Status::no_memory;
 		}
-		bool made = false;
-		const Status s = P::objects().create(
+		bool made = false, refused = false;
+		const Status s = k.create(
 		    uint8_t(obj::Kind::domain), owner,
 		    [&](ObjectHeader& o) {
 			    DomainSlot& d = object::domain_of(o);
 			    zero_body(d);
 			    d.table = table;
+			    d.table.domain = index_of(o);
 			    d.space = space;
 			    d.space.domain = index_of(o);
-			    W::store(&d.frames_used, space.tables, Order::relaxed); // taken for nobody
+			    // Taken for nobody: its page tables, and its table's directory.
+			    W::store(&d.frames_used, uint64_t{space.tables} + 1, Order::relaxed);
 			    d.life = Life::live;
 			    d.authorities = authorities;
+			    refused = owner != 0 && !link_child(domain_at(owner), d);
 			    made = true;
 		    },
-		    rights, into, kb, h);
-		if (s != Status::ok && !made) { // else its teardown gives them back
+		    rights, into, kb, h, 1, koid);
+		if (!made) { // else its teardown gives them back
 			P::space_destroy(space);
 			obj::table_release<W>(table);
+		} else if (refused && s == Status::ok) {
+			(void)k.cap_close(into, h, false);
+			return Status::revoked;
 		}
 		return s;
 	}
@@ -282,6 +295,56 @@ template <ThreadPlatform P> class Threads
 			w[i] = 0;
 		}
 	}
+
+	// The domain tree (LLD-02.3 §4.12), each list under the parent's life lock. The link holds a
+	// reference to the parent. False: the parent is dying.
+	static bool link_child(DomainSlot& parent, DomainSlot& d)
+	{
+		if (P::objects().add_ref(parent.header) != Status::ok) {
+			return false;
+		}
+		const uint32_t me = index_of(d.header);
+		{
+			const LifeLock g(&parent.header.lock, obj::kRankLife);
+			if (kFlawChildOfDying || parent.life == Life::live) {
+				d.parent = index_of(parent.header);
+				d.next_sibling = parent.first_child;
+				if (parent.first_child != 0) {
+					domain_at(parent.first_child).prev_sibling = me;
+				}
+				parent.first_child = me;
+				return true;
+			}
+		}
+		drop_parent(parent);
+		return false;
+	}
+	static void unlink_child(DomainSlot& d)
+	{
+		if (d.parent == 0) {
+			return;
+		}
+		DomainSlot& parent = domain_at(d.parent);
+		{
+			const LifeLock g(&parent.header.lock, obj::kRankLife);
+			if (d.prev_sibling != 0) {
+				domain_at(d.prev_sibling).next_sibling = d.next_sibling;
+			} else {
+				parent.first_child = d.next_sibling;
+			}
+			if (d.next_sibling != 0) {
+				domain_at(d.next_sibling).prev_sibling = d.prev_sibling;
+			}
+			d.parent = d.next_sibling = d.prev_sibling = 0;
+		}
+		drop_parent(parent);
+	}
+	static void drop_parent(DomainSlot& parent)
+	{
+		P::objects().release_ref(parent.header,
+		                         obj::generation(W::load(&parent.header.state, Order::relaxed)));
+	}
+
 	static void slot_init(ThreadSlot& t, uint32_t domain, Idx sched)
 	{
 		zero_body(t);
@@ -394,6 +457,7 @@ template <ThreadPlatform P> class Threads
 		obj::table_release<W>(d.table);
 		P::space_destroy(d.space);
 		KAOS_WORLD_ASSERT(W, W::load(&d.frames_used, Order::relaxed) == 0);
+		unlink_child(d); // the reap's (M11.death), when there is one
 		return true;
 	}
 

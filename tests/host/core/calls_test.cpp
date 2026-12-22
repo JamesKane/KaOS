@@ -50,6 +50,8 @@ KAOS_HOST_TEST(calls, check_order, MachineBuilder::qemu_virt().cores(1))
 			    {user_call(KAOS_SYS_CAP_CLOSE, 0, 2), KAOS_BAD_HANDLE, "handle, flags"},
 			    {user_call(KAOS_SYS_LOG_WRITE, kUnmapped, 5000), KAOS_NO_RIGHTS,
 				 "authority, length"},
+			    {user_call(KAOS_SYS_DOMAIN_CREATE, KAOS_AUTH_LOG, 1), KAOS_INVALID,
+				 "flags, authority"},
 			    {user_call(KAOS_SYS_SCHED_CREATE, KAOS_SCHED_FIXED, 200, 1), KAOS_NO_RIGHTS,
 				 "authority, quantum"},
 			};
@@ -64,6 +66,60 @@ KAOS_HOST_TEST(calls, check_order, MachineBuilder::qemu_virt().cores(1))
 		return cases[at].step;
 	});
 	CHECK(at == cases.size());
+	(void)m.run_until([&] { return r.d->live_threads == 0; }, 1000);
+	CHECK(r.all_back());
+}
+
+// A child gets what its maker both has and names, and its table's frames are its own (D-94).
+KAOS_HOST_TEST(calls, domain_create, MachineBuilder::qemu_virt().cores(1))
+{
+	Rig r(m, KAOS_AUTH_LOG | KAOS_AUTH_MINT_EXEC);
+	constexpr uint32_t kCopies = 200; // two leaves
+	uint32_t at = 0;
+	uint64_t child = 0, frames = 0;
+	r.run([&](const Frame& f) -> UserStep {
+		const uint64_t* a = &f.x[crucible::rv64::reg(10)];
+		const auto& info = r.at<kaos_domain_info>(kOut);
+		switch (at++) {
+		case 0:
+			return user_call(KAOS_SYS_DOMAIN_CREATE, KAOS_AUTH_LOG, 1);
+		case 1:
+			CHECK(a[0] == KAOS_INVALID);
+			return user_call(KAOS_SYS_DOMAIN_CREATE, 1 << 1); // retired
+		case 2:
+			CHECK(a[0] == KAOS_INVALID);
+			return user_call(KAOS_SYS_DOMAIN_CREATE, KAOS_AUTH_LOG | KAOS_AUTH_REALTIME);
+		case 3:
+			CHECK(a[0] == KAOS_OK);
+			child = a[1];
+			CHECK(Threads::domain_at(r.d->first_child).header.koid == a[2]);
+			return user_call(KAOS_SYS_CAP_INFO, child);
+		case 4:
+			CHECK(a[2] == (uint32_t{KAOS_RIGHTS_COMMON} | KAOS_RIGHT_KILL));
+			return user_call(KAOS_SYS_DOMAIN_INFO, child, kOut);
+		case 5:
+			if (info.authorities != KAOS_AUTH_LOG) {
+				CHECK_MSG(false, "a child with an authority its maker lacks");
+				r.over = true;
+				return leave();
+			}
+			frames = info.frames_used;
+			break;
+		case 6 + kCopies:
+			CHECK(a[0] == KAOS_OK);
+			return user_call(KAOS_SYS_DOMAIN_INFO, child, kOut);
+		case 7 + kCopies:
+			CHECK(info.frames_used == frames + 2);
+			return user_call(KAOS_SYS_CAP_CLOSE, child);
+		case 8 + kCopies:
+			r.over = true;
+			return leave();
+		default:
+			CHECK(a[0] == KAOS_OK);
+			break;
+		}
+		return user_call(KAOS_SYS_CAP_COPY, r.ctx, KAOS_RIGHT_INSPECT, child);
+	});
 	(void)m.run_until([&] { return r.d->live_threads == 0; }, 1000);
 	CHECK(r.all_back());
 }
@@ -197,7 +253,7 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 			} else {
 				ok[number]++;
 				if (number == KAOS_SYS_CAP_COPY || number == KAOS_SYS_SCHED_CREATE ||
-				    number == KAOS_SYS_THREAD_CREATE) {
+				    number == KAOS_SYS_THREAD_CREATE || number == KAOS_SYS_DOMAIN_CREATE) {
 					handles.push_back(a[1]);
 				}
 			}
@@ -220,7 +276,7 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 		c.kind = uint8_t(rng() % 4);
 		c.priority = uint8_t(rng());
 		const auto good = [&]() -> UserStep {
-			switch (rng() % 14) {
+			switch (rng() % 15) {
 			case 0:
 				return user_call(KAOS_SYS_CAP_CLOSE, handles.back(), rng() % 3);
 			case 1:
@@ -247,6 +303,8 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 				                 rng() % 2 ? kConfig : handle());
 			case 12:
 				return user_call(KAOS_SYS_THREAD_CTL, rng() % 2, handle(), kOut, rng() % 40);
+			case 13:
+				return user_call(KAOS_SYS_DOMAIN_CREATE, rng() % 16, rng() % 8 == 0);
 			default:
 				return user_call(rng() % 70, any(), any(), any(), any(), any(), any());
 			}
@@ -262,10 +320,11 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 		return last;
 	});
 	CHECK(calls == kCalls + 1);
-	for (const uint64_t n : {KAOS_SYS_CAP_CLOSE, KAOS_SYS_CAP_ATTENUATE, KAOS_SYS_CAP_COPY,
-	                         KAOS_SYS_CAP_INFO, KAOS_SYS_SCHED_CREATE, KAOS_SYS_THREAD_CREATE,
-	                         KAOS_SYS_THREAD_START, KAOS_SYS_THREAD_INFO, KAOS_SYS_DOMAIN_INFO,
-	                         KAOS_SYS_LOG_WRITE, KAOS_SYS_SCHED, KAOS_SYS_THREAD_CTL}) {
+	for (const uint64_t n :
+	     {KAOS_SYS_CAP_CLOSE, KAOS_SYS_CAP_ATTENUATE, KAOS_SYS_CAP_COPY, KAOS_SYS_CAP_INFO,
+	      KAOS_SYS_SCHED_CREATE, KAOS_SYS_THREAD_CREATE, KAOS_SYS_THREAD_START,
+	      KAOS_SYS_THREAD_INFO, KAOS_SYS_DOMAIN_INFO, KAOS_SYS_DOMAIN_CREATE, KAOS_SYS_LOG_WRITE,
+	      KAOS_SYS_SCHED, KAOS_SYS_THREAD_CTL}) {
 		CHECK_MSG(ok[n] > 20, std::to_string(n).c_str());
 	}
 	(void)m.run_until([&] { return false; }, 1000); // those that were started end

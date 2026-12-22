@@ -18,6 +18,8 @@ class Report;
 
 namespace kaos::crucible {
 
+void charge_frames(u32 domain, std::int64_t n); // kspace.hpp
+
 struct KernelObjectWorld : KernelWorld {
 #if defined(KAOS_OBJECT_FLAW) // Image-flaw-pins: the self-test's control
 	static constexpr object::PinFlaws pin_flaws{.free_ignoring_pins = true};
@@ -25,6 +27,7 @@ struct KernelObjectWorld : KernelWorld {
 	static u64 table_frame_alloc() { return frame_alloc(true); }
 	static void* table_frame(u64 pfn) { return phys_to_virt(mem::pa_of(u32(pfn))); }
 	static void table_frame_free(u64 pfn) { frame_free(u32(pfn)); }
+	static void table_frame_charge(u32 domain, std::int64_t n) { charge_frames(domain, n); }
 	static u64 pin_limit() { return g_pin_limit; }
 	static u32 core() { return u32(this_core().index); }
 	static void spin() { poll_remote_work(); } // a ticket lock's wait

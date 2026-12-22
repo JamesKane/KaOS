@@ -210,9 +210,10 @@ struct Bench {
 				why = "a page is mapped that no mapping has";
 				return false;
 			}
-			if (d.frames_used != d.space.tables + table + owned[index(i)]) {
+			const uint64_t want = d.space.tables + table + d.table.leaves + 1 + owned[index(i)];
+			if (d.frames_used != want) {
 				why = "frames_used " + std::to_string(d.frames_used) + " is not " +
-				      std::to_string(d.space.tables + table + owned[index(i)]);
+				      std::to_string(want);
 				return false;
 			}
 		}

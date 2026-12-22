@@ -496,6 +496,7 @@ target_link_libraries(kaos_core_host INTERFACE kaos_crucible_host kaos_memory ka
 kaos_add_ktest(threads_test SOURCES ${S}/tests/host/core/threads_test.cpp LIBS kaos_core_host LABELS h1)
 foreach(c "carry;KAOS_LOCK_FLAW_CARRY;ticket;wrap;the served half carried into the tickets"
           "self-ref;KAOS_THREADS_FLAW_NO_SELF_REF;threads;runs_without_handles;the thread died with its last handle"
+          "child-of-dying;KAOS_THREADS_FLAW_CHILD_OF_DYING;threads;domain_tree;a child of a dying domain"
           "dying;KAOS_THREADS_FLAW_JOIN_DYING;threads;dying_domain;a thread joined a dying domain")
   list(POP_FRONT c name def suite case regex)
   add_executable(threads_test_flaw_${name} ${S}/tests/host/core/threads_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
@@ -508,6 +509,11 @@ endforeach()
 # ---- M5.calls: the calls on Crucible-Host (LLD-02.1 §2.3, §8). ----
 kaos_add_ktest(calls_test SOURCES ${S}/tests/host/core/calls_test.cpp LIBS kaos_core_host LABELS h1)
 target_compile_definitions(calls_test PRIVATE KAOS_ABI_TESTS="${S}/tests/abi")
+add_executable(calls_test_flaw_authorities ${S}/tests/host/core/calls_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+target_link_libraries(calls_test_flaw_authorities PRIVATE kaos_ktest kaos_core_host)
+target_compile_definitions(calls_test_flaw_authorities PRIVATE KAOS_ABI_TESTS="${S}/tests/abi" KAOS_CALLS_FLAW_KEEPS_AUTHORITIES=1)
+add_test(NAME calls_test.control-authorities COMMAND $<TARGET_FILE:calls_test_flaw_authorities> --suite calls --case domain_create)
+set_tests_properties(calls_test.control-authorities PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "a child with an authority its maker lacks")
 
 # ---- M6.objects: memory objects, mappings and faults on Crucible-Host (LLD-02.4 §8.1). ----
 kaos_add_ktest(vm_test SOURCES ${S}/tests/host/core/vm_test.cpp LIBS kaos_core_host LABELS h1)

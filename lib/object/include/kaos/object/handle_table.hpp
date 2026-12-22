@@ -77,11 +77,13 @@ struct CapTable {
 	u64 dir = 0;
 	u16 free_head = 0, free_tail = 0; // the FIFO of free slots, linked through w3
 	u16 leaves = 0;
+	u32 domain = 0;           // whose frames these are, once it is made; 0: nobody's
 	alignas(64) u64 lock = 0; // rank 30 (§7.1); a World lock word
 };
 
-// The frames a table is built of. The kernel's world takes a zeroed frame charged to the
-// domain's frame budget (LLD-02.4) and reaches it through the direct map; 0: none.
+// The frames a table is built of. The kernel's world takes a zeroed frame and reaches it through
+// the direct map; 0: none. A world with table_frame_charge(domain, n) is told what a named
+// domain's table takes and gives back (LLD-02.4 §4.14).
 template <class W>
 concept TableWorld = sync::World<W> && requires(u64 frame) {
 	{ W::table_frame_alloc() } -> std::same_as<u64>;
@@ -100,6 +102,15 @@ template <class W> consteval u64 slot_gen_max_of()
 }
 
 namespace detail {
+
+template <TableWorld W> void charge_frames(const CapTable& t, std::int64_t n)
+{
+	if constexpr (requires { W::table_frame_charge(t.domain, n); }) {
+		if (t.domain != 0) {
+			W::table_frame_charge(t.domain, n);
+		}
+	}
+}
 
 template <TableWorld W> TableSlot* slot_ptr(const CapTable& t, u32 s)
 {
@@ -143,6 +154,7 @@ template <TableWorld W> u32 pop_free(CapTable& t, bool& full)
 		auto* d = static_cast<u64*>(W::table_frame(t.dir));
 		W::store(&d[t.leaves], f, Order::release); // lock-free readers find the leaf from here
 		t.leaves++;
+		charge_frames<W>(t, 1);
 		for (u32 i = first == 0 ? 1 : 0; i < kLeafSlots; i++) {
 			const u32 s = first + i;
 			if (t.free_tail) {
@@ -217,6 +229,7 @@ template <TableWorld W> void table_release(CapTable& t)
 		W::table_frame_free(W::load(&d[i], Order::relaxed));
 	}
 	W::table_frame_free(t.dir);
+	detail::charge_frames<W>(t, -(std::int64_t{t.leaves} + 1));
 	t = CapTable{};
 }
 

@@ -19,87 +19,16 @@
 using namespace p1;
 namespace bootfs = kaos::bootfs;
 
-extern "C" {
-u64 __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
-[[noreturn]] void __stack_chk_fail()
-{
-	Line() << "init: stack smashed selftest=FAIL";
-	exit(1);
-}
-void _start();
-void try_clean();
-void try_flush();
-void try_inval();
-void try_zero();
-void try_store();
-void try_load();
-void try_jump();
-u64 leaf(u64);
-}
+const char* const p1::kProgram = "init";
 
 namespace {
 
-static_assert(KAOS_SYS_THREAD_EXIT == 12); // start.S
-constexpr u64 kPage = KAOS_PAGE_SIZE;
 constexpr u32 kReadRights = u32{KAOS_RIGHT_GRANT} | KAOS_RIGHT_INSPECT | KAOS_RIGHT_MAP_READ;
 
-const kaos_start_info* g_start;
-const kaos_support_page* g_support;
-u32 g_bad;
 u64 g_data = 0x0123'4567'89AB'CDEF; // in the file
 u64 g_bss[3 * kPage / 8];           // not
 
-void check(bool ok, const char* what)
-{
-	if (!ok) {
-		g_bad++;
-		Line() << "init: wrong: " << what;
-	}
-}
-
-u64 map(kaos_handle_t memory, u64 first, u64 pages, u32 prot)
-{
-	const kaos_sysret r = call(KAOS_SYS_VM_MAP, g_start->domain, memory, first, pages, 0, prot);
-	return r.status == KAOS_OK ? r.r1 : 0;
-}
-template <class T> const T* view(kaos_handle_t memory, u64 pages)
-{
-	const u64 va = map(memory, 0, pages, KAOS_PROT_READ);
-	if (va == 0) {
-		Line() << "init: a start handle cannot be mapped selftest=FAIL";
-		exit(1);
-	}
-	return reinterpret_cast<const T*>(va);
-}
-// Does a thread that runs `body(a0)` get past it?
-bool survives(void (*body)(), u64 a0)
-{
-	kaos_thread_args args{};
-	args.sched = g_start->sched;
-	args.pc = reinterpret_cast<u64>(body);
-	args.arg0 = a0;
-	const kaos_sysret t =
-	    call(KAOS_SYS_THREAD_CREATE, g_start->domain, reinterpret_cast<u64>(&args));
-	kaos_thread_info info{};
-	bool ok = t.status == KAOS_OK && call(KAOS_SYS_THREAD_START, t.r1).status == KAOS_OK;
-	while (ok && info.state != KAOS_THREAD_EXITED) {
-		(void)call(KAOS_SYS_SCHED, KAOS_SCHED_OP_YIELD);
-		ok = call(KAOS_SYS_THREAD_INFO, t.r1, reinterpret_cast<u64>(&info)).status == KAOS_OK;
-	}
-	check(ok && (info.exit_code == 1 || info.exit_code == -1), "a thread");
-	(void)call(KAOS_SYS_CAP_CLOSE, t.r1);
-	return info.exit_code == 1;
-}
-
 // ---- LLD-02.1 §4.8 ----------------------------------------------------------------------------
-
-u64 handle(kaos_handle_t h, u32 kind, u32 rights, const char* what)
-{
-	kaos_cap_info i{};
-	const bool ok = call(KAOS_SYS_CAP_INFO, h, reinterpret_cast<u64>(&i)).status == KAOS_OK;
-	check(ok && i.kind == kind && i.rights == rights, what);
-	return i.aux0;
-}
 
 void check_start(u64 others)
 {
@@ -160,7 +89,7 @@ void check_memories()
 	      "the devicetree");
 
 	// The seed: taken, and overwritten.
-	const u64 at = map(g_start->entropy, 0, 1, u32{KAOS_PROT_READ} | KAOS_PROT_WRITE);
+	const u64 at = map(g_start->entropy, 0, 1, kReadWrite);
 	check(at != 0, "the entropy page's mapping");
 	if (at != 0) {
 		auto& e = *reinterpret_cast<kaos_entropy_page*>(at);
