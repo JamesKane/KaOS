@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// The hardware objects' records (LLD-02.6 §3.4): leases, and the windows and lines made from them.
+// The hardware objects' records (LLD-02.6 §3.4): leases, and the windows, lines and
+// streams made from them.
 #pragma once
 
 #include "../sched/slots.hpp"
@@ -59,9 +60,10 @@ struct alignas(64) LeaseSlot {
 	sched::KTimer timer; // class Lease
 	uint64_t supply_koid[4];
 	Idx part;
-	uint32_t reserved0;
+	Idx streams; // one a device
 	kaos_lease_spec spec;
-	uint8_t reserved[416];
+	uint32_t nstreams;
+	uint8_t reserved[412];
 };
 static_assert(sizeof(LeaseSlot) == 1024 && offsetof(LeaseSlot, state) == 97 &&
               offsetof(LeaseSlot, timer) == 112);
@@ -96,6 +98,32 @@ struct alignas(64) LineObject {
 };
 static_assert(sizeof(LineObject) == 128 && offsetof(LineObject, count) == 96);
 
+// §3.1: the physical addresses a device gets at, and what it calls them.
+struct Reach {
+	uint32_t nwin;
+	uint32_t reserved;
+	kaos_reach_win win[2];
+};
+inline constexpr uint16_t kStreamDirect = 1 << 0, kStreamNoncoherent = 1 << 1; // §3.4, flags
+inline constexpr uint32_t kDirectMax = 256;                                    // a lease's streams
+
+// The stream's lock covers the table and the counts.
+struct alignas(64) StreamSlot {
+	obj::ObjectHeader header;
+	DerivedLink link;
+	uint64_t device_id;
+	uint64_t decide; // P2 (§4.8)
+	uint64_t table;  // the frame of its AttachTable, 0: nothing was ever attached
+	Reach reach;
+	Idx next_stream; // of the lease's, under its lock
+	uint16_t attaches;
+	uint16_t flags;
+	uint64_t pages_loaned;
+	uint8_t reserved[72];
+};
+static_assert(sizeof(StreamSlot) == 256 && offsetof(StreamSlot, decide) == 96 &&
+              offsetof(StreamSlot, reach) == 112);
+
 inline LeaseSlot& lease_of(obj::ObjectHeader& o)
 {
 	return reinterpret_cast<LeaseSlot&>(o);
@@ -108,10 +136,15 @@ inline LineObject& line_of(obj::ObjectHeader& o)
 {
 	return reinterpret_cast<LineObject&>(o);
 }
+inline StreamSlot& stream_of(obj::ObjectHeader& o)
+{
+	return reinterpret_cast<StreamSlot&>(o);
+}
 inline DerivedLink& link_of(obj::ObjectHeader& o)
 {
 	return window_of(o).link; // at the same place in every derived kind
 }
-static_assert(offsetof(WindowSlot, link) == offsetof(LineObject, link));
+static_assert(offsetof(WindowSlot, link) == offsetof(LineObject, link) &&
+              offsetof(WindowSlot, link) == offsetof(StreamSlot, link));
 
 } // namespace kaos::core::hw

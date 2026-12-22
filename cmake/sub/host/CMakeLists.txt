@@ -195,7 +195,8 @@ target_include_directories(model_frames PRIVATE ${S}/lib/memory/include)
 
 # LLD-02.4 §8.2's M-5 and M-6 on the frames' units, M-8 to M-10 on the kernel's Vm.
 kaos_add_model(model_units SOURCES ${S}/tests/model/mm/units.cpp LIBS kaos_sync
-  FLAWS mm.m5.flaw.unit-late mm.m5.flaw.map-unlocked mm.m6.flaw.no-undo TIMEOUT 60)
+  FLAWS mm.m5.flaw.unit-late mm.m5.flaw.map-unlocked mm.m5.loan.flaw.unlocked mm.m6.flaw.no-undo
+  TIMEOUT 60)
 target_include_directories(model_units PRIVATE ${S}/lib/memory/include)
 kaos_add_model(model_memory SOURCES ${S}/tests/model/mm/memory.cpp LIBS kaos_core_host_checked
   FLAWS mm.m8.flaw.fault-past-shrink mm.m8.unmap.flaw.cursor-stays mm.m9.flaw.early-free
@@ -638,11 +639,14 @@ foreach(c "raise-to-all;KAOS_WAIT_FLAW_RAISE_TO_ALL;raises;one raise was taken t
   set_tests_properties(wait_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
-# ---- M9.leases: leases, windows and lines (LLD-02.6 §8). ----
+# ---- M9.leases, M9.streams: leases, windows, lines and streams (LLD-02.6 §8). ----
 kaos_add_ktest(hw_test SOURCES ${S}/tests/host/core/hw_test.cpp LIBS kaos_core_host LABELS h1)
 foreach(c "clear-early;KAOS_HW_FLAW_CLEAR_EARLY;sever_many;clear with something left of it"
           "sever-once;KAOS_HW_FLAW_SEVER_ONCE;sever_many;a severed lease left something of its own"
-          "fire-unpinned;KAOS_HW_FLAW_FIRE_UNPINNED;line_destroy_race;a line was told of another's interrupt")
+          "fire-unpinned;KAOS_HW_FLAW_FIRE_UNPINNED;line_destroy_race;a line was told of another's interrupt"
+          "same-address;KAOS_HW_FLAW_SAME_ADDRESS;attach_addresses;a device was given the CPU's address"
+          "no-flush;KAOS_HW_FLAW_ATTACH_NO_FLUSH;attach_noncoherent;a device read what the attach had not written back"
+          "loan-unheld;KAOS_MEM_FLAW_LOAN_UNHELD;loans_shrink;a frame on loan went with its memory's page")
   list(POP_FRONT c name def case regex)
   add_executable(hw_test_flaw_${name} ${S}/tests/host/core/hw_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
   target_link_libraries(hw_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)

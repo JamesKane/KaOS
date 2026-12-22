@@ -222,6 +222,60 @@ template <VmPlatform P> class Vm
 		return mem::hold<F>(p) ? KAOS_OK : KAOS_LIMIT;
 	}
 	static void drop_page(Pfn p) { mem::drop<F>(p); }
+
+	// §4.16: lends pages of an object to a stream, from `first` on, holes filled: `put(i, frame)`
+	// for each, `done` of them. INVALID: past its end. BAD_ADDRESS: a hole that is its pager's to
+	// fill. OUT_OF_RANGE: a frame that is not `within` the device's reach.
+	template <class Within, class Put>
+	static uint32_t loan(MemorySlot& m, uint64_t first, uint32_t pages, Within&& within, Put&& put,
+	                     uint32_t& done)
+	{
+		const Source from(m);
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		for (done = 0; done < pages; done++) {
+			const uint64_t page = first + done;
+			if (page >= end_of(m)) {
+				return KAOS_INVALID;
+			}
+			Pfn p = lookup(m, from, page);
+			if (p == mem::kNoPfn) {
+				if (m.backing == Backing::Slice) {
+					return KAOS_REVOKED;
+				}
+				if (m.backing == Backing::Paged) {
+					return KAOS_BAD_ADDRESS;
+				}
+				p = add_page(m, page);
+				if (p == mem::kNoPfn) {
+					return KAOS_NO_MEMORY;
+				}
+			}
+			if (!within(p)) {
+				return KAOS_OUT_OF_RANGE;
+			}
+			if (!mem::loan<F>(p)) {
+				return KAOS_LIMIT;
+			}
+			m.loaned++;
+			put(done, p);
+		}
+		return KAOS_OK;
+	}
+	// The loans of `n` pages of it have ended, whether it has the pages still or not.
+	static void unloaned(const ObjRef& r, uint32_t n)
+	{
+		Pinned p;
+		if (n != 0 && pin(r, p)) {
+			MemorySlot& m = memory_of(*p.obj);
+			const ObjectGuard g(&m.header.lock, obj::kRankObject);
+			m.loaned -= n;
+		}
+	}
+	// The reference of who named it.
+	static void let_go(const ObjRef& r) { release_target(r); }
+	// A zeroed frame of a domain's that is no object's; kNoPfn: no memory.
+	static Pfn frame_take(uint32_t domain) { return Frames{domain}.take(true); }
+	static void frame_give(uint32_t domain, Pfn p) { Frames{domain}.give(p); }
 	static bool filled(const MemorySlot& m)
 	{
 		return (m.backing != Backing::Eager && m.backing != Backing::Exec) || m.resident == m.size;
@@ -823,7 +877,7 @@ template <VmPlatform P> class Vm
 		void give(Pfn p)
 		{
 			P::charge_frames(domain, -1);
-			mem::drop<F>(p);
+			mem::drop_page<F>(p);
 		}
 	};
 	using Index = mem::PageIndex<F, Frames>;

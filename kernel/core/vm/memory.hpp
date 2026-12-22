@@ -65,7 +65,7 @@ struct alignas(64) MemorySlot {
 	uint64_t op_cursor; // a walk of the mappings: the MapId of the next, 0: past the last
 	uint64_t shrink_to;
 	uint64_t resident; // pages in the index
-	uint32_t loaned;
+	uint32_t loaned;   // pages of its attachments to streams (§4.16)
 	uint32_t contig_pfn;
 	uint8_t contig_order;
 	uint8_t reserved0[7];

@@ -90,10 +90,10 @@ template <CallPlatform P> class Calls
 			Sched::block(core, t);
 			return;
 		}
-		t.step_cursor = 0;
 		if (t.step_kind != StepKind::None) { // refused before its last step
-			Vm::step_abandon(t);
+			Hw::step_abandon(t);
 		}
+		t.step_cursor = 0;
 		if (r.status == KAOS_BAD_ADDRESS && ipc::Paging<P>::retry_call(core, t, f)) {
 			return;
 		}
@@ -298,6 +298,9 @@ template <CallPlatform P> class Calls
 			} else if (r.kind == uint8_t(Kind::lease) &&
 			           find(t, a.a0, Kind::lease, KAOS_RIGHT_INSPECT, p) == Status::ok) {
 				i.aux0 = Hw::abi_state(hw::lease_of(*p.obj));
+			} else if (r.kind == uint8_t(Kind::stream) &&
+			           find(t, a.a0, Kind::stream, KAOS_RIGHT_INSPECT, p) == Status::ok) {
+				i.aux1 = Hw::stream_aux(hw::stream_of(*p.obj));
 			}
 			if (!write(a.a1, i)) {
 				return KAOS_BAD_ADDRESS;
@@ -1091,6 +1094,7 @@ template <CallPlatform P> class Calls
 			switch (a.a0) {
 			case KAOS_LEASE_OP_WINDOW:
 			case KAOS_LEASE_OP_LINE:
+			case KAOS_LEASE_OP_STREAM:
 			case KAOS_LEASE_OP_DONE:
 			case KAOS_LEASE_OP_DESTROY_DERIVED:
 				return {Kind::lease, KAOS_RIGHT_MANAGE};
@@ -1103,6 +1107,10 @@ template <CallPlatform P> class Calls
 				return {Kind::line, KAOS_RIGHT_ACK};
 			case KAOS_LEASE_OP_INFO:
 				return {Kind::line, KAOS_RIGHT_INSPECT};
+			case KAOS_LEASE_OP_ATTACH:
+			case KAOS_LEASE_OP_DETACH:
+			case KAOS_LEASE_OP_STREAM_SYNC:
+				return {Kind::stream, KAOS_RIGHT_ATTACH};
 			default:
 				return {};
 			}
@@ -1124,6 +1132,30 @@ template <CallPlatform P> class Calls
 			const uint32_t s = Hw::line(core, t.domain, p, a.a2, table(t), h);
 			return {s, h};
 		}
+		case KAOS_LEASE_OP_STREAM: {
+			const uint32_t s = Hw::stream(core, t.domain, p, a.a2, table(t), h);
+			return {s, h};
+		}
+		case KAOS_LEASE_OP_ATTACH: {
+			kaos_attach_req q{};
+			if (!read(a.a2, q) || a.a3 % 8 != 0) {
+				return KAOS_BAD_ADDRESS;
+			}
+			Pinned m;
+			if (t.step_kind == StepKind::None) {
+				if (const Status s = find(t, q.memory, Kind::memory,
+				                          uint32_t{KAOS_RIGHT_MAP_READ} | KAOS_RIGHT_MAP_WRITE, m);
+				    s != Status::ok) {
+					return s;
+				}
+			}
+			const uint32_t s = Hw::attach(t, p, q, m, a.a3, h);
+			return s == KAOS_OK ? Result{s, h, q.page_count} : Result{s};
+		}
+		case KAOS_LEASE_OP_DETACH:
+			return Hw::detach(t, p, a.a2);
+		case KAOS_LEASE_OP_STREAM_SYNC:
+			return Hw::stream_sync(p, a.a2, a.a3, a.a4, a.a5, t.step_cursor);
 		case KAOS_LEASE_OP_ACK:
 			return Hw::ack(p);
 		case KAOS_LEASE_OP_INFO: {
@@ -1147,6 +1179,9 @@ template <CallPlatform P> class Calls
 			Status s = find(t, a.a2, Kind::window, 0, what);
 			if (s == Status::bad_handle) {
 				s = find(t, a.a2, Kind::line, 0, what);
+			}
+			if (s == Status::bad_handle) {
+				s = find(t, a.a2, Kind::stream, 0, what);
 			}
 			return s != Status::ok ? uint32_t(s) : Hw::destroy_derived(p, what);
 		}

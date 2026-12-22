@@ -2,8 +2,8 @@
 // Copyright (c) 2026, The KaOS Authors
 //
 // Leases, windows and lines on real devices (LLD-02.6 §8.3): the clock chip's alarm through a
-// window and a line of this program's own, the UART taken from the kernel and given back, and the
-// three ways a lease ends.
+// window and a line of this program's own, the UART taken from the kernel and given back, the three
+// ways a lease ends, and pages lent to devices, one of which the caches do not see.
 #include "p1.hpp"
 
 #include <initializer_list>
@@ -24,10 +24,11 @@ constexpr u32 kRtcLine = 11, kUartLine = 10;
 constexpr u32 kVirtioMagic = 0x7472'6976;
 constexpr u32 kAlarms = 200, kWindows = 150;
 constexpr u64 kMs = 1'000'000;
+constexpr u64 kNoncoherent = 77; // lease.qtest's kaos.test.noncoherent
 
-kaos_sysret op(u64 what, u64 h = 0, u64 a2 = 0, u64 a3 = 0, u64 a4 = 0)
+kaos_sysret op(u64 what, u64 h = 0, u64 a2 = 0, u64 a3 = 0, u64 a4 = 0, u64 a5 = 0)
 {
-	return call(KAOS_SYS_LEASE, what, h, a2, a3, a4);
+	return call(KAOS_SYS_LEASE, what, h, a2, a3, a4, a5);
 }
 kaos_handle_t made(const kaos_sysret& r, const char* what)
 {
@@ -252,6 +253,67 @@ void many()
 	close(l);
 }
 
+// This domain's frames once the reclaim thread has given back what it is going to: the same count
+// for 20 ms.
+u64 settled()
+{
+	u64 frames = frames_used();
+	for (u64 since = Watch::now_ns(); Watch::now_ns() - since < 20 * kMs; yield()) {
+		if (const u64 now = frames_used(); now != frames) {
+			frames = now;
+			since = Watch::now_ns();
+		}
+	}
+	return frames;
+}
+
+// Pages on loan: their addresses, a memory cut to nothing under its loan, and a lease that ends
+// with one. No device is told of them.
+void loans()
+{
+	constexpr u32 kPages = 40;
+	static u64 at[kPages];
+	const kaos_handle_t l = root();
+	for (const u64 device : {u64{5}, kNoncoherent}) {
+		const kaos_handle_t s = made(op(KAOS_LEASE_OP_STREAM, l, device), "a stream");
+		kaos_cap_info i{};
+		(void)call(KAOS_SYS_CAP_INFO, s, reinterpret_cast<u64>(&i));
+		const bool coherent = (i.aux1 & KAOS_STREAM_AUX1_COHERENT) != 0;
+		check(coherent == (device != kNoncoherent), "a stream's coherence");
+		const kaos_handle_t m =
+		    made(call(KAOS_SYS_MEM_CREATE, kPages, KAOS_MEM_RESIZABLE, kPages), "a memory to lend");
+		const kaos_attach_req q{
+		    .memory = m, .first_page = 0, .page_count = kPages, .direction = 3, .reserved = 0};
+		const kaos_sysret a =
+		    op(KAOS_LEASE_OP_ATTACH, s, reinterpret_cast<u64>(&q), reinterpret_cast<u64>(at));
+		if (!coherent && g_support->cbom_block_size == 0) {
+			is(a, KAOS_UNSUPPORTED, "an attach nobody can maintain");
+			close(m);
+			continue;
+		}
+		check(a.status == KAOS_OK && a.r2 == kPages, "an attach");
+		for (u32 k = 0; k < kPages; k++) {
+			check(at[k] >= kRam && at[k] % kPage == 0 && (k == 0 || at[k] != at[k - 1]),
+			      "a device address");
+		}
+		for (const u64 way : {1, 2, 3}) {
+			is(op(KAOS_LEASE_OP_STREAM_SYNC, s, a.r1, 100, (kPages - 1) * kPage, way), KAOS_OK,
+			   "a STREAM_SYNC");
+		}
+		is(call(KAOS_SYS_MEM, KAOS_MEM_OP_RESIZE, m, 0), KAOS_OK, "a shrink under a loan");
+		is(op(KAOS_LEASE_OP_DETACH, s, a.r1), KAOS_OK, "a DETACH after it");
+		is(op(KAOS_LEASE_OP_DETACH, s, a.r1), KAOS_INVALID, "a second DETACH");
+		is(call(KAOS_SYS_MEM, KAOS_MEM_OP_RESIZE, m, kPages), KAOS_OK, "its growth again");
+		is(op(KAOS_LEASE_OP_ATTACH, s, reinterpret_cast<u64>(&q), reinterpret_cast<u64>(at)),
+		   KAOS_OK, "a loan that stays");
+		close(m);
+	}
+	const Watch w(l, KAOS_WS_CLEAR);
+	is(op(KAOS_LEASE_OP_DONE, l), KAOS_OK, "DONE with pages on loan");
+	check(w.next(1000 * kMs) == KAOS_WS_CLEAR, "loans keep a lease from its end");
+	close(l);
+}
+
 } // namespace
 
 extern "C" [[noreturn]] void p1_main(const kaos_start_info* start, const kaos_support_page* support,
@@ -264,9 +326,11 @@ extern "C" [[noreturn]] void p1_main(const kaos_start_info* start, const kaos_su
 	console();
 	ends();
 	many();
-	const u64 frames = frames_used();
+	loans();
+	const u64 frames = settled();
 	many();
-	check(frames_used() == frames, "frames are left behind");
+	loans();
+	check(settled() == frames, "frames are left behind");
 	Line() << "lease: alarms=" << fired << " selftest=" << (g_bad != 0 ? "FAIL" : "ok");
 	exit(g_bad);
 }

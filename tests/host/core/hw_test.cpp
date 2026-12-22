@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// Leases, windows and lines on Crucible-Host (LLD-02.6 §8), on ipc_test's rig: threads in domains
-// of their own, one call at a time. Every case ends with every slot and frame back.
+// Leases, windows, lines and streams on Crucible-Host (LLD-02.6 §8), on ipc_test's rig: threads in
+// domains of their own, one call at a time. Every case ends with every slot and frame back.
 #include "ipc_rig.hpp"
 
 namespace {
@@ -10,6 +10,7 @@ namespace {
 using core::hw::LeaseState;
 
 constexpr uint64_t kEvents = 0x20'0000'0000, // out of vm_map's way
+    kReq = kEvents + 0x10'0000,              // an attach request, and after it the addresses
     kVa = 0x4000'0000;
 constexpr uint64_t kPage = 4096;
 constexpr uint64_t kMmio = 0x4000'0000; // nothing of the machine's is there
@@ -38,6 +39,8 @@ struct HwRig : Rig {
 			d = &core::object::domain_of(*named(handles.back()));
 			events = reinterpret_cast<const kaos_wait_event*>(
 			    m.phys(k.map_page(*d, kEvents, sv::ProtR | sv::ProtW) << 12, 4096));
+			at_req = reinterpret_cast<kaos_attach_req*>(
+			    m.phys(k.map_page(*d, kReq, sv::ProtR | sv::ProtW) << 12, 4096));
 		});
 		Party& p = party(d);
 		self = give(p, d->header, kAll);
@@ -87,6 +90,33 @@ struct HwRig : Rig {
 	{
 		const Answer a = run(p, user_call(KAOS_SYS_WAITSET_WAIT, set, kEvents, 8, 1));
 		return a.status == KAOS_OK && a.r1 == 1 ? events->bits : 0;
+	}
+	// ---- Streams: `at_req` is the driver's page of its requests.
+	kaos_attach_req* at_req = nullptr;
+	static constexpr uint64_t kOut = kReq + 64;
+	uint64_t address(uint64_t i) const { return reinterpret_cast<const uint64_t*>(at_req + 2)[i]; }
+	Answer attach(Party& p, uint64_t s, uint64_t memory, uint64_t first, uint64_t pages,
+	              uint32_t direction = 3, uint64_t out = kOut)
+	{
+		*at_req = {.memory = memory,
+		           .first_page = first,
+		           .page_count = pages,
+		           .direction = direction,
+		           .reserved = 0};
+		return run(p, op(KAOS_LEASE_OP_ATTACH, s, kReq, out));
+	}
+	uint64_t pages_of(Party& p, uint64_t pages, uint64_t flags = 0, uint64_t max = 0)
+	{
+		return run(p, user_call(KAOS_SYS_MEM_CREATE, pages, flags, max)).r1;
+	}
+	mem::Pfn frame(Party& p, uint64_t memory, uint64_t page)
+	{
+		return HostKernel::Vm::page_at(core::vm::memory_of(*named(memory, &p.d->table)), page);
+	}
+	static uint32_t loans(mem::Pfn p) { return mem::meta<HostKernel::FrameWorld>(p).dma_loans; }
+	core::hw::StreamSlot& stream(Party& p, uint64_t s)
+	{
+		return core::hw::stream_of(*named(s, &p.d->table));
 	}
 	void reclaim()
 	{
@@ -519,4 +549,225 @@ KAOS_HOST_TEST(hw, domains_end, MachineBuilder::qemu_virt().cores(1))
 	CHECK(r.mapped(q, there, 600) == 0 && r.astray(p, va, kMmio, 600) == 0);
 	CHECK(core::hw::window_of(*r.named(w, &p.d->table)).maps == 1);
 	CHECK(r.all_back()); // with the lease held
+}
+
+// §4.7: the addresses are the device's: a page is found in the window of the reach that has it, and
+// one in neither leaves nothing on loan.
+KAOS_HOST_TEST(hw, attach_addresses, MachineBuilder::qemu_virt().cores(1))
+{
+	HwRig r(m);
+	Party& p = r.driver();
+	const uint64_t l = r.lease(p), mem = r.pages_of(p, 3, KAOS_MEM_EAGER);
+	std::array<uint64_t, 3> pa{};
+	for (uint32_t i = 0; i < 3; i++) {
+		pa[i] = mem::pa_of(r.frame(p, mem, i));
+	}
+	r.k.reach = {.nwin = 2,
+	             .reserved = 0,
+	             .win = {{pa[0], pa[0] + kPage - 1, 0}, {pa[1], pa[1] + kPage - 1, 0x8000'0000}}};
+	const uint64_t s = r.run(p, op(KAOS_LEASE_OP_STREAM, l, 7)).r1;
+	const Answer a = r.attach(p, s, mem, 0, 2);
+	CHECK(a.status == KAOS_OK && a.r2 == 2);
+	CHECK(r.address(0) == pa[0]);
+	CHECK_MSG(r.address(1) == pa[1] - 0x8000'0000, "a device was given the CPU's address");
+	CHECK(r.attach(p, s, mem, 0, 3).status == KAOS_OUT_OF_RANGE);
+	CHECK(r.loans(r.frame(p, mem, 0)) == 1 && r.loans(r.frame(p, mem, 1)) == 1 &&
+	      r.loans(r.frame(p, mem, 2)) == 0);
+	CHECK(r.stream(p, s).attaches == 1 && r.stream(p, s).pages_loaned == 2);
+	CHECK(r.all_back());
+}
+
+// §6's rows for streams, and the steps of an attachment larger than one.
+KAOS_HOST_TEST(hw, attach_table, MachineBuilder::qemu_virt().cores(1))
+{
+	HwRig r(m);
+	Party& p = r.driver();
+	const uint64_t l = r.lease(p);
+	const auto is = [&](const Answer& a, uint64_t want, const char* what) {
+		CHECK_MSG(a.status == want, what);
+		return a.r1;
+	};
+	const uint64_t s = is(r.run(p, op(KAOS_LEASE_OP_STREAM, l, 1)), KAOS_OK, "a stream");
+	is(r.run(p, op(KAOS_LEASE_OP_STREAM, l, 1)), KAOS_BUSY, "one more of the device");
+	is(r.run(p, op(KAOS_LEASE_OP_STREAM, l, 2)), KAOS_OK, "another device's");
+	const uint64_t mem = r.pages_of(p, 300); // of holes
+	is(r.attach(p, s, mem, 0, 0), KAOS_INVALID, "no pages");
+	is(r.attach(p, s, mem, 0, 513), KAOS_INVALID, "too many pages");
+	is(r.attach(p, s, mem, 0, 1, 0), KAOS_INVALID, "no direction");
+	is(r.attach(p, s, mem, 0, 1, 4), KAOS_INVALID, "a direction that is none");
+	is(r.attach(p, s, mem, 299, 2), KAOS_INVALID, "past the memory's end");
+	is(r.attach(p, s, mem, ~uint64_t{0}, 2), KAOS_INVALID, "far past it");
+	is(r.attach(p, s, l, 0, 1), KAOS_BAD_HANDLE, "a lease is no memory");
+	is(r.attach(p, s, mem, 0, 1, 3, 8), KAOS_BAD_ADDRESS, "addresses to nowhere");
+	const uint64_t ro = r.give(p, *r.named(mem, &p.d->table), KAOS_RIGHT_MAP_READ);
+	is(r.attach(p, s, ro, 0, 1), KAOS_NO_RIGHTS, "memory without the right to write");
+	is(r.run(p, op(KAOS_LEASE_OP_ATTACH, s, 8, r.kOut)), KAOS_BAD_ADDRESS, "a request nowhere");
+	// The addresses run off their page at the third step: the first two steps' loans end.
+	const uint64_t edge = kReq + kPage - 40 * sizeof(uint64_t);
+	is(r.attach(p, s, mem, 0, 100, 3, edge), KAOS_BAD_ADDRESS, "half the addresses to nowhere");
+	uint32_t left = 0;
+	for (uint32_t i = 0; i < 100; i++) {
+		const mem::Pfn f = r.frame(p, mem, i);
+		left += f != mem::kNoPfn ? r.loans(f) : 0;
+	}
+	CHECK_MSG(left == 0 && r.stream(p, s).attaches == 0, "a refused attachment left loans");
+
+	const uint64_t id = is(r.attach(p, s, mem, 10, 290), KAOS_OK, "many steps' pages");
+	for (uint32_t i = 0; i < 290; i++) {
+		REQUIRE(r.address(i) == mem::pa_of(r.frame(p, mem, 10 + i)));
+		CHECK(r.loans(r.frame(p, mem, 10 + i)) == 1);
+	}
+	is(r.run(p, op(KAOS_LEASE_OP_DETACH, s, id + 1)), KAOS_INVALID, "an id that is none");
+	is(r.run(p, op(KAOS_LEASE_OP_DETACH, s, id)), KAOS_OK, "a detach");
+	is(r.run(p, op(KAOS_LEASE_OP_DETACH, s, id)), KAOS_INVALID, "a second one");
+	CHECK(r.loans(r.frame(p, mem, 10)) == 0 && r.stream(p, s).pages_loaned == 0);
+	const uint64_t next = is(r.attach(p, s, mem, 0, 1), KAOS_OK, "the record again");
+	CHECK(next != id && (next & 0xFF) == (id & 0xFF));
+	is(r.run(p, op(KAOS_LEASE_OP_DETACH, s, id)), KAOS_INVALID, "the old id");
+	// Every record, then one more.
+	uint64_t third = 0;
+	for (uint32_t i = 1; i < core::hw::kAttachMax; i++) {
+		const uint64_t h = is(r.attach(p, s, mem, i, 1), KAOS_OK, "up to the limit");
+		third = i == 3 ? h : third;
+	}
+	is(r.attach(p, s, mem, 0, 1), KAOS_LIMIT, "one past the limit");
+	is(r.run(p, op(KAOS_LEASE_OP_DETACH, s, third)), KAOS_OK, "one of them back");
+	is(r.attach(p, s, mem, 0, 1), KAOS_OK, "and one in its place");
+	// The pool: 32 times 512 pages.
+	const uint64_t s2 = is(r.run(p, op(KAOS_LEASE_OP_STREAM, l, 3)), KAOS_OK, "a third stream");
+	const uint64_t big = r.pages_of(p, 512);
+	for (uint32_t i = 0; i < 32; i++) {
+		is(r.attach(p, s2, big, 0, 500), KAOS_OK, "up to the pool's end");
+	}
+	is(r.attach(p, s2, big, 0, 500), KAOS_LIMIT, "past the pool's end");
+	is(r.attach(p, s2, big, 0, 384), KAOS_OK, "what is left of it");
+	is(r.attach(p, s2, big, 0, 1), KAOS_LIMIT, "nothing is");
+	CHECK(r.loans(r.frame(p, big, 0)) == 33 && r.stream(p, s2).pages_loaned == 16384);
+	// A stream that ends with all that: its loans end with it, and so do the first one's.
+	is(r.run(p, op(KAOS_LEASE_OP_DESTROY_DERIVED, l, s2)), KAOS_OK, "the stream's end");
+	r.reclaim();
+	CHECK(r.loans(r.frame(p, big, 0)) == 0 && r.loans(r.frame(p, mem, 0)) == 2);
+	is(r.run(p, op(KAOS_LEASE_OP_STREAM, l, 3)), KAOS_OK, "its device again");
+	is(r.run(p, op(KAOS_LEASE_OP_DONE, l)), KAOS_OK, "the lease's end");
+	r.reclaim();
+	CHECK(r.state(p, l) == LeaseState::Clear && r.loans(r.frame(p, mem, 0)) == 0);
+	is(r.attach(p, s, mem, 0, 1), KAOS_REVOKED, "an attach after it");
+	CHECK(r.all_back());
+}
+
+// A lease that is asked to end: nothing new, and its holder takes its pages back.
+KAOS_HOST_TEST(hw, detach_quiescing, MachineBuilder::qemu_virt().cores(1))
+{
+	HwRig r(m);
+	Party& p = r.driver();
+	const uint64_t l = r.lease(p), mem = r.pages_of(p, 40);
+	const uint64_t s = r.run(p, op(KAOS_LEASE_OP_STREAM, l, 1)).r1;
+	const uint64_t id = r.attach(p, s, mem, 0, 40).r1;
+	CHECK(r.run(p, op(KAOS_LEASE_OP_END, l)).status == KAOS_BUSY);
+	CHECK(r.attach(p, s, mem, 0, 1).status == KAOS_REVOKED);
+	CHECK(r.run(p, op(KAOS_LEASE_OP_STREAM_SYNC, s, id, 0, 1)).status != KAOS_OK);
+	CHECK(r.run(p, op(KAOS_LEASE_OP_DETACH, s, id)).status == KAOS_OK);
+	CHECK(r.loans(r.frame(p, mem, 0)) == 0);
+	CHECK(r.all_back());
+}
+
+// D-71 (LLD-02.4 §8 "Shrink"): pages on loan, and their memory cut to nothing. The device has the
+// frames until the loan ends.
+KAOS_HOST_TEST(hw, loans_shrink, MachineBuilder::qemu_virt().cores(1))
+{
+	HwRig r(m);
+	Party& p = r.driver();
+	const uint64_t s = r.run(p, op(KAOS_LEASE_OP_STREAM, r.lease(p), 1)).r1;
+	const uint64_t mem = r.pages_of(p, 40, KAOS_MEM_RESIZABLE, 40);
+	std::array<mem::Pfn, 40> f{};
+	const uint64_t id = r.attach(p, s, mem, 0, 40).r1;
+	for (uint32_t i = 0; i < 40; i++) {
+		f[i] = r.frame(p, mem, i);
+	}
+	const uint64_t out = r.k.frames_out;
+	CHECK(r.run(p, user_call(KAOS_SYS_MEM, KAOS_MEM_OP_RESIZE, mem, 0)).status == KAOS_OK);
+	uint32_t draining = 0;
+	for (const mem::Pfn x : f) {
+		draining += mem::meta<HostKernel::FrameWorld>(x).state == mem::FrameState::Draining &&
+		            mem::sharers<HostKernel::FrameWorld>(x) == 1;
+	}
+	CHECK_MSG(draining == 40, "a frame on loan went with its memory's page");
+	CHECK(r.k.frames_out + 1 >= out); // the index's own at most
+	const uint64_t before = r.k.frames_out;
+	CHECK(r.run(p, op(KAOS_LEASE_OP_DETACH, s, id)).status == KAOS_OK);
+	CHECK(before - r.k.frames_out == 40);
+	// The same with the memory's end instead.
+	const uint64_t gone = r.pages_of(p, 20);
+	const uint64_t id2 = r.attach(p, s, gone, 0, 20).r1;
+	CHECK(r.run(p, destroy(gone)).status == KAOS_OK);
+	r.reclaim();
+	const uint64_t kept = r.k.frames_out;
+	CHECK(r.run(p, op(KAOS_LEASE_OP_DETACH, s, id2)).status == KAOS_OK);
+	CHECK(kept - r.k.frames_out == 20);
+	CHECK(r.all_back());
+}
+
+// A device whose accesses the caches do not see (LLD-01.8 §4.8's model of one).
+KAOS_HOST_TEST(hw, attach_noncoherent, MachineBuilder::qemu_virt().cores(1))
+{
+	HwRig r(m);
+	r.k.noncoherent = 5;
+	Party& p = r.driver();
+	const uint64_t s = r.run(p, op(KAOS_LEASE_OP_STREAM, r.lease(p), 5)).r1;
+	const uint64_t mem = r.pages_of(p, 2, KAOS_MEM_EAGER);
+	crucible::cache::set_facts({});
+	CHECK(r.attach(p, s, mem, 0, 2).status == KAOS_UNSUPPORTED);
+	crucible::cache::set_facts({.cbom_block = 64});
+	host::DmaModel& d = m.dma();
+	const uint64_t a = mem::pa_of(r.frame(p, mem, 0)), b = mem::pa_of(r.frame(p, mem, 1));
+	for (const uint64_t pa : {a, b}) {
+		d.declare_noncoherent(pa, kPage);
+		d.cpu_write(pa, kPage); // the zeroes, or the program's data
+	}
+	const uint64_t id = r.attach(p, s, mem, 0, 2).r1;
+	crucible::dma_fence(); // the driver's, before it tells the device
+	d.device_read(a, kPage);
+	CHECK_MSG(d.violations().empty(), "a device read what the attach had not written back");
+	d.device_write(b, kPage);
+	// A look at what the device wrote, then more of it: SYNC between.
+	const auto maintain = [&](uint64_t offset, uint64_t length, uint64_t way) {
+		return r
+		    .run(p,
+		         user_call(KAOS_SYS_LEASE, KAOS_LEASE_OP_STREAM_SYNC, s, id, offset, length, way))
+		    .status;
+	};
+	CHECK(maintain(kPage, kPage, KAOS_SYNC_AFTER_DEVICE_WRITE) == KAOS_OK);
+	d.cpu_read(b, kPage);
+	CHECK(maintain(kPage, kPage, KAOS_SYNC_BEFORE_DEVICE_WRITE) == KAOS_OK);
+	d.device_write(b, kPage);
+	d.cpu_write(a + 100, 8);
+	CHECK(maintain(100, 8, KAOS_SYNC_TO_DEVICE) == KAOS_OK);
+	crucible::dma_fence();
+	d.device_read(a, kPage);
+	CHECK(r.run(p, op(KAOS_LEASE_OP_DETACH, s, id)).status == KAOS_OK);
+	d.cpu_read(b, kPage);
+	CHECK(d.violations().empty());
+	for (const std::string& v : d.violations()) {
+		std::fprintf(stderr, "dma: %s\n", v.c_str());
+	}
+	// STREAM_SYNC's rows.
+	const uint64_t big = r.pages_of(p, 100);
+	const uint64_t id2 = r.attach(p, s, big, 0, 100).r1;
+	const auto row = [&](uint64_t offset, uint64_t length, uint64_t way, uint64_t want) {
+		CHECK(r.run(p, user_call(KAOS_SYS_LEASE, KAOS_LEASE_OP_STREAM_SYNC, s, id2, offset, length,
+		                         way))
+		          .status == want);
+	};
+	row(0, 100 * kPage, 1, KAOS_OK); // by steps
+	row(3, 100 * kPage - 3, 2, KAOS_OK);
+	row(0, 0, 1, KAOS_INVALID);
+	row(0, 1, 0, KAOS_INVALID);
+	row(0, 1, 4, KAOS_INVALID);
+	row(0, (2 << 20) + 1, 1, KAOS_LIMIT);
+	row(1, 100 * kPage, 1, KAOS_OUT_OF_RANGE);
+	row(~uint64_t{0}, 2, 1, KAOS_OUT_OF_RANGE);
+	CHECK(r.run(p, user_call(KAOS_SYS_LEASE, KAOS_LEASE_OP_STREAM_SYNC, s, id, 0, 1, 1)).status ==
+	      KAOS_INVALID);
+	crucible::cache::set_facts({});
+	CHECK(r.all_back());
 }

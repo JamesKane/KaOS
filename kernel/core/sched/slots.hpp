@@ -145,6 +145,8 @@ enum class StepKind : uint8_t {
 	Operate, // the step operation of a Memory
 	MapFill, // a mapping whose entries are being filled
 	MapUndo, // one that could not be
+	Attach,  // pages lent to a Stream (LLD-02.6 §4.7); step_cursor: the attachment
+	Detach,  // and taken back
 };
 
 struct alignas(64) ThreadSlot {
@@ -199,7 +201,7 @@ struct alignas(64) ThreadSlot {
 	uint64_t left_at;      // ns: when it last left a core to wait
 	uint64_t step_cursor; // a call that goes by steps (LLD-02.4 §4.7): where it is, 0: at its first
 	uint64_t step_gen;    // the object it is about; a mapping's: its address
-	uint32_t step_index;  // of that Memory
+	uint32_t step_index;  // of that object
 	StepKind step_kind;
 	uint8_t reserved3[91];
 	uint8_t reserved4[512]; // LLD-02.2, LLD-02.4

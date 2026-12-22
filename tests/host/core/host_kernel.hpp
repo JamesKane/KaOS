@@ -74,6 +74,8 @@ class HostKernel
 			const auto p = mem::Pfn(g->frame_alloc());
 			if (p != mem::kNoPfn) {
 				mem::set_counts<FrameWorld>(p, 0, 1);
+				mem::set_meta<FrameWorld>(
+				    p, {.link = 0, .dma_loans = 0, .state = mem::FrameState::Allocated, .pool = 0});
 			}
 			return p;
 		}
@@ -97,7 +99,7 @@ class HostKernel
 			}
 		}
 		static bool unmap_all(core::object::DomainSlot& d) { return Vm::teardown_step(d); }
-		static void step_abandon(core::sched::ThreadSlot& t) { Vm::step_abandon(t); }
+		static void step_abandon(core::sched::ThreadSlot& t) { Hw::step_abandon(t); }
 		static uint64_t vec_frames() { return g->vec_frames(); }
 		static obj::Kernel<W, core::object::Kinds<W>>& objects() { return g->kernel; }
 		static uint64_t context_alloc() { return g->frame_alloc(); }
@@ -250,6 +252,11 @@ class HostKernel
 		static void console_resume() { g->console_yields--; }
 		static uint64_t lease_quiesce_ns() { return g->quiesce_ns; }
 		static void platform_fb(kaos_platform_fb&) {}
+		static bool stream_facts(uint64_t device_id, core::hw::Reach& reach)
+		{
+			reach = g->reach;
+			return device_id != g->noncoherent;
+		}
 		static core::intc::Status line_bind(uint32_t s, uint32_t owner, uint64_t gen,
 		                                    uint32_t& core)
 		{
@@ -315,6 +322,8 @@ class HostKernel
 	static constexpr uint32_t kSources = 63;
 	uint64_t kernel_owned = 0x0C00'0000, console_at = 0x1000'0000, quiesce_ns = 50'000'000;
 	bool svpbmt = false;
+	core::hw::Reach reach{.nwin = 1, .reserved = 0, .win = {{0, ~uint64_t{0}, 0}, {}}};
+	uint64_t noncoherent = ~uint64_t{0}; // the device the caches do not see
 	std::atomic<int> console_yields = 0;
 	std::function<void(core::intc::LineSlot&)> before_fired; // its owner read, and not yet pinned
 

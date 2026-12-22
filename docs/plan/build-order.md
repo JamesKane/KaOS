@@ -149,7 +149,7 @@ ticked.
 | [x] | M9.facts | Boot facts for hardware objects: the kernel-owned range list, firmware-mediated ranges, the "SRST broken" quirk (an LLD-01.6 revision, then the code) | M | M1.dt | LLD-02.6 §9.1, LLD-01.6 |
 | [x] | M9.leases | Leases, windows, lines on the PLIC | L | M6.done, M3.plic, M8.signals, M9.facts, M10.panic | LLD-02.6 |
 | [x] | M9.aia | AIA: APLIC, IMSIC, MSI lines | M | M9.leases | LLD-01.4 |
-| [ ] | M9.streams | Direct streams, per-frame loans, the DMA handover | L | M9.leases, M6.faults | LLD-02.6, LLD-01.3 |
+| [x] | M9.streams | Direct streams, per-frame loans, the DMA handover | L | M9.leases, M6.faults | LLD-02.6, LLD-01.3 |
 | [ ] | M9.traps | Hardware traps | S | M9.leases, M9.facts, M10.panic | LLD-02.6 |
 | [ ] | M9.models | `hw.*` models H-3 to H-6 | M | M9.leases, B.model, M9.streams | LLD-02.6 §8.2 |
 | [ ] | M9.virtio | A virtio test driver in user space | M | M9.streams, M8.rings, M9.aia | HLD-02 §4.9 |
@@ -356,9 +356,9 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-68 | closed | M5.sched | `qemu.sched.exit-word`: `wait_for_thread` returns for an exit and for a kill (LLD-02.5 §8); exit wakes `addr_wait` waiters. Done: `qemu.addr`, `addr_test` `exit_word` | M8.addr |
 | D-69 | closed | M5.reclaim | The reclaim thread's guaranteed budget, 5 % of the core per 10 ms (LLD-02.3 §4.7, LLD-02.5 §4.8) | M11.budgets |
 | D-70 | closed | M5.first | The start test's `log_ring` handle (`kaos_start_info.log_ring`, LLD-02.1 §4.8, §8): the log ring is LLD-02.7's. Done: `qemu.init` maps and reads it | M10.panic |
-| D-71 | open | M6.faults | The host test "Shrink"'s loan half: pages loaned, shrink, loaned frames `Draining`, freed at unloan (LLD-02.4 §8) | M9.streams |
+| D-71 | closed | M6.faults | The host test "Shrink"'s loan half: pages loaned, shrink, loaned frames `Draining`, freed at unloan (LLD-02.4 §8) | M9.streams |
 | D-72 | closed | M6.faults | The host test "Sealed after destroy": kill A (LLD-02.4 §8); needs the domain reap | M11.death |
-| D-73 | open | M6.models | M-5's loan-end leg (LLD-02.4 §8.2) | M9.streams |
+| D-73 | closed | M6.models | M-5's loan-end leg (LLD-02.4 §8.2) | M9.streams |
 | D-74 | closed | M6.done | The QEMU test "Ring between domains on sealed memory, then kill the owner" (LLD-02.4 §8.3); needs rings and the reap | M11.death |
 | D-75 | closed | M7.done | The QEMU test "Faults": a client faulting with a fault endpoint bound, verdict `RESUME` (LLD-02.2 §8) | M10.debug |
 | D-76 | closed | M7.done | The QEMU test "Deaths"' kill of the server mid-call (LLD-02.2 §8); needs the reap | M11.death |

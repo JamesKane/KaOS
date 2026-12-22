@@ -233,7 +233,7 @@ struct Rig {
 		     {obj::Kind::thread, obj::Kind::sched_context, obj::Kind::domain, obj::Kind::memory,
 		      obj::Kind::endpoint, obj::Kind::badge, obj::Kind::signal, obj::Kind::wait_set,
 		      obj::Kind::registration, obj::Kind::doorbell, obj::Kind::lease, obj::Kind::window,
-		      obj::Kind::line}) {
+		      obj::Kind::line, obj::Kind::stream}) {
 			if (k.slots_out(kind) != 0) {
 				std::fprintf(stderr, "kind %u: %u slots out\n", uint32_t(kind), k.slots_out(kind));
 				ok = false;

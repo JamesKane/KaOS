@@ -5,7 +5,9 @@
 //
 // mm.m5: one frame, held by an object and mapped once. One core unmaps it, one maps it by a fault
 // and unmaps it again, one takes it out of the object: it is freed once, when no count is left,
-// and nobody reaches it after that. (The end of a loan is the fourth leg: D-73.)
+// and nobody reaches it after that.
+// mm.m5.loan: the same frame, on loan and mapped by nobody. One core ends the loan, one lends it
+// again and ends that, one takes it out of the object.
 // mm.m6: three cores add at a count's limit: a refused add leaves nothing behind.
 #include "../harness.hpp"
 #include "kaos/check/checked_world.hpp"
@@ -115,6 +117,49 @@ template <Fault F> bool map_it()
 	return mapped;
 }
 
+template <Fault F> Result m5_loan()
+{
+	using W = World;
+	Model m = model("mm.m5.loan");
+	m.reset = [] {
+		start(0, 2);
+		g_mem.record.dma_loans = 1;
+	};
+	m.threads = {[] { mem::unloan<W>(kPage); },
+	             [] {
+		             W::lock(&g_mem.lock);
+		             const Pfn p = g_index;
+		             ck::observe(p);
+		             bool lent = p != mem::kNoPfn && F == Fault::kernel && mem::loan<W>(p);
+		             W::unlock(&g_mem.lock);
+		             if (p != mem::kNoPfn && F == Fault::map_unlocked) {
+			             lent = mem::loan<W>(p);
+		             }
+		             if (lent) {
+			             (void)W::frame(kPage); // the device's use of it
+			             mem::unloan<W>(kPage);
+		             }
+	             },
+	             [] {
+		             W::lock(&g_mem.lock);
+		             g_index = mem::kNoPfn;
+		             mem::drop_page<W>(kPage);
+		             W::unlock(&g_mem.lock);
+	             }};
+	m.final = [](std::span<const bool> done,
+	             std::span<const std::int64_t>) -> std::optional<std::string> {
+		if (!all(done)) {
+			return "a thread never finished";
+		}
+		if (g_freed != 1 || ck::peek(&g_mem.record) != 0 ||
+		    mem::Meta::unpack(ck::peek(&g_mem.record.link)).dma_loans != 0) {
+			return "the frame was not freed, or counts are left";
+		}
+		return std::nullopt;
+	};
+	return ck::check(m);
+}
+
 template <Fault F> Result m5()
 {
 	using W = World;
@@ -190,6 +235,8 @@ const Case kCases[] = {
     {"mm.m5", E::pass, m5<Fault::kernel>, nullptr, true},
     {"mm.m5.flaw.unit-late", E::flaw, m5<Fault::unit_late>, "free"},
     {"mm.m5.flaw.map-unlocked", E::flaw, m5<Fault::map_unlocked>, "free"},
+    {"mm.m5.loan", E::pass, m5_loan<Fault::kernel>, nullptr, true},
+    {"mm.m5.loan.flaw.unlocked", E::flaw, m5_loan<Fault::map_unlocked>, "free"},
     {"mm.m6", E::pass, m6<World>, nullptr, true},
     {"mm.m6.flaw.no-undo", E::flaw, m6<NoUndo>, "a refused add stayed"},
 };

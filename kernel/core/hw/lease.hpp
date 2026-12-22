@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// Leases, windows and lines (LLD-02.6 §4.1-§4.5, §4.12).
+// Leases, windows, lines and streams (LLD-02.6 §4.1-§4.7, §4.12).
 //
-// A LEASE is the right to a part of the machine, and what is made from it (a window, a line) is
-// DERIVED: it holds a reference on the lease and is on its list. A lease ends in order. Its holder
-// is asked (Quiescing), then everything derived is destroyed (Severing), and when the last of it is
-// torn down, every core's TLB included, it is Clear: nothing reaches the device through it.
+// A LEASE is the right to a part of the machine, and what is made from it (a window, a line, a
+// stream) is DERIVED: it holds a reference on the lease and is on its list. A lease ends in order.
+// Its holder is asked (Quiescing), then everything derived is destroyed (Severing), and when the
+// last of it is torn down, every core's TLB included, it is Clear: nothing reaches the device
+// through it.
 //
 // SEVERING needs no thread of its own. Whoever begins it destroys the first kStepUnits objects.
 // If more are left, those go to the reclaim queue, whose thread destroys the next as it tears
@@ -21,6 +22,7 @@
 #include "../vm/vm.hpp"
 #include "../wait/wait.hpp"
 #include "slots.hpp"
+#include "stream.hpp"
 
 #include <kaos/abi/calls.h>
 #include <kaos/abi/structs.h>
@@ -29,22 +31,24 @@ namespace kaos::core::hw {
 
 // Pa: physical bytes from `pa`.
 template <class P>
-concept HwPlatform =
-    wait::WaitPlatform<P> && vm::VmPlatform<P> &&
-    requires(uint64_t pa, uint32_t s, uint64_t gen, uint32_t& core, kaos_platform_fb& fb) {
-	    // Not a page of the kernel's own, nor RAM it manages (§4.1).
-	    { P::window_allowed(pa, pa) } -> std::same_as<bool>;
-	    { P::console_covers(pa, pa) } -> std::same_as<bool>;
-	    { P::console_yield() } -> std::same_as<void>;
-	    { P::console_resume() } -> std::same_as<void>;
-	    { P::lease_quiesce_ns() } -> std::same_as<uint64_t>;
-	    { P::platform_fb(fb) } -> std::same_as<void>;
-	    // The controller's side of a line (LLD-01.4 §5.2).
-	    { P::line_bind(s, s, gen, core) } -> std::same_as<intc::Status>;
-	    { P::line_ack(s) } -> std::same_as<void>;
-	    { P::line_kill(s) } -> std::same_as<void>;
-	    { P::line_unbind(s) } -> std::same_as<void>;
-    };
+concept HwPlatform = wait::WaitPlatform<P> && vm::VmPlatform<P> &&
+                     requires(uint64_t pa, uint32_t s, uint64_t gen, uint32_t& core,
+                              kaos_platform_fb& fb, Reach& reach) {
+	                     // Not a page of the kernel's own, nor RAM it manages (§4.1).
+	                     { P::window_allowed(pa, pa) } -> std::same_as<bool>;
+	                     { P::console_covers(pa, pa) } -> std::same_as<bool>;
+	                     { P::console_yield() } -> std::same_as<void>;
+	                     { P::console_resume() } -> std::same_as<void>;
+	                     { P::lease_quiesce_ns() } -> std::same_as<uint64_t>;
+	                     { P::platform_fb(fb) } -> std::same_as<void>;
+	                     // What the device `gen` gets at; whether the caches see what it does.
+	                     { P::stream_facts(gen, reach) } -> std::same_as<bool>;
+	                     // The controller's side of a line (LLD-01.4 §5.2).
+	                     { P::line_bind(s, s, gen, core) } -> std::same_as<intc::Status>;
+	                     { P::line_ack(s) } -> std::same_as<void>;
+	                     { P::line_kill(s) } -> std::same_as<void>;
+	                     { P::line_unbind(s) } -> std::same_as<void>;
+                     };
 
 // The controls of the tests and the models.
 struct HwFlaws {
@@ -91,6 +95,9 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 	static constexpr uint32_t kLineRights =
 	    uint32_t{KAOS_RIGHT_GRANT} | KAOS_RIGHT_INSPECT | KAOS_RIGHT_WAIT | KAOS_RIGHT_ACK;
 
+	static constexpr uint32_t kStreamRights =
+	    uint32_t{KAOS_RIGHT_GRANT} | KAOS_RIGHT_INSPECT | KAOS_RIGHT_ATTACH;
+
 	static void init()
 	{
 		using K = object::Kinds<W>;
@@ -106,6 +113,8 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		    .on_kill = unlink, .teardown_small = window_quiet, .teardown_step = window_ends};
 		K::ops[kLine] = {
 		    .on_kill = line_killed, .teardown_small = nothing_waits, .teardown_step = line_ends};
+		K::ops[kStream] = {
+		    .on_kill = stream_killed, .teardown_small = stream_quiet, .teardown_step = stream_ends};
 		Wait::sources[kLease] = {
 		    .right = KAOS_RIGHT_INSPECT,
 		    .head = [](obj::ObjectHeader& o) { return &lease_of(o).watch_head; },
@@ -232,6 +241,172 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		return uint32_t(give(made, kLineRights, into, h));
 	}
 
+	static uint32_t stream(uint32_t core, uint32_t owner, const Pinned& lease, uint64_t device_id,
+	                       obj::CapTable& into, uint64_t& h)
+	{
+		Reach reach{};
+		const bool coherent = P::stream_facts(device_id, reach);
+		Pinned made;
+		if (const Status s = make<StreamSlot>(
+		        core, owner, lease, kStream, false,
+		        [&](StreamSlot& x) {
+			        x.device_id = device_id;
+			        x.reach = reach;
+			        x.flags = uint16_t(kStreamDirect | (coherent ? 0u : kStreamNoncoherent));
+		        },
+		        made, [&](LeaseSlot& l) { return enlist(l, *made.obj); });
+		    s != Status::ok) {
+			return uint32_t(s);
+		}
+		return uint32_t(give(made, kStreamRights, into, h));
+	}
+
+	// ---- Streams (§4.7) ----------------------------------------------------------------------
+
+	// ATTACH, a step at a time; `memory` is wanted for the first. The thread's step_cursor is the
+	// attachment from then on, and what is refused later is undone by step_abandon.
+	static uint32_t attach(sched::ThreadSlot& t, const Pinned& stream, const kaos_attach_req& q,
+	                       const Pinned& memory, uint64_t out, uint64_t& id)
+	{
+		StreamSlot& s = stream_of(*stream.obj);
+		if (q.page_count == 0 || q.page_count > KAOS_ATTACH_MAX_PAGES || q.direction == 0 ||
+		    q.direction > 3 || q.reserved != 0 || q.first_page > ~uint64_t{0} >> 1) {
+			return KAOS_INVALID;
+		}
+		if (state(lease_at(s.link)) != LeaseState::Held) {
+			return KAOS_REVOKED;
+		}
+		if (t.step_kind == sched::StepKind::None) {
+			if (!Attached::coherent(s) && crucible::cache::facts().cbom_block == 0) {
+				return KAOS_UNSUPPORTED; // LLD-01.3 §4.8
+			}
+			if (const Status r = k().add_ref(*memory.obj); r != Status::ok) {
+				return uint32_t(r);
+			}
+			const vm::ObjRef m{k().index_of(*memory.obj), memory.kind, {}, memory.gen};
+			if (const uint32_t r = Attached::reserve(s, m, uint32_t(q.page_count), id);
+			    r != KAOS_OK) {
+				k().release_ref(*memory.obj, memory.gen);
+				return r;
+			}
+			begin(t, sched::StepKind::Attach, stream, id);
+		}
+		id = t.step_cursor;
+		AttachRec* const r = same(t, sched::StepKind::Attach, stream)
+		                         ? Attached::find(s, id, AttachState::Making)
+		                         : nullptr;
+		Pinned m;
+		if (r == nullptr || r->pages != q.page_count) {
+			return KAOS_INVALID; // someone changed the call's arguments under it
+		}
+		if (!pin(k().header(uint8_t(obj::Kind::memory), r->memory), r->memory_gen, m)) {
+			return KAOS_REVOKED;
+		}
+		uint64_t to[kLoanStep];
+		uint32_t at = 0, n = 0;
+		if (const uint32_t e =
+		        Attached::lend_step(s, *r, vm::memory_of(*m.obj), q.first_page, to, at, n);
+		    e != KAOS_OK) {
+			return e;
+		}
+		if (!P::copy_out(out + at * sizeof(to[0]), to, n * sizeof(to[0]))) {
+			return KAOS_BAD_ADDRESS;
+		}
+		if (r->done != r->pages) {
+			return vm::kAgain;
+		}
+		Attached::publish(s, *r);
+		t.step_kind = sched::StepKind::None;
+		return KAOS_OK;
+	}
+	// DETACH, a step at a time. A lease that is asked to end waits for this, so it need not be
+	// Held.
+	static uint32_t detach(sched::ThreadSlot& t, const Pinned& stream, uint64_t id)
+	{
+		StreamSlot& s = stream_of(*stream.obj);
+		if (t.step_kind == sched::StepKind::None) {
+			if (state(lease_at(s.link)) > LeaseState::Quiescing) {
+				return KAOS_REVOKED;
+			}
+			const Guard g(&s.header.lock, obj::kRankObject);
+			AttachRec* const r = Attached::find(s, id, AttachState::Attached);
+			if (r == nullptr) {
+				return KAOS_INVALID;
+			}
+			r->state = AttachState::Ending;
+			begin(t, sched::StepKind::Detach, stream, id);
+		}
+		AttachRec* const r = same(t, sched::StepKind::Detach, stream) && id == t.step_cursor
+		                         ? Attached::find(s, id, AttachState::Ending)
+		                         : nullptr;
+		if (r == nullptr) {
+			return KAOS_INVALID;
+		}
+		if (!Attached::end_step(s, *r, true)) {
+			return vm::kAgain;
+		}
+		t.step_kind = sched::StepKind::None;
+		return KAOS_OK;
+	}
+	// STREAM_SYNC, `at` bytes of it done.
+	static uint32_t stream_sync(const Pinned& stream, uint64_t id, uint64_t offset, uint64_t length,
+	                            uint64_t direction, uint64_t& at)
+	{
+		StreamSlot& s = stream_of(*stream.obj);
+		if (length == 0 || direction < KAOS_SYNC_TO_DEVICE ||
+		    direction > KAOS_SYNC_AFTER_DEVICE_WRITE) {
+			return KAOS_INVALID;
+		}
+		if (length > KAOS_STREAM_SYNC_MAX) {
+			return KAOS_LIMIT;
+		}
+		if (state(lease_at(s.link)) != LeaseState::Held) {
+			return KAOS_REVOKED;
+		}
+		const Guard g(&s.header.lock, obj::kRankObject);
+		const AttachRec* const r = Attached::find(s, id, AttachState::Attached);
+		if (r == nullptr || at >= length) {
+			return KAOS_INVALID;
+		}
+		const uint64_t bytes = r->pages * mem::kPageSize;
+		if (offset > bytes || length > bytes - offset) {
+			return KAOS_OUT_OF_RANGE;
+		}
+		if (Attached::coherent(s)) {
+			return KAOS_OK;
+		}
+		Attached::sync_step(s, *r, offset, length, direction, at);
+		return at == length ? uint32_t{KAOS_OK} : vm::kAgain;
+	}
+	// cap_info's aux1.
+	static uint64_t stream_aux(const StreamSlot& s)
+	{
+		return uint64_t{KAOS_STREAM_AUX1_DIRECT} |
+		       (Attached::coherent(s) ? uint64_t{KAOS_STREAM_AUX1_COHERENT} : 0);
+	}
+	// What a thread's call had begun when it ended without its last step. All at once: its pages
+	// are 512 at most, and what is in them is nobody's now.
+	static void step_abandon(sched::ThreadSlot& t)
+	{
+		const sched::StepKind kind = t.step_kind;
+		if (kind != sched::StepKind::Attach && kind != sched::StepKind::Detach) {
+			Vm::step_abandon(t);
+			return;
+		}
+		t.step_kind = sched::StepKind::None;
+		Pinned p;
+		if (!pin(k().header(kStream, t.step_index), t.step_gen, p)) {
+			return; // its teardown has done it, or will
+		}
+		StreamSlot& s = stream_of(*p.obj);
+		if (AttachRec* const r = Attached::find(
+		        s, t.step_cursor,
+		        kind == sched::StepKind::Attach ? AttachState::Making : AttachState::Ending)) {
+			while (!Attached::end_step(s, *r, false)) {
+			}
+		}
+	}
+
 	// ---- Lines (§4.5) ------------------------------------------------------------------------
 
 	// What the controller claimed for the slot `l`, on the core it is routed to, with no lock held.
@@ -333,7 +508,9 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 	using Guard = obj::TicketGuard<W>;
 	static constexpr HwFlaws kFlaws = hw_flaws_of<W>();
 	static constexpr uint8_t kLease = uint8_t(obj::Kind::lease),
-	                         kWindow = uint8_t(obj::Kind::window), kLine = uint8_t(obj::Kind::line);
+	                         kWindow = uint8_t(obj::Kind::window), kLine = uint8_t(obj::Kind::line),
+	                         kStream = uint8_t(obj::Kind::stream);
+	using Attached = Attachments<P>;
 
 	static Kernel& k() { return P::objects(); }
 	static LeaseSlot& lease_at(const DerivedLink& d)
@@ -373,10 +550,14 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 
 	// ---- What is derived ---------------------------------------------------------------------
 
-	// A new object on the lease's list, pinned, with the one reference its handle will have.
-	template <class Slot, class Init>
+	// A new object on the lease's list, pinned, with the one reference its handle will have, if
+	// `admit` lets it in under the lease's lock.
+	struct Welcome {
+		Status operator()(LeaseSlot&) const { return Status::ok; }
+	};
+	template <class Slot, class Init, class Admit = Welcome>
 	static Status make(uint32_t core, uint32_t owner, const Pinned& lease, uint8_t kind,
-	                   bool console, Init&& init, Pinned& out)
+	                   bool console, Init&& init, Pinned& out, Admit&& admit = {})
 	{
 		KAOS_WORLD_ASSERT(W, lease.obj != nullptr);
 		LeaseSlot& l = lease_of(*lease.obj);
@@ -401,11 +582,13 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		}
 		KAOS_WORLD_ASSERT(W, o != nullptr);
 		(void)pin(*o, gen, out); // nobody else can name it yet
-		bool held = false;
+		Status is = Status::revoked;
 		{
 			const Guard g(&l.header.lock, obj::kRankObject);
-			held = state(l) == LeaseState::Held;
-			if (held) {
+			if (state(l) == LeaseState::Held) {
+				is = admit(l);
+			}
+			if (is == Status::ok) {
 				DerivedLink& d = link_of(*o);
 				d.linked = d.counted = 1;
 				d.next = l.derived_head;
@@ -420,11 +603,10 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 				}
 			}
 		}
-		if (!held) {
+		if (is != Status::ok) {
 			k().release_ref(*o, gen);
-			return Status::revoked;
 		}
-		return Status::ok;
+		return is;
 	}
 	static Status give(const Pinned& made, uint32_t rights, obj::CapTable& into, uint64_t& h)
 	{
@@ -481,6 +663,64 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		LeaseSlot& l = lease_at(d);
 		const Guard g(&l.header.lock, obj::kRankObject);
 		return state(l) != LeaseState::Severing || l.derived_head == 0;
+	}
+
+	// Under the lease's lock: one stream a device, and no more than can be listed.
+	static Status enlist(LeaseSlot& l, obj::ObjectHeader& o)
+	{
+		StreamSlot& s = stream_of(o);
+		for (Idx i = l.streams; i != 0; i = stream_at(i).next_stream) {
+			if (stream_at(i).device_id == s.device_id) {
+				return Status::busy;
+			}
+		}
+		if (l.nstreams == kDirectMax) {
+			return Status::limit;
+		}
+		l.nstreams++;
+		s.next_stream = l.streams;
+		l.streams = k().index_of(o);
+		return Status::ok;
+	}
+	static StreamSlot& stream_at(Idx i) { return stream_of(k().header(kStream, i)); }
+	static void stream_killed(obj::ObjectHeader& o)
+	{
+		LeaseSlot& l = lease_at(link_of(o));
+		{
+			const Guard g(&l.header.lock, obj::kRankObject);
+			for (Idx* at = &l.streams; *at != 0; at = &stream_at(*at).next_stream) {
+				if (*at == k().index_of(o)) {
+					*at = stream_of(o).next_stream;
+					l.nstreams--;
+					break;
+				}
+			}
+		}
+		unlink(o);
+	}
+	static bool stream_quiet(obj::ObjectHeader& o)
+	{
+		return stream_of(o).table == 0 && nothing_waits(o);
+	}
+	static bool stream_ends(obj::ObjectHeader& o)
+	{
+		if (!Attached::teardown_step(stream_of(o))) {
+			return false;
+		}
+		derived_gone(o);
+		return true;
+	}
+	static void begin(sched::ThreadSlot& t, sched::StepKind kind, const Pinned& stream, uint64_t id)
+	{
+		t.step_kind = kind;
+		t.step_index = k().index_of(*stream.obj);
+		t.step_gen = stream.gen;
+		t.step_cursor = id;
+	}
+	static bool same(const sched::ThreadSlot& t, sched::StepKind kind, const Pinned& stream)
+	{
+		return t.step_kind == kind && t.step_index == k().index_of(*stream.obj) &&
+		       t.step_gen == stream.gen;
 	}
 
 	static bool window_quiet(obj::ObjectHeader& o)
