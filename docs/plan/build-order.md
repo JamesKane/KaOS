@@ -162,7 +162,7 @@ ticked.
 | [x] | M10.panic | Panic record, stuck report, log ring | M | M1.console, M5.done, M6.objects, M7.call | LLD-02.7 |
 | [x] | M10.debug | Fault endpoint and debug calls: stop, interposer, frame access | L | M7.done, M6.faults, M8.addr, M9.leases, M10.panic, M11.death | LLD-02.7 |
 | [x] | M10.models | `dbg.*` models | M | M10.debug, B.model | LLD-02.7 §8 |
-| [ ] | M10.done | **M10: debug** | gate | M10.panic, M10.models | HLD-02 §4.9 |
+| [x] | M10.done | **M10: debug** | gate | M10.panic, M10.models | HLD-02 §4.9 |
 
 ### M11: Budgets and death
 
