@@ -7,13 +7,30 @@
 # runner error, exit 2, fails it too). TIMEOUT is the .qtest's timeout + 30 s. The runner's
 # files land in <build>/qemu-runs/<test>. KAOS_QEMU_CONFIGS (a list) restricts configurations.
 # Each test takes harts / 2 (at least 1) `qemu_slots` of the superbuild's resource spec (§7):
-# TCG gives every hart a host thread.
+# TCG gives every hart a host thread. A .qtest's boot images (its own and its controls') are made
+# from their manifests into BOOTFS_DIR by the host's mkimage (§4.5), each once.
 include_guard(GLOBAL)
 find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
 get_filename_component(KAOS_QEMU_SRC_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
+function(kaos_bootfs_image manifest dir)
+  get_filename_component(stem ${manifest} NAME_WE)
+  if(TARGET bootfs-${stem})
+    return()
+  endif()
+  set(img ${dir}/bootfs-${stem}.img)
+  set(mkimage ${KAOS_BUILD_ROOT}/host/mkimage)
+  add_custom_command(OUTPUT ${img}
+    COMMAND ${mkimage} bootfs --manifest ${manifest} --root ${KAOS_BUILD_ROOT}/user-p1 --out ${img}
+            --depfile ${img}.d
+    DEPENDS ${manifest} ${mkimage} DEPFILE ${img}.d
+    COMMENT "Building ${img}" VERBATIM)
+  add_custom_target(bootfs-${stem} ALL DEPENDS ${img})
+endfunction()
+
 function(kaos_add_qemu_test qtest)
-  cmake_parse_arguments(Q "" "KERNEL_DIR" "" ${ARGN})
+  cmake_parse_arguments(Q "" "KERNEL_DIR;BOOTFS_DIR" "" ${ARGN})
+  set(bootfs_args "")
   set(runner ${KAOS_QEMU_SRC_ROOT}/tools/qemu-run)
   get_filename_component(qtest "${qtest}" ABSOLUTE)
   get_filename_component(name "${qtest}" NAME_WE)
@@ -46,6 +63,9 @@ function(kaos_add_qemu_test qtest)
       list(APPEND controls ${value})
     elseif(kind STREQUAL "timeout")
       set(timeout ${value})
+    elseif(kind STREQUAL "bootfs")
+      kaos_bootfs_image(${KAOS_QEMU_SRC_ROOT}/${value} ${Q_BOOTFS_DIR})
+      set(bootfs_args --bootfs-dir ${Q_BOOTFS_DIR})
     endif()
   endforeach()
   math(EXPR ctest_timeout "${timeout} + 30")
@@ -61,13 +81,13 @@ function(kaos_add_qemu_test qtest)
     set(test qemu.${name}.${config})
     add_test(NAME ${test}
       COMMAND ${Python3_EXECUTABLE} ${runner} --config ${config} --kernel-dir ${Q_KERNEL_DIR}
-              --qtest ${qtest} --workdir ${CMAKE_BINARY_DIR}/qemu-runs/${test})
+              --qtest ${qtest} ${bootfs_args} --workdir ${CMAKE_BINARY_DIR}/qemu-runs/${test})
     set_tests_properties(${test} PROPERTIES LABELS ${label} TIMEOUT ${ctest_timeout}
       RESOURCE_GROUPS "qemu_slots:${slots}")
     foreach(id IN LISTS controls)
       add_test(NAME ${test}.control.${id}
         COMMAND ${Python3_EXECUTABLE} ${runner} --config ${config} --kernel-dir ${Q_KERNEL_DIR}
-                --qtest ${qtest} --control ${id} --workdir ${CMAKE_BINARY_DIR}/qemu-runs/${test}.control.${id})
+                --qtest ${qtest} ${bootfs_args} --control ${id} --workdir ${CMAKE_BINARY_DIR}/qemu-runs/${test}.control.${id})
       set_tests_properties(${test}.control.${id} PROPERTIES LABELS qemu-control TIMEOUT ${ctest_timeout}
         PASS_REGULAR_EXPRESSION "^FAIL " RESOURCE_GROUPS "qemu_slots:${slots}")
     endforeach()

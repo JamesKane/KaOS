@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The kernel accepts a boot image (LLD-01.7 §4.1 steps 1-4), and refuses one with a flipped byte in
+# its directory.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/text.manifest
+timeout   30
+expect    ^KaOS bootfs: 1 files, 8 KiB at 0x[0-9a-f]+000$   within 20
+expect    ^KaOS threads: 
+forbid    ^PANIC
+forbid    ^KAOS E[0-9]+
+control   corrupt bootfs tests/qemu/manifests/text-corrupt.manifest because BOOTFS_INVALID BadChecksum

@@ -11,6 +11,7 @@
 // (harts.cpp). Then the trap self-test (M2.trap), which prints its own lines and parks.
 #include "boot.hpp"
 
+#include "bootimage.hpp"
 #include "console.hpp"
 #include "facts/facts.hpp"
 #include "facts/report.hpp"
@@ -221,6 +222,7 @@ namespace {
 	objects_init(g_facts, g_report); // step 13
 	platform_line(bm);
 	g_report.summary(console::line_sink, nullptr);
+	boot_image_check(g_facts); // step 15's first half: before anything else could write there
 
 	// Step 13's end: the upper half is sealed before the first user space (LLD-01.5 §4.8). Then
 	// the debug kernel's ktest cases (LLD-12.6 §4.7), and step 14.

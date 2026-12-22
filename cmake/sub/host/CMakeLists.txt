@@ -199,6 +199,69 @@ if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
     PASS_REGULAR_EXPRESSION "ERROR: AddressSanitizer")
 endif()
 
+# ---- M1.bootfs: the boot image's reader, writer and mkimage (LLD-01.7) ----
+set(KAOS_BOOTFS_SOURCES ${S}/lib/bootfs/src/boot.cpp ${S}/lib/bootfs/src/elf.cpp ${S}/lib/bootfs/src/tables.cpp)
+set(KAOS_BOOTFS_WRITER ${S}/lib/bootfs/writer/writer.cpp ${S}/lib/bootfs/writer/manifest.cpp)
+add_library(kaos_bootfs STATIC ${KAOS_BOOTFS_SOURCES})
+target_include_directories(kaos_bootfs PUBLIC ${S}/lib/bootfs/include)
+target_link_libraries(kaos_bootfs PUBLIC kaos_abi)
+add_library(kaos_bootfs_writer STATIC ${KAOS_BOOTFS_WRITER})
+target_include_directories(kaos_bootfs_writer PUBLIC ${S}/lib/bootfs/writer)
+target_link_libraries(kaos_bootfs_writer PUBLIC kaos_bootfs)
+add_executable(mkimage ${S}/tools/mkimage/main.cpp)
+target_link_libraries(mkimage PRIVATE kaos_bootfs_writer)
+
+kaos_add_ktest(bootfs_test SOURCES ${S}/tests/host/bootfs/bootfs_test.cpp LIBS kaos_bootfs_writer LABELS h1)
+# The control of `reproducible`: a writer that leaves the gaps unwritten.
+add_executable(bootfs_test_flaw ${S}/tests/host/bootfs/bootfs_test.cpp ${KAOS_BOOTFS_WRITER}
+  $<TARGET_OBJECTS:kaos_ktest_hosted>)
+target_include_directories(bootfs_test_flaw PRIVATE ${S}/lib/bootfs/writer)
+target_link_libraries(bootfs_test_flaw PRIVATE kaos_ktest kaos_bootfs)
+target_compile_definitions(bootfs_test_flaw PRIVATE KAOS_BOOTFS_FLAW_PADDING=1)
+add_test(NAME bootfs_test.reproducible.control COMMAND $<TARGET_FILE:bootfs_test_flaw> --suite reproducible)
+set_tests_properties(bootfs_test.reproducible.control PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "FAIL .*bootfs_test.cpp:[0-9]+ a.image == b.image")
+
+if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
+  foreach(variant bootfs_fuzz bootfs_fuzz_flaw)
+    add_executable(${variant} ${S}/tests/host/bootfs/bootfs_fuzz.cpp ${KAOS_BOOTFS_SOURCES})
+    target_include_directories(${variant} PRIVATE ${S}/lib/bootfs/include)
+    target_link_libraries(${variant} PRIVATE kaos_abi)
+    target_compile_options(${variant} PRIVATE ${fuzz_flags})
+    target_link_options(${variant} PRIVATE ${fuzz_flags})
+  endforeach()
+  target_compile_definitions(bootfs_fuzz_flaw PRIVATE KAOS_BOOTFS_FLAW_NO_ATTR_BOUND=1)
+  # The seed: a small image of this directory's own sources.
+  set(bootfs_seed ${CMAKE_BINARY_DIR}/fuzz/bootfs-seed)
+  file(MAKE_DIRECTORY ${bootfs_seed})
+  add_custom_command(OUTPUT ${bootfs_seed}/small.img
+    COMMAND mkimage bootfs --manifest ${S}/tests/host/bootfs/seed.manifest --root ${S}/tests/host/bootfs
+            --out ${bootfs_seed}/small.img
+    DEPENDS mkimage ${S}/tests/host/bootfs/seed.manifest ${S}/tests/host/bootfs/REGIME
+    VERBATIM)
+  add_custom_target(bootfs_seed ALL DEPENDS ${bootfs_seed}/small.img)
+  foreach(t smoke full control)
+    set(corpus ${CMAKE_BINARY_DIR}/fuzz/bootfs-${t})
+    file(MAKE_DIRECTORY ${corpus})
+    set(exe bootfs_fuzz)
+    set(runs 200000)
+    set(cap "")
+    if(t STREQUAL "full")
+      set(runs 10000000)
+      set(cap -max_total_time=120)
+    elseif(t STREQUAL "control")
+      set(exe bootfs_fuzz_flaw)
+    endif()
+    add_test(NAME bootfs_fuzz.${t}
+      COMMAND ${fuzz_launch} $<TARGET_FILE:${exe}> ${fuzz_args} ${cap} -runs=${runs} -seed=1
+              -artifact_prefix=${corpus}/ ${corpus} ${bootfs_seed})
+  endforeach()
+  set_tests_properties(bootfs_fuzz.smoke PROPERTIES LABELS "fuzz;h1")
+  set_tests_properties(bootfs_fuzz.full PROPERTIES LABELS "fuzz-full" RESOURCE_LOCK kaos_model_full)
+  set_tests_properties(bootfs_fuzz.control PROPERTIES LABELS "fuzz;h1"
+    PASS_REGULAR_EXPRESSION "ERROR: AddressSanitizer")
+endif()
+
 # The ABI headers (LLD-02.1 §5.1, §8; LLD-12.6 §4.6): each compiles alone four ways with every
 # layout assert; the numbers are append-only against tests/abi/abi1.golden; LLD-02.1's tables
 # match the headers. Then the inline helpers, run.

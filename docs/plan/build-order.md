@@ -62,7 +62,7 @@ ticked.
 | [x] | M1.dt | Devicetree reader, boot facts, the platform report | M | B.super | LLD-01.6 |
 | [x] | M1.frames | Frame table | M | M1.dt | LLD-02.4 |
 | [x] | M1.ktables | Permanent kernel page tables and the direct map | M | M1.entry, M1.frames | LLD-01.5 |
-| [ ] | M1.bootfs | `bootfs` format and its builder (`mkimage bootfs`) | M | B.super | LLD-01.7 |
+| [x] | M1.bootfs | `bootfs` format and its builder (`mkimage bootfs`) | M | B.super | LLD-01.7 |
 | [x] | M1.qtest | `boot-qemu-1` and its `KAOS E3` control through `tools/qemu-run`, retiring `kernel.entry-qemu.*` | S | M1.console, M1.ktables, B.qemu | LLD-01.1 §8 |
 | [x] | M1.done | **M1: boots on QEMU (1 hart)** | gate | M1.console, M1.ktables, M1.qtest | HLD-02 §4.9 |
 
@@ -332,7 +332,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-44 | open | M2.trap | The restart test: a thread in `addr_wait` stopped and resumed re-issues the call (LLD-01.2 §4.6, §8) | M10.debug |
 | D-45 | closed | M2.trap | `kernel.trap-qemu.*` and their controls move to `tools/qemu-run` beside `boot-qemu-1` | M1.qtest |
 | D-46 | closed | B.qemu | The CTest resource spec (`tests/ctest-resources.json`, `KAOS_QEMU_JOBS`, `harts / 2` slots a test) and the `qemu-long` nightly run (LLD-12.6 §4.9, §7). Done: the superbuild writes `<build>/ctest-resources.json` (`qemu_slots`, `KAOS_QEMU_JOBS`, at least 4) and sets `CTEST_RESOURCE_SPEC_FILE`; each QEMU test takes `harts / 2` slots; `tools/ci --nightly` runs `qemu-long` (LLD-12.6 §4.16) | B.ci |
-| D-47 | open | B.qemu | The `images` sub-build makes `bootfs-<stem>.img` for each manifest a `.qtest` names, and `kaos_add_qemu_test` passes it as `--bootfs` (LLD-12.6 §4.5) | M1.bootfs |
+| D-47 | closed | B.qemu | The `images` sub-build makes `bootfs-<stem>.img` for each manifest a `.qtest` names, and `kaos_add_qemu_test` passes it as `--bootfs` (LLD-12.6 §4.5) | M1.bootfs |
 | D-48 | open | B.qemu | `tools/lldb/kaos.py` and `tools/gdb/kaos.gdb`: `kaos-early`, `kaos-late`, `kaos-cores`, `kaos-threads`, `kaos-log` (LLD-12.6 §4.11) | M10.debug |
 | D-49 | closed | B.qemu | `tests/qemu/selftest.qtest` (`KTEST-END kernel … fail=0`, control `kaos.test.inject_failure=1`) and `release-boot.qtest` once the kernel runs its `ktest` cases at boot (LLD-12.6 §4.7, §8) | M1.qtest |
 | D-50 | closed | M3.tables | Page tables charged to the domain's budget: LLD-02.4's `TableAlloc` in place of `frame_alloc` in `kspace.cpp`, and the tables of a failed `map` kept charged until the space dies (LLD-01.5 §4.3, Q-LLD-01.5.2). Done: `FrameTables` charges the space's domain | M6.objects |

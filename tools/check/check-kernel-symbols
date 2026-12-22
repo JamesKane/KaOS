@@ -5,6 +5,7 @@
 # check-kernel-symbols (LLD-12.6 §4.6; HLD-02 §4.5): the kernel has no heap, no exceptions, no
 # RTTI, no thread-local storage and no library atomics. Over each kernel ELF: no undefined
 # symbol; none of the forbidden symbols defined or referenced; none of the forbidden sections.
+# Of lib/bootfs the kernel has only the header, the first program's entry and its ELF (LLD-01.7 §5).
 # Over an object (the controls): the forbidden symbols and sections.
 #
 #   check-kernel-symbols [--elf <kernel.elf>]... [--object <file>]...
@@ -21,7 +22,8 @@ import kelf  # noqa: E402
 
 FORBIDDEN = re.compile(r"^(_Znwm|_Znam|_ZdlPv|_ZdaPv|malloc|calloc|realloc|free|__cxa_.*"
                        r"|__gxx_personality_v0|_Unwind_.*|__dynamic_cast|_ZTI.*|_ZTS.*"
-                       r"|__atomic_.*|__sync_.*|__tls_get_addr)$")
+                       r"|__atomic_.*|__sync_.*|__tls_get_addr"
+                       r"|_ZNK?4kaos6bootfs(15validate_tables|6Bootfs|6Blake3).*)$")
 SECTIONS = (".init_array", ".fini_array", ".ctors", ".dtors", ".eh_frame", ".gcc_except_table",
             ".tdata", ".tbss")
 

@@ -393,6 +393,18 @@ def resolve_image(args, q):
     return str(Path(args.kernel_dir) / name)
 
 
+def resolve_bootfs(args, q):
+    """The image itself (--bootfs), or the one the images sub-build made of the .qtest's manifest."""
+    if args.bootfs or q is None or not q.bootfs:
+        return args.bootfs
+    if not args.bootfs_dir:
+        raise RunnerError(f"{q.path}: bootfs needs --bootfs-dir or --bootfs")
+    image = Path(args.bootfs_dir) / f"bootfs-{Path(q.bootfs).stem}.img"
+    if not image.exists():
+        raise RunnerError(f"no boot image {image}")
+    return str(image)
+
+
 def resolve_firmware(args, q):
     if q is None or q.firmware is None:
         return opensbi_path()
@@ -535,6 +547,9 @@ def describe(path):
         print(f"config {c} {'qemu-long' if long else 'qemu'} {configs[c].harts}")
     for cid in q.controls:
         print(f"control {cid}")
+    for m in dict.fromkeys([q.bootfs, *(c.bootfs for c in q.controls.values())]):
+        if m:
+            print(f"bootfs {m}")
     print(f"timeout {int(q.timeout)}")
 
 
@@ -544,6 +559,7 @@ def main():
     ap.add_argument("--image")
     ap.add_argument("--kernel-dir")
     ap.add_argument("--bootfs")
+    ap.add_argument("--bootfs-dir")
     ap.add_argument("--cmdline", default="")
     ap.add_argument("--qtest")
     ap.add_argument("--control")
@@ -586,7 +602,7 @@ def main():
         image = resolve_image(args, q)
         if not Path(image).exists():
             raise RunnerError(f"no kernel image {image}")
-        bootfs = args.bootfs or (q.bootfs if q else None)
+        bootfs = resolve_bootfs(args, q)
         if q is None:
             cmd = qemu_command(args, cfg, image, resolve_firmware(args, q), bootfs, cmdline, extra, interactive=True)
             if args.gdb is not None:

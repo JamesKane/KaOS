@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// mkimage (HLD-12 §4.3): the images a board or QEMU starts from. So far `bootfs` (LLD-01.7 §4.7).
+// Its output depends on nothing but the manifest and the files it names.
+//
+//   mkimage bootfs --manifest <file> --root <dir> --out <image> [--depfile <file>]
+//   mkimage bootfs --verify <image>
+//   mkimage bootfs --list <image>
+// Exit 0 done, 1 refused, 2 bad usage.
+#include "writer.hpp"
+
+#include <cstdio>
+#include <exception>
+#include <fstream>
+#include <span>
+#include <string>
+
+using namespace kaos::bootfs;
+
+namespace {
+
+int refuse(const std::string& what)
+{
+	std::fprintf(stderr, "mkimage: %s\n", what.c_str());
+	return 1;
+}
+
+int usage()
+{
+	std::fputs(
+	    "usage: mkimage bootfs --manifest <file> --root <dir> --out <image> [--depfile <file>]\n"
+	    "       mkimage bootfs --verify <image>\n"
+	    "       mkimage bootfs --list <image>\n",
+	    stderr);
+	return 2;
+}
+
+bool save(const std::string& path, std::span<const u8> data)
+{
+	std::ofstream f(path, std::ios::binary | std::ios::trunc);
+	f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+	f.close();
+	return bool(f);
+}
+
+std::string escaped(const std::string& path) // for a make-style dependency file
+{
+	std::string out;
+	for (const char c : path) {
+		if (c == ' ' || c == '#') {
+			out += '\\';
+		}
+		out += c;
+		if (c == '$') {
+			out += c;
+		}
+	}
+	return out;
+}
+
+int make(const std::string& manifest, const std::string& root, const std::string& to,
+         const std::string& depfile)
+{
+	std::vector<u8> text;
+	if (const std::string e = read_file(manifest, text); !e.empty()) {
+		return refuse(e);
+	}
+	Built b;
+	if (const std::string e =
+	        build({reinterpret_cast<const char*>(text.data()), text.size()}, root, b);
+	    !e.empty()) {
+		return refuse(manifest + ": " + e);
+	}
+	if (!save(to, b.image)) {
+		return refuse("cannot write " + to);
+	}
+	if (!depfile.empty()) {
+		std::string d = escaped(to) + ": " + escaped(manifest);
+		for (const std::string& s : b.sources) {
+			d += " " + escaped(s);
+		}
+		d += '\n';
+		if (!save(depfile, {reinterpret_cast<const u8*>(d.data()), d.size()})) {
+			return refuse("cannot write " + depfile);
+		}
+	}
+	return 0;
+}
+
+int list(const std::vector<u8>& image)
+{
+	Bootfs b;
+	if (const BootfsError e = Bootfs::open(image, b); e != BootfsError::Ok) {
+		return refuse(error_name(e));
+	}
+	for (u32 i = 0; i < b.count(); i++) {
+		const Entry e = b.entry(i);
+		const std::string name(b.name(i).data(), b.name(i).size());
+		std::printf("%10llu %8llu %c%c%c %s\n", static_cast<unsigned long long>(e.data_offset),
+		            static_cast<unsigned long long>(e.size),
+		            (e.flags & KAOS_BOOTFS_EXEC) != 0 ? 'x' : '-',
+		            (e.flags & KAOS_BOOTFS_CONFIG) != 0 ? 'c' : '-',
+		            (e.flags & KAOS_BOOTFS_INIT) != 0 ? 'i' : '-', name.c_str());
+		for (u32 n = 0; n < e.attr_count; n++) {
+			const AttrView a = b.attr_at(i, n);
+			std::printf("%25s%.*s (%c%c%c%c, %zu bytes)\n", "", int(a.name.size()), a.name.data(),
+			            char(a.type >> 24), char(a.type >> 16), char(a.type >> 8), char(a.type),
+			            a.value.size());
+		}
+	}
+	return 0;
+}
+
+int run(std::span<char*> args)
+{
+	if (args.size() < 4 || std::string_view(args[1]) != "bootfs" || args.size() % 2 != 0) {
+		return usage();
+	}
+	std::string manifest;
+	std::string root;
+	std::string out;
+	std::string depfile;
+	std::string to_verify;
+	std::string to_list;
+	for (std::size_t i = 2; i < args.size(); i += 2) {
+		const std::string_view o = args[i];
+		std::string* const to = o == "--manifest"  ? &manifest
+		                        : o == "--root"    ? &root
+		                        : o == "--out"     ? &out
+		                        : o == "--depfile" ? &depfile
+		                        : o == "--verify"  ? &to_verify
+		                        : o == "--list"    ? &to_list
+		                                           : nullptr;
+		if (to == nullptr) {
+			return usage();
+		}
+		*to = args[i + 1];
+	}
+	if (!manifest.empty() && !root.empty() && !out.empty()) {
+		return make(manifest, root, out, depfile);
+	}
+	if (to_verify.empty() && to_list.empty()) {
+		return usage();
+	}
+	std::vector<u8> image;
+	if (const std::string e = read_file(to_list.empty() ? to_verify : to_list, image); !e.empty()) {
+		return refuse(e);
+	}
+	if (!to_list.empty()) {
+		return list(image);
+	}
+	const std::string e = verify(image);
+	return e.empty() ? 0 : refuse(e);
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+	try {
+		return run({argv, std::size_t(argc)});
+	} catch (const std::exception& e) {
+		std::fprintf(stderr, "mkimage: %s\n", e.what());
+		return 1;
+	}
+}

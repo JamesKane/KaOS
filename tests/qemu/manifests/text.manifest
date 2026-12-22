@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A boot image with no program: the kernel checks its header and nothing more.
+file system/boot/hello   files/hello.txt   config type=text/plain

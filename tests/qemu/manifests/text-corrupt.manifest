@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# text.manifest with one byte of the directory flipped after the build.
+file system/boot/hello   files/hello.txt   config type=text/plain
+corrupt 140

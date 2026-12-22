@@ -12,6 +12,7 @@
 #include "sv/ktables.hpp"
 #include "time.hpp"
 
+#include <kaos/bootfs/xxh64.hpp>
 #include <kaos/ktest/ktest.hpp>
 
 #if KAOS_DEBUG
@@ -250,6 +251,20 @@ KTEST_CASE(time, stale_take)
 }
 
 // selftest.qtest's control: with kaos.test.inject_failure=1 this case fails.
+// XXH64 as this compiler builds it for this machine, against reference values (LLD-01.7 §8).
+KTEST_CASE(bootfs, xxh64)
+{
+	static constinit u8 buf[100]{};
+	for (u32 i = 0; i < sizeof buf; i++) {
+		buf[i] = u8(i);
+	}
+	CHECK(kaos::bootfs::xxh64({buf, 0}, 0) == 0xEF46DB3751D8E999);
+	CHECK(kaos::bootfs::xxh64({buf, 0}, 1) == 0xD5AFBA1336A3BE4B);
+	CHECK(kaos::bootfs::xxh64({buf, 1}, 1) == 0x771917C7F6EE2451);
+	CHECK(kaos::bootfs::xxh64({buf, 33}, 0) == 0x0C535D1ACAFB8EAD);
+	CHECK(kaos::bootfs::xxh64({buf, 100}, 1) == 0x3D19A3A2098A7023);
+}
+
 KTEST_CASE(ktest, inject)
 {
 	CHECK_MSG(!g_ktest_env.inject_failure, "kaos.test.inject_failure=1");

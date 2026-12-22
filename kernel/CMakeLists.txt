@@ -11,6 +11,7 @@ set(KAOS_KERNEL_SOURCES
   ${R}/entry.S
   ${R}/early.cpp
   ${R}/boot.cpp
+  ${R}/bootimage.cpp
   ${R}/cache.cpp
   ${R}/kmem.cpp
   ${R}/trap.S
@@ -36,7 +37,9 @@ set(KAOS_KERNEL_SOURCES
   ${R}/usched.S
   ${R}/ucalls.S
   ${R}/uvm.S
-  ${KAOS_SRC}/kernel/core/libc/string.cpp)
+  ${KAOS_SRC}/kernel/core/libc/string.cpp
+  ${KAOS_SRC}/lib/bootfs/src/boot.cpp
+  ${KAOS_SRC}/lib/bootfs/src/elf.cpp)
 
 # The string functions must not be compiled back into calls to themselves.
 set_source_files_properties(${KAOS_SRC}/kernel/core/libc/string.cpp PROPERTIES COMPILE_OPTIONS "-fno-builtin")
@@ -69,7 +72,7 @@ function(kaos_kernel_flavour target stem image debug opt flaws)
   target_include_directories(${target} PRIVATE
     ${KAOS_SRC}/kernel/include ${KAOS_SRC}/kernel/core ${KAOS_SRC}/kernel ${R}
     ${KAOS_SRC}/lib/memory/include ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/fdt/include
-    ${KAOS_SRC}/lib/ktest/include ${KAOS_SRC}/lib/object/include)
+    ${KAOS_SRC}/lib/ktest/include ${KAOS_SRC}/lib/object/include ${KAOS_SRC}/lib/bootfs/include)
   target_link_libraries(${target} PRIVATE kaos_boot_facts)
   target_compile_definitions(${target} PRIVATE KAOS_DEBUG=${debug} KAOS_CRUCIBLE_DIR=crucible/rv64
     KAOS_TRAP_FLAWS=${flaws} KAOS_VERSION_STR="${KAOS_VERSION}" ${ARGN})
@@ -121,6 +124,8 @@ target_compile_options(fixture_jump_table PRIVATE -O2 -fjump-tables -fno-stack-p
 add_library(fixture_dynrel_ctor OBJECT ${F}/check-no-dynrel/ctor/a.cpp)
 add_library(fixture_symbols_alloc OBJECT ${F}/check-kernel-symbols/alloc/a.cpp)
 add_library(fixture_symbols_ctor OBJECT ${F}/check-kernel-symbols/ctor/a.cpp)
+add_library(fixture_symbols_bootfs OBJECT ${F}/check-kernel-symbols/bootfs/a.cpp)
+target_include_directories(fixture_symbols_bootfs PRIVATE ${KAOS_SRC}/lib/bootfs/include ${KAOS_SRC}/kernel/include)
 
 foreach(flavour IN ITEMS "kernel;Image" "kernel-release;Image-release")
   list(GET flavour 0 stem)
@@ -150,6 +155,10 @@ add_test(NAME check-kernel-symbols.control-ctor
   COMMAND ${Python3_EXECUTABLE} ${C}/check-kernel-symbols --object $<TARGET_OBJECTS:fixture_symbols_ctor>)
 set_tests_properties(check-kernel-symbols.control-ctor PROPERTIES LABELS check
   PASS_REGULAR_EXPRESSION "FAIL a.cpp.obj: has forbidden section .init_array")
+add_test(NAME check-kernel-symbols.control-bootfs
+  COMMAND ${Python3_EXECUTABLE} ${C}/check-kernel-symbols --object $<TARGET_OBJECTS:fixture_symbols_bootfs>)
+set_tests_properties(check-kernel-symbols.control-bootfs PROPERTIES LABELS check
+  PASS_REGULAR_EXPRESSION "FAIL a.cpp.obj: references forbidden symbol _ZN4kaos6bootfs15validate_tables")
 
 # ---- The QEMU tests are .qtest files in tests/qemu, run by tools/qemu-run (M1.qtest) ----
 

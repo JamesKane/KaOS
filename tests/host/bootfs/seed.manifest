@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# The fuzz test's first input: two files, attributes of each type.
+file b/one REGIME config type=text/plain
+file a REGIME
+attr a n LONG 1
+attr a q LLNG 2
+attr a r RAWT 0102
+attr b/one s CSTR text

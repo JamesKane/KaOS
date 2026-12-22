@@ -26,8 +26,9 @@ enum {
 	KAOS_BOOTFS_MAX_ATTR_VALUE = 65536,
 	KAOS_BOOTFS_DIGEST_SIZE = 32, /* BLAKE3-256 */
 
-	KAOS_BOOTFS_EXEC = 1 << 0, /* entry flags; bits 2-15 zero */
+	KAOS_BOOTFS_EXEC = 1 << 0, /* entry flags; bits 3-15 zero */
 	KAOS_BOOTFS_CONFIG = 1 << 1,
+	KAOS_BOOTFS_INIT = 1 << 2, /* the first program: one entry at most, with EXEC */
 
 	/* Attribute type codes (BeOS's; HLD-11 owns the list). */
 	KAOS_BOOTFS_TYPE_MIME_STRING = 0x4D494D53, /* 'MIMS' */
@@ -73,13 +74,13 @@ KAOS_ABI_OFFSET(struct kaos_bootfs_header, meta_checksum, 80);
 KAOS_ABI_OFFSET(struct kaos_bootfs_header, build_id, 88);
 KAOS_ABI_OFFSET(struct kaos_bootfs_header, reserved, 104);
 
-/* Entries are sorted by name bytes; names are unique; data ranges ascend and do not overlap. */
+/* Entries are sorted by name bytes; names are unique; the files tile the data area. */
 struct kaos_bootfs_entry {
 	uint64_t data_offset; /* +0  4096-aligned */
 	uint64_t size;        /* +8  bytes; 0 allowed */
 	uint32_t name_offset; /* +16 into the blob */
 	uint16_t name_len;    /* +20 1..255 */
-	uint16_t flags;       /* +22 KAOS_BOOTFS_EXEC, _CONFIG */
+	uint16_t flags;       /* +22 KAOS_BOOTFS_EXEC, _CONFIG, _INIT */
 	uint32_t attr_first;  /* +24 */
 	uint16_t attr_count;  /* +28 */
 	uint16_t reserved;    /* +30 */
