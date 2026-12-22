@@ -102,6 +102,8 @@ enum {
 	KAOS_VERDICT_PASS = 4,        /* P2, interposer only */
 };
 
+/* The exit code of a domain killed for a fault that nothing answered. */
+#define KAOS_EXIT_FAULT 0xFFFFFFFF00000001ull
 /* The exit code of a domain killed for an unknown verdict. */
 #define KAOS_EXIT_BAD_VERDICT 0xFFFFFFFF00000004ull
 

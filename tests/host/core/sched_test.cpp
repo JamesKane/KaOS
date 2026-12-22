@@ -87,7 +87,10 @@ struct Rig {
 		d = &core::object::domain_of(*pin(domain_h));
 		m.on_core(0, [&] { exit_frame = k.map_page(*d, kExitWord, sv::ProtR | sv::ProtW); });
 		k.use_scheduler();
-		Sched::register_queue(core::sched::kQueueAddress, {.expire = expire, .unlink = unlink});
+		Sched::register_queue(core::sched::kQueueAddress,
+		                      {.expire = expire,
+		                       .unlink = unlink,
+		                       .lock = [](uint64_t /*ref*/) -> uint32_t& { return q_lock; }});
 		k.on_call = [this](uint32_t c, ThreadSlot& t, Frame& f) { call(c, t, f); };
 	}
 	~Rig() { q.clear(); }
@@ -114,7 +117,7 @@ struct Rig {
 		}
 		Sched::wake(t);
 	}
-	static bool unlink(ThreadSlot& t)
+	static bool unlink(ThreadSlot& t, core::sched::Ends /*ends*/)
 	{
 		const obj::TicketGuard<HostKernel::World> g(&q_lock, obj::kRankObject);
 		return take(t);
@@ -192,9 +195,8 @@ struct Rig {
 		next_pc += 0x100;
 		m.script_for_entry(next_pc, std::make_unique<LambdaThread>(std::move(next)));
 		m.on_core(0, [&] {
-			s = Threads::thread_create(*d, x,
-			                           {.pc = next_pc, .sp = 0x20000, .exit_word = exit_word}, kAll,
-			                           root, k.koids[0], h);
+			s = Threads::thread_create(
+			    *d, x, {.pc = next_pc, .sp = 0x20000, .exit_word = exit_word}, kAll, root, h);
 		});
 		REQUIRE_OK(uint32_t(s));
 		handles.push_back(h);

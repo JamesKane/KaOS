@@ -195,8 +195,12 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 		K::ops[uint8_t(obj::Kind::registration)] = {};
 		K::source_ends = source_ends;
 		K::domain_reaped = domain_reaped;
-		S::register_queue(uint8_t(obj::Kind::signal), {.expire = expire, .unlink = unlink});
-		S::register_queue(uint8_t(obj::Kind::wait_set), {.expire = expire, .unlink = unlink});
+		const sched::QueueOps queue{
+		    .expire = expire, .unlink = unlink, .lock = [](uint64_t ref) -> uint32_t& {
+			    return k().header(uint8_t(ref >> 56), uint32_t(ref)).lock;
+		    }};
+		S::register_queue(uint8_t(obj::Kind::signal), queue);
+		S::register_queue(uint8_t(obj::Kind::wait_set), queue);
 		sources[uint8_t(obj::Kind::signal)] = {
 		    .right = KAOS_RIGHT_WAIT,
 		    .head = [](obj::ObjectHeader& o) { return &signal_of(o).watch_head; },
@@ -773,7 +777,8 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 		S::wait_leave(t);
 		return true;
 	}
-	static bool unlink(ThreadSlot& t) { return leave(t, nullptr); }
+	// Every wait here can be made again.
+	static bool unlink(ThreadSlot& t, sched::Ends /*ends*/) { return leave(t, nullptr); }
 	static void expire(ThreadSlot& t, uint64_t serial)
 	{
 		if (leave(t, &serial)) {

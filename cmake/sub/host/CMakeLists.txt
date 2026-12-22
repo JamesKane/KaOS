@@ -671,6 +671,21 @@ add_test(NAME reap_test.control-children COMMAND $<TARGET_FILE:reap_test_flaw> -
 set_tests_properties(reap_test.control-children PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "a domain ended before its child")
 
+# ---- M10.debug: the debug call and the fault endpoint (LLD-02.7 §8). ----
+kaos_add_ktest(dbg_test SOURCES ${S}/tests/host/core/dbg_test.cpp LIBS kaos_core_host LABELS h1)
+foreach(c "resume;KAOS_SCHED_FLAW_RESUME_BLIND;stop_restartable;a thread ran with a stop on it"
+          "rewound;KAOS_DEBUG_FLAW_REWOUND_UNSEEN;stop_restartable;a thread in a wait is not shown at its call")
+  list(GET c 0 name)
+  list(GET c 1 define)
+  list(GET c 2 case)
+  list(GET c 3 says)
+  add_executable(dbg_test_flaw_${name} ${S}/tests/host/core/dbg_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(dbg_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
+  target_compile_definitions(dbg_test_flaw_${name} PRIVATE ${define}=1)
+  add_test(NAME dbg_test.control-${name} COMMAND $<TARGET_FILE:dbg_test_flaw_${name}> --suite dbg --case ${case})
+  set_tests_properties(dbg_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${says}")
+endforeach()
+
 # ---- M5.sched: the scheduler on Crucible-Host (LLD-02.5 §8). ----
 kaos_add_ktest(sched_test SOURCES ${S}/tests/host/core/sched_test.cpp LIBS kaos_core_host LABELS h1)
 foreach(c "recolour;KAOS_RB_FLAW_NO_RECOLOUR;rbtree;reference;reference FAIL .*deep"

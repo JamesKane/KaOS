@@ -13,6 +13,7 @@ timeout   30
 expect    ^stuck: two threads call each other$
 expect    ^STUCK at [0-9]+ after 2 s;   within 15
 count     ${harts} ^core [0-9]+ hart [0-9]+: (idle|running [0-9]+ ".*" prio [0-9]+ band [0-3]); queued [0-9]+; timers [0-9]+
+count     ${harts} ^INTC_STRAY core [0-9]+: claims [0-9]+ stray 0$
 count     1 ^thread [0-9]+ "left" domain [0-9]+ state blocked wait committed on endpoint:[0-9]+ serial [0-9]+ pc 0x[0-9a-f]+ stop 0$
 count     1 ^thread [0-9]+ "right" domain [0-9]+ state blocked wait committed on endpoint:[0-9]+ serial [0-9]+ pc 0x[0-9a-f]+ stop 0$
 expect    ^STUCK end: 3 threads, 1 domains$

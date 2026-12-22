@@ -24,6 +24,7 @@ using KernelWait = core::wait::Wait<KernelPlatform>;
 using KernelAddrWait = core::wait::AddrWait<KernelPlatform>;
 using KernelIpc = core::ipc::Ipc<KernelPlatform>;
 using KernelPaging = core::ipc::Paging<KernelPlatform>;
+using KernelFaults = core::ipc::Faults<KernelPlatform>;
 
 #if KAOS_DEBUG
 constinit bool g_sync_ignored = false;
@@ -100,6 +101,7 @@ void threads_init()
 	core::hw::Hw<KernelPlatform>::init();
 	KernelIpc::init();
 	KernelPaging::init();
+	KernelFaults::init();
 	for (u64 m = started_cores(); m != 0; m &= m - 1) {
 		const u32 core = u32(__builtin_ctzll(m));
 		if (const auto s = KernelSched::reclaim_thread_create(core, core_koids());
@@ -204,17 +206,21 @@ bool KernelPlatform::copy_out(u64 va, const void* k, u64 n)
 	return copy_with_faults(va, n, [&] { return copy_to_user(va, k, n); }, fill_for_call);
 }
 
-// Fault messages are M10's: a fault that is not resolved ends its thread.
 void KernelPlatform::on_fault(u32 core, ThreadSlot& t, const Cause& c)
 {
-	if (c.translation && KernelPaging::fault(core, t, c.address, c.access)) {
-		return;
-	}
-	console::printf("KaOS fault: core %u thread %llu kind %u at 0x%016llx pc 0x%016llx\n", core,
-	                static_cast<unsigned long long>(t.header.koid), u32(c.fault),
-	                static_cast<unsigned long long>(c.address),
-	                static_cast<unsigned long long>(frame_pc(KernelThreads::saved(t).frame)));
-	KernelSched::exit_self(t, -1);
+	KernelFaults::fault(core, t, c, [&] {
+		console::printf("KaOS fault: core %u thread %llu kind %u at 0x%016llx pc 0x%016llx\n", core,
+		                static_cast<unsigned long long>(t.header.koid), u32(c.fault),
+		                static_cast<unsigned long long>(c.address),
+		                static_cast<unsigned long long>(frame_pc(KernelThreads::saved(t).frame)));
+	});
+}
+const u64* KernelPlatform::support_words(const sv::Space& s, u64 va)
+{
+	(void)s; // it is in every domain's
+	return (va & ~(PAGE_SIZE - 1)) == layout::support_page(g_vm_mode)
+	           ? reinterpret_cast<const u64*>(&support())
+			   : nullptr;
 }
 
 void KernelPlatform::schedule(u32 core)

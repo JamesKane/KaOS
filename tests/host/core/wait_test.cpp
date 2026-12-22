@@ -538,7 +538,7 @@ struct Crowd : WaitRig {
 		Party& p = parties.emplace_back();
 		m.on_core(0, [&] {
 			p.d = d;
-			(void)Threads::thread_create(*d, *x, {.pc = pc}, kAll, root, k.koids[0], keep());
+			(void)Threads::thread_create(*d, *x, {.pc = pc}, kAll, root, keep());
 			p.t = &core::sched::thread_of(*named(handles.back()));
 		});
 	}

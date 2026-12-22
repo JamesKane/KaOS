@@ -435,7 +435,7 @@ object::ObjectHeader& named(u64 h)
 ThreadSlot& make(const core::sched::ThreadEntry& e, u32 core, u64& h)
 {
 	if (KernelThreads::thread_create(*g_domain, core::sched::context_of(named(g_context_handle)), e,
-	                                 KAOS_RIGHTS_COMMON, g_table, core_koids(), h) != Status::ok) {
+	                                 KAOS_RIGHTS_COMMON, g_table, h) != Status::ok) {
 		kpanic("call self-test: no thread", core);
 	}
 	ThreadSlot& t = core::sched::thread_of(named(h));

@@ -252,9 +252,12 @@ void resume()
 	unlock();
 }
 
+constinit const kaos_log_header* g_log_pages = nullptr;
+
 void log_init(void* pages)
 {
 	lock();
+	g_log_pages = static_cast<const kaos_log_header*>(pages);
 	g_log = core::debug::LogRing<KernelWorld>(pages);
 	log_append(g_early_log, g_early_used);
 	unlock();

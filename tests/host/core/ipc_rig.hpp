@@ -55,7 +55,8 @@ struct Rig {
 	SchedContextSlot* x = nullptr;
 	uint64_t next_pc = 0x10000;
 
-	explicit Rig(host::HostMachine& machine, uint32_t cores = 1) : k(machine, cores), m(machine)
+	explicit Rig(host::HostMachine& machine, uint32_t cores = 1, uint32_t slots = 512)
+	    : k(machine, cores, slots), m(machine)
 	{
 		m.on_core(0, [&] {
 			(void)obj::table_init<World>(root);
@@ -109,8 +110,8 @@ struct Rig {
 			p.d = in != nullptr ? in : &domain();
 			const uint32_t pfn = page ? HostKernel::FrameWorld::alloc(true) : 0;
 			p.page = page ? HostKernel::P::message_words(pfn) : nullptr;
-			(void)Threads::thread_create(*p.d, *x, {.pc = pc, .msg_pfn = pfn}, kAll, root,
-			                             k.koids[0], keep(), &p.koid);
+			(void)Threads::thread_create(*p.d, *x, {.pc = pc, .msg_pfn = pfn}, kAll, root, keep(),
+			                             &p.koid);
 			p.t = &core::sched::thread_of(*named(handles.back()));
 			(void)Sched::start(*p.t);
 			if (k.current[0] == nullptr) {
@@ -151,7 +152,11 @@ struct Rig {
 	{
 		return core::ipc::endpoint_of(*named(h, &p.d->table));
 	}
-	static bool blocked(const Party& p) { return p.busy && Threads::state(*p.t) == State::Blocked; }
+	static bool blocked(const Party& p)
+	{
+		const State s = Threads::state(*p.t);
+		return s == State::Parked || (p.busy && s == State::Blocked);
+	}
 	// Until every thread waits, for a step or in a call, or has ended.
 	void settle()
 	{

@@ -629,7 +629,7 @@ template <class W> Result wake_all_steps()
 	             [] {
 		             ThreadSlot& t =
 		                 thread(5); // a waiter for the other word, which a step stops at
-		             killed = T::S::queues[sched::kQueueAddress].unlink(t);
+		             killed = T::S::queues[sched::kQueueAddress].unlink(t, sched::Ends::Any);
 		             if (killed) {
 			             T::S::wake(t);
 		             }

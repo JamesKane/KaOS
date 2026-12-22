@@ -135,6 +135,7 @@ inline constexpr uint8_t kOnCore = 1 << 0, kWokenEarly = 1 << 1,
 inline constexpr uint16_t kNoCore = 0xFFFF; // `core`: between its waker and a queue
 inline constexpr uint8_t kKernelThread = 1 << 1, kPinned = 1 << 2; // tflags: at creation
 inline constexpr uint32_t kDying = 1 << 0, kStopPending = 1 << 1;  // orders: atomic
+inline constexpr uint32_t kStopMax = 65'535;                       // stop_count
 
 // What a thread's call that goes by steps has begun (LLD-02.4 §4.7, §4.10, §4.15), for its next
 // entry and for whoever clears up if there is none.
@@ -157,7 +158,7 @@ struct alignas(64) ThreadSlot {
 	uint8_t tflags;
 	uint16_t core;
 	uint16_t timer_core;
-	uint32_t stop_count;
+	uint32_t stop_count; // under the thread lock; kStopPending while it is not 0
 	uint8_t base_prio;
 	uint8_t eff_prio;
 	uint8_t reserved0;
@@ -187,7 +188,7 @@ struct alignas(64) ThreadSlot {
 	uint32_t lock; // the thread lock, rank 40
 	Idx throttle_next;
 	uint64_t lend_from;
-	uint8_t debug[64]; // LLD-02.7 §3
+	uint8_t debug[64]; // LLD-02.7 §3.1, P2
 	RbLink wait_rb;    // P2: a timeline's waiters
 	uint32_t reserved5;
 	uint64_t wait_key2;   // LLD-02.9 §3.6; the address waits' (wait/addr.hpp)

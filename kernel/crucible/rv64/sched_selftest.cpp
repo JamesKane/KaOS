@@ -93,7 +93,7 @@ void expire(ThreadSlot& t, u64 serial)
 	}
 	KernelSched::wake(t);
 }
-bool unlink(ThreadSlot& t)
+bool unlink(ThreadSlot& t, core::sched::Ends /*ends*/)
 {
 	const object::TicketGuard<KernelObjectWorld> g(&g_queue_lock, object::kRankObject);
 	return leave(t);
@@ -153,7 +153,7 @@ Test make(core::object::DomainSlot& d, const char* entry, u8 kind, u8 priority)
 	Test made{};
 	if (KernelSched::context_create(cfg, false, 0, kRights, g_table, core_koids(), x) != KAOS_OK ||
 	    KernelThreads::thread_create(d, core::sched::context_of(named(x)), {.pc = uva(entry)},
-	                                 kRights, g_table, core_koids(), made.handle) != Status::ok) {
+	                                 kRights, g_table, made.handle) != Status::ok) {
 		kpanic("sched self-test: no thread", priority);
 	}
 	(void)g_objects.cap_close(g_table, x, false); // the thread keeps it
@@ -367,7 +367,10 @@ void sched_selftest(const boot::BootFacts& f)
 	(void)g_objects.cap_close(g_table, make(*g_child, us_wait, KAOS_SCHED_FIXED, 100).handle,
 	                          false);
 	(void)on_each_core([](u32) { sync_icache_local(); });
-	KernelSched::register_queue(core::sched::kQueueAddress, {.expire = expire, .unlink = unlink});
+	KernelSched::register_queue(core::sched::kQueueAddress,
+	                            {.expire = expire,
+	                             .unlink = unlink,
+	                             .lock = [](u64 /*ref*/) -> u32& { return g_queue_lock; }});
 	set_test_call(test_call);
 	const Test c = make(*g_domain, us_control, KAOS_SCHED_FIXED, 150);
 	// Its own handles go at once: it holds itself, and its domain.

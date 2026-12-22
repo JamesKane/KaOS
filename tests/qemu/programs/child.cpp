@@ -49,13 +49,13 @@ void check_start(u64 others)
 	check(authorities(s.domain) == KAOS_AUTH_LOG, "the authorities");
 	const u64 here = reinterpret_cast<u64>(__builtin_frame_address(0));
 	check(here > s.stack_base && here < s.stack_base + s.stack_size, "the stack");
+	auto* msg = reinterpret_cast<volatile u64*>(s.msg_page); // before a fault's message is in it
+	check(*msg == 0, "the message page");
+	*msg = 7;
 	check(!survives(try_load, s.stack_base - 8), "no gap below the stack");
 	check(!survives(try_store, reinterpret_cast<u64>(g_start)), "the start page is writable");
 	check(!survives(try_store, reinterpret_cast<u64>(&leaf)), "the text is writable");
 	check(!survives(try_store, reinterpret_cast<u64>(big)), "the constants are writable");
-	auto* msg = reinterpret_cast<volatile u64*>(s.msg_page);
-	check(*msg == 0, "the message page");
-	*msg = 7;
 }
 
 void check_memory(u64 me)

@@ -4,6 +4,7 @@
 // See p1.hpp.
 #include "p1.hpp"
 
+#include <kaos/abi/ipc.h>
 #include <kaos/abi/rights.h>
 #include <kaos/abi/structs.h>
 
@@ -92,6 +93,9 @@ std::int64_t wait(kaos_handle_t thread)
 }
 bool survives(void (*body)(), u64 a0)
 {
+	// Its fault, if it has one, comes here, and ends it alone.
+	const kaos_handle_t faults = call(KAOS_SYS_ENDPOINT_CREATE).r1;
+	check(call(KAOS_SYS_FAULT_BIND, g_start->domain, faults).status == KAOS_OK, "fault_bind");
 	kaos_thread_args args{};
 	args.sched = g_start->sched;
 	args.pc = reinterpret_cast<u64>(body);
@@ -99,9 +103,25 @@ bool survives(void (*body)(), u64 a0)
 	const kaos_sysret t =
 	    call(KAOS_SYS_THREAD_CREATE, g_start->domain, reinterpret_cast<u64>(&args));
 	const bool ok = t.status == KAOS_OK && call(KAOS_SYS_THREAD_START, t.r1).status == KAOS_OK;
-	const std::int64_t code = ok ? wait(t.r1) : 0;
+	std::int64_t code = 0;
+	for (kaos_thread_info info{}; ok && info.state != KAOS_THREAD_EXITED; yield()) {
+		const kaos_sysret r = call_short(KAOS_SYS_IPC_RECV, faults, 1);
+		if (r.status == KAOS_OK) {
+			*reinterpret_cast<volatile u64*>(g_start->msg_page) = u64(-1);
+			check(
+			    call(KAOS_SYS_IPC_REPLY, r.r4, KAOS_VERDICT_KILL_THREAD, kaos_meta(1, 0)).status ==
+			        KAOS_OK,
+			    "a verdict");
+		}
+		if (call(KAOS_SYS_THREAD_INFO, t.r1, reinterpret_cast<u64>(&info)).status != KAOS_OK) {
+			break;
+		}
+		code = info.exit_code;
+	}
 	check(code == 1 || code == -1, "a thread");
 	close(t.r1);
+	check(call(KAOS_SYS_FAULT_BIND, g_start->domain, 0).status == KAOS_OK, "fault_bind of nothing");
+	close(faults);
 	return code == 1;
 }
 

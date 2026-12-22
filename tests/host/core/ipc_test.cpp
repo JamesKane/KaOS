@@ -617,7 +617,7 @@ KAOS_HOST_TEST(threaded, storm, MachineBuilder::qemu_virt().cores(4).mode(host::
 			const uint32_t pfn = HostKernel::FrameWorld::alloc(true);
 			*page = p.page = HostKernel::P::message_words(pfn);
 			(void)Threads::thread_create(d, *r.x, {.pc = pc, .msg_pfn = pfn}, kAll, r.root,
-			                             r.k.koids[0], r.keep());
+			                             r.keep());
 			p.t = &core::sched::thread_of(*r.named(r.handles.back()));
 		});
 		return p;
@@ -766,7 +766,7 @@ KAOS_HOST_TEST(threaded, sessions, MachineBuilder::qemu_virt().cores(4).mode(hos
 		Party& p = r.parties.emplace_back();
 		m.on_core(0, [&] {
 			p.d = &d;
-			(void)Threads::thread_create(d, *r.x, {.pc = pc}, kAll, r.root, r.k.koids[0], r.keep());
+			(void)Threads::thread_create(d, *r.x, {.pc = pc}, kAll, r.root, r.keep());
 			p.t = &core::sched::thread_of(*r.named(r.handles.back()));
 		});
 	};

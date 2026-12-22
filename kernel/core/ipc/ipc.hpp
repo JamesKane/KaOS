@@ -183,8 +183,10 @@ template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 		    .count = [](obj::ObjectHeader& o) { return &endpoint_of(o).watch_count; },
 		    .now = readable,
 		};
-		Sched::register_queue(uint8_t(obj::Kind::endpoint), {.expire = expire, .unlink = unlink});
-		Sched::register_queue(uint8_t(obj::Kind::reply_token), {.unlink = unlink});
+		const auto lock = [](uint64_t ref) -> uint32_t& { return queue_at(ref).lock; };
+		Sched::register_queue(uint8_t(obj::Kind::endpoint),
+		                      {.expire = expire, .unlink = unlink, .lock = lock});
+		Sched::register_queue(uint8_t(obj::Kind::reply_token), {.unlink = unlink, .lock = lock});
 	}
 
 	static constexpr bool is_call(uint64_t number)
@@ -1134,7 +1136,7 @@ template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 	}
 
 	// QueueOps::unlink. What it held goes at its end (thread_end).
-	static bool unlink(ThreadSlot& t)
+	static bool unlink(ThreadSlot& t, sched::Ends ends)
 	{
 		const uint64_t ref = W::load(&sched::wait_record(t).blocked_ref, Order::acquire);
 		if (ref == 0) {
@@ -1142,7 +1144,7 @@ template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 		}
 		obj::ObjectHeader& q = queue_at(ref);
 		const Guard g(&q.lock, obj::kRankObject);
-		if (!still_on(t, ref)) {
+		if (!still_on(t, ref) || !sched::may_end(t, ends)) {
 			return false; // whoever took it off wakes it
 		}
 		if (on_endpoint(ref)) {

@@ -88,14 +88,26 @@ constexpr uint64_t queue_ref(uint8_t kind, Idx index)
 	return uint64_t{kind} << 56 | index;
 }
 
+// Which waits an unlink may end: a kill any, a stop only one whose call can be made again.
+enum class Ends : uint8_t { Any, Restartable };
+
 // The owner's side of its queues, called with no lock held.
 struct QueueOps {
 	// The deadline of wait `serial` passed: under the queue's lock, if the serial still stands,
 	// ends the wait with TIMED_OUT, then wakes the thread.
 	void (*expire)(ThreadSlot&, uint64_t serial) = nullptr;
-	// The thread is being killed: under the queue's lock, takes it off if it is still there.
-	// True: the caller wakes it. False: whoever took it off does.
-	bool (*unlink)(ThreadSlot&) = nullptr;
+	// The thread is being killed or stopped: under the queue's lock, takes it off if it is still
+	// there and its wait is one that `Ends` allows. True: the caller wakes it. False: whoever took
+	// it off does.
+	bool (*unlink)(ThreadSlot&, Ends) = nullptr;
+	// The lock of the queue `ref` names (rank 40): whoever holds it, and finds the thread's record
+	// still names the queue, may look at the thread's frame (K.59).
+	uint32_t& (*lock)(uint64_t ref) = nullptr;
 };
+// Under the queue's lock.
+inline bool may_end(ThreadSlot& t, Ends ends)
+{
+	return ends == Ends::Any || wait_record(t).wait_kind == WaitKind::Restartable;
+}
 
 } // namespace kaos::core::sched

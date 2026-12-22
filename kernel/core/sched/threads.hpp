@@ -171,8 +171,8 @@ template <ThreadPlatform P> class Threads
 	// A `Created` thread of `d` on context `sc`, with one handle in `into`. The caller pins both.
 	// `revoked`: the domain is dying.
 	static Status thread_create(DomainSlot& d, SchedContextSlot& sc, const ThreadEntry& e,
-	                            uint32_t rights, obj::CapTable& into, obj::KoidBlock& kb,
-	                            uint64_t& h, uint64_t* koid = nullptr)
+	                            uint32_t rights, obj::CapTable& into, uint64_t& h,
+	                            uint64_t* koid = nullptr)
 	{
 		Kernel& k = P::objects();
 		if (Status s = k.add_ref(sc.header); s != Status::ok) {
@@ -202,6 +202,7 @@ template <ThreadPlatform P> class Threads
 
 		ObjectHeader* made = nullptr;
 		bool refused = false;
+		obj::KoidBlock newest{}; // join_domain wants the koids to grow, whatever core makes them
 		const Status s = k.create(
 		    uint8_t(obj::Kind::thread), index_of(d.header),
 		    [&](ObjectHeader& o) {
@@ -215,7 +216,7 @@ template <ThreadPlatform P> class Threads
 			    refused = !join_domain(d, t);
 			    made = &o;
 		    },
-		    rights, into, kb, h,
+		    rights, into, newest, h,
 		    kFlawNoSelfRef ? 1 : 2, // the handle's, and its own until it exits
 		    koid);
 		if (made == nullptr) {
@@ -326,14 +327,34 @@ template <ThreadPlatform P> class Threads
 		}
 		return d.reap_slot >= end;
 	}
-	// Its table's frames and its page tables. Nothing is mapped, and nobody runs in it.
+	// Its table's frames and its page tables, and where its faults went. Nothing is mapped, and
+	// nobody runs in it.
 	static void give_back(DomainSlot& d)
 	{
+		faults_to(d, 0, 0, 0);
 		obj::table_release<W>(d.table);
 		const LifeLock g(&d.space_lock, obj::kRankSpace);
 		if (d.space.root_pa != 0) {
 			P::space_destroy(d.space);
 			d.space.root_pa = 0; // who has a handle still finds it gone (LLD-02.4 §4.15)
+		}
+	}
+	// What the faults of its threads go to from now on, whose reference (and side count, for a
+	// kind that has one) is the domain's; gen 0: nothing. What they went to is let go.
+	static void faults_to(DomainSlot& d, uint8_t kind, uint32_t index, uint64_t gen)
+	{
+		uint8_t old_kind;
+		uint32_t old_index;
+		uint64_t old_gen;
+		{
+			const LifeLock g(&d.header.lock, obj::kRankLife);
+			old_kind = std::exchange(d.fault_kind, kind);
+			old_index = std::exchange(d.fault_index, index);
+			old_gen = std::exchange(d.fault_gen, gen);
+		}
+		if (old_gen != 0) {
+			P::objects().release_named(P::objects().header(old_kind, old_index), old_gen,
+			                           (K::counted_right(old_kind) & KAOS_RIGHT_CALL) != 0);
 		}
 	}
 	static void unlink_child(DomainSlot& d)
@@ -422,13 +443,17 @@ template <ThreadPlatform P> class Threads
 			t.state = State::Exited;
 			return false;
 		}
+		// By koid, for whoever walks the list a part at a time: this one's is the newest, but for
+		// those that other cores have begun to make since.
 		const uint32_t me = index_of(t.header);
-		t.domain_prev = 0;
-		t.domain_next = d.threads;
-		if (d.threads != 0) {
-			thread_at(d.threads).domain_prev = me;
+		uint32_t after = d.threads_tail;
+		while (after != 0 && thread_at(after).header.koid > t.header.koid) {
+			after = thread_at(after).domain_prev;
 		}
-		d.threads = me;
+		t.domain_prev = after;
+		t.domain_next = after != 0 ? thread_at(after).domain_next : d.threads;
+		(after != 0 ? thread_at(after).domain_next : d.threads) = me;
+		(t.domain_next != 0 ? thread_at(t.domain_next).domain_prev : d.threads_tail) = me;
 		d.live_threads++;
 		return true;
 	}
@@ -445,9 +470,8 @@ template <ThreadPlatform P> class Threads
 				} else {
 					d.threads = t.domain_next;
 				}
-				if (t.domain_next != 0) {
-					thread_at(t.domain_next).domain_prev = t.domain_prev;
-				}
+				(t.domain_next != 0 ? thread_at(t.domain_next).domain_prev : d.threads_tail) =
+				    t.domain_prev;
 				if (d.reap_thread == index_of(t.header)) {
 					d.reap_thread = t.domain_next;
 				}

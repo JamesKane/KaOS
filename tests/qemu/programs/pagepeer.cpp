@@ -35,7 +35,7 @@ extern "C" [[noreturn]] void p1_main(const kaos_start_info* start, const kaos_su
 		check(info_to(kServed) == KAOS_BAD_ADDRESS, "a call's copy to a page refused");
 		let_go();
 		if (g_bad == 0) {
-			(void)*paged(kServed); // a bus fault, which ends this thread
+			(void)*paged(kServed); // a bus fault, which ends this program
 		}
 		exit(1);
 	}

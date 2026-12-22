@@ -34,7 +34,7 @@ struct alignas(64) DomainSlot {
 	std::uint8_t reserved0[3];
 	std::int64_t exit_code;
 	std::uint32_t parent, first_child, next_sibling, prev_sibling; // arena indices, 0: none
-	std::uint32_t threads;      // the first of its threads that have not exited, 0: none
+	std::uint32_t threads;      // the first of its threads that have not exited, by koid, 0: none
 	std::uint32_t live_threads; // how many
 	std::uint32_t objects_used, objects_reserve, objects_limit; // §4.13; 0: no limit
 	std::uint32_t quanta_held;
@@ -57,11 +57,16 @@ struct alignas(64) DomainSlot {
 	std::uint32_t reap_child;  // the next of its children
 	std::uint32_t reap_slot;   // the next table slot to close, the reap's alone
 	std::uint8_t reap_flags;
-	std::uint8_t reserved2[111];
+	std::uint8_t fault_kind; // what its threads' faults go to (ipc/fault.hpp), under the life lock
+	std::uint8_t reserved2[2];
+	std::uint32_t fault_index;
+	std::uint64_t fault_gen; // 0: nothing
+	std::uint32_t threads_tail;
+	std::uint8_t reserved3[92];
 };
 static_assert(sizeof(DomainSlot) == 512 && offsetof(DomainSlot, table) == 64 &&
               offsetof(DomainSlot, space) == 192 && offsetof(DomainSlot, space_lock) == 256 &&
-              offsetof(DomainSlot, map_hint) == 360);
+              offsetof(DomainSlot, map_hint) == 360 && offsetof(DomainSlot, reap_flags) == 400);
 
 inline DomainSlot& domain_of(kaos::object::ObjectHeader& o)
 {

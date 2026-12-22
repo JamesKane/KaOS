@@ -21,6 +21,29 @@ using W = KernelPlatform::W;
 constexpr u64 kSecond = 1'000'000'000;
 constinit u64 g_waited = 0;
 
+// Where a debugger on the machine itself finds what this report is made of (LLD-12.6 §4.11): the
+// scripts have the layouts from the DWARF, and these addresses from here.
+struct DebugView {
+	const Core* core0;
+	u64 core1; // of core 1's record; core i's is (i - 1) * core_stride further
+	u64 core_stride;
+	const ObjectKernel* objects;
+	const kaos_log_header* const* log;
+	const ThreadSlot* thread; // null: for the type
+	u64 thread_kind;          // of objects->arenas
+	u64 log_slots;            // from the log's header, in bytes
+};
+extern "C" [[gnu::used, gnu::retain]] constinit const DebugView g_debug_view{
+    .core0 = &g_core0,
+    .core1 = layout::percore(1) + layout::PERCORE_RECORD,
+    .core_stride = layout::PERCORE_STRIDE,
+    .objects = &g_objects,
+    .log = &console::g_log_pages,
+    .thread = nullptr,
+    .thread_kind = u64(object::Kind::thread),
+    .log_slots = mem::kPageSize,
+};
+
 // A thread's name as text: it is the program's, and may be anything.
 struct Name {
 	char s[core::sched::kThreadNameMax + 1]{};
@@ -132,6 +155,10 @@ void report_core(u32 i)
 	} else {
 		console::printf("; queued %u; timers %llu, next %llu\n", queued, timers, ull(next));
 	}
+	const auto& lines = *reinterpret_cast<const core::intc::CoreIntc*>(rec.intc_);
+	console::printf("INTC_STRAY core %u: claims %u stray %u\n", i,
+	                W::load32(&lines.claims, Order::relaxed),
+	                W::load32(&lines.stray, Order::relaxed));
 }
 
 void report_thread(const DomainSlot& d, ThreadSlot& t)

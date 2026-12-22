@@ -247,10 +247,9 @@ void vm_selftest(const boot::BootFacts& f)
 	const u32 cores = u32(__builtin_popcountll(started_cores()));
 	for (u32 i = 0; i < kThreads; i++) {
 		u64& h = g_mine[i];
-		if (KernelThreads::thread_create(*g_domain,
-		                                 core::sched::context_of(named(g_context_handle)),
-		                                 {.pc = uva(programs[i].pc)}, KAOS_RIGHTS_COMMON, g_table,
-		                                 core_koids(), h) != Status::ok) {
+		if (KernelThreads::thread_create(
+		        *g_domain, core::sched::context_of(named(g_context_handle)),
+		        {.pc = uva(programs[i].pc)}, KAOS_RIGHTS_COMMON, g_table, h) != Status::ok) {
 			kpanic("memory self-test: no thread", i);
 		}
 		ThreadSlot& t = core::sched::thread_of(named(h));

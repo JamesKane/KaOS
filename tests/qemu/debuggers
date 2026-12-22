@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# LLD-12.6 §4.11: the debugger scripts, on a kernel in QEMU. Each debugger attaches before the first
+# instruction, runs to a point in the kernel, and must say who runs there.
+#   debuggers <lldb|gdb> <debugger> <kernel dir> <boot image>
+import re
+import socket
+import subprocess
+import sys
+import time
+
+STOP = "stuck_report"  # core 0's timer, a second after boot, with the first program there
+SCRIPT = {
+    "lldb": ["kaos-early", "image lookup -s _start", "breakpoint set -H -n {stop}", "kaos-late",
+             "image lookup -s _start", "breakpoint list", "continue", "kaos-cores", "kaos-threads", "kaos-log"],
+    "gdb": ["hbreak {stop}", "continue", "kaos-cores", "kaos-threads", "kaos-log"],
+}
+WANT = {
+    "lldb": [r"\.text\.head and \.text\.boot at 0x80200000", r"\.text\.head and \.text\.boot at 0xffffffff80000000",
+             r"(?m)^ +0 +\d+ 0x[0-9a-f]{16} 0x[0-9a-f]{16} +(\d+|-) 0x", r"(?m)^ +3 +\d+ 0xffffff",
+             r"(?m)^ +\d+ +\d+ +\d+ +\d+ (Running|Blocked|Ready) .* init$",
+             r"(?m)^\[ +\d+\.\d+ +0\] KaOS entry"],
+    "gdb": [r"core 0 hart \d+ current 0x", r"core 3 hart \d+ current 0x", r"thread \d+ index \d+ .*(Running|Blocked|Ready) init",
+            r"(?m)^KaOS entry"],
+}
+
+
+def main():
+    kind, debugger, kernel, bootfs = sys.argv[1:]
+    elf, root = f"{kernel}/kernel.elf", __file__.rsplit("/tests/", 1)[0]
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    qemu = subprocess.Popen(  # it becomes QEMU
+        [sys.executable, f"{root}/tools/qemu-run", "--config", "virt-plic-4", "--kernel-dir", kernel, "--bootfs",
+         bootfs, "--cmdline", "kaos.test.only=init kaos.watchdog=1", f"--gdb={port}"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    for _ in range(100):  # until it listens
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                break
+        time.sleep(0.1)
+    steps = [s.format(stop=STOP) for s in SCRIPT[kind]]
+    if kind == "lldb":
+        steps = [f"gdb-remote 127.0.0.1:{port}", f"command script import {root}/tools/lldb/kaos.py", *steps]
+        args = [debugger, "--no-lldbinit", "--batch", elf]
+        for s in steps:
+            args += ["-o", s]
+    else:
+        steps = [f"target remote 127.0.0.1:{port}", f"source {root}/tools/gdb/kaos.gdb", *steps]
+        args = [debugger, "-nx", "-batch", elf]
+        for s in steps:
+            args += ["-ex", s]
+    try:
+        out = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             timeout=90, check=False).stdout.decode(errors="replace")
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or b"").decode(errors="replace") + "\ntimed out\n"
+    finally:
+        qemu.kill()
+        qemu.wait()
+    print(out)
+    missing = [w for w in WANT[kind] if not re.search(w, out)]
+    for w in missing:
+        print(f"missing: {w}")
+    return 1 if missing else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

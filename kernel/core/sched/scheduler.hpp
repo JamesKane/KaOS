@@ -85,13 +85,21 @@ struct SchedFlaws {
 	bool ignore_on_core = false;   // wake places a thread its core has not saved yet
 	bool cancel_unchecked = false; // timer_cancel looks at the armed mark before the lock only
 	bool expire_dead = false;      // on_timer takes a dead owner's generation, which is the next's
+	// Stops (LLD-02.7 §8).
+	bool stop_unsettled = false;     // a stop that finds a thread on its way to sleep leaves it to
+	bool resume_blind = false;       // a resume releases without a look at the count
+	bool kill_leaves_parked = false; // a kill does not end a park
 };
 template <class W> consteval SchedFlaws sched_flaws_of()
 {
 	if constexpr (requires { W::sched_flaws; }) {
 		return W::sched_flaws;
 	} else {
-		return SchedFlaws{};
+		SchedFlaws f{};
+#ifdef KAOS_SCHED_FLAW_RESUME_BLIND
+		f.resume_blind = true;
+#endif
+		return f;
 	}
 }
 
@@ -109,6 +117,10 @@ template <SchedPlatform P> class Scheduler
 	{
 		Threads::init();
 		Threads::K::ops[uint8_t(obj::Kind::sched_context)] = {.teardown_step = context_teardown};
+		register_queue(uint8_t(obj::Kind::thread),
+		               {.unlink = unpark_dying, .lock = [](uint64_t ref) -> uint32_t& {
+			                return Threads::thread_at(Idx(ref)).lock;
+		                }});
 	}
 	static void core_init(uint32_t core)
 	{
@@ -145,7 +157,7 @@ template <SchedPlatform P> class Scheduler
 		if (ThreadSlot* t = P::current(core)) {
 			if (dying(*t)) {
 				exit_thread(core, *t);
-			} else if (c.need_resched != 0) {
+			} else if (c.need_resched != 0 || stopping(*t)) {
 				end_run(core, *t, EndWhy::Preempted);
 			} else {
 				reprogram(c, true);
@@ -170,10 +182,15 @@ template <SchedPlatform P> class Scheduler
 				exit_thread(core, *t);
 				continue;
 			}
-			const uint64_t slice = begin_run(*t);
+			const bool parked = stopping(*t) && park(*t);
+			const uint64_t slice = parked ? 0 : begin_run(*t);
 			if (slice == 0) {
-				throttle(core, *t);
-				if (++throttled == kThrottleScan) { // many threads on a spent context
+				if (parked) {
+					settle(core, *t, 0);
+				} else {
+					throttle(core, *t);
+				}
+				if (++throttled == kThrottleScan) { // many threads on a spent context, or stopped
 					P::poll(core);
 					throttled = 0;
 				}
@@ -343,6 +360,63 @@ template <SchedPlatform P> class Scheduler
 			place(t, last, WakeHint::None);
 			return;
 		}
+		reach(t, Ends::Any);
+	}
+
+	// ---- Stops (LLD-02.7 §4.2, §4.3). The caller pins the thread. -----------------------------
+
+	// One more. The thread keeps out of user mode from its next way out on, until it has been
+	// resumed as often; a wait whose call can be made again ends for it.
+	static Status stop(ThreadSlot& t, uint32_t& count)
+	{
+		{
+			const Guard g(&t.lock, obj::kRankObject);
+			count = 0;
+			if (Threads::state(t) == State::Exited) {
+				return Status::ok;
+			}
+			if (t.stop_count == kStopMax) {
+				return Status::limit;
+			}
+			count = ++t.stop_count;
+			(void)W::fetch_or32(&t.orders, kStopPending, Order::release);
+		}
+		reach(t, Ends::Restartable);
+		return Status::ok;
+	}
+	static Status resume(ThreadSlot& t, uint32_t& count)
+	{
+		bool parked = false;
+		{
+			const Guard g(&t.lock, obj::kRankObject);
+			count = 0;
+			if (t.stop_count == 0) {
+				return Status::invalid;
+			}
+			count = --t.stop_count;
+			if (count == 0 || kFlaws.resume_blind) {
+				W::store32(&t.orders, W::load32(&t.orders, Order::relaxed) & ~kStopPending,
+				           Order::release);
+				parked = unpark(t);
+			}
+		}
+		if (parked) {
+			wake(t);
+		}
+		return Status::ok;
+	}
+	static uint64_t park_ref(ThreadSlot& t)
+	{
+		return queue_ref(uint8_t(obj::Kind::thread), Threads::index_of(t.header));
+	}
+	// The lock of the queue `ref` names, whose object may be another by now.
+	static uint32_t& queue_lock(uint64_t ref) { return queue_ops(uint8_t(ref >> 56)).lock(ref); }
+
+  private:
+	// `t` has had an order: wherever it is, it goes to a way out, unless it is in a wait that
+	// `ends` leaves alone, whose end is one.
+	static void reach(ThreadSlot& t, Ends ends)
+	{
 		for (;;) {
 			const uint32_t core = core_of(t);
 			if (core == kNoCore) {
@@ -365,16 +439,18 @@ template <SchedPlatform P> class Scheduler
 			if ((flags & kOnRq) != 0 || s == State::Exited) {
 				return;
 			}
-			if (s == State::Blocked || s == State::Throttled) {
-				if (end_wait(t)) {
-					wake(t);
-				}
+			if (s == State::Created) {
+				return; // only a stop comes here: it parks when it is started
+			}
+			if (s == State::Blocked || s == State::Throttled || s == State::Parked) {
+				end_sleep(t, ends);
 				return;
 			}
 			relax(); // at its end, between its core and Exited
 		}
 	}
 
+  public:
 	// ---- Kernel threads (§4.8) ---------------------------------------------------------------
 
 	// `core`'s reclaim thread: once a core, at boot, by any core. It sleeps until its core's
@@ -624,6 +700,7 @@ template <SchedPlatform P> class Scheduler
 #else
 	static constexpr bool kFlawIdle = false;
 #endif
+	static constexpr SchedFlaws kFlaws = sched_flaws_of<W>();
 #ifdef KAOS_SCHED_FLAW_ON_CORE
 	static constexpr bool kFlawIgnoreOnCore = true;
 #else
@@ -655,6 +732,10 @@ template <SchedPlatform P> class Scheduler
 	static bool dying(const ThreadSlot& t)
 	{
 		return (W::load32(&t.orders, Order::acquire) & kDying) != 0;
+	}
+	static bool stopping(const ThreadSlot& t)
+	{
+		return (W::load32(&t.orders, Order::acquire) & kStopPending) != 0;
 	}
 	// Under the thread lock. False: it was dying already, and keeps its first code.
 	static bool order_death(ThreadSlot& t, int64_t code)
@@ -1049,6 +1130,7 @@ template <SchedPlatform P> class Scheduler
 		SchedCore& c = P::sched_core(core);
 		const uint64_t now = P::now_ns();
 		bool doomed = false;
+		Ends ends = Ends::Any;
 		uint64_t gen = 0;
 		lock_core(c);
 		if (t.band == Band::T) {
@@ -1062,24 +1144,40 @@ template <SchedPlatform P> class Scheduler
 		if ((t.sflags2 & kWokenEarly) != 0) {
 			t.sflags2 &= uint8_t(~kWokenEarly);
 			enqueue(core, c, t, false, true, now);
-		} else if (dying(t)) { // the killer found it on this core, so its sleep is ours to end
+		} else if (dying(t) || (stopping(t) && !kFlaws.stop_unsettled)) {
+			// Whoever ordered it found it on this core, so its sleep is ours to end.
+			ends = dying(t) ? Ends::Any : Ends::Restartable;
 			gen = obj::generation(W::load(&t.header.state, Order::relaxed));
 			doomed = pin(t.header, gen); // a waker may run it to its end once the lock is dropped
 		}
 		unlock_core(c);
 		if (doomed) {
-			if (end_wait(t)) {
-				wake(t);
-			}
+			end_sleep(t, ends);
 			P::objects().unpin(t.header);
 		}
 	}
 
-	// Takes a sleeping thread off what it sleeps on. True: the caller owes the wake.
-	static bool end_wait(ThreadSlot& t)
+	// A sleeping thread, by order: off what it sleeps on, if `ends` allows it, and on to a core. A
+	// stopped one makes its call again when it is resumed.
+	static void end_sleep(ThreadSlot& t, Ends ends)
 	{
-		W::fence(Order::seq_cst); // kDying is set, then blocked_ref is read: see ending()
+		if (!end_wait(t, ends)) {
+			return;
+		}
+		if (ends == Ends::Restartable) { // on no queue: nobody else looks at its frame
+			crucible::frame_rewind_call(Threads::saved(t).frame);
+			t.exit_kind = uint8_t(crucible::ExitKind::Full);
+		}
+		wake(t);
+	}
+	// Takes a sleeping thread off what it sleeps on. True: the caller owes the wake.
+	static bool end_wait(ThreadSlot& t, Ends ends)
+	{
+		W::fence(Order::seq_cst); // the order is set, then blocked_ref is read: see ending()
 		if (Threads::state(t) == State::Throttled) {
+			if (ends != Ends::Any) {
+				return false; // it parks when it is picked
+			}
 			SchedContextSlot& x = Threads::context_at(t.sched);
 			const Guard g(&x.ctx_lock, obj::kRankContext);
 			if (Threads::state(t) != State::Throttled) {
@@ -1093,7 +1191,37 @@ template <SchedPlatform P> class Scheduler
 			return false;
 		}
 		auto* unlink = queue_ops(uint8_t(ref >> 56)).unlink;
-		return unlink != nullptr && unlink(t);
+		return unlink != nullptr && unlink(t, ends);
+	}
+
+	// A picked thread with a stop pending. False: it runs on, or to its end. On true the caller
+	// settles it.
+	static bool park(ThreadSlot& t)
+	{
+		const Guard g(&t.lock, obj::kRankObject);
+		if (dying(t) || !stopping(t)) {
+			return false;
+		}
+		Threads::set_state(t, State::Parked);
+		wait_join(t, park_ref(t), obj::generation(W::load(&t.header.state, Order::relaxed)),
+		          crucible::frame_rewound(Threads::saved(t).frame) ? WaitKind::Restartable
+		                                                           : WaitKind::None);
+		return true;
+	}
+	// Under the thread lock. True: it was parked, and the caller owes the wake.
+	static bool unpark(ThreadSlot& t)
+	{
+		if (W::load(&wait_record(t).blocked_ref, Order::relaxed) != park_ref(t)) {
+			return false;
+		}
+		wait_leave(t);
+		return true;
+	}
+	// QueueOps, of the one place where a thread is parked.
+	static bool unpark_dying(ThreadSlot& t, Ends ends)
+	{
+		const Guard g(&t.lock, obj::kRankObject);
+		return ends == Ends::Any && !kFlaws.kill_leaves_parked && unpark(t);
 	}
 
 	// The end, on its core (§4.10). The slot may be gone when this returns.

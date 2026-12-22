@@ -15,8 +15,10 @@
 // (step_*).
 #pragma once
 
+#include "debug/debug.hpp"
 #include "enter.hpp"
 #include "hw/lease.hpp"
+#include "ipc/fault.hpp"
 #include "ipc/ipc.hpp"
 #include "ipc/paging.hpp"
 #include "sched/scheduler.hpp"
@@ -114,6 +116,7 @@ template <CallPlatform P> class Calls
 	using Doorbell = wait::Doorbell<P>;
 	using Ipc = ipc::Ipc<P>;
 	using Hw = hw::Hw<P>;
+	using Debug = debug::Debug<P>;
 	using SchedContextSlot = sched::SchedContextSlot;
 	using W = typename P::W;
 	using Kernel = std::remove_cvref_t<decltype(P::objects())>;
@@ -130,8 +133,8 @@ template <CallPlatform P> class Calls
 		uint32_t status = KAOS_OK;
 		uint64_t r1 = 0, r2 = 0, r3 = 0, r4 = 0;
 		// NOLINTBEGIN(google-explicit-constructor): a call returns its status
-		constexpr Result(uint32_t s, uint64_t a = 0, uint64_t b = 0, uint64_t c = 0)
-		    : status(s), r1(a), r2(b), r3(c)
+		constexpr Result(uint32_t s, uint64_t a = 0, uint64_t b = 0, uint64_t c = 0, uint64_t d = 0)
+		    : status(s), r1(a), r2(b), r3(c), r4(d)
 		{
 		}
 		constexpr Result(Status s) : status(uint32_t(s)) {}
@@ -197,7 +200,7 @@ template <CallPlatform P> class Calls
 		case KAOS_SYS_BADGE_MINT:
 			return badge_mint(core, t, a);
 		case KAOS_SYS_THREAD_CREATE:
-			return thread_create(core, t, a);
+			return thread_create(t, a);
 		case KAOS_SYS_THREAD_START:
 			return thread_start(t, a);
 		case KAOS_SYS_THREAD_INFO:
@@ -208,6 +211,10 @@ template <CallPlatform P> class Calls
 			return domain_kill(t, a);
 		case KAOS_SYS_DOMAIN_INFO:
 			return domain_info(t, a);
+		case KAOS_SYS_FAULT_BIND:
+			return fault_bind(t, a);
+		case KAOS_SYS_DEBUG:
+			return debug_ctl(t, a);
 		case KAOS_SYS_ADDR_WAIT:
 			return addr_wait(t, a);
 		case KAOS_SYS_ADDR_WAKE:
@@ -592,7 +599,7 @@ template <CallPlatform P> class Calls
 
 	// ---- Threads (LLD-02.5 §4.10) ------------------------------------------------------------
 
-	static Result thread_create(uint32_t core, ThreadSlot& t, const Args& a)
+	static Result thread_create(ThreadSlot& t, const Args& a)
 	{
 		Pinned d, x;
 		if (const Status s = find(t, a.a0, Kind::domain, KAOS_RIGHT_MANAGE, d); s != Status::ok) {
@@ -636,7 +643,7 @@ template <CallPlatform P> class Calls
 			                        .exit_word = n.exit_word,
 			                        .name = n.name,
 			                        .msg_pfn = page},
-			                       kThreadRights, table(t), P::koids(core), h, &koid);
+			                       kThreadRights, table(t), h, &koid);
 		return {uint32_t(s), h, koid};
 	}
 	static Result endpoint_create(uint32_t core, ThreadSlot& t, const Args& a)
@@ -687,6 +694,10 @@ template <CallPlatform P> class Calls
 		i.exit_code = state == sched::State::Exited ? o.exit_code : 0;
 		i.cpu_time_ns = Sched::cpu_time(o);
 		i.last_core = Sched::last_core(o);
+		i.stop_count = W::load32(&o.stop_count, sync::Order::relaxed);
+		const typename Debug::Seen seen = Debug::look(o);
+		i.wait_kind = seen.wait_kind;
+		i.wait_serial = seen.serial;
 		i.priority = i.effective_priority = Sched::priority(o);
 		{
 			const Guard g(&o.lock, obj::kRankObject);
@@ -763,6 +774,140 @@ template <CallPlatform P> class Calls
 			Sched::exit_self(t, int64_t(a.a1));
 		}
 		return s;
+	}
+	// Where the faults of a domain's threads go: an Endpoint, or a session of one.
+	static Result fault_bind(ThreadSlot& t, const Args& a)
+	{
+		Pinned p;
+		if (const Status s = find(t, a.a0, Kind::domain, KAOS_RIGHT_MANAGE, p); s != Status::ok) {
+			return s;
+		}
+		obj::Resolved to{};
+		if (a.a1 != 0) {
+			if (const Status s = Ipc::find_callable(t, a.a1, to); s != Status::ok) {
+				return s;
+			}
+		}
+		return ipc::Faults<P>::bind(object::domain_of(*p.obj), a.a1 != 0 ? &to : nullptr);
+	}
+
+	// ---- Debugging (LLD-02.7) ----------------------------------------------------------------
+
+	static Result debug_ctl(ThreadSlot& t, const Args& a)
+	{
+		Pinned p;
+		switch (a.a0) {
+		case KAOS_DEBUG_OP_THREADS:
+		case KAOS_DEBUG_OP_OPEN:
+		case KAOS_DEBUG_OP_MEM_READ:
+		case KAOS_DEBUG_OP_MEM_WRITE: {
+			const uint32_t right =
+			    a.a0 == KAOS_DEBUG_OP_MEM_WRITE ? KAOS_RIGHT_DEBUG : KAOS_RIGHT_INSPECT;
+			if (const Status s = find(t, a.a1, Kind::domain, right, p); s != Status::ok) {
+				return s;
+			}
+			object::DomainSlot& d = object::domain_of(*p.obj);
+			return a.a0 == KAOS_DEBUG_OP_THREADS ? debug_threads(t, d, a)
+			       : a.a0 == KAOS_DEBUG_OP_OPEN  ? debug_open(t, d, p.rights, a.a2)
+			                                     : debug_words(d, a);
+		}
+		case KAOS_DEBUG_OP_STOP:
+		case KAOS_DEBUG_OP_RESUME:
+		case KAOS_DEBUG_OP_REGS_GET:
+		case KAOS_DEBUG_OP_REGS_SET: {
+			const uint32_t right =
+			    a.a0 == KAOS_DEBUG_OP_REGS_GET ? KAOS_RIGHT_INSPECT : KAOS_RIGHT_DEBUG;
+			if (const Status s = find(t, a.a1, Kind::thread, right, p); s != Status::ok) {
+				return s;
+			}
+			ThreadSlot& o = sched::thread_of(*p.obj);
+			if (&o == &t) {
+				return KAOS_INVALID;
+			}
+			return a.a0 == KAOS_DEBUG_OP_REGS_GET || a.a0 == KAOS_DEBUG_OP_REGS_SET
+			           ? debug_regs(o, a)
+					   : debug_stop(o, a.a0 == KAOS_DEBUG_OP_STOP);
+		}
+		default:
+			return KAOS_UNSUPPORTED; // INTERPOSE: P2
+		}
+	}
+	static Result debug_threads(ThreadSlot& t, object::DomainSlot& d, const Args& a)
+	{
+		if (a.a4 == 0 || a.a4 > KAOS_DEBUG_MAX_THREADS) {
+			return KAOS_INVALID;
+		}
+		uint64_t koids[KAOS_DEBUG_MAX_THREADS];
+		typename Debug::Walk walk{t.step_index, t.step_cursor};
+		uint32_t n = 0;
+		uint64_t next = 0;
+		if (!Debug::threads(d, a.a2, walk, koids, uint32_t(a.a4), n, next)) {
+			t.step_index = walk.thread;
+			t.step_cursor = walk.koid;
+			return vm::kAgain;
+		}
+		if (a.a3 % 8 != 0 || (n != 0 && !P::copy_out(a.a3, koids, n * sizeof(koids[0])))) {
+			return KAOS_BAD_ADDRESS;
+		}
+		return {KAOS_OK, n, next};
+	}
+	static Result debug_open(ThreadSlot& t, object::DomainSlot& d, uint32_t rights, uint64_t koid)
+	{
+		typename Debug::Walk walk{t.step_index, t.step_cursor};
+		Pinned found;
+		if (!Debug::find(d, koid, walk, found)) {
+			t.step_index = walk.thread;
+			t.step_cursor = walk.koid;
+			return vm::kAgain;
+		}
+		if (found.obj == nullptr) {
+			return KAOS_INVALID;
+		}
+		uint64_t h = 0;
+		const Status s = k().install(table(t), *found.obj, found.gen,
+		                             KAOS_RIGHT_INSPECT | (rights & KAOS_RIGHT_DEBUG), true, h);
+		return {uint32_t(s), h};
+	}
+	static Result debug_words(object::DomainSlot& d, const Args& a)
+	{
+		if (a.a2 % 8 != 0 || a.a4 == 0 || a.a4 > KAOS_DEBUG_MAX_WORDS) {
+			return KAOS_INVALID;
+		}
+		const auto n = uint32_t(a.a4);
+		uint64_t w[KAOS_DEBUG_MAX_WORDS];
+		const bool store = a.a0 == KAOS_DEBUG_OP_MEM_WRITE;
+		if (a.a3 % 8 != 0 || (store && !P::copy_in(w, a.a3, n * sizeof(w[0])))) {
+			return KAOS_BAD_ADDRESS;
+		}
+		if (const uint32_t s = Vm::words(d, a.a2, w, n, store); s != KAOS_OK) {
+			return s;
+		}
+		return store || P::copy_out(a.a3, w, n * sizeof(w[0])) ? KAOS_OK : KAOS_BAD_ADDRESS;
+	}
+	static Result debug_stop(ThreadSlot& o, bool stop)
+	{
+		uint32_t count = 0;
+		const Status s = stop ? Sched::stop(o, count) : Sched::resume(o, count);
+		return {uint32_t(s), count};
+	}
+	static Result debug_regs(ThreadSlot& o, const Args& a)
+	{
+		kaos_regs r{};
+		typename Debug::Seen seen;
+		if (a.a0 == KAOS_DEBUG_OP_REGS_SET) {
+			if (!read(a.a2, r)) {
+				return KAOS_BAD_ADDRESS;
+			}
+			const uint32_t s = Debug::regs_set(o, r, seen);
+			return {s, seen.wait_kind};
+		}
+		if (const uint32_t s = Debug::regs_get(o, r, seen); s != KAOS_OK) {
+			return s;
+		}
+		if (!write(a.a2, r)) {
+			return KAOS_BAD_ADDRESS;
+		}
+		return {KAOS_OK, seen.wait_kind, seen.serial, seen.flags, seen.cause};
 	}
 	static Result domain_info(ThreadSlot& t, const Args& a)
 	{

@@ -102,7 +102,7 @@ struct Rig {
 		Status s{};
 		k.m.on_core(0, [&] {
 			s = Threads::thread_create(*d, *sc, {.pc = pc, .sp = 0x20000, .name = name}, kAll, root,
-			                           k.koids[0], h);
+			                           h);
 		});
 		return s;
 	}

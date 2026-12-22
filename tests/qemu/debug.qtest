@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The debug call and the fault endpoint, from another domain (LLD-02.7 §8). `qemu.dbg.dump-hung`: a
+# program whose every thread is in a call that nobody takes has its threads listed and their
+# registers read, without a stop. "Faults" (LLD-02.2 §8.3): RESUME, RESUME_AT, registers written in
+# the wait, KILL_DOMAIN, and a fault with nothing bound. Restart (LLD-01.2 §8): a thread stopped in
+# addr_wait makes its call again as it was. And two threads that stop and resume four others: none
+# runs while it is stopped, and each call is made once.
+# The control: a kernel that forgets a7 when it has a call made again.
+configs   virt-plic-1 virt-plic-4 virt-aia-8 virt-sv48-4
+kernel    debug
+bootfs    tests/qemu/manifests/debug.manifest
+cmdline   kaos.test.only=init
+timeout   90
+expect    ^debug: stops=300 calls=some selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   restart kernel flaw cmdline+ kaos.test.restart=a7 because ^debug: wrong: the call was not made again as it was$

@@ -39,7 +39,7 @@ inline constexpr uint32_t kAgain = ~uint32_t{0}; // not a status: one step done,
 inline constexpr uint32_t kSupplyStep = 16; // pages copied a step
 
 // Pager: a Paged object's hole, for its pager to fill.
-enum class Fault : uint8_t { Resolved, Unmapped, Permission, Bus, NoMemory, Pager };
+enum class Fault : uint8_t { Resolved, Unmapped, Permission, Bus, NoMemory, Limit, Pager };
 struct PageWanted {
 	ObjRef pager; // an Endpoint or a Badge
 	uint64_t page;
@@ -700,6 +700,40 @@ template <VmPlatform P> class Vm
 			at.word = static_cast<const uint32_t*>(W::table_frame(mem::pfn_of(t.pa))) + offset;
 		}
 		return then(at);
+	}
+
+	// ---- A debugger's words (LLD-02.7 §4.6) ----------------------------------------------------
+
+	// `n` words at `va` as `d` has them mapped, 8-aligned, KAOS_DEBUG_MAX_WORDS at most: into
+	// `buf`, or from it with `store`. It waits for no pager, and a read brings no page: a hole is
+	// zeroes. A store that fails at its second page has written the first.
+	static uint32_t words(DomainSlot& d, uint64_t va, uint64_t* buf, uint32_t n, bool store)
+	{
+		constexpr uint64_t kInPage = mem::kPageSize / sizeof(uint64_t);
+		const SpaceGuard g(&d.space_lock, obj::kRankSpace);
+		if (object::life_of(d) != object::Life::live) {
+			return KAOS_REVOKED;
+		}
+		for (uint32_t done = 0; done < n;) {
+			const uint64_t at = va + done * sizeof(uint64_t);
+			const uint64_t first = at % mem::kPageSize / sizeof(uint64_t);
+			const uint32_t part = kInPage - first < n - done ? uint32_t(kInPage - first) : n - done;
+			const uint32_t s = with_page(d, at, store, [&](uint64_t* page) { // null: a hole
+				for (uint32_t i = 0; i < part; i++) {
+					if (store) {
+						W::store(&page[first + i], buf[done + i], sync::Order::relaxed);
+					} else {
+						buf[done + i] =
+						    page != nullptr ? W::load(&page[first + i], sync::Order::relaxed) : 0;
+					}
+				}
+			});
+			if (s != KAOS_OK) {
+				return s;
+			}
+			done += part;
+		}
+		return KAOS_OK;
 	}
 
 	// ---- Windows (LLD-02.6 §4.4) ---------------------------------------------------------------
@@ -1541,7 +1575,58 @@ template <VmPlatform P> class Vm
 			return Fault::Pager;
 		}
 		const uint32_t s = map_page(d, r, m, from, page, page_va);
-		return s == KAOS_OK ? Fault::Resolved : s == KAOS_NO_MEMORY ? Fault::NoMemory : Fault::Bus;
+		return s == KAOS_OK          ? Fault::Resolved
+		       : s == KAOS_NO_MEMORY ? Fault::NoMemory
+		       : s == KAOS_LIMIT     ? Fault::Limit
+		                             : Fault::Bus;
+	}
+
+	// `use` for the page of `words` that has `va`, under the space lock. The object keeps the page
+	// for that long: it is pinned and locked.
+	template <class Fn> static uint32_t with_page(DomainSlot& d, uint64_t va, bool store, Fn&& use)
+	{
+		if constexpr (requires { P::support_words(d.space, va); }) { // mapped without a record
+			if (const uint64_t* w = P::support_words(d.space, va); w != nullptr) {
+				if (store) {
+					return KAOS_NO_RIGHTS;
+				}
+				use(const_cast<uint64_t*>(w)); // NOLINT(cppcoreguidelines-pro-type-const-cast)
+				return KAOS_OK;
+			}
+		}
+		const Idx n = first_over(d, va);
+		if (n == 0 || rec(d, n).va > va) {
+			return KAOS_INVALID;
+		}
+		const MapRecord& r = rec(d, n);
+		// Of what is not plain memory, even a look may have an effect.
+		if (is_window(r.target.kind) || sv::Attr(r.attr) != sv::Attr::Cached ||
+		    (r.prot & (store ? sv::ProtW : sv::ProtR)) == 0) {
+			return KAOS_NO_RIGHTS;
+		}
+		Pinned target;
+		if (!pin(r.target, target)) {
+			return KAOS_INVALID;
+		}
+		MemorySlot& m = memory_of(*target.obj);
+		const uint64_t index = r.first + (va - r.va) / mem::kPageSize;
+		const Source from(m);
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		if (index >= end_of(m)) {
+			return KAOS_INVALID;
+		}
+		Pfn p = lookup(m, from, index);
+		if (p == mem::kNoPfn && m.backing == Backing::Paged) {
+			return KAOS_WOULD_BLOCK;
+		}
+		if (p == mem::kNoPfn && store) {
+			p = m.backing == Backing::Slice ? mem::kNoPfn : add_page(m, index);
+			if (p == mem::kNoPfn) {
+				return KAOS_NO_MEMORY;
+			}
+		}
+		use(p != mem::kNoPfn ? static_cast<uint64_t*>(W::table_frame(p)) : nullptr);
+		return KAOS_OK;
 	}
 
 	// Every core that may run the space fetches what was stored before now; one that joins it later

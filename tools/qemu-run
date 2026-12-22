@@ -443,7 +443,7 @@ def qemu_command(args, cfg, image, firmware, bootfs, cmdline, extra, interactive
     cmd += ["-accel", "tcg,thread=multi", "-global", "virtio-mmio.force-legacy=false",
             "-rtc", "base=2026-01-01T00:00:00,clock=vm"]
     if args.gdb is not None:
-        cmd += ["-S", "-gdb", f"tcp::{args.gdb}"]
+        cmd += ["-S", "-gdb", f"tcp:127.0.0.1:{args.gdb}"]
     return cmd + extra
 
 
@@ -653,7 +653,8 @@ def main():
         if q is None:
             cmd = qemu_command(args, cfg, image, resolve_firmware(args, q), bootfs, cmdline, extra, interactive=True)
             if args.gdb is not None:
-                print(f"attach: lldb kernel.elf -o 'gdb-remote {args.gdb}'", file=sys.stderr)
+                print(f"attach: lldb kernel.elf -o 'gdb-remote {args.gdb}' "
+                      "-o 'command script import tools/lldb/kaos.py'", file=sys.stderr)
             os.execvp(cmd[0], cmd)
 
         cmdline.append("kaos.panic.reset=1")
@@ -667,7 +668,8 @@ def main():
             cmd = move_initrd(cmd, bootfs, q.initrd_offset, workdir)
         (workdir / "qemu.cmd").write_text(shlex.join(cmd) + "\n")
         if args.gdb is not None:
-            print(f"attach: lldb kernel.elf -o 'gdb-remote {args.gdb}'", file=sys.stderr)
+            print(f"attach: lldb kernel.elf -o 'gdb-remote {args.gdb}' "
+                      "-o 'command script import tools/lldb/kaos.py'", file=sys.stderr)
         m = Matcher(q)
         if control:
             m.because = control.because

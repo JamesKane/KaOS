@@ -19,11 +19,19 @@ using rv64::TrapKind;
 using rv64::ctx_init;
 using rv64::frame_arg;
 using rv64::frame_call_number;
+using rv64::frame_call_pc;
+using rv64::frame_cause;
+using rv64::frame_edited;
+using rv64::frame_flags;
+using rv64::frame_from_gregs;
 using rv64::frame_init_entry;
 using rv64::frame_pc;
 using rv64::frame_result;
 using rv64::frame_rewind_call;
+using rv64::frame_rewound;
 using rv64::frame_sp;
+using rv64::frame_to_gregs;
+using rv64::frame_tval;
 
 // LLD-01.2 §4.4: which registers the return to user mode restores.
 enum class ExitKind : std::uint8_t { Full, Short, Restart };

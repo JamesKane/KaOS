@@ -76,8 +76,7 @@ struct Rig {
 			(void)Sched::context_create(c, false, 0, KAOS_RIGHTS_COMMON | KAOS_RIGHT_BIND, root,
 			                            k.koids[0], context_h);
 			(void)Threads::thread_create(*d, core::sched::context_of(*named(context_h)),
-			                             {.pc = kMain}, KAOS_RIGHTS_COMMON, root, k.koids[0],
-			                             thread_h);
+			                             {.pc = kMain}, KAOS_RIGHTS_COMMON, root, thread_h);
 			give(*named(domain_h), KAOS_RIGHTS_COMMON, self);
 			give(*named(thread_h), KAOS_RIGHTS_COMMON, me);
 			give(*named(context_h), KAOS_RIGHTS_COMMON | KAOS_RIGHT_BIND, ctx);

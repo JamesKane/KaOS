@@ -160,7 +160,7 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | M10.panic | Panic record, stuck report, log ring | M | M1.console, M5.done, M6.objects, M7.call | LLD-02.7 |
-| [ ] | M10.debug | Fault endpoint and debug calls: stop, interposer, frame access | L | M7.done, M6.faults, M8.addr, M9.leases, M10.panic, M11.death | LLD-02.7 |
+| [x] | M10.debug | Fault endpoint and debug calls: stop, interposer, frame access | L | M7.done, M6.faults, M8.addr, M9.leases, M10.panic, M11.death | LLD-02.7 |
 | [ ] | M10.models | `dbg.*` models | M | M10.debug, B.model | LLD-02.7 §8 |
 | [ ] | M10.done | **M10: debug** | gate | M10.panic, M10.models | HLD-02 §4.9 |
 
@@ -328,12 +328,12 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-40 | closed | M2.trap | §4.4 step 4: the exit answers a pending shootdown (`tlb_answer_remote`) before `sret`, and the idle loop's check (§4.5) Done: `exit_to_user`, the idle loop and every lock spin call `answer_remote` | M3.shoot |
 | D-41 | closed | M2.trap | The timer interrupt among the round trip's trap kinds (LLD-01.2 §8 Register round trip). Done: the self-test's program fills every register and spins until the compare fires; the frame and the dump after the full exit match, with the `kaos.flaw=8` control (LLD-01.2 §4.14) | M2.timer |
 | D-42 | closed | M2.trap | `copy_in`'s resolve-and-retry loop over `resolve_user_fault` (§4.7) and the user-copy test into an unbacked `Zero` page. Done: `copy_with_faults`; the calls' self-test and `vm_test` copy into pages that are not there | M6.objects |
-| D-43 | open | M2.trap | The fault message's words from the frame and `Cause` (§4.11), `REGS_GET`/`REGS_SET` over `frame_user_view_*` (FP and vector writes are P2.stop's) | M10.debug |
-| D-44 | open | M2.trap | The restart test: a thread in `addr_wait` stopped and resumed re-issues the call (LLD-01.2 §4.6, §8) | M10.debug |
+| D-43 | closed | M2.trap | The fault message's words from the frame and `Cause` (§4.11), `REGS_GET`/`REGS_SET` over `frame_user_view_*` (FP and vector writes are P2.stop's) | M10.debug |
+| D-44 | closed | M2.trap | The restart test: a thread in `addr_wait` stopped and resumed re-issues the call (LLD-01.2 §4.6, §8) | M10.debug |
 | D-45 | closed | M2.trap | `kernel.trap-qemu.*` and their controls move to `tools/qemu-run` beside `boot-qemu-1` | M1.qtest |
 | D-46 | closed | B.qemu | The CTest resource spec (`tests/ctest-resources.json`, `KAOS_QEMU_JOBS`, `harts / 2` slots a test) and the `qemu-long` nightly run (LLD-12.6 §4.9, §7). Done: the superbuild writes `<build>/ctest-resources.json` (`qemu_slots`, `KAOS_QEMU_JOBS`, at least 4) and sets `CTEST_RESOURCE_SPEC_FILE`; each QEMU test takes `harts / 2` slots; `tools/ci --nightly` runs `qemu-long` (LLD-12.6 §4.16) | B.ci |
 | D-47 | closed | B.qemu | The `images` sub-build makes `bootfs-<stem>.img` for each manifest a `.qtest` names, and `kaos_add_qemu_test` passes it as `--bootfs` (LLD-12.6 §4.5) | M1.bootfs |
-| D-48 | open | B.qemu | `tools/lldb/kaos.py` and `tools/gdb/kaos.gdb`: `kaos-early`, `kaos-late`, `kaos-cores`, `kaos-threads`, `kaos-log` (LLD-12.6 §4.11) | M10.debug |
+| D-48 | closed | B.qemu | `tools/lldb/kaos.py` and `tools/gdb/kaos.gdb`: `kaos-early`, `kaos-late`, `kaos-cores`, `kaos-threads`, `kaos-log` (LLD-12.6 §4.11) | M10.debug |
 | D-49 | closed | B.qemu | `tests/qemu/selftest.qtest` (`KTEST-END kernel … fail=0`, control `kaos.test.inject_failure=1`) and `release-boot.qtest` once the kernel runs its `ktest` cases at boot (LLD-12.6 §4.7, §8) | M1.qtest |
 | D-50 | closed | M3.tables | Page tables charged to the domain's budget: LLD-02.4's `TableAlloc` in place of `frame_alloc` in `kspace.cpp`, and the tables of a failed `map` kept charged until the space dies (LLD-01.5 §4.3, Q-LLD-01.5.2). Done: `FrameTables` charges the space's domain | M6.objects |
 | D-51 | closed | M3.tables | The remote halves: `Platform::shootdown` and `flush_all_others` (they panic on core 0 now); `tlb_checks` (10⁵ random operations, T1–T5 with one control each), `shoot_no_deadlock`; decide whether the rollover's eager remote `FLUSH_ALL` stays, since the join fence already keeps T4, and restate the T4 controls of LLD-01.5 §8 and LLD-01.8 §8 accordingly. (`tlb_stress_qemu` moved to M6.tlbstress: it needs user threads and `vm_*`.) Done: the protocol, `tlb_checks` with five controls, `shoot_no_deadlock`; the eager `FLUSH_ALL` stays (LLD-01.5 §5.6), the T4 controls restated | M3.shoot |
@@ -360,7 +360,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-72 | closed | M6.faults | The host test "Sealed after destroy": kill A (LLD-02.4 §8); needs the domain reap | M11.death |
 | D-73 | open | M6.models | M-5's loan-end leg (LLD-02.4 §8.2) | M9.streams |
 | D-74 | closed | M6.done | The QEMU test "Ring between domains on sealed memory, then kill the owner" (LLD-02.4 §8.3); needs rings and the reap | M11.death |
-| D-75 | open | M7.done | The QEMU test "Faults": a client faulting with a fault endpoint bound, verdict `RESUME` (LLD-02.2 §8) | M10.debug |
+| D-75 | closed | M7.done | The QEMU test "Faults": a client faulting with a fault endpoint bound, verdict `RESUME` (LLD-02.2 §8) | M10.debug |
 | D-76 | closed | M7.done | The QEMU test "Deaths"' kill of the server mid-call (LLD-02.2 §8); needs the reap | M11.death |
 | D-77 | closed | M8.rings | `ring.peer-kill`: the consumer's domain killed while the producer sleeps (LLD-02.9 §8) | M11.death |
 | D-78 | open | M2.barriers | The host "Cache model" test over libdriver and the kernel's `Stream` code (LLD-01.3 §8.4) | P2.devices |
@@ -373,7 +373,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-85 | closed | M1.entry | `boot-qemu-lottery` (LLD-01.1 §8): a tiny test firmware releases every hart into `_start` at once; one banner, `lottery=4` reported. Done: `release-all.S`, `boot-qemu-lottery.qtest` | M3.plic |
 | D-86 | closed | M3.harts | The secondaries' `wfi` loop at the end of `secondary_main` replaced by joining the scheduler (LLD-01.1 §4.7). Done: every hart ends its boot in `schedule`; the wait is `KernelPlatform::idle` | M5.sched |
 | D-87 | closed | M4.boot | `step_end()` before a thread blocks or parks, on entry to every wait, and at a `Restart` (LLD-02.3 §4.16 rules 3 to 5). Done: in `block`, `schedule` and `exit_to_user` | M5.sched |
-| D-88 | open | M3.plic | `INTC_STRAY`: each core's `stray` and `claims` counts, printed at a `debug` request (LLD-01.4 §5.3) | M10.debug |
+| D-88 | closed | M3.plic | `INTC_STRAY`: each core's `stray` and `claims` counts, printed at a `debug` request (LLD-01.4 §5.3) | M10.debug |
 | D-89 | open | M3.shoot | `kaos.shootdown=sbi`: SBI `RFENCE` in place of the IPI, to measure one against the other (LLD-01.5 §4.7, Q-LLD-01.5.4) | P2.k1 |
 | D-90 | closed | M5.calls | A call whose user buffer another thread unmaps part way leaves the kernel sound (LLD-02.1 §8's pointer row, its control): needs `vm_unmap`. Done: `qemu.vm`: a buffer mapped and unmapped under `thread_info` | M6.objects |
 | D-91 | closed | M5.calls | The calling convention of the short-frame calls: `sp`, `gp`, `tp`, FP and vector survive, every clobbered register is the caller's or zero, and the control that skips the zeroing (LLD-02.1 §8). Done: `qemu.ipc`: `call_with_regs`, with the control `short-frame` | M7.call |

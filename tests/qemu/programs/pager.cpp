@@ -129,7 +129,7 @@ extern "C" [[noreturn]] void p1_main(const kaos_start_info* start, const kaos_su
 	check(g_filled == kServed, "a page was filled twice, or not");
 	Child refused = peer(l, memory, e, 0, kRefusedOne);
 	serve(e, memory, source, 0, 2); // its call, and its own touch
-	check(Loader::finish(refused) == -1, "a page refused is a bus fault");
+	check(u64(Loader::finish(refused)) == KAOS_EXIT_FAULT, "a page refused is a bus fault");
 	close(memory);
 	close(source);
 	// The last mapping of the memory goes with the last client's record, on a reclaim thread.

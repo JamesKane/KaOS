@@ -94,7 +94,11 @@ template <AddrPlatform P, class S = sched::Scheduler<P>, class M = vm::Vm<P>> cl
 
 	static void init()
 	{
-		S::register_queue(sched::kQueueAddress, {.expire = expire, .unlink = unlink});
+		S::register_queue(
+		    sched::kQueueAddress,
+		    {.expire = expire, .unlink = unlink, .lock = [](uint64_t ref) -> uint32_t& {
+			     return P::wait_buckets().at[uint32_t(ref)].lock;
+		     }});
 	}
 
 	// kWaits: `t` is in a bucket, and the caller blocks it. kAbsent: nothing happened.
@@ -267,7 +271,8 @@ template <AddrPlatform P, class S = sched::Scheduler<P>, class M = vm::Vm<P>> cl
 		take(b, t);
 		return true;
 	}
-	static bool unlink(ThreadSlot& t) { return leave(t, nullptr); }
+	// Every wait here can be made again.
+	static bool unlink(ThreadSlot& t, sched::Ends /*ends*/) { return leave(t, nullptr); }
 	static void expire(ThreadSlot& t, uint64_t serial)
 	{
 		if (leave(t, &serial)) {

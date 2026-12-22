@@ -254,8 +254,7 @@ KAOS_HOST_TEST(reap, refusals, MachineBuilder::qemu_virt().cores(1))
 		r.m.on_core(0, [&] {
 			made = Threads::domain_create(Threads::index_of(child.header), 0, kAll, r.root,
 			                              r.k.koids[0], h);
-			thread =
-			    Threads::thread_create(child, *r.x, {.pc = 0x1000}, kAll, r.root, r.k.koids[0], h);
+			thread = Threads::thread_create(child, *r.x, {.pc = 0x1000}, kAll, r.root, h);
 			r.k.reclaim_all();
 		});
 		CHECK_MSG(made == Status::revoked && thread == Status::revoked, what);

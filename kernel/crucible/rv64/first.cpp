@@ -265,7 +265,7 @@ void first_program_prepare(const boot::BootFacts& f, boot::Report& report, u64 l
 	                                   .arg1 = layout::support_page(g_vm_mode),
 	                                   .name = name,
 	                                   .msg_pfn = msg_frame},
-	                                  kThreadRights, d.table, core_koids(), info.thread),
+	                                  kThreadRights, d.table, info.thread),
 	     "first program: no thread");
 
 	const Made tree = devicetree(f), facts = report_memory(report), seed = fresh(1, 0);
@@ -278,6 +278,9 @@ void first_program_prepare(const boot::BootFacts& f, boot::Report& report, u64 l
 	}
 	if (test_option(f, "kaos.test.reap=", v, sizeof(v))) {
 		g_trap_flaw = 12;
+	}
+	if (test_option(f, "kaos.test.restart=", v, sizeof(v))) {
+		g_trap_flaw = 13;
 	}
 	if (test_option(f, "kaos.test.short=", v, sizeof(v))) {
 		g_trap_flaw = 2; // so must this one: a call's return leaves s1 as the kernel had it

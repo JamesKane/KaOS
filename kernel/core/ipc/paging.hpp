@@ -19,13 +19,15 @@ template <IpcPlatform P> class Paging
   public:
 	static void init() { Ipc<P>::kernel_answer[uint8_t(KCall::Page)] = answered; }
 
-	// A user access of `t`'s. True: it is resolved, or `t` waits and is no longer the caller's.
-	static bool fault(uint32_t core, ThreadSlot& t, uint64_t va, crucible::Access access)
+	// A user access of `t`'s. Resolved: it is, or `t` waits and is no longer the caller's. Pager:
+	// it wants a page that no pager will bring.
+	static vm::Fault fault(uint32_t core, ThreadSlot& t, uint64_t va, crucible::Access access)
 	{
 		vm::PageWanted want{};
 		const vm::Fault f = Vm::fault(domain(t), va, access, &want);
-		return f == vm::Fault::Resolved ||
-		       (f == vm::Fault::Pager && !refused(t, va) && ask(core, t, va, want));
+		return f == vm::Fault::Pager && !refused(t, va) && ask(core, t, va, want)
+		           ? vm::Fault::Resolved
+				   : f;
 	}
 
 	// The same for a kernel copy of the current thread's call: it never waits.
@@ -49,7 +51,8 @@ template <IpcPlatform P> class Paging
 		const uint64_t pc = crucible::frame_pc(f);
 		crucible::frame_rewind_call(f);
 		if (fault(core, t, page_of(want),
-		          (want & kForWrite) != 0 ? crucible::Access::Write : crucible::Access::Read)) {
+		          (want & kForWrite) != 0 ? crucible::Access::Write : crucible::Access::Read) ==
+		    vm::Fault::Resolved) {
 			return true;
 		}
 		crucible::frame_pc(f) = pc;

@@ -154,10 +154,12 @@ class HostKernel
 		}
 		static void on_fault(uint32_t core, core::sched::ThreadSlot& t, const crucible::Cause& c)
 		{
-			if (c.translation && Paging::fault(core, t, c.address, c.access)) {
-				return;
+			if (!g->on_fault) {
+				Faults::fault(core, t, c, [] { g->faults_ended++; });
+			} else if (!c.translation ||
+			           Paging::fault(core, t, c.address, c.access) != core::vm::Fault::Resolved) {
+				g->on_fault(core, t, c);
 			}
-			g->on_fault(core, t, c);
 		}
 		static void schedule(uint32_t core) { g->schedule(core); }
 
@@ -274,6 +276,7 @@ class HostKernel
 	using AddrWait = core::wait::AddrWait<P>;
 	using Ipc = core::ipc::Ipc<P>;
 	using Paging = core::ipc::Paging<P>;
+	using Faults = core::ipc::Faults<P>;
 	using Hw = core::hw::Hw<P>;
 
 	// The interrupt controller's side of a Line, over the machine's model of one.
@@ -351,6 +354,7 @@ class HostKernel
 		lines.init(kSources);
 		Ipc::init();
 		Paging::init();
+		Faults::init();
 		struct Tables {
 			HostKernel& k;
 			uint64_t* table(uint64_t pa) { return k.phys.table(pa); }
@@ -427,7 +431,9 @@ class HostKernel
 	    [](uint32_t, core::sched::ThreadSlot&, crucible::Frame& f) {
 		    core::answer(f, KAOS_UNSUPPORTED);
 	    };
+	// Instead of the fault endpoint, for what memory cannot resolve.
 	std::function<void(uint32_t, core::sched::ThreadSlot&, const crucible::Cause&)> on_fault;
+	uint32_t faults_ended = 0; // domains, for a fault that nothing answers
 	std::function<void(uint32_t)> schedule, on_timer, on_kick;
 	std::function<void(core::object::DomainSlot&)> on_domain_empty;
 	uint64_t vlenb = 32;

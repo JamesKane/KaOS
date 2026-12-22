@@ -409,7 +409,7 @@ KAOS_HOST_TEST(threaded, paging, MachineBuilder::qemu_virt().cores(4).mode(host:
 			const uint32_t pfn = serves ? HostKernel::FrameWorld::alloc(true) : 0;
 			pages[i] = serves ? HostKernel::P::message_words(pfn) : nullptr;
 			(void)Threads::thread_create(*p.d, *r.x, {.pc = pc, .msg_pfn = pfn}, kAll, r.root,
-			                             r.k.koids[0], r.keep());
+			                             r.keep());
 			p.t = &core::sched::thread_of(*r.named(r.handles.back()));
 		});
 	}

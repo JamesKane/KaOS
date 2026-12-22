@@ -404,7 +404,7 @@ template <class P> struct Mini {
 		(void)W::fetch_or32(&t.orders, sched::kDying, Order::release);
 		W::fence(Order::seq_cst);
 		const uint64_t ref = W::load(&sched::wait_record(t).blocked_ref, Order::acquire);
-		if (ref == 0 || !queues[ref >> 56].unlink(t)) {
+		if (ref == 0 || !queues[ref >> 56].unlink(t, sched::Ends::Any)) {
 			return false;
 		}
 		wake(t);

@@ -219,8 +219,7 @@ void make_threads()
 	};
 	for (u32 i = 0; i < 3; i++) {
 		create(KernelThreads::thread_create(d, core::sched::context_of(named(g_handles[4])),
-		                                    entries[i], rights, g_table, core_koids(),
-		                                    g_handles[i]),
+		                                    entries[i], rights, g_table, g_handles[i]),
 		       "thread-create");
 		g_threads[i] = &core::sched::thread_of(named(g_handles[i]));
 	}

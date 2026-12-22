@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A first program that debugs others.
+file system/init            files/debug      exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/test/debugpeer  files/debugpeer  exec type=application/x-vnd.kaos-elf-executable

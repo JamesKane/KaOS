@@ -57,6 +57,7 @@ struct KernelPlatform {
 	static FrameTables tables() { return {}; }
 	static KernelTlb& tlb() { return g_tlb; }
 	static bool unmap_all(core::object::DomainSlot& d);
+	static const u64* support_words(const sv::Space& s, u64 va); // null: `va` is not in that page
 	static void step_abandon(ThreadSlot& t);
 
 	static void domain_empty(core::object::DomainSlot& d);

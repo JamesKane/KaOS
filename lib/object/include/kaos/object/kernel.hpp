@@ -431,9 +431,9 @@ template <ObjectWorld W, KindTable K> class Kernel
 		// release below.
 		ObjectHeader& o = *arena_header(*a, i);
 		W::store32(&o.meta, make_meta(kind, 0), Order::relaxed);
-		init(o);
 		const u64 koid = next_koid<W>(koids, kb);
-		W::store(&o.koid, koid, Order::relaxed);
+		W::store(&o.koid, koid, Order::relaxed); // before init, which may put it in a list by koid
+		init(o);
 		if (koid_out != nullptr) {
 			*koid_out = koid;
 		}

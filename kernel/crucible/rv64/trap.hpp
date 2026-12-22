@@ -197,6 +197,32 @@ constexpr void frame_rewind_call(Frame& f)
 	f.pc -= ECALL_LEN;
 	f.flags |= FLAG_REWOUND;
 }
+constexpr bool frame_rewound(const Frame& f)
+{
+	return (f.flags & FLAG_REWOUND) != 0;
+}
+// Where a thread in a call that can be made again is, for a debugger: at its ecall, rewound or not.
+constexpr u64 frame_call_pc(const Frame& f)
+{
+	return (f.flags & (u64{FLAG_SYSCALL} | FLAG_REWOUND)) == FLAG_SYSCALL ? f.pc - ECALL_LEN : f.pc;
+}
+constexpr u64 frame_flags(const Frame& f)
+{
+	return f.flags & (u64{FLAG_SHORT} | FLAG_REWOUND);
+}
+constexpr u64 frame_cause(const Frame& f)
+{
+	return f.scause;
+}
+constexpr u64 frame_tval(const Frame& f)
+{
+	return f.stval;
+}
+// Every register has been written from outside: none is stale, and no call is to be made again.
+constexpr void frame_edited(Frame& f)
+{
+	f.flags &= ~(u64{FLAG_SYSCALL} | FLAG_SHORT | FLAG_REWOUND);
+}
 // Words 0-31: x1..x31 then pc. The set ignores nothing else: sstatus, stval, scause and flags
 // are never written from user space (§3.1).
 constexpr void frame_user_view_get(const Frame& f, std::span<u64, 32> out)

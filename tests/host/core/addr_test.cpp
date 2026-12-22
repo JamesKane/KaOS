@@ -262,8 +262,7 @@ KAOS_HOST_TEST(threaded, hand_over, MachineBuilder::qemu_virt().cores(4).mode(ho
 		Party& p = r.parties.emplace_back();
 		m.on_core(0, [&] {
 			p.d = &in;
-			(void)Threads::thread_create(in, *r.x, {.pc = pc}, kAll, r.root, r.k.koids[0],
-			                             r.keep());
+			(void)Threads::thread_create(in, *r.x, {.pc = pc}, kAll, r.root, r.keep());
 			p.t = &core::sched::thread_of(*r.named(r.handles.back()));
 		});
 	};

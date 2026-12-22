@@ -194,6 +194,12 @@ void ctx_enter(Core& c, const ThreadContext& t, u64 koid)
 		exit_short(&c, &t.frame, s);
 	}
 	t.frame.flags &= ~u64(FLAG_SHORT);
+#if KAOS_TRAP_FLAWS
+	if (g_trap_flaw == 13 && (t.frame.flags & FLAG_REWOUND) != 0 &&
+	    t.frame.x[reg(17)] == KAOS_SYS_ADDR_WAIT) {
+		t.frame.x[reg(17)] = 0; // the control: a call that is made again has lost its number
+	}
+#endif
 	exit_full(&c, &t.frame, s);
 }
 

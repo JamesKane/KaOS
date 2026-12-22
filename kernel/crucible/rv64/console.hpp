@@ -11,6 +11,8 @@
 #include "facts/report.hpp"
 #include "layout.hpp"
 
+#include <kaos/abi/ring.h>
+
 namespace kaos::crucible::console {
 
 enum class Sink : u8 { Legacy, Dbcn, Uart, None };
@@ -44,6 +46,7 @@ void yield();
 void resume();
 // The system log's KAOS_LOG_PAGES zeroed pages, once they exist: what was written so far goes in.
 void log_init(void* pages);
+extern const kaos_log_header* g_log_pages; // null until then: for a debugger (tools/lldb/kaos.py)
 // A panic's: to SBI DBCN if there is one, else to the UART itself (HLD-01 §4.11's last row), and to
 // the log. No lock: every other core has stopped.
 void panic_write(const char* s, u32 n);
