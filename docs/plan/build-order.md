@@ -107,7 +107,7 @@ ticked.
 | [x] | M5.initspec | Reconcile how the kernel finds `init`: LLD-02.1 §4.8 loads the entry LLD-01.7 marks as the init program; LLD-01.7 §4.1 says the kernel reads no entry and links only `validate_header` and `xxh64` | S | P0.exit | LLD-02.1 §4.8, LLD-01.7 §4.1 |
 | [x] | M5.first | The first program from `bootfs`, with its start handles | M | M1.bootfs, M5.calls, M5.sched, M5.initspec, M6.objects, M6.faults, M6.slice | LLD-01.7, LLD-02.1 |
 | [x] | M5.models | `sched.load-words`, `sched.timer-cancel`, `sched.early-wake` | S | M5.sched, B.model | LLD-02.5 §8 |
-| [ ] | M5.done | **M5: the first program runs in U-mode** | gate | M3.done, M5.sched, M5.first, M5.models, M4.done, M5.reclaim | HLD-02 §4.9 |
+| [x] | M5.done | **M5: the first program runs in U-mode** | gate | M3.done, M5.sched, M5.first, M5.models, M4.done, M5.reclaim | HLD-02 §4.9 |
 
 ### M7: IPC (before `Paged`)
 
