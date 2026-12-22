@@ -117,7 +117,7 @@ ticked.
 | [x] | M7.tokens | Badges, reply tokens, the deadline path (`K.59`) | L | M7.call | LLD-02.2 |
 | [x] | M7.models | `ipc.*` models (not `ipc.k59-read`, M10, or `ipc.readable-lost`, M8), `wait.deadline-vs-wake`, `obj.badge-last-close`, O-9 (the endpoint cycle) | M | M7.call, B.model, M7.tokens | LLD-02.2 §8 |
 | [x] | M7.timing | Round-trip timing recorded on QEMU | S | M7.tokens | HLD-02 §4.9 |
-| [ ] | M7.done | **M7: IPC** | gate | M7.tokens, M7.models, M7.timing | HLD-02 §4.9 |
+| [x] | M7.done | **M7: IPC** | gate | M7.tokens, M7.models, M7.timing | HLD-02 §4.9 |
 
 ### M6: Memory
 
@@ -160,7 +160,7 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | M10.panic | Panic record, stuck report, log ring | M | M1.console, M5.done, M6.objects, M7.call | LLD-02.7 |
-| [ ] | M10.debug | Fault endpoint and debug calls: stop, interposer, frame access | L | M7.done, M6.faults, M8.addr, M9.leases, M10.panic | LLD-02.7 |
+| [ ] | M10.debug | Fault endpoint and debug calls: stop, interposer, frame access | L | M7.done, M6.faults, M8.addr, M9.leases, M10.panic, M11.death | LLD-02.7 |
 | [ ] | M10.models | `dbg.*` models | M | M10.debug, B.model | LLD-02.7 §8 |
 | [ ] | M10.done | **M10: debug** | gate | M10.panic, M10.models | HLD-02 §4.9 |
 
