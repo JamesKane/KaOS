@@ -20,6 +20,7 @@
 #include "ipc/paging.hpp"
 #include "sched/scheduler.hpp"
 #include "vm/vm.hpp"
+#include "wait/addr.hpp"
 #include "wait/wait.hpp"
 
 #include <kaos/abi/calls.h>
@@ -33,18 +34,15 @@ namespace kaos::core {
 namespace obj = kaos::object;
 
 template <class P>
-concept CallPlatform = sched::SchedPlatform<P> && vm::VmPlatform<P> && ipc::IpcPlatform<P> &&
-                       requires(uint32_t core, void* k, const void* ck, uint64_t va) {
-	                       {
-		                       P::copy_in(k, va, uint64_t{})
-	                       } -> std::same_as<bool>; // false: BAD_ADDRESS
-	                       {
-		                       P::copy_out(va, ck, uint64_t{})
-	                       } -> std::same_as<bool>; // false: BAD_ADDRESS
-	                       { P::koids(core) } -> std::same_as<kaos::object::KoidBlock&>;
-	                       // log_write's: n <= KAOS_LOG_WRITE_MAX user bytes, all of them or none.
-	                       { P::log_write(va, uint64_t{}) } -> std::same_as<uint32_t>;
-                       };
+concept CallPlatform =
+    sched::SchedPlatform<P> && vm::VmPlatform<P> && ipc::IpcPlatform<P> && wait::AddrPlatform<P> &&
+    requires(uint32_t core, void* k, const void* ck, uint64_t va) {
+	    { P::copy_in(k, va, uint64_t{}) } -> std::same_as<bool>;   // false: BAD_ADDRESS
+	    { P::copy_out(va, ck, uint64_t{}) } -> std::same_as<bool>; // false: BAD_ADDRESS
+	    { P::koids(core) } -> std::same_as<kaos::object::KoidBlock&>;
+	    // log_write's: n <= KAOS_LOG_WRITE_MAX user bytes, all of them or none.
+	    { P::log_write(va, uint64_t{}) } -> std::same_as<uint32_t>;
+    };
 
 // The calls whose first argument is an operation word (§4.2).
 constexpr bool has_operation(uint64_t number)
@@ -110,6 +108,7 @@ template <CallPlatform P> class Calls
 	using Sched = sched::Scheduler<P>;
 	using Vm = vm::Vm<P>;
 	using Wait = wait::Wait<P>;
+	using AddrWait = wait::AddrWait<P>;
 	using Ipc = ipc::Ipc<P>;
 	using SchedContextSlot = sched::SchedContextSlot;
 	using W = typename P::W;
@@ -203,6 +202,10 @@ template <CallPlatform P> class Calls
 			return domain_create(core, t, a);
 		case KAOS_SYS_DOMAIN_INFO:
 			return domain_info(t, a);
+		case KAOS_SYS_ADDR_WAIT:
+			return addr_wait(t, a);
+		case KAOS_SYS_ADDR_WAKE:
+			return addr_wake(t, a);
 		case KAOS_SYS_SIGNAL_CREATE:
 			return signal_create(core, t, a);
 		case KAOS_SYS_SIGNAL_RAISE:
@@ -822,6 +825,44 @@ template <CallPlatform P> class Calls
 		uint32_t n = 0;
 		const uint32_t s = Wait::set_wait(t, p, a.a1, a.a2, a.a3, n);
 		return {s, n};
+	}
+
+	static Result addr_wait(ThreadSlot& t, const Args& a)
+	{
+		if (a.a3 != 0) {
+			return KAOS_UNSUPPORTED; // an owner: P2
+		}
+		if (a.a0 % 4 != 0) {
+			return KAOS_INVALID;
+		}
+		const uint32_t s = AddrWait::wait(t, domain(t), a.a0, uint32_t(a.a1), a.a2);
+		if (s != wait::kAbsent) {
+			return s;
+		}
+		uint32_t word = 0; // brings its page
+		return P::copy_in(&word, a.a0, sizeof(word)) ? vm::kAgain : uint32_t(KAOS_BAD_ADDRESS);
+	}
+	static Result addr_wake(ThreadSlot& t, const Args& a)
+	{
+		if (a.a0 % 4 != 0) {
+			return KAOS_INVALID;
+		}
+		wait::Scan at{};
+		if (t.step_cursor != 0) {
+			at = {t.step_cursor, t.step_gen, t.step_index, uint32_t(t.wait_key2)};
+		}
+		const uint32_t s = AddrWait::wake(domain(t), a.a0, a.a1, at);
+		if (s != KAOS_OK) {
+			return s;
+		}
+		if (at.seq != 0) {
+			t.step_cursor = at.seq;
+			t.step_gen = at.last;
+			t.step_index = at.thread;
+			t.wait_key2 = at.woken;
+			return vm::kAgain;
+		}
+		return {s, at.woken};
 	}
 
 	static Result log_write(ThreadSlot& t, const Args& a)

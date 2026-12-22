@@ -29,6 +29,7 @@ void entropy_gather(boot::BootFacts& f, boot::Report& report);
 const Entropy& entropy();
 
 uptr entropy_canary();
+u64 entropy_wait_secret(); // what the address waits' buckets are hashed with (LLD-02.9 §4.7)
 // The first program's seed; the key is wiped after it (LLD-02.1 §4.8: no copy is kept).
 void entropy_hand_over(kaos_entropy_page& page);
 

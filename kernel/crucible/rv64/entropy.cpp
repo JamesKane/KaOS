@@ -133,6 +133,16 @@ uptr entropy_canary()
 	return v & ~uptr{0xFF}; // no string copy writes it whole
 }
 
+u64 entropy_wait_secret()
+{
+	u8 out[Blake3::kOut]{};
+	derive("waits  ", out);
+	u64 v = 0;
+	__builtin_memcpy(&v, out, sizeof(v));
+	wipe(out, sizeof(out));
+	return v;
+}
+
 void entropy_hand_over(kaos_entropy_page& page)
 {
 	page.magic = KAOS_ENTROPY_MAGIC;

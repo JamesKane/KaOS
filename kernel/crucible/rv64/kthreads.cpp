@@ -5,6 +5,7 @@
 #include "kthreads.hpp"
 
 #include "console.hpp"
+#include "entropy.hpp"
 
 #include <calls.hpp>
 #include <kaos/abi/version.h>
@@ -20,6 +21,7 @@ static_assert(core::CallPlatform<KernelPlatform>);
 
 using KernelVm = core::vm::Vm<KernelPlatform>;
 using KernelWait = core::wait::Wait<KernelPlatform>;
+using KernelAddrWait = core::wait::AddrWait<KernelPlatform>;
 using KernelIpc = core::ipc::Ipc<KernelPlatform>;
 using KernelPaging = core::ipc::Paging<KernelPlatform>;
 
@@ -69,11 +71,27 @@ void note_status(u64 number, u64 op, u64 status)
 #endif
 } // namespace
 
+core::wait::Buckets& KernelPlatform::wait_buckets()
+{
+	static constinit core::wait::Buckets b{};
+	return b;
+}
+
 void threads_init()
 {
+	const u32 threads = KernelPlatform::objects().arenas[u8(object::Kind::thread)]->capacity;
+	const u32 n = core::wait::bucket_count(threads);
+	const u32 p = frames_alloc(n * sizeof(core::wait::WaitBucket) / PAGE_SIZE);
+	if (p == 0) {
+		kpanic("no frames for the address waits", n);
+	}
+	KernelPlatform::wait_buckets() = {
+	    static_cast<core::wait::WaitBucket*>(phys_to_virt(mem::pa_of(p))), n,
+	    entropy_wait_secret()};
 	KernelSched::init();
 	KernelVm::init();
 	KernelWait::init();
+	KernelAddrWait::init();
 	KernelIpc::init();
 	KernelPaging::init();
 	for (u64 m = started_cores(); m != 0; m &= m - 1) {
@@ -213,6 +231,7 @@ void KernelPlatform::write_exit_word(ThreadSlot& t)
 		    [&](u64 va, Access access) {
 			    return KernelVm::fault(d, va, access) == core::vm::Fault::Resolved;
 		    });
+		KernelAddrWait::wake_all(d, t.exit_word);
 	}
 }
 

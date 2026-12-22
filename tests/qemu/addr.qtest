@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Address waits on real cores (LLD-02.9 §4.7): `aw.shared`, two domains that take turns by a word
+# of a memory each maps at its own address, and a wake where nothing is mapped is BAD_ADDRESS; four
+# threads and a lock they sleep on, whose count is right; and `qemu.sched.exit-word` (LLD-02.5 §8),
+# a thread's exit word, stored and woken for one that exits and one that is killed.
+configs   virt-plic-1 virt-plic-4 virt-aia-8 virt-sv48-4
+kernel    debug
+bootfs    tests/qemu/manifests/addr.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^addr: turns=1000 sum=8000 joined=2 selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL

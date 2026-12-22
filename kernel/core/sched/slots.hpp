@@ -178,8 +178,11 @@ struct alignas(64) ThreadSlot {
 	Idx throttle_next;
 	uint64_t lend_from;
 	uint8_t debug[64]; // LLD-02.7 §3
-	uint8_t waits[32]; // LLD-02.9 §3.6
-	Idx domain_next;   // the domain's threads that have not exited, under its life lock
+	RbLink wait_rb;    // P2: a timeline's waiters
+	uint32_t reserved5;
+	uint64_t wait_key2;   // LLD-02.9 §3.6; the address waits' (wait/addr.hpp)
+	uint64_t wait_result; // its place in a bucket's order, 0: in none
+	Idx domain_next;      // the domain's threads that have not exited, under its life lock
 	Idx domain_prev;
 	uint64_t quantum_left; // a preempted Fixed thread's: the rest of its turn
 	uint64_t left_at;      // ns: when it last left a core to wait
@@ -207,7 +210,8 @@ static_assert(offsetof(ThreadSlot, queue_next) == 176 && offsetof(ThreadSlot, wa
 static_assert(offsetof(ThreadSlot, name) == 232 && offsetof(ThreadSlot, lock) == 264 &&
               offsetof(ThreadSlot, throttle_next) == 268 &&
               offsetof(ThreadSlot, lend_from) == 272 && offsetof(ThreadSlot, debug) == 280 &&
-              offsetof(ThreadSlot, waits) == 344 && offsetof(ThreadSlot, domain_next) == 376 &&
+              offsetof(ThreadSlot, wait_rb) == 344 && offsetof(ThreadSlot, wait_key2) == 360 &&
+              offsetof(ThreadSlot, domain_next) == 376 &&
               offsetof(ThreadSlot, step_cursor) == 400 && offsetof(ThreadSlot, reserved4) == 512);
 
 // ---- §3.3 ------------------------------------------------------------------------------------

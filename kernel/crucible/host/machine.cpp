@@ -341,6 +341,24 @@ void HostMachine::deliver(std::uint32_t c)
 	kernel_entry(c, [&] { upcall_(c, d); });
 }
 
+// A word of the program's, which the kernel or another core may be at too: whole, if it is aligned.
+static void user_word(std::byte* p, std::uint64_t& v, std::uint64_t size, bool write)
+{
+	const bool whole = reinterpret_cast<std::uintptr_t>(p) % size == 0;
+	if (whole && size == 4) {
+		auto* w = reinterpret_cast<std::uint32_t*>(p);
+		write ? __atomic_store_n(w, std::uint32_t(v), __ATOMIC_RELAXED)
+		      : void(v = __atomic_load_n(w, __ATOMIC_RELAXED));
+	} else if (whole && size == 8) {
+		auto* w = reinterpret_cast<std::uint64_t*>(p);
+		write ? __atomic_store_n(w, v, __ATOMIC_RELAXED)
+		      : void(v = __atomic_load_n(w, __ATOMIC_RELAXED));
+	} else {
+		std::memcpy(write ? static_cast<void*>(p) : &v, write ? static_cast<const void*>(&v) : p,
+		            size);
+	}
+}
+
 // The thread's next step, and the trap it takes, if any (§4.5).
 void HostMachine::user_step(std::uint32_t c)
 {
@@ -393,8 +411,7 @@ void HostMachine::user_step(std::uint32_t c)
 				break;
 			}
 			std::uint64_t v = write ? step.args[1] : 0;
-			std::memcpy(write ? static_cast<void*>(p) : &v,
-			            write ? static_cast<const void*>(&v) : p, size);
+			user_word(p, v, size, write);
 			if (!write) {
 				s.loaded = v;
 			}

@@ -338,8 +338,9 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 				last.args[number == KAOS_SYS_IPC_CALL ? 4 : 2] = 1;
 			} else if (number == KAOS_SYS_IPC_REPLY_RECV) {
 				last.args[5] = 1;
-			} else if (number == KAOS_SYS_SIGNAL_WAIT || number == KAOS_SYS_WAITSET_WAIT) {
-				last.args[number == KAOS_SYS_SIGNAL_WAIT ? 3 : 4] = 1;
+			} else if (number == KAOS_SYS_SIGNAL_WAIT || number == KAOS_SYS_WAITSET_WAIT ||
+			           number == KAOS_SYS_ADDR_WAIT) {
+				last.args[number == KAOS_SYS_WAITSET_WAIT ? 4 : 3] = 1;
 			}
 			// Not its own end, nor that of the domain or what it runs on.
 		} while (last.args[0] == KAOS_SYS_THREAD_EXIT ||

@@ -15,6 +15,7 @@
 
 #include <enter.hpp>
 #include <sched/scheduler.hpp>
+#include <wait/addr.hpp>
 
 namespace kaos::crucible {
 
@@ -96,6 +97,7 @@ struct KernelPlatform {
 	static bool copy_in(void* k, u64 va, u64 n);
 	static bool copy_out(u64 va, const void* k, u64 n);
 	static u32 log_write(u64 va, u64 n);
+	static core::wait::Buckets& wait_buckets(); // LLD-02.9 §4.7
 	// Messages (LLD-02.2).
 	static u64* message_words(u32 pfn) { return static_cast<u64*>(phys_to_virt(mem::pa_of(pfn))); }
 	static void message_page_drop(u32 pfn);

@@ -184,6 +184,7 @@ class HostKernel
 				    return Vm::fault(Threads::domain_at(t.domain), va, crucible::Access::Write) ==
 					       core::vm::Fault::Resolved;
 			    });
+			AddrWait::wake_all(Threads::domain_at(t.domain), t.exit_word);
 		}
 
 		static bool fill(uint64_t va, crucible::Access access)
@@ -207,6 +208,7 @@ class HostKernel
 
 		// The calls'.
 		static obj::KoidBlock& koids(uint32_t core) { return g->koids[core]; }
+		static core::wait::Buckets& wait_buckets() { return g->buckets; }
 		static bool copy_in(void* k, uint64_t va, uint64_t n)
 		{
 			return copy(
@@ -240,8 +242,12 @@ class HostKernel
 	using Calls = core::Calls<P>;
 	using Vm = core::vm::Vm<P>;
 	using Wait = core::wait::Wait<P>;
+	using AddrWait = core::wait::AddrWait<P>;
 	using Ipc = core::ipc::Ipc<P>;
 	using Paging = core::ipc::Paging<P>;
+
+	std::vector<core::wait::WaitBucket> bucket_memory{core::wait::kBucketsMin};
+	core::wait::Buckets buckets{bucket_memory.data(), core::wait::kBucketsMin, 0x5EC2E7};
 
 	host::HostMachine& m;
 
@@ -270,6 +276,7 @@ class HostKernel
 		Threads::init();
 		Vm::init();
 		Wait::init();
+		AddrWait::init();
 		Ipc::init();
 		Paging::init();
 		struct Tables {

@@ -635,6 +635,46 @@ template <VmPlatform P> class Vm
 		return f;
 	}
 
+	// ---- A word's name (LLD-02.9 §4.7) ---------------------------------------------------------
+
+	// The page a word is in, by the memory that has it: one name however it is mapped.
+	struct WordAt {
+		uint32_t index;
+		uint64_t gen;
+		uint64_t page;
+		const uint32_t* word; // through the direct map; null: it cannot be read just now
+	};
+	// `then` for the word at `va`, with its mapping held; what that says, or BAD_ADDRESS.
+	template <class Fn> static uint32_t at_word(DomainSlot& d, uint64_t va, Fn&& then)
+	{
+		const SpaceGuard g(&d.space_lock, obj::kRankSpace);
+		const Idx n = first_over(d, va);
+		if (n == 0 || rec(d, n).va > va) {
+			return KAOS_BAD_ADDRESS;
+		}
+		const MapRecord& r = rec(d, n);
+		WordAt at{r.target.index, r.target.gen, r.first + (va - r.va) / mem::kPageSize, nullptr};
+		{
+			Pinned m;
+			if (r.target.kind != uint8_t(obj::Kind::memory) || !pin(r.target, m)) {
+				return KAOS_BAD_ADDRESS;
+			}
+			const MemorySlot& s = memory_of(*m.obj);
+			if (s.backing == Backing::Slice) { // both fixed when it was made
+				at.index = s.other.index;
+				at.gen = s.other.gen;
+				at.page += s.other_first;
+			}
+		}
+		auto&& ph = P::phys();
+		const sv::Translation t = sv::translate(d.space, ph, va);
+		if (t.ok && (t.pte & crucible::PTE_R) != 0) {
+			const uint64_t offset = va % mem::kPageSize / sizeof(uint32_t);
+			at.word = static_cast<const uint32_t*>(W::table_frame(mem::pfn_of(t.pa))) + offset;
+		}
+		return then(at);
+	}
+
 	// ---- The end of an address space (§4.15) ---------------------------------------------------
 
 	// One step: every record as by unmap, then the table's frames. True: done.

@@ -300,7 +300,7 @@ template <ThreadPlatform P> class Threads
 	{
 		auto* w = reinterpret_cast<uint64_t*>(reinterpret_cast<uintptr_t>(&s) + obj::kHeaderBytes);
 		for (uint32_t i = 0; i < (sizeof(Slot) - sizeof(ObjectHeader)) / 8; i++) {
-			w[i] = 0;
+			W::store(&w[i], 0, Order::relaxed); // an address wake may look at a slot that is free
 		}
 	}
 

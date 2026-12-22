@@ -570,6 +570,18 @@ foreach(c "raise-to-all;KAOS_WAIT_FLAW_RAISE_TO_ALL;raises;one raise was taken t
   set_tests_properties(wait_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
+# ---- M8.addr: addr_wait and addr_wake (LLD-02.9 §4.7). ----
+kaos_add_ktest(addr_test SOURCES ${S}/tests/host/core/addr_test.cpp LIBS kaos_core_host LABELS h1)
+foreach(c "key-gen;KAOS_ADDR_FLAW_KEY_WITHOUT_GEN;shared;woken by a new memory's word"
+          "resume-blind;KAOS_ADDR_FLAW_RESUME_BLIND;order;a waiter was left behind")
+  list(POP_FRONT c name def case regex)
+  add_executable(addr_test_flaw_${name} ${S}/tests/host/core/addr_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(addr_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
+  target_compile_definitions(addr_test_flaw_${name} PRIVATE ${def}=1)
+  add_test(NAME addr_test.control-${name} COMMAND $<TARGET_FILE:addr_test_flaw_${name}> --suite addr --case ${case})
+  set_tests_properties(addr_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
+
 # ---- M6.paged: Paged memory and its pager (LLD-02.4 §4.17, §4.18). ----
 kaos_add_ktest(paging_test SOURCES ${S}/tests/host/core/paging_test.cpp LIBS kaos_core_host LABELS h1)
 add_executable(paging_test_flaw_shrink ${S}/tests/host/core/paging_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)

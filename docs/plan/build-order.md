@@ -137,7 +137,7 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | M8.signals | Signals and wait sets | L | M7.call, M5.sched, M5.reclaim | LLD-02.9 |
-| [ ] | M8.addr | `addr_wait` | M | M8.signals, M6.objects, M6.faults, M6.spawn | LLD-02.9 |
+| [x] | M8.addr | `addr_wait` | M | M8.signals, M6.objects, M6.faults, M6.spawn | LLD-02.9 |
 | [ ] | M8.rings | Doorbells, and `lib/ring` between two domains | M | M8.signals, M6.objects, M6.faults, M6.spawn | LLD-02.9 |
 | [ ] | M8.models | `sig.*`, `ws.*`, `db.*`, `aw.*`; `s1.*` with the bell as a sticky bit; `ipc.readable-lost`, `ring.peer-death`, `obj.doorbell-last-ringer` | M | M8.rings, M8.addr, B.model | LLD-02.9 §8 |
 | [ ] | M8.done | **M8: rings between two domains** | gate | M8.models | HLD-02 §4.9 |
@@ -353,7 +353,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-65 | open | M3.plic | `intc_destroy_race`: destroying a `Line` while it fires leaks no pin (LLD-01.4 §8); needs `Line` objects | M9.leases |
 | D-66 | open | M3.plic | `intc_virtio_qemu`: a user-space virtio-blk test driver's interrupts (LLD-01.4 §8) | M9.virtio |
 | D-67 | closed | M5.sched | `qemu.sched.realtime-denied` (`sched_create` at priority 200 without the right, LLD-02.5 §8): a user call | M5.calls |
-| D-68 | open | M5.sched | `qemu.sched.exit-word`: `wait_for_thread` returns for an exit and for a kill (LLD-02.5 §8); exit wakes `addr_wait` waiters | M8.addr |
+| D-68 | closed | M5.sched | `qemu.sched.exit-word`: `wait_for_thread` returns for an exit and for a kill (LLD-02.5 §8); exit wakes `addr_wait` waiters. Done: `qemu.addr`, `addr_test` `exit_word` | M8.addr |
 | D-69 | open | M5.reclaim | The reclaim thread's guaranteed budget, 5 % of the core per 10 ms (LLD-02.3 §4.7, LLD-02.5 §4.8) | M11.budgets |
 | D-70 | open | M5.first | The start test's `log_ring` handle (`kaos_start_info.log_ring`, LLD-02.1 §4.8, §8): the log ring is LLD-02.7's | M10.panic |
 | D-71 | open | M6.faults | The host test "Shrink"'s loan half: pages loaned, shrink, loaned frames `Draining`, freed at unloan (LLD-02.4 §8) | M9.streams |
@@ -381,7 +381,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-93 | open | M5.calls | `log_write` into the log ring, not straight to the console (LLD-02.7) | M10.panic |
 | D-94 | closed | M6.objects | The frames of a domain's capability table charged to it (LLD-02.3 §3.5, LLD-02.4 §4.14). Done: `CapTable::domain` (LLD-02.3 §5.10) | M6.spawn |
 | D-95 | open | M6.faults | The cross-hart code patch test with harts calling the function while it is stored to, and its control without the IPI (LLD-01.3 §8.5): QEMU's translator gets this wrong | P2.k1 |
-| D-96 | open | M5.first | `boot_secret`, the 64 bits `addr_wait`'s buckets are hashed with (LLD-02.9): derived from the boot key in `entropy.cpp` before `entropy_hand_over` wipes it | M8.addr |
+| D-96 | closed | M5.first | `boot_secret`, the 64 bits `addr_wait`'s buckets are hashed with (LLD-02.9): derived from the boot key in `entropy.cpp` before `entropy_hand_over` wipes it. Done: `entropy_wait_secret` | M8.addr |
 | D-97 | closed | M5.first | The first program's thread bound to the message page the kernel maps for it (`kaos_start_info.msg_page`, LLD-02.1 §4.8). Done: `first.cpp`; `qemu.ipc`'s first program calls and receives | M7.call |
 | D-98 | closed | M7.call | `READABLE` posted to an endpoint's wait-set registrations when a call or notice is queued (LLD-02.2 §4.10). Done: `wait_test` `readable`, `qemu.waits` | M8.signals |
 | D-99 | open | M7.call | The QEMU test "Entries and switches": exactly 2 entries and 2 switches per round trip, with the control that wakes without `Sync`; and "Echo"'s control, a server that replies 31 words (LLD-02.2 §8.3) | M7.timing |
