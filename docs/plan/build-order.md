@@ -130,7 +130,7 @@ ticked.
 | [x] | M6.tlbstress | `tlb_stress_qemu`: threads of one domain on every core map, write, unmap and remap (Sv39 and Sv48, Svinval on and off) | S | M6.faults, M3.done, M5.sched | LLD-01.5 §8 |
 | [x] | M6.paged | `Paged` objects, served through the kernel-originated `PAGE` call | M | M6.faults, M7.call, M7.tokens | LLD-02.4, LLD-02.2 |
 | [x] | M6.models | Memory models M-5 to M-10, smallest shapes (M-1 to M-4 are P2's, with `CLONE_COW`) | M | M6.faults, B.model, M6.paged | LLD-02.4 §8.2 |
-| [ ] | M6.done | **M6: memory** | gate | M6.paged, M6.models, M6.spawn, M6.tlbstress | HLD-02 §4.9 |
+| [x] | M6.done | **M6: memory** | gate | M6.paged, M6.models, M6.spawn, M6.tlbstress | HLD-02 §4.9 |
 
 ### M8: Signals, waits, doorbells, rings
 
