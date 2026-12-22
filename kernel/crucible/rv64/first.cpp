@@ -294,6 +294,8 @@ void first_program_prepare(const boot::BootFacts& f, boot::Report& report, u64 l
 		g_skip_fences =
 		    SkipFences::Answers; // tlb_stress's control: the other cores keep what they have
 	}
+	char sync[8] = "";
+	g_sync_ignored = test_option(f, "kaos.test.sync=", sync, sizeof(sync)) && sync[0] == 'n';
 #endif
 	g_thread = &core::sched::thread_of(named(d.table, info.thread));
 	console::printf("KaOS init: entry 0x%llx, %llu pages of the image, %llu copied, text %s\n",

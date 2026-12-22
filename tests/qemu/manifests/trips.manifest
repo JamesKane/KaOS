@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A first program that makes round trips, and its server.
+file system/init           files/trips      exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/test/trippeer  files/trippeer   exec type=application/x-vnd.kaos-elf-executable

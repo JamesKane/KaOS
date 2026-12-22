@@ -17,6 +17,11 @@ const char* const p1::kProgram = "ipc";
 
 namespace {
 
+#ifdef KAOS_IPC_ONE_SHORT // the control
+constexpr bool kOneShort = true;
+#else
+constexpr bool kOneShort = false;
+#endif
 constexpr u32 kMaxPeers = 4;
 constexpr u64 kRoundsEach = 400;
 constexpr u64 kSession = 0x5E55'0000; // and the caller's number: its badge's value
@@ -92,7 +97,8 @@ void serve(u64 page)
 			r = call_short(KAOS_SYS_IPC_RECV, g_endpoint);
 		} else if (caps == 0) {
 			turn(m, tag, n, 0, r.r3);
-			r = call_short(KAOS_SYS_IPC_REPLY_RECV, token, tag, kaos_meta(n, 0), g_endpoint);
+			const u32 back = kOneShort && n == 32 ? 31 : n;
+			r = call_short(KAOS_SYS_IPC_REPLY_RECV, token, tag, kaos_meta(back, 0), g_endpoint);
 		} else {
 			kaos_handle_t sent[3];
 			for (u32 i = 0; i < caps; i++) {

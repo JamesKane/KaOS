@@ -25,6 +25,10 @@ using KernelAddrWait = core::wait::AddrWait<KernelPlatform>;
 using KernelIpc = core::ipc::Ipc<KernelPlatform>;
 using KernelPaging = core::ipc::Paging<KernelPlatform>;
 
+#if KAOS_DEBUG
+constinit bool g_sync_ignored = false;
+#endif
+
 namespace {
 // §4.17 for the kernel's copies: a page that is not there yet is filled and the copy done again,
 // whole. Another thread may unmap what one try filled, so the tries have an end.
@@ -132,6 +136,18 @@ void KernelPlatform::answered(u64 number, u64 op, Frame& f)
 	}
 #endif
 	note_status(number, op, frame_result(f, 0));
+}
+void KernelPlatform::count_switch(u32 core, const ThreadSlot& t)
+{
+	static constinit const ThreadSlot* last[layout::MAX_CORES]{};
+	if (last[core] != &t) {
+		last[core] = &t;
+		count(counts(core)[1]);
+	}
+}
+bool KernelPlatform::sync_ignored()
+{
+	return g_sync_ignored;
 }
 #endif
 

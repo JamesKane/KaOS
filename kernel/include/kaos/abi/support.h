@@ -139,7 +139,7 @@ struct kaos_support_page {
 	uint8_t reserved3[192];               /* 0x240 */
 	struct kaos_core_class core_class[8]; /* 0x300 class 0 filled at boot (P4 for more) */
 	struct kaos_core_load core_load[64];  /* 0x400 per core; cores past 64 unreported */
-	uint8_t reserved4[1024];              /* 0xC00 */
+	uint8_t reserved4[1024]; /* 0xC00; a debug kernel counts here (LLD-02.2 §8.3): not ABI */
 };
 KAOS_ABI_SIZE(struct kaos_support_page, 4096);
 KAOS_ABI_OFFSET(struct kaos_support_page, magic, 0x000);

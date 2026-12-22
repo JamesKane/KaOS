@@ -6,7 +6,8 @@
 # ends; tokens closed unanswered; a caller killed with its call taken; endpoints closed under
 # their callers; the refusals and deadlines; every frame back. A caller also fills every register
 # before a call: sp, gp, tp and the FP registers survive it, and the rest come back as zero or its
-# own. The control: a kernel whose short return leaves its own value in s1.
+# own. The controls: a kernel whose short return leaves its own value in s1, and a server that
+# answers 32 words with 31.
 configs   virt-plic-1 virt-plic-4 virt-aia-8 virt-sv48-4
 kernel    debug
 bootfs    tests/qemu/manifests/ipc.manifest
@@ -16,3 +17,4 @@ expect    ^ipc: callers=[1-4] echoes=[0-9]+ calls=enough caps=[0-9]+ dropped=[0-
 forbid    ^PANIC
 forbid    selftest=FAIL
 control   short-frame kernel flaw cmdline+ kaos.test.short=yes because ^ipcpeer: wrong: x9 after a call is neither the caller's nor zero$
+control   one-short bootfs tests/qemu/manifests/ipc31.manifest because ^ipcpeer: wrong: an answer$

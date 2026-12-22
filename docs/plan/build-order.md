@@ -116,7 +116,7 @@ ticked.
 | [x] | M7.call | Endpoints, call and reply, the message page, the short frame | L | M5.done, M6.objects, M6.spawn, M5.reclaim | LLD-02.2 |
 | [x] | M7.tokens | Badges, reply tokens, the deadline path (`K.59`) | L | M7.call | LLD-02.2 |
 | [x] | M7.models | `ipc.*` models (not `ipc.k59-read`, M10, or `ipc.readable-lost`, M8), `wait.deadline-vs-wake`, `obj.badge-last-close`, O-9 (the endpoint cycle) | M | M7.call, B.model, M7.tokens | LLD-02.2 §8 |
-| [ ] | M7.timing | Round-trip timing recorded on QEMU | S | M7.tokens | HLD-02 §4.9 |
+| [x] | M7.timing | Round-trip timing recorded on QEMU | S | M7.tokens | HLD-02 §4.9 |
 | [ ] | M7.done | **M7: IPC** | gate | M7.tokens, M7.models, M7.timing | HLD-02 §4.9 |
 
 ### M6: Memory
@@ -384,5 +384,5 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-96 | closed | M5.first | `boot_secret`, the 64 bits `addr_wait`'s buckets are hashed with (LLD-02.9): derived from the boot key in `entropy.cpp` before `entropy_hand_over` wipes it. Done: `entropy_wait_secret` | M8.addr |
 | D-97 | closed | M5.first | The first program's thread bound to the message page the kernel maps for it (`kaos_start_info.msg_page`, LLD-02.1 §4.8). Done: `first.cpp`; `qemu.ipc`'s first program calls and receives | M7.call |
 | D-98 | closed | M7.call | `READABLE` posted to an endpoint's wait-set registrations when a call or notice is queued (LLD-02.2 §4.10). Done: `wait_test` `readable`, `qemu.waits` | M8.signals |
-| D-99 | open | M7.call | The QEMU test "Entries and switches": exactly 2 entries and 2 switches per round trip, with the control that wakes without `Sync`; and "Echo"'s control, a server that replies 31 words (LLD-02.2 §8.3) | M7.timing |
+| D-99 | closed | M7.call | The QEMU test "Entries and switches": exactly 2 entries and 2 switches per round trip, with the control that wakes without `Sync`; and "Echo"'s control, a server that replies 31 words (LLD-02.2 §8.3) | M7.timing |
 | D-100 | open | M8.signals | A domain's `ENDED` posted to its registrations when it is reaped (LLD-02.9 §4.1); until then a watcher gets only `DEAD`, at the record's end | M11.death |

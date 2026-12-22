@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# "Entries and switches" (LLD-02.2 §8.3): 10 000 round trips between two domains take exactly two
+# kernel entries and two switches each: the server stays on its client's core, whatever others idle. Then the INFO lines of §8.4, for trends: RESULTS.md has them. The
+# control: a kernel that does not look at `Sync`, whose trips cross from core to core; its times
+# are ipc_rt_cross_core's. On one hart it would make no difference: trips-one.qtest.
+configs   virt-plic-4 virt-aia-8 virt-sv48-4
+kernel    debug
+bootfs    tests/qemu/manifests/trips.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^trips: trips=10000 entries=20000 switches=20000$
+expect    ^INFO null_syscall target=150ns measured=[0-9]+ns
+expect    ^INFO ipc_rt_same_core target=2000ns measured=[0-9]+ns
+expect    ^INFO ipc_rt_same_core_8w3c measured=[0-9]+ns
+expect    ^trips: selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   no-sync cmdline+ kaos.test.sync=none because ^trips: wrong: the entries or the switches of a round trip$

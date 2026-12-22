@@ -1156,6 +1156,9 @@ template <SchedPlatform P> class Scheduler
 		const auto idle = [&](uint32_t i) {
 			return (W::load32(&P::sched_core(i).cflags, Order::relaxed) & kCoreIdle) != 0;
 		};
+		if constexpr (requires { P::sync_ignored(); }) {
+			hint = P::sync_ignored() ? WakeHint::None : hint;
+		}
 		if (hint == WakeHint::Sync && eligible(me)) {
 			return me; // it runs next, with no IPI
 		}

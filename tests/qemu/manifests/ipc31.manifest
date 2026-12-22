@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# ipc.manifest with a server whose answers of 32 words have 31.
+file system/init          files/ipc31     exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/test/ipcpeer  files/ipcpeer   exec type=application/x-vnd.kaos-elf-executable

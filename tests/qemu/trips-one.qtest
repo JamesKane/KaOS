@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# trips.qtest on one hart.
+configs   virt-plic-1
+kernel    debug
+bootfs    tests/qemu/manifests/trips.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^trips: trips=10000 entries=20000 switches=20000$
+expect    ^INFO null_syscall target=150ns measured=[0-9]+ns
+expect    ^INFO ipc_rt_same_core target=2000ns measured=[0-9]+ns
+expect    ^INFO ipc_rt_same_core_8w3c measured=[0-9]+ns
+expect    ^trips: selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL

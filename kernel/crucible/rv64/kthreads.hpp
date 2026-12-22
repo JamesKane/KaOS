@@ -83,8 +83,13 @@ struct KernelPlatform {
 	static void kick(u32 core) { send_ipi(u64(1) << core, IpiKind::Kick); }
 	static void set_current(u32, ThreadSlot* t) { this_core().current = reinterpret_cast<uptr>(t); }
 	static void save(u32, ThreadSlot& t) { ctx_leave(this_core(), t); }
-	[[noreturn]] static void resume(u32, ThreadSlot& t)
+	[[noreturn]] static void resume(u32 core, ThreadSlot& t)
 	{
+#if KAOS_DEBUG
+		count_switch(core, t);
+#else
+		(void)core;
+#endif
 		const auto k = ExitKind(t.exit_kind);
 		t.exit_kind = u8(ExitKind::Full);
 		exit_to_user(this_core(), t, k);
@@ -118,8 +123,21 @@ struct KernelPlatform {
 	static void ipc_end(ThreadSlot& t);
 #if KAOS_DEBUG
 	static void answered(u64 number, u64 op, Frame& f); // before anyone else can have the thread
+	// Of each core, at the support page's 0xC00: the calls made on it, and how often it went on
+	// with another thread than the last (LLD-02.2 §8.3).
+	static u64* counts(u32 core)
+	{
+		return reinterpret_cast<u64*>(support().reserved4) + 2 * u64{core};
+	}
+	static void count_call(u32 core) { count(counts(core)[0]); }
+	static void count_switch(u32 core, const ThreadSlot& t);
+	static void count(u64& n) { __atomic_store_n(&n, n + 1, __ATOMIC_RELAXED); } // its own core's
+	static bool sync_ignored(); // the test's control: every wake is placed as if nothing blocked
 #endif
 };
+#if KAOS_DEBUG
+extern bool g_sync_ignored; // kaos.test.sync=none
+#endif
 using KernelThreads = core::sched::Threads<KernelPlatform>;
 using KernelSched = core::sched::Scheduler<KernelPlatform>;
 

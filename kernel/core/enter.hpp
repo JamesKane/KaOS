@@ -38,6 +38,9 @@ void enter(uint32_t core, const crucible::Cause& cause, crucible::Frame& f)
 	KAOS_WORLD_ASSERT(W, t != nullptr && &sched::Threads<P>::saved(*t).frame == &f);
 	switch (cause.kind) {
 	case crucible::TrapKind::Call:
+		if constexpr (requires { P::count_call(core); }) {
+			P::count_call(core);
+		}
 		P::call(core, *t, f);
 		break;
 	case crucible::TrapKind::Timer:
