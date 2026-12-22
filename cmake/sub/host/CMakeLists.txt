@@ -662,6 +662,15 @@ add_test(NAME paging_test.control-shrink COMMAND paging_test_flaw_shrink --suite
 set_tests_properties(paging_test.control-shrink PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "a page supplied above the new end")
 
+# ---- M11.death: the end of a domain (LLD-02.3 §8.1). ----
+kaos_add_ktest(reap_test SOURCES ${S}/tests/host/core/reap_test.cpp LIBS kaos_core_host LABELS h1)
+add_executable(reap_test_flaw ${S}/tests/host/core/reap_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+target_link_libraries(reap_test_flaw PRIVATE kaos_ktest kaos_core_host)
+target_compile_definitions(reap_test_flaw PRIVATE KAOS_REAP_FLAW_ENDS_WITH_CHILDREN=1)
+add_test(NAME reap_test.control-children COMMAND $<TARGET_FILE:reap_test_flaw> --suite reap --case chain)
+set_tests_properties(reap_test.control-children PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "a domain ended before its child")
+
 # ---- M5.sched: the scheduler on Crucible-Host (LLD-02.5 §8). ----
 kaos_add_ktest(sched_test SOURCES ${S}/tests/host/core/sched_test.cpp LIBS kaos_core_host LABELS h1)
 foreach(c "recolour;KAOS_RB_FLAW_NO_RECOLOUR;rbtree;reference;reference FAIL .*deep"

@@ -61,9 +61,8 @@ concept ThreadPlatform =
 	    // One step of the end of a domain's mappings (LLD-02.4 §4.15); true: none is left.
 	    { P::unmap_all(std::declval<DomainSlot&>()) } -> std::same_as<bool>;
 	    { P::step_abandon(std::declval<ThreadSlot&>()) } -> std::same_as<void>;
-	    {
-		    P::domain_empty(std::declval<DomainSlot&>())
-	    } -> std::same_as<void>; // its last thread went
+	    // A dying domain's last thread went; the caller keeps the domain. Its reap goes on.
+	    { P::domain_empty(std::declval<DomainSlot&>()) } -> std::same_as<void>;
     };
 
 // The host tests' controls.
@@ -275,7 +274,7 @@ template <ThreadPlatform P> class Threads
 			P::ipc_end(t);
 		}
 		const uint64_t gen = obj::generation(W::load(&t.header.state, Order::relaxed));
-		leave(t);
+		leave(t, true);
 		P::objects().release_ref(t.header, gen);
 	}
 
@@ -293,6 +292,78 @@ template <ThreadPlatform P> class Threads
 	{
 		W::fetch_add32(&sc.bound_threads, ~uint32_t{0}, Order::relaxed);
 		drop_context(sc);
+	}
+
+	// ---- The end of a domain (reap.hpp) ------------------------------------------------------
+
+	// Under the life lock, of a live one: from here on nothing joins it, and the reap has a
+	// reference of its own.
+	static Status begin_end(DomainSlot& d, int64_t code)
+	{
+		if (const Status s = P::objects().add_ref(d.header); s != Status::ok) {
+			return s;
+		}
+		d.exit_code = code;
+		d.reap_thread = d.threads;
+		d.reap_child = d.first_child;
+		object::set_life(d, Life::dying);
+		return Status::ok;
+	}
+	// One step of its handles, K slots. True: all of them, and no other can be put in.
+	static bool close_handles(DomainSlot& d)
+	{
+		if (d.reap_slot == 0) {
+			obj::table_shut<W>(d.table);
+		}
+		const uint32_t end = uint32_t{d.table.leaves} * obj::kLeafSlots;
+		for (uint32_t n = 0; d.reap_slot < end && n < obj::kStepUnits; n++, d.reap_slot++) {
+			const obj::TableSlot* p = obj::detail::slot_ptr<W>(d.table, d.reap_slot);
+			const uint64_t w0 = W::load(&p->w0, Order::relaxed);
+			if (obj::w0_state(w0) == obj::SlotState::live) {
+				(void)P::objects().cap_close(d.table,
+				                             obj::make_handle(obj::w0_gen(w0), d.reap_slot), false);
+			}
+		}
+		return d.reap_slot >= end;
+	}
+	// Its table's frames and its page tables. Nothing is mapped, and nobody runs in it.
+	static void give_back(DomainSlot& d)
+	{
+		obj::table_release<W>(d.table);
+		const LifeLock g(&d.space_lock, obj::kRankSpace);
+		if (d.space.root_pa != 0) {
+			P::space_destroy(d.space);
+			d.space.root_pa = 0; // who has a handle still finds it gone (LLD-02.4 §4.15)
+		}
+	}
+	static void unlink_child(DomainSlot& d)
+	{
+		if (d.parent == 0) {
+			return;
+		}
+		DomainSlot& parent = domain_at(d.parent);
+		const uint32_t me = index_of(d.header);
+		bool last;
+		{
+			const LifeLock g(&parent.header.lock, obj::kRankLife);
+			if (d.prev_sibling != 0) {
+				domain_at(d.prev_sibling).next_sibling = d.next_sibling;
+			} else {
+				parent.first_child = d.next_sibling;
+			}
+			if (d.next_sibling != 0) {
+				domain_at(d.next_sibling).prev_sibling = d.prev_sibling;
+			}
+			if (parent.reap_child == me) {
+				parent.reap_child = d.next_sibling;
+			}
+			d.parent = d.next_sibling = d.prev_sibling = 0;
+			last = parent.first_child == 0 && parent.life == Life::dying;
+		}
+		if (last) {
+			P::domain_empty(parent);
+		}
+		drop_parent(parent);
 	}
 
   private:
@@ -326,26 +397,6 @@ template <ThreadPlatform P> class Threads
 		}
 		drop_parent(parent);
 		return false;
-	}
-	static void unlink_child(DomainSlot& d)
-	{
-		if (d.parent == 0) {
-			return;
-		}
-		DomainSlot& parent = domain_at(d.parent);
-		{
-			const LifeLock g(&parent.header.lock, obj::kRankLife);
-			if (d.prev_sibling != 0) {
-				domain_at(d.prev_sibling).next_sibling = d.next_sibling;
-			} else {
-				parent.first_child = d.next_sibling;
-			}
-			if (d.next_sibling != 0) {
-				domain_at(d.next_sibling).prev_sibling = d.prev_sibling;
-			}
-			d.parent = d.next_sibling = d.prev_sibling = 0;
-		}
-		drop_parent(parent);
 	}
 	static void drop_parent(DomainSlot& parent)
 	{
@@ -381,7 +432,8 @@ template <ThreadPlatform P> class Threads
 		d.live_threads++;
 		return true;
 	}
-	static void leave(ThreadSlot& t)
+	// `ran`: it ended, and was not merely never made. A live domain ends with its last thread.
+	static void leave(ThreadSlot& t, bool ran)
 	{
 		if (t.domain != 0) {
 			DomainSlot& d = domain_at(t.domain);
@@ -396,8 +448,15 @@ template <ThreadPlatform P> class Threads
 				if (t.domain_next != 0) {
 					thread_at(t.domain_next).domain_prev = t.domain_prev;
 				}
+				if (d.reap_thread == index_of(t.header)) {
+					d.reap_thread = t.domain_next;
+				}
 				t.domain_next = t.domain_prev = 0;
 				last = --d.live_threads == 0;
+				if (last && ran && d.life == Life::live) {
+					(void)begin_end(d, t.exit_code); // t keeps d: it has a reference to add to
+				}
+				last = last && d.life == Life::dying;
 			}
 			set_state(t, State::Exited);
 			if (last) {
@@ -444,41 +503,25 @@ template <ThreadPlatform P> class Threads
 	{
 		ThreadSlot& t = thread_of(o);
 		if (state(t) != State::Exited) { // its handle could not be installed: it never ran
-			leave(t);
+			leave(t, false);
 		}
 		free_frames(t.domain, saved(t));
 		return true;
 	}
 
-	// The record's end: what a reap would have closed is closed here, K slots a step, then the
-	// table's frames and the address space.
+	// The record's end. One that never was killed and had no thread has no reap: this is it.
 	static bool domain_teardown(ObjectHeader& o)
 	{
 		DomainSlot& d = object::domain_of(o);
-		uint64_t at = W::load(&o.cursor, Order::relaxed);
-		const uint64_t end = uint64_t{d.table.leaves} * obj::kLeafSlots;
-		for (uint32_t n = 0; at < end && n < obj::kStepUnits; n++, at++) {
-			obj::TableSlot* p = obj::detail::slot_ptr<W>(d.table, uint32_t(at));
-			const uint64_t w0 = W::load(&p->w0, Order::relaxed);
-			if (obj::w0_state(w0) == obj::SlotState::live) {
-				(void)P::objects().cap_close(
-				    d.table, obj::make_handle(obj::w0_gen(w0), uint32_t(at)), false);
-			}
-		}
-		W::store(&o.cursor, at, Order::relaxed);
-		if (at < end) {
-			return false;
-		}
-		if (!P::unmap_all(d)) {
+		if (!close_handles(d) || !P::unmap_all(d)) {
 			return false;
 		}
 		if (K::source_ends != nullptr) {
 			K::source_ends(o);
 		}
-		obj::table_release<W>(d.table);
-		P::space_destroy(d.space);
+		give_back(d);
 		KAOS_WORLD_ASSERT(W, W::load(&d.frames_used, Order::relaxed) == 0);
-		unlink_child(d); // the reap's (M11.death), when there is one
+		unlink_child(d);
 		return true;
 	}
 

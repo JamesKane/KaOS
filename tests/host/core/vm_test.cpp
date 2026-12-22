@@ -770,7 +770,7 @@ KAOS_HOST_TEST(vm, shrink_killed, MachineBuilder::qemu_virt().cores(1))
 }
 
 // K.51: sealed memory never wants for a page in a domain that has it mapped, before or after the
-// seal, once its owner has destroyed it.
+// seal, once its owner has destroyed it and been killed.
 KAOS_HOST_TEST(vm, sealed_after_destroy, MachineBuilder::qemu_virt().cores(1))
 {
 	Bench b(m, 2);
@@ -783,7 +783,9 @@ KAOS_HOST_TEST(vm, sealed_after_destroy, MachineBuilder::qemu_virt().cores(1))
 		CHECK(b.seal(h) == KAOS_OK);
 		REQUIRE(b.map(1, h, 0, kSize, 0, false, R, after) == KAOS_OK);
 		b.close(h, true);
+		CHECK(HostKernel::Sched::Reap::kill(b.domain(0), 0) == Status::ok);
 		b.k.reclaim_all();
+		CHECK(b.domain(0).life == core::object::Life::reaped);
 		uint32_t wanting = 0;
 		for (uint64_t p = 0; p < kSize; p++) {
 			const auto w = sv::translate(b.domain(1).space, b.k.phys, before + p * kPage);

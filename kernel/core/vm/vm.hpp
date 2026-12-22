@@ -558,6 +558,9 @@ template <VmPlatform P> class Vm
 		}
 		if (length != 0) {
 			const SpaceGuard g(&d.space_lock, obj::kRankSpace);
+			if (d.space.root_pa == 0) {
+				return KAOS_REVOKED; // reaped
+			}
 			sync_icache(d.space);
 		}
 		return KAOS_OK;
@@ -1064,6 +1067,9 @@ template <VmPlatform P> class Vm
 		constexpr uint64_t base = crucible::layout::USER_BASE;
 		const uint64_t len = pages * mem::kPageSize;
 		const SpaceGuard g(&d.space_lock, obj::kRankSpace);
+		if (object::life_of(d) != object::Life::live) {
+			return KAOS_REVOKED; // its reap unmaps under this lock, and must find an end
+		}
 		if (fixed) {
 			const Idx n = first_over(d, hint);
 			if (n != 0 && rec(d, n).va < hint + len) {

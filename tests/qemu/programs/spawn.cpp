@@ -49,8 +49,7 @@ void run_round(Loader& l, u32 round, u64& cost)
 	for (Child& x : c) {
 		check(Loader::start(x, kPriority, true), "a child did not start");
 	}
-	// Its handles would hold its domain until the reap (M11.death): it gets none.
-	check(Loader::start(stuck, kPriority, false), "the child to kill did not start");
+	check(Loader::start(stuck, kPriority, true), "the child to kill did not start");
 	for (u32 i = 0; i < kAtOnce; i++) {
 		check(Loader::finish(c[i]) == std::int64_t(kFirst + round * kAtOnce + i), "an exit code");
 	}

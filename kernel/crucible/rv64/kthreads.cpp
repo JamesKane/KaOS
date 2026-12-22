@@ -177,6 +177,15 @@ void charge_frames(u32 domain, std::int64_t n)
 	}
 }
 
+void KernelPlatform::domain_empty(core::object::DomainSlot& d)
+{
+#if KAOS_TRAP_FLAWS
+	if (g_trap_flaw == 12) { // the control: nobody hears that a dying domain has no thread left
+		return;
+	}
+#endif
+	KernelSched::Reap::kick(d);
+}
 bool KernelPlatform::unmap_all(core::object::DomainSlot& d)
 {
 	return KernelVm::teardown_step(d);

@@ -169,8 +169,8 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [ ] | M11.budgets | Budgets with refill | M | M5.sched, M2.timer | LLD-02.5 |
-| [ ] | M11.death | Last-reference death, domain kill and reap | L | M4.pins, M7.done, M8.rings, M5.reclaim | LLD-02.3 |
-| [ ] | M11.models | O-11 (reap against create), O-12 (the owner record), `sched.slice-budget`, `sched.refill-vs-throttle` | M | M11.budgets, M11.death, B.model | LLD-02.8 §8.2 |
+| [x] | M11.death | Last-reference death, domain kill and reap | L | M4.pins, M7.done, M8.rings, M5.reclaim | LLD-02.3 |
+| [ ] | M11.models | O-11 (reap against create), O-12 (the owner record), O-13 (reap against kick), `sched.slice-budget`, `sched.refill-vs-throttle` | M | M11.budgets, M11.death, B.model | LLD-02.8 §8.2 |
 | [ ] | M11.done | **M11: budgets and death** | gate | M11.models | HLD-02 §4.9 |
 
 ### M12: P1 exit
@@ -312,7 +312,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-24 | closed | M4.arenas | The pin half of LLD-02.3 over `lib/object`'s table: `try_pin`, `unpin`, `add_ref`, `release_ref`, `create` (§4.4), destroy parts 1 and 2 with `arena_give` and `arena_retire`, `Pinned`, and `lookup`, `install`, `cap_close`, `cap_attenuate`, `cap_copy` composed from `resolve` and the `table_*` halves; §5.1's `load32`, `fetch_add32`, `pin_limit`; the §6 rows that need a pin | M4.pins |
 | D-25 | closed | M4.arenas | Scenarios O-7 (the table seqlock, with `TableFlaws`' `lookup_no_reread` and `install_w0_first` as its flaws) and O-8 (stale close) on the checker (LLD-02.3 §8.2). Done: `obj.o7` (SC and weak) and `obj.o8` in `tests/model/object/objects.cpp`, with `lookup_no_reread`, `install_w0_first`, a reader without acquire and `close_releases_unpinned` as flaws (LLD-02.3 §5.6) | M4.models |
 | D-26 | closed | M4.arenas | The kernel's object bring-up: each arena's 1 GiB window in `KVA_ARENAS` committed for `profile()`'s capacities, the profile's `G` and `D` from the boot facts, `kaos.arena.<kind>=N` and `/chosen/kaos,arena-<kind>`, `check_profile()` failures as panics, the platform report lines, the per-core koid blocks; the M4 boot self-test (LLD-02.3 §4.15, §8.3). Done: `objects.cpp`; `objects.qtest` and `arena-profile.qtest` | M4.boot |
-| D-27 | open | M4.arenas | LLD-02.3 §8.1's domain tests: the 1 000-deep and fan-out-50 reaps on a 16 KiB stack, objects outliving their maker, the counted-rights endpoint cycle, and the §4.16 debug-check controls | M11.death |
+| D-27 | closed | M4.arenas | LLD-02.3 §8.1's domain tests: the 1 000-deep and fan-out-50 reaps on a 16 KiB stack, objects outliving their maker, the counted-rights endpoint cycle, and the §4.16 debug-check controls | M11.death |
 | D-28 | closed | M4.pins | `CheckedWorld` and `SCWorld` gain `sync::World32` (32-bit locations) and `pin_limit()`, so `kernel.hpp` runs on the checker; S2's scenarios (O-1 to O-4) and O-5, O-6 on `Kernel` at the production layout, with `PinFlaws` and `LifeFlaws` as their flaws (LLD-02.3 §5.5, §8.2). Done: `CheckedWorld` and `SCWorld` are `World32` with `pin_limit()`; the checker models acquire and release fences and 32-bit lanes (LLD-02.8 §5.6); O-1 to O-6 run on `Kernel` at the production layout with `PinFlaws` and `LifeFlaws` (LLD-02.3 §5.6) | M4.models |
 | D-29 | closed | M4.pins | LLD-02.3 §4.16's debug-build checks in the kernel's world: per-core `pins_held`, the step's `(object, count)` array against `kP`, `max_pins` in the header's `meta` word, lock ranks; on for the M4 boot self-test. Done: `debug.hpp`; `object_boot_test` and `objects.qtest`'s controls. The block and wait points are D-87 | M4.boot |
 | D-30 | closed | M4.pins | The object lock (LLD-02.3 §7.1): a 32-bit ticket lock in the header's `lock` word, since the world's lock is 64-bit; first needed by the `Domain` life lock. Done: `lib/object/lock.hpp` (LLD-02.3 §5.8) | M5.threads |
@@ -357,12 +357,12 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-69 | open | M5.reclaim | The reclaim thread's guaranteed budget, 5 % of the core per 10 ms (LLD-02.3 §4.7, LLD-02.5 §4.8) | M11.budgets |
 | D-70 | closed | M5.first | The start test's `log_ring` handle (`kaos_start_info.log_ring`, LLD-02.1 §4.8, §8): the log ring is LLD-02.7's. Done: `qemu.init` maps and reads it | M10.panic |
 | D-71 | open | M6.faults | The host test "Shrink"'s loan half: pages loaned, shrink, loaned frames `Draining`, freed at unloan (LLD-02.4 §8) | M9.streams |
-| D-72 | open | M6.faults | The host test "Sealed after destroy": kill A (LLD-02.4 §8); needs the domain reap | M11.death |
+| D-72 | closed | M6.faults | The host test "Sealed after destroy": kill A (LLD-02.4 §8); needs the domain reap | M11.death |
 | D-73 | open | M6.models | M-5's loan-end leg (LLD-02.4 §8.2) | M9.streams |
-| D-74 | open | M6.done | The QEMU test "Ring between domains on sealed memory, then kill the owner" (LLD-02.4 §8.3); needs rings and the reap | M11.death |
+| D-74 | closed | M6.done | The QEMU test "Ring between domains on sealed memory, then kill the owner" (LLD-02.4 §8.3); needs rings and the reap | M11.death |
 | D-75 | open | M7.done | The QEMU test "Faults": a client faulting with a fault endpoint bound, verdict `RESUME` (LLD-02.2 §8) | M10.debug |
-| D-76 | open | M7.done | The QEMU test "Deaths"' kill of the server mid-call (LLD-02.2 §8); needs the reap | M11.death |
-| D-77 | open | M8.rings | `ring.peer-kill`: the consumer's domain killed while the producer sleeps (LLD-02.9 §8) | M11.death |
+| D-76 | closed | M7.done | The QEMU test "Deaths"' kill of the server mid-call (LLD-02.2 §8); needs the reap | M11.death |
+| D-77 | closed | M8.rings | `ring.peer-kill`: the consumer's domain killed while the producer sleeps (LLD-02.9 §8) | M11.death |
 | D-78 | open | M2.barriers | The host "Cache model" test over libdriver and the kernel's `Stream` code (LLD-01.3 §8.4) | P2.devices |
 | D-79 | open | M2.trap | FP and vector register writes bumping the save serial (LLD-01.2 §4.9) | P2.stop |
 | D-80 | open | M10.debug | `qemu.dbg.suspend-resume` (libroot `suspend_thread`/`resume_thread`) and `qemu.dbg.signal-frame` (`sigreturn`) (LLD-02.7 §8) | P2.libroot |
@@ -385,4 +385,4 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-97 | closed | M5.first | The first program's thread bound to the message page the kernel maps for it (`kaos_start_info.msg_page`, LLD-02.1 §4.8). Done: `first.cpp`; `qemu.ipc`'s first program calls and receives | M7.call |
 | D-98 | closed | M7.call | `READABLE` posted to an endpoint's wait-set registrations when a call or notice is queued (LLD-02.2 §4.10). Done: `wait_test` `readable`, `qemu.waits` | M8.signals |
 | D-99 | closed | M7.call | The QEMU test "Entries and switches": exactly 2 entries and 2 switches per round trip, with the control that wakes without `Sync`; and "Echo"'s control, a server that replies 31 words (LLD-02.2 §8.3) | M7.timing |
-| D-100 | open | M8.signals | A domain's `ENDED` posted to its registrations when it is reaped (LLD-02.9 §4.1); until then a watcher gets only `DEAD`, at the record's end | M11.death |
+| D-100 | closed | M8.signals | A domain's `ENDED` posted to its registrations when it is reaped (LLD-02.9 §4.1); until then a watcher gets only `DEAD`, at the record's end | M11.death |

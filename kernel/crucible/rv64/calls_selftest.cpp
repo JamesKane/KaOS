@@ -159,7 +159,6 @@ constexpr Case kCases[] = {
     // Numbers and operations with nothing behind them.
     holds(plain(0, KAOS_UNSUPPORTED), all_zero),
     plain(KAOS_SYS_IPC_REPLY, KAOS_BAD_HANDLE), // the others have the short frame: ipc.qtest
-    plain(KAOS_SYS_DOMAIN_KILL, KAOS_UNSUPPORTED),
     plain(KAOS_SYS_SUPPLY, KAOS_UNSUPPORTED),
     plain(KAOS_SYS_SIGNAL_CTL, KAOS_UNSUPPORTED),
     plain(KAOS_SYS_BADGE_REVOKE, KAOS_UNSUPPORTED),
@@ -333,6 +332,9 @@ constexpr Case kCases[] = {
           }),
     plain(KAOS_SYS_DOMAIN_INFO, KAOS_BAD_ADDRESS, ref(Weak), kUnmapped),
     plain(KAOS_SYS_DOMAIN_INFO, KAOS_BAD_HANDLE, ref(Me), kOut),
+    plain(KAOS_SYS_DOMAIN_KILL, KAOS_BAD_HANDLE),
+    plain(KAOS_SYS_DOMAIN_KILL, KAOS_BAD_HANDLE, ref(Me), 1),
+    plain(KAOS_SYS_DOMAIN_KILL, KAOS_NO_RIGHTS, ref(Weak), 1),
     before([] { memcpy(&at<char>(kText), "KaOS calls: a line from U-mode\n", 31); },
 	       plain(KAOS_SYS_LOG_WRITE, KAOS_OK, kText, 31)),
     plain(KAOS_SYS_LOG_WRITE, KAOS_OK, 0, 0),

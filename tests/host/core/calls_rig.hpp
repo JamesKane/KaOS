@@ -90,40 +90,23 @@ struct Rig {
 	{
 		(void)k.kernel.install(d->table, o, obj::generation(o.state), rights, true, h);
 	}
-	// What domain_kill and the reap will do (M11.death): its threads end, its handles close. True:
-	// every slot and frame is back.
+	// The domain ends, and the test's handles close. True: every slot and frame is back.
 	bool all_back()
 	{
-		while (d->threads != 0) {
-			const uint32_t left = d->live_threads;
-			m.on_core(0, [&] {
-				Sched::kill(Threads::thread_at(d->threads), 0);
-				if (k.current[0] == nullptr) {
-					Sched::schedule(0);
-				}
-			});
-			(void)m.run_until([&] { return d->live_threads != left; }, 1000);
-			if (d->live_threads == left) {
-				return false;
-			}
-		}
 		m.on_core(0, [&] {
-			using W = HostKernel::World;
-			while (!HostKernel::Vm::teardown_step(*d)) { // they may hold the domain's own objects
+			(void)Sched::Reap::kill(*d, 0);
+			k.reclaim_all(); // the kills
+			if (k.current[0] == nullptr) {
+				Sched::schedule(0);
 			}
-			const uint32_t end = d->table.leaves * obj::kLeafSlots;
-			for (uint32_t at = 0; at < end; at++) {
-				const uint64_t w0 = obj::detail::slot_ptr<W>(d->table, at)->w0;
-				if (obj::w0_state(w0) == obj::SlotState::live) {
-					(void)k.kernel.cap_close(d->table, obj::make_handle(obj::w0_gen(w0), at),
-					                         false);
-				}
-			}
+		});
+		(void)m.run_until([&] { return d->live_threads == 0; }, 100'000);
+		m.on_core(0, [&] {
 			for (const uint64_t h : {thread_h, context_h, domain_h}) {
 				(void)k.kernel.cap_close(root, h, false);
 			}
 			k.reclaim_all();
-			obj::table_release<W>(root);
+			obj::table_release<HostKernel::World>(root);
 		});
 		return k.slots_out(obj::Kind::thread) == 0 && k.slots_out(obj::Kind::sched_context) == 0 &&
 		       k.slots_out(obj::Kind::domain) == 0 && k.slots_out(obj::Kind::memory) == 0 &&

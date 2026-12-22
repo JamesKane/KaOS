@@ -276,6 +276,9 @@ void first_program_prepare(const boot::BootFacts& f, boot::Report& report, u64 l
 	if (test_option(f, "kaos.test.first=", v, sizeof(v))) {
 		image_rights |= KAOS_RIGHT_MAP_WRITE; // the control: the program must notice
 	}
+	if (test_option(f, "kaos.test.reap=", v, sizeof(v))) {
+		g_trap_flaw = 12;
+	}
 	if (test_option(f, "kaos.test.short=", v, sizeof(v))) {
 		g_trap_flaw = 2; // so must this one: a call's return leaves s1 as the kernel had it
 	}

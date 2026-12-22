@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A first program that has a tree of domains killed.
+file system/init             files/tree        exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/test/treepeer    files/treepeer    exec type=application/x-vnd.kaos-elf-executable

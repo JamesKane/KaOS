@@ -77,6 +77,7 @@ struct CapTable {
 	u64 dir = 0;
 	u16 free_head = 0, free_tail = 0; // the FIFO of free slots, linked through w3
 	u16 leaves = 0;
+	bool shut = false;        // under the lock: its domain is at its end, and nothing more goes in
 	u32 domain = 0;           // whose frames these are, once it is made; 0: nobody's
 	alignas(64) u64 lock = 0; // rank 30 (§7.1); a World lock word
 };
@@ -247,7 +248,18 @@ template <TableWorld W> void table_release(CapTable& t)
 	}
 	W::table_frame_free(t.dir);
 	detail::charge_frames<W>(t, -(std::int64_t{t.leaves} + 1));
+	const bool shut = t.shut;
 	t = CapTable{};
+	t.shut = shut;
+}
+
+// From here on table_install answers revoked: a cap_copy that found the domain live may be on its
+// way still.
+template <TableWorld W> void table_shut(CapTable& t)
+{
+	lock_ranked<W>(&t.lock, kRankTable);
+	t.shut = true;
+	W::unlock(&t.lock);
 }
 
 // ---- §4.3 resolve: a lookup up to the pin ------------------------------------------------------
@@ -317,6 +329,10 @@ template <TableWorld W>
 Status table_install(CapTable& t, u8 kind, u32 index, u64 gen, u32 rights, u64 koid, u64& h)
 {
 	lock_ranked<W>(&t.lock, kRankTable);
+	if (t.shut) {
+		W::unlock(&t.lock);
+		return Status::revoked;
+	}
 	bool full;
 	const u32 s = detail::pop_free<W>(t, full);
 	if (s == 0) {

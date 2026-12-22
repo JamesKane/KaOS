@@ -204,6 +204,8 @@ template <CallPlatform P> class Calls
 			return thread_info(t, a);
 		case KAOS_SYS_DOMAIN_CREATE:
 			return domain_create(core, t, a);
+		case KAOS_SYS_DOMAIN_KILL:
+			return domain_kill(t, a);
 		case KAOS_SYS_DOMAIN_INFO:
 			return domain_info(t, a);
 		case KAOS_SYS_ADDR_WAIT:
@@ -279,7 +281,7 @@ template <CallPlatform P> class Calls
 			Pinned p;
 			if (r.kind == uint8_t(Kind::domain) &&
 			    find(t, a.a0, Kind::domain, KAOS_RIGHT_INSPECT, p) == Status::ok) {
-				i.aux0 = uint64_t(life(object::domain_of(*p.obj)));
+				i.aux0 = uint64_t(object::life_of(object::domain_of(*p.obj)));
 			} else if (r.kind == uint8_t(Kind::memory) &&
 			           find(t, a.a0, Kind::memory, KAOS_RIGHT_INSPECT, p) == Status::ok) {
 				vm::MemorySlot& m = vm::memory_of(*p.obj);
@@ -736,11 +738,6 @@ template <CallPlatform P> class Calls
 	}
 	// ---- Domains -----------------------------------------------------------------------------
 
-	static object::Life life(const object::DomainSlot& d)
-	{
-		return object::Life(
-		    __atomic_load_n(reinterpret_cast<const uint8_t*>(&d.life), __ATOMIC_ACQUIRE));
-	}
 	// A child of the caller's domain, with no more authority than it has (LLD-02.1 §2.6).
 	static Result domain_create(uint32_t core, ThreadSlot& t, const Args& a)
 	{
@@ -752,6 +749,20 @@ template <CallPlatform P> class Calls
 		const Status s = Threads::domain_create(t.domain, uint32_t(a.a0) & mine, kDomainRights,
 		                                        table(t), P::koids(core), h, &koid);
 		return {uint32_t(s), h, koid};
+	}
+	// Returns at once: the reap does the work (LLD-02.3 §4.12). To a thread of that domain it does
+	// not return.
+	static Result domain_kill(ThreadSlot& t, const Args& a)
+	{
+		Pinned p;
+		if (const Status s = find(t, a.a0, Kind::domain, KAOS_RIGHT_KILL, p); s != Status::ok) {
+			return s;
+		}
+		const Status s = Sched::Reap::kill(object::domain_of(*p.obj), int64_t(a.a1));
+		if (s == Status::ok && p.obj == &domain(t).header) {
+			Sched::exit_self(t, int64_t(a.a1));
+		}
+		return s;
 	}
 	static Result domain_info(ThreadSlot& t, const Args& a)
 	{

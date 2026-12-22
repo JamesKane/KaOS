@@ -27,6 +27,7 @@
 #include "budget.hpp"
 #include "core.hpp"
 #include "rbtree.hpp"
+#include "reap.hpp"
 #include "threads.hpp"
 #include "wait.hpp"
 
@@ -99,6 +100,7 @@ template <SchedPlatform P> class Scheduler
   public:
 	using W = typename P::W;
 	using Threads = sched::Threads<P>;
+	using Reap = sched::Reap<P>;
 	using Order = sync::Order;
 	using Status = obj::Status;
 
@@ -999,11 +1001,12 @@ template <SchedPlatform P> class Scheduler
 
 	// ---- The reclaim thread (§4.8) -----------------------------------------------------------
 
-	// Only its own core pushes to a reclaim queue and only that core puts its thread to sleep, so
-	// looking here, before every pick, misses nothing, and a push takes no scheduler lock.
+	// Only its own core pushes to a reclaim queue or the reaps' and only that core puts its thread
+	// to sleep, so looking here, before every pick, misses nothing, and a push takes no scheduler
+	// lock.
 	static void wake_reclaim(uint32_t core, SchedCore& c)
 	{
-		if (!P::objects().reclaim_pending(core)) {
+		if (!P::objects().reclaim_pending(core) && !Reap::pending(core)) {
 			return;
 		}
 		const Idx i = W::load32(&c.reclaim_thread, Order::acquire);
@@ -1020,6 +1023,7 @@ template <SchedPlatform P> class Scheduler
 		bool more;
 		do {
 			more = P::objects().reclaim_run_one(core);
+			more = Reap::run_one(core, kill) || more;
 			obj::step_end<W>();
 			P::poll(core); // S-mode takes no interrupts
 		} while (more && c.need_resched == 0 && P::now_ns() < c.slice_end);

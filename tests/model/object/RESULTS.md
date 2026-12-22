@@ -144,7 +144,7 @@ found anything bound 2 does not, and every flaw is caught at bound 2.
 
 ## Not covered
 
-O-9, O-11 and O-12 (endpoints, reaping) wait for their code. One kind, no counted
+O-9 is on the kernel's endpoints (`tests/model/ipc`); O-11 to O-13 (reaping) are M11.models. One kind, no counted
 right and no domain owner: `side_add`, `cap_attenuate` and `charge` are
 not exercised here. `pins_test` covers them on the host. As in S2, load buffering is not
 modelled, and pruning by state hash is sound up to collision.

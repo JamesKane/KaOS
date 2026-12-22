@@ -128,6 +128,7 @@ class HostKernel
 			if (g->on_domain_empty) {
 				g->on_domain_empty(d);
 			}
+			core::sched::Reap<P>::kick(d);
 		}
 		static core::sched::ThreadSlot* current(uint32_t core) { return g->current[core]; }
 		static void call(uint32_t core, core::sched::ThreadSlot& t, crucible::Frame& f)
@@ -319,7 +320,7 @@ class HostKernel
 
 	host::HostMachine& m;
 
-	explicit HostKernel(host::HostMachine& machine, uint32_t cores)
+	explicit HostKernel(host::HostMachine& machine, uint32_t cores, uint32_t slots = 512)
 	    : m(machine), phys{*this}, tables{*this}, tlb_platform{*this}, tlb(tlb_platform)
 	{
 		g = this;
@@ -330,7 +331,7 @@ class HostKernel
 		records_ = std::vector<mem::Frame>(end_ - base_);
 		(void)m.boot();
 		for (uint32_t i = 0; i < obj::kArenaCount; i++) {
-			const uint32_t slots = 512, bytes = obj::kRules[i].slot_bytes;
+			const uint32_t bytes = obj::kRules[i].slot_bytes;
 			memory_[i] = static_cast<std::byte*>(std::aligned_alloc(4096, size_t{slots} * bytes));
 			std::memset(memory_[i], 0, size_t{slots} * bytes);
 			arenas_[i].kind = uint8_t(obj::kArenaKinds[i]);
@@ -600,7 +601,7 @@ class HostKernel
 		for (bool any = true; any;) { // a step may queue more, on this core's
 			any = false;
 			for (uint32_t c = 0; c < kernel.cores; c++) {
-				while (kernel.reclaim_run_one(c)) {
+				while (kernel.reclaim_run_one(c) || core::sched::Reap<P>::run_one(c, Sched::kill)) {
 					any = true;
 				}
 			}

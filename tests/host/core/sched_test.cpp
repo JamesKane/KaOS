@@ -204,6 +204,11 @@ struct Rig {
 	{
 		return thread(x, [](const Frame&) { return UserStep{UserAction::compute, {}}; });
 	}
+	// The domain is to outlive the threads a test ends: with one that never starts.
+	void keep_domain()
+	{
+		(void)thread(context(fixed(100)), [](const Frame&) { return UserStep{}; });
+	}
 	void pin_to(ThreadSlot& t, uint32_t core)
 	{
 		t.tflags |= core::sched::kPinned;
@@ -603,6 +608,7 @@ KAOS_HOST_TEST(sched, stale_deadline, MachineBuilder::qemu_virt().cores(1))
 KAOS_HOST_TEST(sched, kill_states, MachineBuilder::qemu_virt().cores(2))
 {
 	Rig r(m, 2);
+	r.keep_domain();
 	SchedContextSlot& x = r.context(fixed(100));
 	const auto killed = [&](ThreadSlot& t, State from) {
 		*reinterpret_cast<uint32_t*>(m.phys(r.exit_frame << 12, 4)) = 0;
@@ -643,7 +649,7 @@ KAOS_HOST_TEST(sched, kill_states, MachineBuilder::qemu_virt().cores(2))
 	CHECK(r.run_for(5 * kMs));
 	killed(throttled, State::Throttled);
 	CHECK(b.throttled_count == 0 && b.throttled_head == 0 && b.throttled_tail == 0);
-	CHECK(r.d->live_threads == 0u);
+	CHECK(r.d->live_threads == 1u); // the keeper
 }
 
 // Everything a run took comes back, a context's refill timer included.

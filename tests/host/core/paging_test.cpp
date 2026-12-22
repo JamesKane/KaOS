@@ -139,6 +139,7 @@ KAOS_HOST_TEST(paging, refused, MachineBuilder::qemu_virt().cores(1))
 	const uint64_t mem = r.paged(8);
 	r.map(*c.d, mem, 8);
 	r.map(*s.d, mem, 8);
+	(void)r.party(c.d); // keeps the domain when the others have ended
 	// Another tag, and the token closed.
 	CHECK(r.run(c, load(kVa)).status == 999);
 	Answer a = r.run(s, recv(r.e));

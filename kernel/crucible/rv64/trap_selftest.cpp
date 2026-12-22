@@ -241,7 +241,8 @@ void end_threads()
 		create(g_objects.cap_close(g_table, h, false), "close");
 	}
 	u32 steps = 0;
-	while (g_objects.reclaim_run_one(u32(c.index))) {
+	while (g_objects.reclaim_run_one(u32(c.index)) ||
+	       KernelSched::Reap::run_one(u32(c.index), KernelSched::kill)) {
 		steps++;
 	}
 	object::table_release<KernelObjectWorld>(g_table);

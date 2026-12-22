@@ -44,7 +44,8 @@ struct alignas(64) SchedCore {
 	uint64_t run_vtime;  // the running thread's when it was picked
 	uint32_t run_weight; // its weight, in band T; else 0
 	uint32_t reserved1;
-	uint8_t reclaim[128]; // LLD-02.3 §4.7
+	Idx reap_head, reap_tail; // domains whose reap has a step to do: its own core's (reap.hpp)
+	uint8_t reclaim[120];
 };
 inline constexpr uint32_t kSchedCoreOffset = 128;
 static_assert(sizeof(SchedCore) == 1792);
@@ -63,6 +64,6 @@ static_assert(offsetof(SchedCore, deadline_lock) == 1664 - 128 &&
               offsetof(SchedCore, kick_pending) == 1752 - 128 &&
               offsetof(SchedCore, run_start) == 1760 - 128 &&
               offsetof(SchedCore, run_vtime) == 1776 - 128 &&
-              offsetof(SchedCore, reclaim) == 1792 - 128);
+              offsetof(SchedCore, reap_head) == 1792 - 128);
 
 } // namespace kaos::core::sched

@@ -56,6 +56,7 @@ u32 g_hop_over; // atomic: 1 done, 2 stale
 // The controller's.
 u32 g_step;
 u64 g_child_gen;
+u64 g_ended_at;
 u64 g_step_since;
 u32 g_queue_lock;
 struct Test {
@@ -293,16 +294,23 @@ u64 control(u64 now)
 		check_shares();
 		kill_all();
 		break;
-	case 6: // the last reference: from here on it is the reclaim thread's
+	case 6: // killed, and its last handle closed: from here on it is the reclaim thread's
 		reap();
 		g_child_gen = object::generation(g_child->header.state);
-		check(g_child->live_threads == 0, "a thread is left");
+		check(g_child->live_threads == 1, "a thread is left"); // but for the one that never ran
+		(void)KernelSched::Reap::kill(*g_child, 0);
+		g_ended_at = now;
 		(void)g_objects.cap_close(g_table, g_child_handle, false);
 		break;
 	default:
-		check(__atomic_load_n(&g_child->header.koid, __ATOMIC_ACQUIRE) == 0 &&
-		          object::generation(g_child->header.state) == g_child_gen + 1,
-		      "the domain is not reclaimed");
+		if (__atomic_load_n(&g_child->header.koid, __ATOMIC_ACQUIRE) == 0 &&
+		    object::generation(g_child->header.state) == g_child_gen + 1) {
+			return 0;
+		}
+		if (now < g_ended_at + 5'000 * kMs) {
+			return now + kMs;
+		}
+		check(false, "the domain is not reclaimed");
 		return 0;
 	}
 	g_step++;
@@ -355,6 +363,9 @@ void sched_selftest(const boot::BootFacts& f)
 	}
 	g_domain = &make_domain(g_domain_handle);
 	g_child = &make_domain(g_child_handle);
+	// It is to outlive the threads of each step: with one that never starts.
+	(void)g_objects.cap_close(g_table, make(*g_child, us_wait, KAOS_SCHED_FIXED, 100).handle,
+	                          false);
 	(void)on_each_core([](u32) { sync_icache_local(); });
 	KernelSched::register_queue(core::sched::kQueueAddress, {.expire = expire, .unlink = unlink});
 	set_test_call(test_call);

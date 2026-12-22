@@ -21,6 +21,8 @@ enum class Life : std::uint8_t {
 	reaped = KAOS_DOMAIN_DEAD,
 };
 
+inline constexpr std::uint8_t kReapQueued = 1 << 0, kReapRunning = 1 << 1, kReapAgain = 1 << 2;
+
 // An arena slot: made by zeroing it, never by a constructor.
 // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
 struct alignas(64) DomainSlot {
@@ -49,7 +51,13 @@ struct alignas(64) DomainSlot {
 	std::uint32_t map_free;  // records given back
 	std::uint32_t map_next;  // the first never used; 0: none has been
 	std::uint32_t map_count; // in the tree
-	std::uint8_t reserved2[128];
+	// The reap (sched/reap.hpp), under the life lock but for the link, its queue's.
+	std::uint32_t reap_next;
+	std::uint32_t reap_thread; // the next of its threads to kill
+	std::uint32_t reap_child;  // the next of its children
+	std::uint32_t reap_slot;   // the next table slot to close, the reap's alone
+	std::uint8_t reap_flags;
+	std::uint8_t reserved2[111];
 };
 static_assert(sizeof(DomainSlot) == 512 && offsetof(DomainSlot, table) == 64 &&
               offsetof(DomainSlot, space) == 192 && offsetof(DomainSlot, space_lock) == 256 &&
@@ -58,6 +66,15 @@ static_assert(sizeof(DomainSlot) == 512 && offsetof(DomainSlot, table) == 64 &&
 inline DomainSlot& domain_of(kaos::object::ObjectHeader& o)
 {
 	return reinterpret_cast<DomainSlot&>(o);
+}
+// `life` changes under the life lock; whoever reads it without has what it was.
+inline void set_life(DomainSlot& d, Life l)
+{
+	__atomic_store_n(reinterpret_cast<std::uint8_t*>(&d.life), std::uint8_t(l), __ATOMIC_RELEASE);
+}
+inline Life life_of(const DomainSlot& d)
+{
+	return Life(__atomic_load_n(reinterpret_cast<const std::uint8_t*>(&d.life), __ATOMIC_ACQUIRE));
 }
 
 } // namespace kaos::core::object

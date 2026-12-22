@@ -59,7 +59,7 @@ struct KernelPlatform {
 	static bool unmap_all(core::object::DomainSlot& d);
 	static void step_abandon(ThreadSlot& t);
 
-	static void domain_empty(core::object::DomainSlot&) {} // the reap is M11's
+	static void domain_empty(core::object::DomainSlot& d);
 
 	// The upcall's.
 	static ThreadSlot* current(u32) { return reinterpret_cast<ThreadSlot*>(this_core().current); }

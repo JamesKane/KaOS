@@ -194,6 +194,7 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 		                                        .teardown_step = set_ends};
 		K::ops[uint8_t(obj::Kind::registration)] = {};
 		K::source_ends = source_ends;
+		K::domain_reaped = domain_reaped;
 		S::register_queue(uint8_t(obj::Kind::signal), {.expire = expire, .unlink = unlink});
 		S::register_queue(uint8_t(obj::Kind::wait_set), {.expire = expire, .unlink = unlink});
 		sources[uint8_t(obj::Kind::signal)] = {
@@ -265,6 +266,18 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 			}
 			k().release_ref(r, gen); // the source's
 		}
+	}
+
+	// The last step of a domain's reap (LLD-02.3 §4.12).
+	static void domain_reaped(obj::ObjectHeader& o)
+	{
+		Watchers to;
+		{
+			const Guard g(&o.lock, obj::kRankLife);
+			object::set_life(object::domain_of(o), object::Life::reaped);
+			watchers(o, uint8_t(obj::Kind::domain), to);
+		}
+		post(to, KAOS_WS_ENDED);
 	}
 
 	// ---- Signals (§4.2) ----------------------------------------------------------------------

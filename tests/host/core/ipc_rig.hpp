@@ -201,17 +201,22 @@ struct Rig {
 	}
 	bool all_back()
 	{
-		for (Party& p : parties) {
-			if (Threads::state(*p.t) != State::Exited) {
-				kill(p);
-			}
-		}
 		m.on_core(0, [&] {
-			for (const Party& p : parties) {
-				while (!HostKernel::Vm::teardown_step(*p.d)) {
-				} // what its reap will do: it may map memory of its own
-				close_all(*p.d);
+			for (Party& p : parties) {
+				(void)Sched::Reap::kill(*p.d, 0);
 			}
+			k.reclaim_all(); // the kills
+			if (k.current[0] == nullptr) {
+				Sched::schedule(0);
+			}
+		});
+		(void)m.run_until(
+		    [&] {
+			    return std::ranges::all_of(
+			        parties, [](const Party& p) { return Threads::state(*p.t) == State::Exited; });
+		    },
+		    100'000);
+		m.on_core(0, [&] {
 			for (const uint64_t h : handles) {
 				(void)k.kernel.cap_close(root, h, false);
 			}

@@ -44,6 +44,8 @@ template <class W> struct Kinds {
 	static inline constinit DomainOps domain{};
 	// The wait sets' (LLD-02.9 §4.8): part of the teardown of every kind that can be watched.
 	static inline constinit void (*source_ends)(ObjectHeader&) = nullptr;
+	// Also theirs: marks a domain reaped, and tells who watches it.
+	static inline constinit void (*domain_reaped)(ObjectHeader&) = nullptr;
 
 	static uint8_t kind_of(ObjectHeader& o)
 	{

@@ -13,7 +13,6 @@
 using namespace kaos;
 using namespace kaos::hosttest;
 using core::object::DomainSlot;
-using core::object::Life;
 using core::sched::SchedContextSlot;
 using core::sched::State;
 using core::sched::ThreadSlot;
@@ -274,7 +273,7 @@ KAOS_HOST_TEST(threads, dying_domain, MachineBuilder::qemu_virt().cores(1))
 	Rig r(m);
 	uint64_t a = 0, b = 0;
 	CHECK(r.create(a) == Status::ok);
-	r.d->life = Life::dying;
+	CHECK(Threads::begin_end(*r.d, 0) == Status::ok);
 	if (r.create(b) != Status::revoked) {
 		kt_.fail(__FILE__, __LINE__, "a thread joined a dying domain");
 		return;
@@ -325,7 +324,7 @@ KAOS_HOST_TEST(threads, domain_tree, MachineBuilder::qemu_virt().cores(1))
 		m.on_core(0, [&] { r.k.reclaim_all(); });
 		CHECK(listed() == --left);
 	}
-	r.d->life = Life::dying;
+	CHECK(Threads::begin_end(*r.d, 0) == Status::ok);
 	if (create(late) != Status::revoked) {
 		kt_.fail(__FILE__, __LINE__, "a child of a dying domain");
 		return;
@@ -382,6 +381,7 @@ KAOS_HOST_TEST(threads, refusals, MachineBuilder::qemu_virt().cores(1))
 	Rig r(m);
 	r.k.vlenb = 256;
 	const uint64_t frames = r.k.frames_out;
+	uint64_t made = 0; // kept to the end: the domain would end with it
 	for (long n = 0;; n++) {
 		uint64_t h = 0;
 		r.k.refuse_after = n;
@@ -392,8 +392,7 @@ KAOS_HOST_TEST(threads, refusals, MachineBuilder::qemu_virt().cores(1))
 			ThreadSlot& t = r.thread(h);
 			CHECK(Threads::saved(t).vec_ext != 0);
 			CHECK(r.k.frames_out - frames == 3u);
-			m.on_core(0, [&] { Threads::thread_exited(t); });
-			r.close(h);
+			made = h;
 			break;
 		}
 		CHECK(s == Status::no_memory);
@@ -412,9 +411,11 @@ KAOS_HOST_TEST(threads, refusals, MachineBuilder::qemu_virt().cores(1))
 			m.on_core(0, [&] { r.k.reclaim_all(); });
 			break;
 		}
-		CHECK(r.k.frames_out - frames == 0u);
+		CHECK(r.k.frames_out - frames == 3u);
 	}
-	CHECK(r.k.frames_out - frames == 0u);
+	CHECK(r.k.frames_out - frames == 3u);
+	m.on_core(0, [&] { Threads::thread_exited(r.thread(made)); });
+	r.close(made);
 	const char* lost = r.leaks();
 	CHECK_MSG(lost == nullptr, lost);
 }

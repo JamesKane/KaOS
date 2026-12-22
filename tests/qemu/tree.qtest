@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# LLD-02.3 §8.3: a domain with 50 children and 10 000 objects between them is killed at its root,
+# three times. Each domain is reaped with no frame left, the system's free frames come back, and the
+# arenas, which cannot hold two rounds, take the next. A domain beside the tree keeps one memory of
+# it for longer. The control: a kernel that does not hear a dying domain's last thread go.
+configs   virt-plic-1 virt-plic-4 virt-aia-8 virt-sv48-4
+kernel    debug
+bootfs    tests/qemu/manifests/tree.manifest
+cmdline   kaos.test.only=init
+timeout   120
+expect    ^tree: rounds=3 children=50 objects=10000 selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   unheard kernel flaw cmdline+ kaos.test.reap=lost because ^tree: the root was not reaped selftest=FAIL$
