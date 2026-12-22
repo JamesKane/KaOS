@@ -121,6 +121,33 @@ kaos_add_model(model_sched SOURCES ${S}/tests/model/sched/sched.cpp LIBS kaos_ob
 target_include_directories(model_sched PRIVATE ${S}/kernel/core ${S}/kernel ${S}/kernel/include ${S}/kernel/crucible/rv64)
 target_compile_definitions(model_sched PRIVATE KAOS_CRUCIBLE_DIR=crucible/host)
 
+# LLD-02.9 §8.2's models on the kernel's signals, wait sets, doorbells, address waits and calls.
+kaos_add_model(model_wait SOURCES ${S}/tests/model/wait/wait.cpp LIBS kaos_object kaos_ring
+  FLAWS sig.raise-vs-wait.flaw.bits-unlocked
+        sig.two-waiters.flaw.raise-to-all
+        ws.post-vs-wait.flaw.wake-forgotten
+        ws.watch-vs-raise.flaw.initial-unseen
+        ws.watch-vs-raise.flaw.attach-drops
+        ws.unwatch-vs-post.flaw.post-unpinned
+        ws.source-death.flaw.death-frees
+        ws.unwatch-vs-death.flaw.ends-unheld
+        ws.copy-fail-requeue.flaw.copy-fail-drops
+        db.peer-gone-vs-sleeper.flaw.post-before-gone
+        db.late-watch.flaw.gone-unkept
+        db.ring-vs-signal-death.flaw.ring-any
+        obj.doorbell-last-ringer.flaw.manager-rings
+        s1.sticky-bell.flaw.edge
+        ring.peer-death.flaw.signal-only
+        aw.wait-vs-wake.flaw.compare-unlocked
+        aw.wait-vs-unmap.flaw.key-without-gen
+        aw.wait-vs-unmap.flaw.space-unlocked
+        aw.wake-all-steps.flaw.resume-blind
+        ipc.readable-lost.flaw.posted-early
+  TIMEOUT 300)  # the full runs are not yet recorded: a release candidate's
+target_include_directories(model_wait PRIVATE ${S}/kernel/core ${S}/kernel ${S}/kernel/include
+  ${S}/kernel/crucible/rv64 ${S}/lib/memory/include)
+target_compile_definitions(model_wait PRIVATE KAOS_CRUCIBLE_DIR=crucible/host)
+
 # LLD-02.4 §8.2's M-7 on the kernel's buddy and magazines.
 kaos_add_model(model_frames SOURCES ${S}/tests/model/mm/frames.cpp LIBS kaos_sync
   FLAWS mm.m7.flaw.refill-unlocked mm.m7.flaw.flush-drops-last TIMEOUT 60)

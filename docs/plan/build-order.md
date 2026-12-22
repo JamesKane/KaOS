@@ -139,7 +139,7 @@ ticked.
 | [x] | M8.signals | Signals and wait sets | L | M7.call, M5.sched, M5.reclaim | LLD-02.9 |
 | [x] | M8.addr | `addr_wait` | M | M8.signals, M6.objects, M6.faults, M6.spawn | LLD-02.9 |
 | [x] | M8.rings | Doorbells, and `lib/ring` between two domains | M | M8.signals, M6.objects, M6.faults, M6.spawn | LLD-02.9 |
-| [ ] | M8.models | `sig.*`, `ws.*`, `db.*`, `aw.*`; `s1.*` with the bell as a sticky bit; `ipc.readable-lost`, `ring.peer-death`, `obj.doorbell-last-ringer` | M | M8.rings, M8.addr, B.model | LLD-02.9 §8 |
+| [x] | M8.models | `sig.*`, `ws.*`, `db.*`, `aw.*`; `s1.*` with the bell as a sticky bit; `ipc.readable-lost`, `ring.peer-death`, `obj.doorbell-last-ringer` | M | M8.rings, M8.addr, B.model | LLD-02.9 §8 |
 | [ ] | M8.done | **M8: rings between two domains** | gate | M8.models | HLD-02 §4.9 |
 
 ### M9: Hardware objects

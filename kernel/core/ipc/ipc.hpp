@@ -103,7 +103,7 @@ inline BadgeSlot& badge_of(obj::ObjectHeader& o)
 }
 
 template <class P>
-concept IpcPlatform = wait::WaitPlatform<P> && vm::VmPlatform<P> && requires(uint32_t pfn) {
+concept IpcPlatform = wait::WaitPlatform<P> && requires(uint32_t pfn) {
 	{ P::message_words(pfn) } -> std::same_as<uint64_t*>; // a frame's first words
 	{ P::koids(pfn) } -> std::same_as<obj::KoidBlock&>;
 };
@@ -116,6 +116,7 @@ struct IpcFlaws {
 	bool lifo_callers = false;
 	bool notice_queued = false;  // a notice does not look for a waiting receiver
 	bool kernel_limited = false; // the queue's limit holds for the kernel's calls
+	bool posted_early = false;   // the watchers are told of a call before it is queued
 };
 template <class W> consteval IpcFlaws ipc_flaws_of()
 {
@@ -142,7 +143,7 @@ template <class W> consteval IpcFlaws ipc_flaws_of()
 	}
 }
 
-template <IpcPlatform P> class Ipc
+template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 {
   public:
 	using W = typename P::W;
@@ -341,8 +342,8 @@ template <IpcPlatform P> class Ipc
 
   private:
 	using Threads = sched::Threads<P>;
-	using Sched = sched::Scheduler<P>;
-	using Wait = wait::Wait<P>;
+	using Sched = S;
+	using Wait = wait::Wait<P, S>;
 	using Guard = obj::TicketGuard<W>;
 	using WakeHint = sched::WakeHint;
 	static constexpr IpcFlaws kFlaws = ipc_flaws_of<W>();
@@ -720,11 +721,20 @@ template <IpcPlatform P> class Ipc
 	{
 		ThreadSlot* server = nullptr;
 		typename Wait::Watchers told;
+		if constexpr (kFlaws.posted_early) {
+			{
+				const Guard g(&e.obj->lock, obj::kRankObject);
+				Wait::watchers(*e.obj, uint8_t(obj::Kind::endpoint), told);
+			}
+			Wait::post(told, KAOS_WS_READABLE);
+		}
 		if (const uint32_t s = send(endpoint_of(*e.obj), e, t, deadline, server, told);
 		    s != KAOS_OK) {
 			return s;
 		}
-		Wait::post(told, KAOS_WS_READABLE, 0, WakeHint::Sync); // §4.10
+		if constexpr (!kFlaws.posted_early) {
+			Wait::post(told, KAOS_WS_READABLE, 0, WakeHint::Sync); // §4.10
+		}
 		if (server != nullptr) {
 			if (const uint32_t s = take(core, t, *server); s != KAOS_OK) {
 				complete(*server, s);

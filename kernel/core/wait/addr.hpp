@@ -24,7 +24,7 @@
 namespace kaos::core::wait {
 
 inline constexpr uint32_t kBucketsMin = 256, kBucketsMax = 65'536;
-inline constexpr uint32_t kWakeUnits = 64;       // waiters a wake looks at in a step
+inline constexpr uint32_t kWakeUnits = 64; // waiters a wake looks at in a step; a model's fewer
 inline constexpr uint32_t kAbsent = 0xFFFF'FFF2; // not a status: the word's page must come
 
 struct alignas(64) WaitBucket {
@@ -81,7 +81,7 @@ template <class W> consteval AddrFlaws addr_flaws_of()
 }
 
 template <class P>
-concept AddrPlatform = sched::SchedPlatform<P> && vm::VmPlatform<P> && requires {
+concept AddrPlatform = sched::SchedPlatform<P> && requires {
 	{ P::wait_buckets() } -> std::same_as<Buckets&>;
 };
 
@@ -166,7 +166,7 @@ template <AddrPlatform P, class S = sched::Scheduler<P>, class M = vm::Vm<P>> cl
 				if (number(t) > at.last) {
 					break;
 				}
-				if (k == kWakeUnits) {
+				if (k == units()) {
 					at.seq = number(t);
 					at.thread = i;
 					break;
@@ -202,6 +202,14 @@ template <AddrPlatform P, class S = sched::Scheduler<P>, class M = vm::Vm<P>> cl
 	using Threads = sched::Threads<P>;
 	using Guard = obj::TicketGuard<W>;
 	static constexpr AddrFlaws kFlaws = addr_flaws_of<W>();
+	static consteval uint32_t units()
+	{
+		if constexpr (requires { W::wake_units; }) {
+			return W::wake_units;
+		} else {
+			return kWakeUnits;
+		}
+	}
 
 	struct Key {
 		uint64_t word; // the memory's index << 40 | the word's in it

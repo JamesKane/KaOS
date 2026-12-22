@@ -132,6 +132,10 @@ struct WaitFlaws {
 	bool wake_forgotten = false;  // a post to a set whose thread waits only queues
 	bool initial_unseen = false;  // a new registration is not shown the source's state
 	bool attach_drops = false;    // what is posted while a registration attaches is lost
+	// The models' alone.
+	bool bits_unlocked = false; // a wait looks at a signal's bits before it has the lock
+	bool post_unpinned = false; // a post goes to whatever registration is in the slot now
+	bool death_frees = false;   // a source's end frees its registrations, told or not
 };
 template <class W> consteval WaitFlaws wait_flaws_of()
 {
@@ -254,6 +258,10 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 			obj::ObjectHeader& r = reg_at(i).header;
 			const uint64_t gen = gen_of(r);
 			post_to(i, gen, 0, KAOS_WAIT_EVENT_DEAD, 0, WakeHint::None);
+			if constexpr (kFlaws.death_frees) {
+				k().destroy(r, gen);
+				continue;
+			}
 			k().release_ref(r, gen); // the source's
 		}
 	}
@@ -325,8 +333,9 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 			return KAOS_INVALID;
 		}
 		SignalSlot& s = signal_of(*pin.obj);
+		const uint64_t early = kFlaws.bits_unlocked ? W::load(&s.bits, Order::relaxed) : 0;
 		const Guard g(&s.header.lock, obj::kRankObject);
-		taken = s.bits & mask;
+		taken = (kFlaws.bits_unlocked ? early : s.bits) & mask;
 		if (taken != 0) {
 			s.bits &= ~taken;
 			return KAOS_OK;
@@ -578,7 +587,7 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 	                    WakeHint hint)
 	{
 		RegistrationSlot& r = reg_at(i);
-		if (!hold(r.header, gen)) {
+		if (!hold(r.header, kFlaws.post_unpinned ? gen_of(r.header) : gen)) {
 			return; // unwatched since
 		}
 		ThreadSlot* w = nullptr;
