@@ -85,6 +85,7 @@ struct Run {
 	u64 page = 0; // plain
 	u64 sum[kCores] = {};
 	u64 joined = 0, finished = 0;
+	u64 held = 0, silent = 0; // the control: A has the lock; B is about to spin and answers no more
 	std::string why[kCores];
 
 	// Waits, answering, until every core has come here.
@@ -92,6 +93,15 @@ struct Run {
 	{
 		(void)NativeWorld::fetch_add(&count, 1, Order::acq_rel);
 		while (NativeWorld::load(&count, Order::acquire) != kCores &&
+		       NativeWorld::load(&p.abort, Order::relaxed) == 0) {
+			tlb.answer_remote();
+			std::this_thread::yield();
+		}
+	}
+	// Waits, answering, until `flag` is set.
+	void await(u64& flag)
+	{
+		while (NativeWorld::load(&flag, Order::acquire) == 0 &&
 		       NativeWorld::load(&p.abort, Order::relaxed) == 0) {
 			tlb.answer_remote();
 			std::this_thread::yield();
@@ -120,12 +130,20 @@ struct Run {
 				read_page();
 				if (me == 0) {
 					p.spin(&domain_lock, true);
+					if (!answers) { // the collision is certain, whatever the load
+						NativeWorld::store(&held, 1, Order::release);
+						await(silent);
+					}
 					NativeWorld::store(&pte, 0, Order::relaxed);
 					flush_one();
 					page = n; // the old frame's next user
 					NativeWorld::store(&pte, 1, Order::release);
 					NativeWorld::store(&domain_lock, 0, Order::release);
 				} else if (me == 1) {
+					if (!answers) {
+						await(held);
+						NativeWorld::store(&silent, 1, Order::release);
+					}
 					p.spin(&domain_lock, answers);
 					NativeWorld::store(&domain_lock, 0, Order::release);
 				} else {
@@ -172,5 +190,5 @@ KTEST_CASE(shoot, silent_spin_is_found)
 {
 	auto r = std::make_unique<Run>();
 	r->p.watchdog = std::chrono::milliseconds(300);
-	CHECK(r->go(100'000, false).find("not answered") != std::string::npos);
+	CHECK(r->go(1, false).find("not answered") != std::string::npos);
 }
