@@ -113,6 +113,14 @@ kaos_add_model(model_tlb SOURCES ${S}/tests/model/mm/tlb.cpp LIBS kaos_sync
 target_include_directories(model_tlb PRIVATE ${S}/kernel/core ${S}/kernel ${S}/kernel/include ${S}/kernel/crucible/rv64)
 target_compile_definitions(model_tlb PRIVATE KAOS_CRUCIBLE_DIR=crucible/host)
 
+# LLD-02.5 §8's models on the kernel's Scheduler and load words.
+kaos_add_model(model_sched SOURCES ${S}/tests/model/sched/sched.cpp LIBS kaos_object
+  FLAWS sched.load-words.flaw.plain-sequence sched.timer-cancel.flaw.unchecked
+        sched.timer-cancel.flaw.expire-dead
+        sched.early-wake.flaw.ignore-on-core TIMEOUT 60)
+target_include_directories(model_sched PRIVATE ${S}/kernel/core ${S}/kernel ${S}/kernel/include ${S}/kernel/crucible/rv64)
+target_compile_definitions(model_sched PRIVATE KAOS_CRUCIBLE_DIR=crucible/host)
+
 # LLD-02.4 §8.2's M-7 on the kernel's buddy and magazines.
 kaos_add_model(model_frames SOURCES ${S}/tests/model/mm/frames.cpp LIBS kaos_sync
   FLAWS mm.m7.flaw.refill-unlocked mm.m7.flaw.flush-drops-last TIMEOUT 60)

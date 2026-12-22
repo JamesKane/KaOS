@@ -24,6 +24,10 @@ template <sync::World32 W> void ticket_lock(u32* p, [[maybe_unused]] u32 rank)
 	if constexpr (DebugWorld<W>) {
 		note_lock<W>(p, rank);
 	}
+	if constexpr (requires { W::lock32(p); }) { // a model's, which cannot search a spin
+		W::lock32(p);
+		return;
+	}
 	const u32 mine = W::fetch_add32(p, u32{1} << 16, sync::Order::acquire) >> 16;
 	while ((W::load32(p, sync::Order::acquire) & 0xFFFF) != mine) {
 		if constexpr (requires { W::spin(); }) {
@@ -36,6 +40,10 @@ template <sync::World32 W> void ticket_unlock(u32* p)
 {
 	if constexpr (DebugWorld<W>) {
 		note_unlock<W>(p);
+	}
+	if constexpr (requires { W::unlock32(p); }) {
+		W::unlock32(p);
+		return;
 	}
 	const u32 serving = W::load32(p, sync::Order::relaxed) & 0xFFFF; // only the holder moves it
 #ifndef KAOS_LOCK_FLAW_CARRY

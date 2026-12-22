@@ -72,6 +72,21 @@ enum class WakeHint : uint8_t { None = 0, Sync = 1 }; // Sync: the waker is abou
 enum class EndWhy : uint8_t { Preempted, SliceEnd, Yield };
 enum class TimerClass : uint8_t { Wait = 1, Refill = 2, Release = 3 };
 
+// Deliberate flaws, compiled in through a model's world (LLD-02.8 §4.5).
+struct SchedFlaws {
+	bool ignore_on_core = false;   // wake places a thread its core has not saved yet
+	bool cancel_unchecked = false; // timer_cancel looks at the armed mark before the lock only
+	bool expire_dead = false;      // on_timer takes a dead owner's generation, which is the next's
+};
+template <class W> consteval SchedFlaws sched_flaws_of()
+{
+	if constexpr (requires { W::sched_flaws; }) {
+		return W::sched_flaws;
+	} else {
+		return SchedFlaws{};
+	}
+}
+
 template <SchedPlatform P> class Scheduler
 {
   public:
@@ -478,8 +493,13 @@ template <SchedPlatform P> class Scheduler
 			}
 			timer_unlink(c, ref);
 			ObjectHeader& o = timer_owner(ref);
-			due[n++] = {ref, obj::generation(W::load(&o.state, Order::relaxed)),
-			            is_wait(ref) ? thread_of(o).timer_serial : 0};
+			// Its teardown cancels before the slot is free, so the slot is still the owner's. A
+			// dead one's word has the generation of the next, which must not get this expiry.
+			const uint64_t state = W::load(&o.state, Order::relaxed);
+			if ((state & obj::kDead) != 0 && !sched_flaws_of<W>().expire_dead) {
+				continue;
+			}
+			due[n++] = {ref, obj::generation(state), is_wait(ref) ? thread_of(o).timer_serial : 0};
 		}
 		unlock_timers(c);
 		for (uint32_t i = 0; i < n; i++) {
@@ -553,7 +573,7 @@ template <SchedPlatform P> class Scheduler
 #ifdef KAOS_SCHED_FLAW_ON_CORE
 	static constexpr bool kFlawIgnoreOnCore = true;
 #else
-	static constexpr bool kFlawIgnoreOnCore = false;
+	static constexpr bool kFlawIgnoreOnCore = sched_flaws_of<W>().ignore_on_core;
 #endif
 
 	static void relax()
@@ -1182,6 +1202,7 @@ template <SchedPlatform P> class Scheduler
 	}
 	static void timer_unlink(SchedCore& c, uint32_t ref)
 	{
+		KAOS_WORLD_ASSERT(W, timer_armed(ref) != 0);
 		Timers::erase(c.timer_root, ref);
 		timer_armed(ref) = 0;
 		c.timer_count--;
@@ -1204,8 +1225,15 @@ template <SchedPlatform P> class Scheduler
 	static bool timer_cancel(uint32_t ref)
 	{
 		SchedCore& c = P::sched_core(timer_core(ref));
-		lock_timers(c);
-		const bool armed = timer_armed(ref) != 0;
+		bool armed = false;
+		if constexpr (sched_flaws_of<W>().cancel_unchecked) {
+			armed = timer_armed(ref) != 0;
+			W::observe(armed);
+			lock_timers(c);
+		} else {
+			lock_timers(c);
+			armed = timer_armed(ref) != 0;
+		}
 		if (armed) {
 			timer_unlink(c, ref);
 		}

@@ -14,7 +14,7 @@ namespace kaos::core {
 template <class W, class Fields> void seq_write(uint64_t& seq, Fields&& fields)
 {
 	using sync::Order;
-	const uint64_t s = seq; // no one else writes it
+	const uint64_t s = W::load(&seq, Order::relaxed); // no one else writes it
 	W::store(&seq, s + 1, Order::relaxed);
 	W::fence(Order::release); // the odd value before any field
 	fields();
@@ -26,7 +26,9 @@ template <class W> void publish_load(kaos_core_load& l, uint64_t now, bool runni
 {
 	using sync::Order;
 	seq_write<W>(l.seq, [&] {
-		const uint64_t busy = l.busy_ns + (l.running != 0 ? now - l.since_ns : 0);
+		const bool ran = W::load(&l.running, Order::relaxed) != 0;
+		const uint64_t since = W::load(&l.since_ns, Order::relaxed);
+		const uint64_t busy = W::load(&l.busy_ns, Order::relaxed) + (ran ? now - since : 0);
 		W::store(&l.busy_ns, busy, Order::relaxed);
 		W::store(&l.since_ns, now, Order::relaxed);
 		W::store(&l.running, running ? 1 : 0, Order::relaxed);
