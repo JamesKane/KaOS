@@ -3,6 +3,7 @@
 #include "machine.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -11,11 +12,15 @@
 #include <iterator>
 #include <stdexcept>
 #include <sys/mman.h>
+#include <thread>
+#include <utility>
 
 namespace kaos::crucible::host {
 
 namespace {
 thread_local HostMachine* t_current = nullptr;
+thread_local std::uint32_t current_ = ~0u; // the core whose code this thread runs; ~0: none
+thread_local bool in_delivery_ = false;    // halt() has a delivery to unwind to
 // halt() unwinds to the delivery that called the upcall (LLD-01.8 §6). Frames built without
 // exceptions are unwound without running their destructors, as a longjmp would; the core holds
 // nothing a dead machine needs released.
@@ -33,6 +38,11 @@ std::string fmt(const char* f, auto... a)
 HostMachine* current_machine()
 {
 	return t_current;
+}
+
+std::uint32_t HostMachine::current_core() const
+{
+	return current_;
 }
 
 const char* run_result_name(RunResult r)
@@ -71,9 +81,9 @@ void VirtualClock::advance_to_ticks(std::uint64_t t)
 HostMachine::HostMachine(Config c)
     : cfg_(std::move(c)), clock_(cfg_.timebase_hz), rec_(cfg_.record_capacity)
 {
-	if (cfg_.mode != Mode::sequential) {
+	if (cfg_.mode == Mode::checked) {
 		throw std::runtime_error(
-		    "Crucible-Host: only the sequential mode exists so far (build-order D-21, D-22)");
+		    "Crucible-Host: the checked mode does not exist yet (build-order D-22)");
 	}
 	if (cfg_.cores == 0 || cfg_.cores > 64) {
 		throw std::runtime_error("Crucible-Host: 1 to 64 cores");
@@ -99,6 +109,7 @@ HostMachine::HostMachine(Config c)
 	dma_.configure(cfg_.cbom_block, cfg_.seed, cfg_.evict_rate_ppm);
 	rng_ = cfg_.seed * 0x9E3779B97F4A7C15 + 0x1234567;
 	t_current = this;
+	current_ = ~0u;
 }
 
 HostMachine::~HostMachine()
@@ -206,7 +217,12 @@ bool HostMachine::read_phys64(PhysAddr pa, std::uint64_t& v) const
 {
 	for (const RamBank& b : banks_) {
 		if (pa >= b.base && pa + 8 <= b.base + b.bytes) {
-			std::memcpy(&v, b.host + (pa - b.base), 8);
+			const std::byte* p = b.host + (pa - b.base);
+			if ((pa & 7) == 0) { // a PTE: the kernel may be storing it on another core
+				v = __atomic_load_n(reinterpret_cast<const std::uint64_t*>(p), __ATOMIC_ACQUIRE);
+			} else {
+				std::memcpy(&v, p, 8);
+			}
 			return true;
 		}
 	}
@@ -220,6 +236,7 @@ PteReader HostMachine::reader() const
 
 void HostMachine::fail(std::string s)
 {
+	const Guard g(*this);
 	if (std::find(failures_.begin(), failures_.end(), s) == failures_.end()) {
 		failures_.push_back(std::move(s));
 	}
@@ -245,33 +262,156 @@ bool HostMachine::deliverable(std::uint32_t c) const
 	return intc_.deliverable(c) || (c == 0 && faults_.spurious_interrupt_line);
 }
 
+bool HostMachine::user_ready(std::uint32_t c) const
+{
+	const HostCore& k = cores_[c];
+	if (!k.started || k.user == nullptr) {
+		return false;
+	}
+	const auto it = bound_.find(k.user);
+	return it != bound_.end() && !it->second.over;
+}
+
+// Runs the kernel on core `c`: from here until `f` returns, the core is in it.
+void HostMachine::kernel_entry(std::uint32_t c, const std::function<void()>& f)
+{
+	HostCore& k = cores_[c];
+	current_ = c;
+	{
+		const Guard g(*this);
+		k.idle = false;
+		k.in_kernel = true;
+		k.user = nullptr;
+	}
+	f();
+	const Guard g(*this);
+	k.in_kernel = false;
+	if (enter_ && !k.idle && k.user == nullptr) {
+		fail(fmt("core %u left the kernel with no thread, and is not idle", c));
+	}
+	after_delivery(c);
+}
+
 void HostMachine::deliver(std::uint32_t c)
 {
 	HostCore& k = cores_[c];
 	Delivery d{Cause::interrupt, 0};
-	auto ipi = std::find_if(k.ipis.begin(), k.ipis.end(),
-	                        [&](const auto& p) { return p.due_step <= steps_; });
-	const std::uint64_t late = faults_.late_timers ? 1 : 0;
-	if (ipi != k.ipis.end()) {
-		d = {Cause::ipi, std::uint32_t(ipi->kind)};
-		k.ipis.erase(ipi);
-		rec_.add(c, Kind::ipi_take, d.source);
-	} else if (k.timer_compare != ~0ull && k.timer_compare + late <= clock_.ticks()) {
-		d = {Cause::timer, 0};
-		rec_.add(c, Kind::timer_fire, k.timer_compare, clock_.ticks());
-		k.timer_compare = ~0ull; // delivered once; the kernel arms the next
+	rv64::Frame* user;
+	{
+		const Guard g(*this);
+		auto ipi = std::find_if(k.ipis.begin(), k.ipis.end(),
+		                        [&](const auto& p) { return p.due_step <= steps_; });
+		const std::uint64_t late = faults_.late_timers ? 1 : 0;
+		if (ipi != k.ipis.end()) {
+			d = {Cause::ipi, std::uint32_t(ipi->kind)};
+			k.ipis.erase(ipi);
+			rec_.add(c, Kind::ipi_take, d.source);
+		} else if (k.timer_compare != ~0ull && k.timer_compare + late <= clock_.ticks()) {
+			d = {Cause::timer, 0};
+			rec_.add(c, Kind::timer_fire, k.timer_compare, clock_.ticks());
+			k.timer_compare = ~0ull; // delivered once; the kernel arms the next
+		}
+		rec_.add(c, Kind::deliver, std::uint64_t(d.cause), d.source);
+		user = k.user;
 	}
-	rec_.add(c, Kind::deliver, std::uint64_t(d.cause), d.source);
+	if (enter_) {
+		constexpr std::uint64_t kCode[] = {1, 1, 5, 9}; // by host::Cause
+		const std::uint64_t scause = rv64::SCAUSE_INTERRUPT | kCode[unsigned(d.cause)];
+		const rv64::Cause cause = rv64::decode(scause, d.source, user ? user->pc : 0);
+		if (user) {
+			user->scause = scause;
+			user->stval = 0;
+			user->flags = 0;
+		}
+		kernel_entry(c, [&] {
+			if (user) {
+				enter_(c, cause, *user);
+			} else {
+				wake_(c, cause);
+			}
+		});
+		return;
+	}
 	if (!upcall_) {
 		fail("an event was delivered with no upcall set");
 		return;
 	}
-	current_ = c;
-	k.idle = false;
-	k.in_kernel = true;
-	upcall_(c, d);
-	k.in_kernel = false;
-	after_delivery(c);
+	kernel_entry(c, [&] { upcall_(c, d); });
+}
+
+// The thread's next step, and the trap it takes, if any (§4.5).
+void HostMachine::user_step(std::uint32_t c)
+{
+	rv64::Frame* f;
+	std::uint64_t scause, stval = 0;
+	{
+		const Guard g(*this);
+		current_ = c;
+		f = cores_[c].user;
+		Script& s = bound_.at(f);
+		clock_.advance(user_step_ns_);
+		UserStep step;
+		if (const std::optional<UserStep> again = std::exchange(s.retry, std::nullopt)) {
+			step = *again;
+		} else {
+			rv64::Frame seen = *f;
+			if (const std::optional<std::uint64_t> v = std::exchange(s.loaded, std::nullopt)) {
+				seen.x[rv64::reg(10)] = *v;
+			}
+			step = s.thread->next(seen);
+		}
+		if (step.dirty_fp) {
+			f->sstatus |= std::uint64_t{SSTATUS_FS_MASK};
+		}
+		if (step.dirty_vec) {
+			f->sstatus |= std::uint64_t{SSTATUS_VS_MASK};
+		}
+		switch (step.action) {
+		case UserAction::syscall:
+			f->x[rv64::reg(17)] = step.args[0];
+			for (unsigned i = 0; i < 6; i++) {
+				f->x[rv64::reg(10 + i)] = step.args[1 + i];
+			}
+			f->pc += ECALL_LEN;
+			scause = SCAUSE_ECALL_U;
+			break;
+		case UserAction::load:
+		case UserAction::store: {
+			const bool write = step.action == UserAction::store;
+			const std::uint64_t va = step.args[0], size = step.args[write ? 2 : 1];
+			const auto pa = translate(c, va, write, false, true);
+			std::byte* p = pa ? phys(*pa, size) : nullptr;
+			if (p == nullptr) {
+				s.retry = step;
+				scause = write ? 15 : 13;
+				stval = va;
+				break;
+			}
+			std::uint64_t v = write ? step.args[1] : 0;
+			std::memcpy(write ? static_cast<void*>(p) : &v,
+			            write ? static_cast<const void*>(&v) : p, size);
+			if (!write) {
+				s.loaded = v;
+			}
+			return;
+		}
+		case UserAction::exec_fault:
+			scause = 12;
+			stval = step.args[0];
+			break;
+		case UserAction::compute:
+			return;
+		case UserAction::exit_test:
+		default:
+			s.over = true;
+			return;
+		}
+		f->scause = scause;
+		f->stval = stval;
+		f->flags = scause == SCAUSE_ECALL_U ? FLAG_SYSCALL : 0;
+		rec_.add(c, Kind::deliver, 4 /* a trap */, scause);
+	}
+	kernel_entry(c, [&] { enter_(c, rv64::decode(scause, stval, f->pc), *f); });
 }
 
 void HostMachine::after_delivery(std::uint32_t c)
@@ -318,13 +458,20 @@ void HostMachine::run_checks()
 
 bool HostMachine::deliver_one(std::uint32_t core)
 {
-	if (core >= cores_.size() || !deliverable(core)) {
+	if (core >= cores_.size() || (!deliverable(core) && !user_ready(core))) {
 		return false;
 	}
-	steps_++;
+	{
+		const Guard g(*this);
+		steps_++;
+	}
 	in_delivery_ = true;
 	try {
-		deliver(core);
+		if (deliverable(core)) {
+			deliver(core);
+		} else {
+			user_step(core);
+		}
 	} catch (const Halted&) {
 		cores_[core].in_kernel = false;
 	}
@@ -343,6 +490,18 @@ RunResult HostMachine::run_until(const std::function<bool()>& done, std::uint64_
 		for (std::uint32_t c = 0; c < cores_.size(); c++) {
 			if (deliverable(c)) {
 				cand.push_back(c);
+			}
+		}
+		if (cand.empty()) { // no event: the cores' user threads, in turn
+			const auto n_cores = std::uint32_t(cores_.size());
+			for (std::uint32_t i = 1; i <= n_cores; i++) {
+				const std::uint32_t c = (last_user_ + i) % n_cores;
+				if (user_ready(c)) {
+					cand.push_back(c);
+				}
+			}
+			if (!cand.empty() && !cfg_.shuffle) {
+				last_user_ = cand.front();
 			}
 		}
 		if (cand.empty()) {
@@ -379,6 +538,51 @@ RunResult HostMachine::run_until(const std::function<bool()>& done, std::uint64_
 	return panicked_ ? RunResult::panicked : RunResult::done;
 }
 
+bool HostMachine::run_threaded(const std::function<bool()>& done, std::uint64_t limit)
+{
+	std::vector<std::thread> threads;
+	std::atomic<bool> ok = true, stop = false;
+	for (std::uint32_t c = 0; c < cores_.size(); c++) {
+		if (!cores_[c].started) {
+			continue;
+		}
+		threads.emplace_back([&, c] {
+			t_current = this;
+			current_ = c;
+			for (std::uint64_t n = 0; !stop.load(std::memory_order_acquire); n++) {
+				if (done()) {
+					break;
+				}
+				bool busy;
+				{
+					const Guard g(*this);
+					if (n >= limit || panicked_) {
+						ok.store(false, std::memory_order_relaxed);
+						stop.store(true, std::memory_order_release);
+						break;
+					}
+					busy = deliverable(c) || user_ready(c);
+				}
+				if (busy) {
+					deliver_one(c);
+				} else { // wfi: the shared clock must still move for a timer to come
+					{
+						const Guard g(*this);
+						clock_.advance(user_step_ns_);
+					}
+					std::this_thread::yield();
+				}
+			}
+			t_current = nullptr;
+			current_ = ~0u;
+		});
+	}
+	for (std::thread& t : threads) {
+		t.join();
+	}
+	return ok.load(std::memory_order_relaxed);
+}
+
 RunResult HostMachine::run_until_quiescent(std::uint64_t max_steps)
 {
 	const RunResult r = run_until([] { return false; }, max_steps);
@@ -389,6 +593,7 @@ RunResult HostMachine::run_until_quiescent(std::uint64_t max_steps)
 
 std::vector<std::string> HostMachine::check_tlb() const
 {
+	const Guard g(*this);
 	std::vector<std::string> out;
 	constexpr std::uint64_t perms = PTE_R | PTE_W | PTE_X | PTE_U;
 	for (const HostCore& k : cores_) {
@@ -483,6 +688,7 @@ std::string HostMachine::report() const
 
 void HostMachine::timer_arm(std::uint64_t ticks)
 {
+	const Guard g(*this);
 	HostCore& k = cores_.at(current_);
 	k.timer_compare = ticks;
 	if (cfg_.has(Feature::sstc)) {
@@ -494,6 +700,7 @@ void HostMachine::timer_arm(std::uint64_t ticks)
 
 void HostMachine::switch_space(PhysAddr root, std::uint16_t asid)
 {
+	const Guard g(*this);
 	HostCore& k = cores_.at(current_);
 	k.root = root;
 	k.asid = asid;
@@ -502,6 +709,7 @@ void HostMachine::switch_space(PhysAddr root, std::uint16_t asid)
 
 void HostMachine::sfence(std::optional<std::uint16_t> asid, std::optional<VirtAddr> va)
 {
+	const Guard g(*this);
 	cores_.at(current_).tlb.flush(asid, va);
 	rec_.add(current_, va || asid ? Kind::sfence : Kind::sfence_all, asid.value_or(0xFFFF),
 	         va.value_or(~0ull));
@@ -509,6 +717,7 @@ void HostMachine::sfence(std::optional<std::uint16_t> asid, std::optional<VirtAd
 
 void HostMachine::send_ipi(std::uint64_t mask, Ipi kind)
 {
+	const Guard g(*this);
 	for (std::uint32_t c = 0; c < cores_.size(); c++) {
 		if (!(mask >> c & 1)) {
 			continue;
@@ -525,23 +734,27 @@ void HostMachine::send_ipi(std::uint64_t mask, Ipi kind)
 
 void HostMachine::line_mask(std::uint32_t line)
 {
+	const Guard g(*this);
 	intc_.mask(line);
 	rec_.add(current_, Kind::line_mask, line);
 }
 
 void HostMachine::line_unmask(std::uint32_t line)
 {
+	const Guard g(*this);
 	intc_.unmask(line);
 	rec_.add(current_, Kind::line_unmask, line);
 }
 
 void HostMachine::line_route(std::uint32_t line, std::uint32_t core)
 {
+	const Guard g(*this);
 	intc_.route(line, core);
 }
 
 std::optional<std::uint32_t> HostMachine::claim()
 {
+	const Guard g(*this);
 	if (current_ == 0 && faults_.spurious_interrupt_line) {
 		const std::uint32_t l = *faults_.spurious_interrupt_line;
 		faults_.spurious_interrupt_line.reset();
@@ -555,18 +768,21 @@ std::optional<std::uint32_t> HostMachine::claim()
 
 void HostMachine::complete(std::uint32_t line)
 {
+	const Guard g(*this);
 	intc_.complete(current_, line);
 	rec_.add(current_, Kind::line_complete, line);
 }
 
 void HostMachine::idle()
 {
+	const Guard g(*this);
 	cores_.at(current_).idle = true;
 	rec_.add(current_, Kind::idle);
 }
 
 void HostMachine::console_write(std::string_view s)
 {
+	const Guard g(*this);
 	console_ += s;
 	rec_.add(current_, Kind::console, s.size());
 	// NOLINTNEXTLINE(concurrency-mt-unsafe): read on the test's own thread, nothing sets it
@@ -577,9 +793,12 @@ void HostMachine::console_write(std::string_view s)
 
 void HostMachine::halt(std::string_view reason)
 {
-	panicked_ = true;
-	panic_message_ = reason;
-	rec_.add(current_, Kind::panic);
+	{
+		const Guard g(*this);
+		panicked_ = true;
+		panic_message_ = reason;
+		rec_.add(current_, Kind::panic);
+	}
 	if (in_delivery_) {
 		throw Halted{};
 	}
@@ -613,23 +832,27 @@ bool HostMachine::start_core(std::uint32_t core, CoreEntry entry)
 
 void HostMachine::note_frame_free(std::uint64_t pfn)
 {
+	const Guard g(*this);
 	freed_[pfn] = rec_.add(current_, Kind::frame_free, pfn);
 }
 
 void HostMachine::note_frame_alloc(std::uint64_t pfn)
 {
+	const Guard g(*this);
 	freed_.erase(pfn);
 	rec_.add(current_, Kind::frame_alloc, pfn);
 }
 
 void HostMachine::cache_event(Kind k, std::uintptr_t addr, std::uint64_t len)
 {
+	const Guard g(*this);
 	const std::optional<PhysAddr> pa = phys_of(reinterpret_cast<const void*>(addr));
 	rec_.add(current_, k, pa.value_or(addr), len, pa ? 1 : 0);
 }
 
 void HostMachine::cache_range(Kind k, const void* p, std::uint64_t len)
 {
+	const Guard g(*this);
 	const std::optional<PhysAddr> pa = phys_of(p);
 	if (!pa) {
 		return;
@@ -655,6 +878,7 @@ void HostMachine::cache_range(Kind k, const void* p, std::uint64_t len)
 std::optional<PhysAddr> HostMachine::translate(std::uint32_t core, VirtAddr va, bool write,
                                                bool exec, bool user)
 {
+	const Guard g(*this);
 	HostCore& k = cores_.at(core);
 	std::uint64_t pte;
 	PhysAddr pa;
@@ -683,6 +907,7 @@ std::optional<PhysAddr> HostMachine::translate(std::uint32_t core, VirtAddr va, 
 
 void HostMachine::resume_user(std::uint32_t core)
 {
+	const Guard g(*this);
 	HostCore& k = cores_.at(core);
 	if (!cfg_.tlb_prefetch || k.root == 0) {
 		return;
@@ -694,6 +919,55 @@ void HostMachine::resume_user(std::uint32_t core)
 		}
 		k.tlb.insert({k.asid, bool(w.pte & PTE_G), va, w.level, w.pte, k.root, seq});
 	});
+}
+
+void HostMachine::resume_user(std::uint32_t core, rv64::Frame& f)
+{
+	const Guard g(*this);
+	resume_user(core);
+	cores_.at(core).user = &f;
+	if (const auto it = scripts_.find(f.pc); it != scripts_.end() && !it->second.empty()) {
+		bound_[&f] = Script{std::move(it->second.front()), {}, {}, false};
+		it->second.pop_front();
+	} else if (!bound_.contains(&f)) {
+		fail(
+		    fmt("a thread was resumed at pc %#llx, which has no script", (unsigned long long)f.pc));
+	}
+}
+
+std::optional<VirtAddr> HostMachine::user_copy(std::byte* k, VirtAddr u, std::uint64_t n,
+                                               bool to_user)
+{
+	const Guard g(*this);
+	while (n > 0) {
+		const std::uint64_t in_page = std::min<std::uint64_t>(n, 4096 - (u & 4095));
+		if (const std::optional<VirtAddr> at = faults_.user_copy_fault_at;
+		    at && *at >= u && *at < u + in_page) {
+			rec_.add(current_, Kind::fault_injected, 4 /* user copy */, *at);
+			faults_.user_copy_fault_at.reset();
+			return at;
+		}
+		const auto pa = translate(current_, u, to_user, false, true);
+		std::byte* p = pa ? phys(*pa, in_page) : nullptr;
+		if (p == nullptr) {
+			return u;
+		}
+		std::memcpy(to_user ? p : k, to_user ? k : p, in_page);
+		k += in_page;
+		u += in_page;
+		n -= in_page;
+	}
+	return std::nullopt;
+}
+
+std::optional<VirtAddr> HostMachine::user_copy_from(void* dst, VirtAddr src, std::uint64_t n)
+{
+	return user_copy(static_cast<std::byte*>(dst), src, n, false);
+}
+
+std::optional<VirtAddr> HostMachine::user_copy_to(VirtAddr dst, const void* src, std::uint64_t n)
+{
+	return user_copy(static_cast<std::byte*>(const_cast<void*>(src)), dst, n, true);
 }
 
 } // namespace kaos::crucible::host

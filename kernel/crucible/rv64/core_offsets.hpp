@@ -23,6 +23,7 @@
 #define CORE_INDEX 80
 #define CORE_HARTID 88
 #define CORE_CURRENT 96
+#define CORE_LOADED 104
 #define CORE_SCHED 128
 #define CORE_INTC 1920
 #define CORE_TLB 1984
@@ -82,7 +83,8 @@ struct alignas(64) Core {
 	std::uint64_t index; // dense core number
 	std::uint64_t hartid;
 	std::uint64_t current; // thread record VA, or 0 (LLD-02.5)
-	std::uint8_t head_pad_[CORE_SCHED - 104];
+	std::uint64_t loaded;  // the thread whose FP and vector registers are on this core, or 0
+	std::uint8_t head_pad_[CORE_SCHED - 112];
 	std::uint8_t sched_[CORE_INTC - CORE_SCHED];     // LLD-02.5 §3.5
 	std::uint8_t intc_[CORE_TLB - CORE_INTC];        // CoreIntc, LLD-01.4 §3.2
 	std::uint8_t tlb_[CORE_REQ - CORE_TLB];          // CoreTlb, LLD-01.5 §3.2
@@ -106,6 +108,7 @@ static_assert(offsetof(Core, self) == CORE_SELF);
 static_assert(offsetof(Core, index) == CORE_INDEX);
 static_assert(offsetof(Core, hartid) == CORE_HARTID);
 static_assert(offsetof(Core, current) == CORE_CURRENT);
+static_assert(offsetof(Core, loaded) == CORE_LOADED);
 static_assert(offsetof(Core, sched_) == CORE_SCHED);
 static_assert(offsetof(Core, intc_) == CORE_INTC);
 static_assert(offsetof(Core, tlb_) == CORE_TLB);

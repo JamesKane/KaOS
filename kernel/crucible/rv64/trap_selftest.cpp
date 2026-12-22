@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// The trap self-test (LLD-01.2 §8 on QEMU, until the core's threads exist): utest.S runs in
-// U-mode as three threads, and every trap it takes is one this file expects, in order. It checks
-// the register round trip through the full and short exits, the fault and interrupt causes, FP
-// and vector isolation and save-on-dirty, then the user copies and the trap guard, and prints one
-// line. KAOS_TRAP_FLAWS images take `kaos.flaw=<n>` and `kaos.test=kstack` from the command line:
-// the controls.
+// The trap self-test (LLD-01.2 §8 on QEMU): utest.S runs in U-mode as three threads of a domain,
+// and every trap it takes is one this file expects, in order: the trap tap gives them here before
+// the core. It checks the register round trip through the full and short exits, the fault and
+// interrupt causes, FP and vector isolation and save-on-dirty, then the user copies and the trap
+// guard, and prints one line; then the threads and the domain end, and every frame and slot they
+// took must be back. KAOS_TRAP_FLAWS images take `kaos.flaw=<n>` and `kaos.test=kstack` from the
+// command line: the controls.
 #include "trap_selftest.hpp"
 
 #include "boot.hpp"
+#include "console.hpp"
 #include "facts/facts.hpp"
 #include "kmem.hpp"
 #include "kspace.hpp"
+#include "kthreads.hpp"
 #include "sbi_early.hpp"
 #include "time.hpp"
 #include "trap_kernel.hpp"
@@ -48,11 +51,13 @@ constexpr u64 Q(u64 n)
 {
 	return 0x5a5a000000000000 + n * 0x0303;
 }
-constexpr u64 KOID[3] = {2, 3, 4};
 enum { A, B, C };
 constexpr u32 C_SWITCHES = 1000;
 
-alignas(64) ThreadContext g_t[3];
+ThreadSlot* g_threads[3];
+u64 g_handles[5]; // the threads', the domain's, the context's
+object::CapTable g_table;
+u64 g_frames_before;
 u32 g_step;
 u32 g_timer_phase; // D-41's steps, between g_step 8 and 9
 u64 g_timer_saved[31];
@@ -61,7 +66,8 @@ u64 g_saves_before;
 bool g_has_v;
 CacheFacts g_cache;
 u64 g_dump[(64 + 32 * 128) / 8];
-sv::Space g_space, g_space2; // the program's, and a second for the ASID switch
+sv::Space* g_space_p; // the program's
+sv::Space g_space2;   // a second for the ASID switch
 sv::Gather g_gather;
 
 u64 uva(const char* label)
@@ -85,23 +91,18 @@ void expect(bool ok, const char* what, u64 v)
 	}
 }
 
+Frame& frame(int t)
+{
+	return KernelThreads::saved(*g_threads[t]).frame;
+}
 [[noreturn]] void run(Core& c, int t, ExitKind k = ExitKind::Full)
 {
-	exit_to_user(c, g_t[t], k);
+	exit_to_user(c, *g_threads[t], k);
 }
 [[noreturn]] void switch_to(Core& c, int from, int to)
 {
-	ctx_leave(c, g_t[from], KOID[from]);
-	ctx_enter(c, g_t[to], KOID[to]);
+	ctx_leave(c, *g_threads[from]);
 	run(c, to);
-}
-
-// A fresh context; the external vector area stays.
-void init_thread(int t)
-{
-	const u64 ext = g_t[t].vec_ext;
-	ctx_init(g_t[t], g_has_v);
-	g_t[t].vec_ext = ext;
 }
 
 void read_dump(u64 bytes)
@@ -135,6 +136,7 @@ void space_checks()
 {
 	KernelPhys ph;
 	FrameTables al;
+	sv::Space& g_space = *g_space_p;
 	const sv::Translation t = sv::translate(g_space, ph, UTEST_DATA);
 	expect(t.ok && t.level == 0 && (t.pte & PTE_U) && (t.pte & PTE_W) && !(t.pte & PTE_G),
 	       "space-translate", t.pte);
@@ -177,6 +179,78 @@ void space_checks()
 	sbi_early::puts(" tables=");
 	sbi_early::puthex(g_space.tables);
 	sbi_early::puts(" switch=ok unmap=ok\r\n");
+}
+
+void create(object::Status s, const char* what)
+{
+	expect(s == object::Status::ok, what, u64(s));
+}
+object::ObjectHeader& named(u64 h)
+{
+	ObjectKernel::Pinned p;
+	create(g_objects.lookup(g_table, h, 0, 0, p), "lookup");
+	return *p.obj; // its handle, or itself, keeps it
+}
+
+// A domain, a context and the three threads.
+void make_threads()
+{
+	constexpr u32 rights = object::kRightDestroy | object::kRightManage;
+	frame_cache_drain();
+	g_frames_before = frames_free();
+	create(object::table_init<KernelObjectWorld>(g_table), "table");
+	create(KernelThreads::domain_create(0, 0, rights, g_table, core_koids(), g_handles[3]),
+	       "domain-create");
+	kaos_sched_config cfg{};
+	cfg.kind = KAOS_SCHED_TIMESHARE;
+	cfg.priority = 37;
+	u64 quantum = 0;
+	expect(core::sched::check_config(cfg, false, quantum) == KAOS_OK, "sched-config", 0);
+	const auto init = [&](object::ObjectHeader& o) {
+		core::sched::context_init(core::sched::context_of(o), cfg, quantum, 0, 0);
+	};
+	create(g_objects.create(u8(object::Kind::sched_context), 0, init, rights, g_table, core_koids(),
+	                        g_handles[4]),
+	       "sched-create");
+	core::object::DomainSlot& d = core::object::domain_of(named(g_handles[3]));
+	const core::sched::ThreadEntry entries[3] = {
+	    {.pc = UTEST_CODE, .sp = UTEST_STACK_A},
+	    {.pc = uva(ub_start), .sp = UTEST_STACK_B, .arg0 = UTEST_DATA},
+	    {.pc = uva(uc_start), .sp = UTEST_STACK_C},
+	};
+	for (u32 i = 0; i < 3; i++) {
+		create(KernelThreads::thread_create(d, core::sched::context_of(named(g_handles[4])),
+		                                    entries[i], rights, g_table, core_koids(),
+		                                    g_handles[i]),
+		       "thread-create");
+		g_threads[i] = &core::sched::thread_of(named(g_handles[i]));
+	}
+	g_space_p = &d.space;
+}
+
+// They exit, their handles close, and what they took is back.
+void end_threads()
+{
+	Core& c = this_core();
+	ctx_leave(c, *KernelPlatform::current(0));
+	c.current = 0;
+	space_destroy(g_space2, [](u64 e) { frame_free(u32(e >> 12)); });
+	for (ThreadSlot* t : g_threads) {
+		KernelThreads::thread_exited(*t);
+	}
+	for (const u64 h : g_handles) {
+		create(g_objects.cap_close(g_table, h, false), "close");
+	}
+	u32 steps = 0;
+	while (g_objects.reclaim_run_one(u32(c.index))) {
+		steps++;
+	}
+	object::table_release<KernelObjectWorld>(g_table);
+	frame_cache_drain();
+	const u64 now = frames_free();
+	console::printf("KaOS threads: created=3 exited=3 reclaim=%u frames=%s\n", steps,
+	                now == g_frames_before ? "ok" : "LOST");
+	expect(now == g_frames_before, "frames-lost", g_frames_before - now);
 }
 
 // The kernel side, after the threads: user copies (§4.7) and the trap guard (LLD-01.3 §4.7).
@@ -224,6 +298,7 @@ void space_checks()
 	print_bool("", g_cache.user_zero);
 	print_bool(" svpbmt=", g_cache.svpbmt);
 	sbi_early::puts(" selftest=ok\r\n");
+	end_threads();
 	park_forever();
 }
 
@@ -338,8 +413,6 @@ void enter(Core& c, const Cause& cause, Frame& f)
 	case 9: // A's FP state is Dirty; B starts Initial
 		expect_call(cause, f, ua_ecall5);
 		expect(field_fs(f.sstatus) == XState::Dirty, "fp-dirty", f.sstatus);
-		init_thread(B);
-		frame_init_entry(g_t[B].frame, uva(ub_start), UTEST_STACK_B, UTEST_DATA, 0, 0, 0);
 		switch_to(c, A, B);
 	case 10: // B read zeros; A's state comes back
 		expect_call(cause, f, ub_ecall1);
@@ -347,7 +420,7 @@ void enter(Core& c, const Cause& cause, Frame& f)
 		for (u32 i = 0; i < 33; i++) {
 			expect(g_dump[i] == 0, "fp-initial-f", i);
 		}
-		g_t[A].frame.x[reg(10)] = UTEST_DATA;
+		frame(A).x[reg(10)] = UTEST_DATA;
 		switch_to(c, B, A);
 	case 11: // A's FP state as it left it; then C, which never uses FP
 		expect_call(cause, f, ua_ecall6);
@@ -356,16 +429,12 @@ void enter(Core& c, const Cause& cause, Frame& f)
 			expect(g_dump[i] == 0x3ff0000000000000 + i, "fp-restore-f", i);
 		}
 		expect(g_dump[32] == 0x65, "fp-restore-fcsr", g_dump[32]);
-		init_thread(C);
-		frame_init_entry(g_t[C].frame, uva(uc_start), UTEST_STACK_C, 0, 0, 0, 0);
-		ctx_leave(c, g_t[A], KOID[A]);
-		ctx_enter(c, g_t[C], KOID[C]);
+		ctx_leave(c, *g_threads[A]);
 		g_saves_before = g_trap_stats.fp_saves + g_trap_stats.vec_saves;
 		run(c, C);
 	case 12: // save-on-dirty: C switched out and in again costs no save
 		expect(cause.kind == TrapKind::Call && f.pc == uva(uc_start) + ECALL_LEN, "c-call", f.pc);
-		ctx_leave(c, g_t[C], KOID[C]);
-		ctx_enter(c, g_t[C], KOID[C]);
+		ctx_leave(c, *g_threads[C]);
 		if (++g_c_runs < C_SWITCHES) {
 			g_step--;
 			run(c, C);
@@ -375,12 +444,12 @@ void enter(Core& c, const Cause& cause, Frame& f)
 		if (!g_has_v) {
 			finish();
 		}
-		g_t[A].frame.x[reg(10)] = UTEST_DATA;
+		frame(A).x[reg(10)] = UTEST_DATA;
 		switch_to(c, C, A);
 	case 13: // A's vector state is Dirty; B, still vector-Initial, reads it
 		expect_call(cause, f, ua_ecall7);
 		expect(field_vs(f.sstatus) == XState::Dirty, "vec-dirty", f.sstatus);
-		frame_init_entry(g_t[B].frame, uva(ub_vec), UTEST_STACK_B, UTEST_DATA, 0, 0, 0);
+		frame_init_entry(frame(B), uva(ub_vec), UTEST_STACK_B, UTEST_DATA, 0, 0, 0);
 		switch_to(c, A, B);
 	case 14: {
 		expect_call(cause, f, ub_ecall2);
@@ -391,7 +460,7 @@ void enter(Core& c, const Cause& cause, Frame& f)
 		for (u64 i = 0; i < 4 * g_vlenb; i++) {
 			expect(g_dump[8 + i] == 0, "vec-initial-v", i);
 		}
-		g_t[A].frame.x[reg(10)] = UTEST_DATA;
+		frame(A).x[reg(10)] = UTEST_DATA;
 		switch_to(c, B, A);
 	}
 	case 15: {
@@ -463,9 +532,8 @@ void enter_upcall(Core& c, const Cause& cause, Frame& f)
 	    {UTEST_CODE, UTEST_CODE_PAGES, sv::ProtR | sv::ProtX},
 	    {UTEST_DATA, (UTEST_MAPPED_END - UTEST_DATA) / 4096, sv::ProtR | sv::ProtW},
 	};
-	if (space_create(g_space, 1) != sv::Status::ok) {
-		fail("space-create", 0);
-	}
+	make_threads();
+	sv::Space& g_space = *g_space_p;
 	KernelPhys ph;
 	FrameTables al;
 	for (const Region& r : regions) {
@@ -487,22 +555,7 @@ void enter_upcall(Core& c, const Cause& cause, Frame& f)
 			}
 		}
 	}
-	g_tlb.switch_to(g_space);
-	// An external vector area where vlenb is past the inline 1 KiB.
-	if (g_vlenb > VEC_INLINE_MAX_VLENB) {
-		for (auto& t : g_t) {
-			const u32 p = frame_alloc(true);
-			if (p == 0) {
-				fail("vec-area", 0);
-			}
-			t.vec_ext = p;
-		}
-	}
-
-	set_enter(enter_upcall);
-	init_thread(A);
-	frame_init_entry(g_t[A].frame, UTEST_CODE, UTEST_STACK_A, 0, 0, 0, 0);
-	ctx_enter(c, g_t[A], KOID[A]);
+	set_trap_tap(enter_upcall);
 	run(c, A);
 }
 

@@ -337,10 +337,11 @@ template <ObjectWorld W, KindTable K> class Kernel
 	// A new object of `kind`, charged to (and holding a reference on) the Domain at arena index
 	// `owner` (0: the kernel), whose body `init(header)` writes, with one handle in `into`
 	// carrying `rights`. The caller holds a pin or reference on the owner. `kb` is the core's
-	// koid block.
+	// koid block. `refs` counts the handle's reference and any the object starts with (a thread
+	// holds itself until it exits, §4.5.1).
 	template <class Init>
 	Status create(u8 kind, u32 owner, Init&& init, u32 rights, CapTable& into, KoidBlock& kb,
-	              u64& h)
+	              u64& h, u32 refs = 1)
 	{
 		ArenaDesc* a = arena(kind);
 		if (!a) {
@@ -373,7 +374,7 @@ template <ObjectWorld W, KindTable K> class Kernel
 		init(o);
 		const u64 koid = next_koid<W>(koids, kb);
 		W::store(&o.koid, koid, Order::relaxed);
-		W::store32(&o.refs, 1, Order::relaxed); // the handle below: no one else can name it yet
+		W::store32(&o.refs, refs, Order::relaxed); // no one else can name it yet
 		if (K::counted_right(kind) & rights) {
 			W::store32(K::side(o), 1, Order::relaxed);
 		}
@@ -444,9 +445,14 @@ template <ObjectWorld W, KindTable K> class Kernel
 		return s;
 	}
 
+	static constexpr bool ends_by_close(u8 kind)
+	{
+		return kind != u8(Kind::domain) && kind != u8(Kind::thread);
+	}
+
 	// Closes `h`; with `destroy` (the handle must carry DESTROY) also ends the object. Works on
-	// a dead object's handle. A Domain's record is not ended by a close (its life ends by
-	// domain_kill, M11); the close releases the handle's reference only.
+	// a dead object's handle. A close does not end a Domain (its life ends by domain_kill, M11)
+	// or a Thread (thread_ctl KILL, §4.5.1): it releases the handle's reference only.
 	Status cap_close(CapTable& t, u64 h, bool destroy_it)
 	{
 		constexpr LifeFlaws L = life_flaws_of<W>();
@@ -460,7 +466,7 @@ template <ObjectWorld W, KindTable K> class Kernel
 			if (counted) {
 				side_release(o);
 			}
-			if (destroy_it && c.kind != u8(Kind::domain)) {
+			if (destroy_it && ends_by_close(c.kind)) {
 				destroy(o, c.gen);
 			}
 			release_ref(o, c.gen);
@@ -475,7 +481,7 @@ template <ObjectWorld W, KindTable K> class Kernel
 			if (counted) {
 				side_release(o);
 			}
-			if (destroy_it && c.kind != u8(Kind::domain)) {
+			if (destroy_it && ends_by_close(c.kind)) {
 				destroy(o, c.gen);
 			}
 			release_ref(o, c.gen);

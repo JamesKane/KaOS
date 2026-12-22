@@ -2,14 +2,14 @@
 // Copyright (c) 2026, The KaOS Authors
 //
 // The trap path's kernel interface (LLD-01.2 §5): the upcall, exit_to_user, the FP and vector
-// switch over the core record, user-range validation, and the boot probes (LLD-01.3 §4.7). The
-// core's `enter` replaces set_enter's function when the core exists (M5).
+// switch over the core record, user-range validation, and the boot probes (LLD-01.3 §4.7).
 #pragma once
 
+#include "context.hpp"
 #include "core_offsets.hpp"
-#include "trap.hpp"
 
 #include <crucible/barrier.hpp>
+#include <sched/slots.hpp>
 
 namespace kaos::boot {
 struct BootFacts;
@@ -17,24 +17,22 @@ struct BootFacts;
 
 namespace kaos::crucible {
 
-using rv64::Cause;
-using rv64::Frame;
-using rv64::ThreadContext;
+using core::sched::ThreadSlot;
 
-using EnterFn = void (*)(Core&, const Cause&, Frame&); // must not return: it exits to a user
-void set_enter(EnterFn fn);
+// The trap self-test sees each trap before the core does; it must not return.
+using TrapTap = void (*)(Core&, const Cause&, Frame&);
+void set_trap_tap(TrapTap tap); // null: none
 
 // On each hart: stvec, sscratch = 0, no FP or vector owner. The record has its stack words.
 void trap_init(Core& c);
 
-enum class ExitKind : std::uint8_t { Full, Short, Restart };
-[[noreturn]] void exit_to_user(Core& c, ThreadContext& t, ExitKind k);
+// §4.4: `t` runs on this core now. The core must have left the thread it last ran.
+[[noreturn]] void exit_to_user(Core& c, ThreadSlot& t, ExitKind k);
 
-void ctx_leave(Core& c, ThreadContext& t, std::uint64_t koid);
-void ctx_enter(Core& c, ThreadContext& t, std::uint64_t koid);
+// §4.9's switch-out: `t`'s registers go to its record, and it may run on another core.
+void ctx_leave(Core& c, ThreadSlot& t);
 
-// The harts' vlenb (0 without V); g_vlenb is set only when the kernel can save that much
-// (≤ 128 bytes, one frame for an external area).
+// The harts' vlenb (0 without V). Past kVlenbMax (64 KiB of registers) V stays off.
 void set_vlenb(std::uint64_t vlenb);
 extern std::uint64_t g_vlenb;
 inline std::size_t vec_area_bytes()

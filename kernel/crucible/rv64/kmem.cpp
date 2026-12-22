@@ -240,6 +240,18 @@ void frame_free(u32 pfn)
 	mem::free0<FW>(g_node, g_mags[c->index], pfn);
 }
 
+u32 frames_alloc(u64 frames)
+{
+	const mem::Pfn p =
+	    mem::alloc_block<FW>(g_node, u8(__builtin_ctzll(frames)), mem::ZonePref::General, true);
+	return p == mem::kNoPfn ? 0 : p;
+}
+
+void frames_release(u32 pfn, u64 frames)
+{
+	mem::free_block<FW>(g_node, pfn, u8(__builtin_ctzll(frames)));
+}
+
 void frame_cache_drain()
 {
 	Core* c;

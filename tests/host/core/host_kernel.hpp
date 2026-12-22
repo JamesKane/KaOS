@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// The kernel core over Crucible-Host (LLD-01.8 §4.12): the platform that kernel/core's templates
+// run on in host tests. Frames, tables and context records are in the machine's fake RAM, so its
+// MMU, TLB checks and scripts see what the kernel writes; the arenas are host memory. One kernel
+// at a time in a process: the kinds' hooks are static, so this is too.
+#pragma once
+
+#include "../support/host_test.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <enter.hpp>
+#include <functional>
+#include <kaos/object/profile.hpp>
+#include <kaos/sync/native_world.hpp>
+#include <mm/tlb.hpp>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace kaos::hosttest {
+
+namespace host = crucible::host;
+namespace sv = crucible::sv;
+namespace mm = core::mm;
+namespace obj = kaos::object;
+using std::uint16_t;
+using std::uint32_t;
+using std::uint64_t;
+using std::uint8_t;
+
+class HostKernel
+{
+  public:
+	struct World : sync::NativeWorld {
+		static uint64_t table_frame_alloc() { return g->frame_alloc(); }
+		static void* table_frame(uint64_t pfn) { return g->m.phys(pfn << 12, 4096); }
+		static void table_frame_free(uint64_t pfn) { g->frame_free(pfn); }
+		static uint64_t pin_limit() { return 0xFFFF - 2 * 64 - 1; }
+		static uint32_t core()
+		{
+			const uint32_t c = g->m.current_core();
+			return c == ~0u ? 0 : c;
+		}
+		static void spin() { std::this_thread::yield(); }
+	};
+
+	// The platform of enter.hpp, threads.hpp and what they use.
+	struct P {
+		using W = World;
+		static obj::Kernel<W, core::object::Kinds<W>>& objects() { return g->kernel; }
+		static uint64_t context_alloc() { return g->frame_alloc(); }
+		static void context_free(uint64_t pfn) { g->frame_free(pfn); }
+		static crucible::ThreadContext* context_at(uint64_t pfn)
+		{
+			return reinterpret_cast<crucible::ThreadContext*>(g->m.phys(pfn << 12, 4096));
+		}
+		static uint64_t context_pfn(uint64_t va)
+		{
+			return g->m.phys_of(reinterpret_cast<void*>(va)).value_or(0) >> 12;
+		}
+		static uint64_t vlenb() { return g->vlenb; }
+		static uint64_t vec_alloc() { return g->frame_alloc(g->vec_frames()); }
+		static void vec_free(uint64_t pfn)
+		{
+			for (uint64_t i = 0; i < g->vec_frames(); i++) {
+				g->frame_free(pfn + i);
+			}
+		}
+		static bool space_create(sv::Space& s, uint32_t domain)
+		{
+			return sv::space_init(s, g->phys, g->tables, g->kroot, domain) == sv::Status::ok;
+		}
+		static void space_destroy(sv::Space& s) { g->space_destroy(s); }
+		static void domain_empty(core::object::DomainSlot& d)
+		{
+			if (g->on_domain_empty) {
+				g->on_domain_empty(d);
+			}
+		}
+		static core::sched::ThreadSlot* current(uint32_t core) { return g->current[core]; }
+		static void call(uint32_t core, core::sched::ThreadSlot& t, crucible::Frame& f)
+		{
+			g->on_call(core, t, f);
+		}
+		static void on_timer(uint32_t core)
+		{
+			if (g->on_timer) {
+				g->on_timer(core);
+			}
+		}
+		static void on_interrupt(uint32_t core, const crucible::Cause&)
+		{
+			g->tlb.answer_remote();
+			if (g->on_kick) {
+				g->on_kick(core);
+			}
+		}
+		static void on_fault(uint32_t core, core::sched::ThreadSlot& t, const crucible::Cause& c)
+		{
+			g->on_fault(core, t, c);
+		}
+		static void schedule(uint32_t core) { g->schedule(core); }
+	};
+	using Threads = core::sched::Threads<P>;
+
+	host::HostMachine& m;
+
+	explicit HostKernel(host::HostMachine& machine, uint32_t cores)
+	    : m(machine), phys{*this}, tables{*this}, tlb_platform{*this}, tlb(tlb_platform)
+	{
+		g = this;
+		const host::Bank& bank = m.config().ram.front();
+		next_ = bank.base >> 12;
+		end_ = (bank.base + bank.bytes) >> 12;
+		(void)m.boot();
+		for (uint32_t i = 0; i < obj::kArenaCount; i++) {
+			const uint32_t slots = 512, bytes = obj::kRules[i].slot_bytes;
+			memory_[i] = static_cast<std::byte*>(std::aligned_alloc(4096, size_t{slots} * bytes));
+			std::memset(memory_[i], 0, size_t{slots} * bytes);
+			arenas_[i].kind = uint8_t(obj::kArenaKinds[i]);
+			arenas_[i].slot_bytes = bytes;
+			arenas_[i].capacity = slots;
+			arenas_[i].base = reinterpret_cast<uint64_t>(memory_[i]);
+			kernel.arenas[arenas_[i].kind] = &arenas_[i];
+		}
+		kernel.reclaim = reclaim_.data();
+		kernel.cores = cores;
+		Threads::init();
+		struct Tables {
+			HostKernel& k;
+			uint64_t* table(uint64_t pa) { return k.phys.table(pa); }
+			uint64_t take_table() { return k.tables.take(0); }
+		} kt{*this};
+		const uint8_t levels = m.config().paging == host::Paging::sv48 ? 4 : 3;
+		kroot = sv::KRoot{tables.take(0), levels, false};
+		(void)sv::kmap(kroot, kt,
+		               levels == 4 ? crucible::layout::DMAP_BASE_SV48
+		                           : crucible::layout::DMAP_BASE_SV39,
+		               bank.base, uint64_t{1} << 30, crucible::PTE_KERN_RW, 2);
+		m.set_kernel_root(kroot.root_pa);
+		tlb.init(m.config().asid_bits, cores);
+		m.on_core(0, [&] {
+			for (uint32_t c = 1; c < cores; c++) {
+				(void)m.start_core(c, [](uint32_t) {});
+			}
+		});
+		started = (uint64_t{1} << cores) - 1;
+		for (uint32_t c = 0; c < cores; c++) {
+			m.on_core(c, [&] { m.switch_space(kroot.root_pa, mm::ASID_KERNEL); });
+		}
+		m.set_core([](uint32_t c, const crucible::Cause& cause,
+		              crucible::Frame& f) { core::enter<P>(c, cause, f); },
+		           [this](uint32_t c, const crucible::Cause& cause) {
+			           if (cause.kind == crucible::TrapKind::Timer) {
+				           P::on_timer(c);
+			           } else {
+				           P::on_interrupt(c, cause);
+			           }
+			           schedule(c);
+		           });
+		frames_at_start = frames_out.load();
+	}
+	HostKernel(const HostKernel&) = delete;
+	HostKernel& operator=(const HostKernel&) = delete;
+	~HostKernel()
+	{
+		m.detach_hooks();
+		for (std::byte* p : memory_) {
+			std::free(p);
+		}
+		using K = core::object::Kinds<World>;
+		for (auto& o : K::ops) {
+			o = {};
+		}
+		K::domain = {};
+		g = nullptr;
+	}
+
+	// ---- What a test sets ----
+	std::function<void(uint32_t, core::sched::ThreadSlot&, crucible::Frame&)> on_call =
+	    [](uint32_t, core::sched::ThreadSlot&, crucible::Frame& f) {
+		    core::answer(f, KAOS_UNSUPPORTED);
+	    };
+	std::function<void(uint32_t, core::sched::ThreadSlot&, const crucible::Cause&)> on_fault;
+	std::function<void(uint32_t)> schedule, on_timer, on_kick;
+	std::function<void(core::object::DomainSlot&)> on_domain_empty;
+	uint64_t vlenb = 32;
+
+	// ---- Frames ----
+	uint64_t frame_alloc(uint64_t n = 1)
+	{
+		const std::scoped_lock l(frames_mu_);
+		if (refuse_after == 0) {
+			return 0;
+		}
+		refuse_after -= refuse_after > 0;
+		uint64_t p;
+		if (n == 1 && !free_.empty()) {
+			p = free_.back();
+			free_.pop_back();
+		} else if (next_ + n <= end_) {
+			p = next_;
+			next_ += n;
+		} else {
+			return 0;
+		}
+		for (uint64_t i = 0; i < n; i++) {
+			std::memset(m.phys((p + i) << 12, 4096), 0, 4096);
+			m.note_frame_alloc(p + i);
+		}
+		frames_out += n;
+		return p;
+	}
+	void frame_free(uint64_t pfn)
+	{
+		const std::scoped_lock l(frames_mu_);
+		m.note_frame_free(pfn);
+		free_.push_back(pfn);
+		frames_out--;
+	}
+	uint64_t vec_frames() const { return (32 * vlenb + 4095) / 4096; }
+	long refuse_after = -1; // frame_alloc refuses after this many
+	std::atomic<uint64_t> frames_out = 0;
+	uint64_t frames_at_start = 0;
+
+	// ---- Spaces ----
+	struct Phys {
+		HostKernel& k;
+		uint64_t* table(uint64_t pa) { return reinterpret_cast<uint64_t*>(k.m.phys(pa, 4096)); }
+	} phys;
+	struct TableFrames {
+		HostKernel& k;
+		uint64_t take(uint32_t) { return k.frame_alloc() << 12; }
+		void give(uint32_t, uint64_t pa) { k.frame_free(pa >> 12); }
+	} tables;
+	struct TlbPlatform {
+		using W = World;
+		static constexpr uint32_t ASID_BITS_MAX = 16;
+		HostKernel& k;
+		uint32_t self() { return World::core(); }
+		mm::CoreTlb& core_tlb(uint32_t i) { return k.core_tlbs_[i]; }
+		mm::ShootReq& req(uint32_t i) { return k.reqs_[i]; }
+		uint64_t started() { return k.started; }
+		uint64_t leave_root()
+		{
+			k.m.switch_space(k.kroot.root_pa, mm::ASID_KERNEL);
+			return k.kroot.root_pa;
+		}
+		void switch_space(uint64_t root, uint16_t asid, bool join)
+		{
+			k.m.switch_space(root, asid);
+			if (join) {
+				k.m.sfence(asid, std::nullopt);
+			}
+		}
+		void tlb_flush(uint16_t asid, const uint64_t* va, uint32_t n, bool all)
+		{
+			if (all) {
+				k.m.sfence(asid, std::nullopt);
+				return;
+			}
+			for (uint32_t i = 0; i < n; i++) {
+				k.m.sfence(asid, va[i]);
+			}
+		}
+		void tlb_flush_global(const uint64_t* va, uint32_t n, bool all)
+		{
+			if (all) {
+				tlb_flush_all();
+				return;
+			}
+			for (uint32_t i = 0; i < n; i++) {
+				k.m.sfence(std::nullopt, va[i]);
+			}
+		}
+		void tlb_flush_all() { k.m.sfence(std::nullopt, std::nullopt); }
+		void icache_sync_local() {}
+		void lock() { World::lock(&k.asid_lock_); }
+		void unlock() { World::unlock(&k.asid_lock_); }
+		void send_ipi(uint64_t targets, bool)
+		{
+			if (k.parallel) {
+				k.m.send_ipi(targets, host::Ipi::shootdown);
+			}
+		}
+		uint64_t wait_begin() { return 0; }
+		void wait_step(uint64_t, uint64_t targets)
+		{
+			if (k.parallel) {
+				k.tlb.answer_remote();
+				std::this_thread::yield();
+				return;
+			}
+			for (uint64_t t = targets; t != 0; t &= t - 1) { // their IPIs, on this one thread
+				k.m.on_core(uint32_t(__builtin_ctzll(t)), [&] { k.tlb.answer_remote(); });
+			}
+		}
+		void answered(uint32_t) {}
+	} tlb_platform;
+	mm::Tlb<TlbPlatform> tlb;
+	sv::KRoot kroot{};
+	uint64_t started = 1;
+
+	void space_destroy(sv::Space& s)
+	{
+		sv::Gather gather;
+		const uint64_t top = sv::user_top(s.levels);
+		for (uint64_t va = crucible::layout::USER_BASE; va < top;) {
+			const sv::StepResult r = sv::unmap(s, phys, tables, va, top - va, gather);
+			tlb.finish(gather, tables, s.domain, [this](uint64_t e) { frame_free(e >> 12); });
+			va = r.next;
+		}
+		tlb.teardown(s);
+		sv::release_space(s, phys, tables);
+	}
+	// One zeroed page at `va`; its pfn.
+	uint64_t map_page(core::object::DomainSlot& d, uint64_t va, uint8_t prot)
+	{
+		const uint64_t p = frame_alloc();
+		if (sv::map(d.space, phys, tables, va, p << 12, 4096, prot, sv::Attr::Cached, 0, false) !=
+		    sv::Status::ok) {
+			frame_free(p);
+			return 0;
+		}
+		return p;
+	}
+
+	// ---- Objects ----
+	obj::Kernel<World, core::object::Kinds<World>> kernel;
+	std::array<obj::KoidBlock, 64> koids{};
+	std::array<core::sched::ThreadSlot*, 64> current{};
+	uint32_t slots_out(obj::Kind kind) const
+	{
+		const obj::ArenaDesc& a = *kernel.arenas[uint8_t(kind)];
+		return a.hwm - 1 - a.free_count;
+	}
+	void reclaim_all()
+	{
+		for (uint32_t c = 0; c < kernel.cores; c++) {
+			while (kernel.reclaim_run_one(c)) {
+			}
+		}
+	}
+
+	// The cores in parallel until `done`; outside this, one thread is all of them.
+	bool run_threaded(const std::function<bool()>& done, uint64_t limit = 10'000'000)
+	{
+		parallel = true;
+		const bool ok = m.run_threaded(done, limit);
+		parallel = false;
+		return ok;
+	}
+	bool parallel = false;
+
+	// Runs `t` on `core`: what exit_to_user does (LLD-01.2 §4.4), over the machine.
+	void resume(uint32_t core, core::sched::ThreadSlot& t)
+	{
+		current[core] = &t;
+		Threads::set_state(t, core::sched::State::Running);
+		sv::Space& s = Threads::domain_at(t.domain).space;
+		if (core_tlbs_[core].loaded_space != reinterpret_cast<uint64_t>(&s)) {
+			tlb.switch_to(s);
+		}
+		tlb.answer_remote();
+		m.resume_user(core, Threads::saved(t).frame);
+	}
+
+	static inline HostKernel* g = nullptr;
+
+  private:
+	std::mutex frames_mu_;
+	std::vector<uint64_t> free_;
+	uint64_t next_ = 0, end_ = 0;
+	uint64_t asid_lock_ = 0;
+	std::array<mm::CoreTlb, 64> core_tlbs_{};
+	std::array<mm::ShootReq, 64> reqs_{};
+	std::array<obj::ArenaDesc, obj::kArenaCount> arenas_{};
+	std::array<std::byte*, obj::kArenaCount> memory_{};
+	std::array<obj::ReclaimQueue, 64> reclaim_{};
+};
+static_assert(core::EntryPlatform<HostKernel::P>);
+
+} // namespace kaos::hosttest

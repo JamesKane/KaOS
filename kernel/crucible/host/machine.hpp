@@ -9,9 +9,13 @@
 // group's free function in kernel/core/crucible.hpp is a one-line call to current_machine() when
 // its owning row lands (LLD-01.8 §5.1), so no signature is fixed here ahead of its owner.
 //
-// Until the core's trap entry exists (M2.trap), the upcall is a test's stand-in for
-// kaos::core::enter: it receives the core and what is delivered, and acts as the kernel would.
-// Only the sequential mode exists so far.
+// set_core() gives the machine the kernel: `enter`, called with the frame of the user thread the
+// core was running (scripts: user.hpp), and `wake`, for an event that ends the idle loop's wfi.
+// A test without a kernel sets an upcall instead, which plays both.
+//
+// The sequential mode delivers one step at a time on the test's thread. The threaded mode runs
+// each started core on a host thread of its own (run_threaded): the kernel's code runs in
+// parallel, and what is the machine's own is under one mutex.
 #pragma once
 
 #include "config.hpp"
@@ -19,6 +23,7 @@
 #include "intc.hpp"
 #include "recorder.hpp"
 #include "tlb.hpp"
+#include "user.hpp"
 
 #include <bitset>
 #include <cstdint>
@@ -27,6 +32,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -59,9 +65,10 @@ struct FaultPlan {
 	std::optional<std::uint32_t>
 	    spurious_interrupt_line; // the next claim returns this, nothing pending
 	std::int32_t timer_drift_ppm = 0;
-	bool late_timers = false;          // timers fire one tick late
-	std::uint32_t ipi_delay_steps = 0; // IPIs deliverable only after n driver steps
-	bool drop_shootdowns = false;      // shootdown IPIs are sent but never arrive
+	bool late_timers = false;                   // timers fire one tick late
+	std::uint32_t ipi_delay_steps = 0;          // IPIs deliverable only after n driver steps
+	bool drop_shootdowns = false;               // shootdown IPIs are sent but never arrive
+	std::optional<VirtAddr> user_copy_fault_at; // a user copy faults here though mapped
 };
 
 // IPI kinds (LLD-01.4's; the bit numbers are this model's).
@@ -72,8 +79,11 @@ struct Delivery {
 	Cause cause;
 	std::uint32_t source; // the IPI kind; 0 otherwise
 };
-// Stands for kaos::core::enter(core, cause, frame) until M2.trap.
+// Stands for the kernel in a test that has none.
 using Upcall = std::function<void(std::uint32_t core, const Delivery&)>;
+// kaos::core::enter, and the idle loop's dispatch: `cause` is what U-mode would have seen.
+using EnterFn = std::function<void(std::uint32_t core, const rv64::Cause&, rv64::Frame&)>;
+using WakeFn = std::function<void(std::uint32_t core, const rv64::Cause&)>;
 using CoreEntry = void (*)(std::uint32_t core);
 
 enum class RunResult : std::uint8_t { done, quiescent, step_limit, panicked };
@@ -94,6 +104,7 @@ struct HostCore {
 		std::uint64_t due_step;
 	};
 	std::deque<PendingIpi> ipis;
+	rv64::Frame* user = nullptr; // the frame last resumed, while its thread runs
 };
 
 class HostMachine
@@ -117,15 +128,33 @@ class HostMachine
 	{
 		queue_length_ = std::move(f);
 	}
+	void set_core(EnterFn enter, WakeFn wake)
+	{
+		enter_ = std::move(enter);
+		wake_ = std::move(wake);
+	}
+	// The script of the next thread first resumed at `pc`. Several at one pc bind in order.
+	void script_for_entry(VirtAddr pc, std::unique_ptr<UserThread> script)
+	{
+		const Guard g(*this);
+		scripts_[pc].push_back(std::move(script));
+	}
+	// Virtual time each user step takes.
+	void set_user_step(Nanos ns) { user_step_ns_ = ns; }
 	// Drops the upcall and the queue hook (they may refer to a test body's locals).
 	void detach_hooks()
 	{
 		upcall_ = nullptr;
+		enter_ = nullptr;
+		wake_ = nullptr;
 		queue_length_ = nullptr;
 	}
 	RunResult run_until(const std::function<bool()>& done, std::uint64_t max_steps = 1'000'000);
 	RunResult run_until_quiescent(std::uint64_t max_steps = 1'000'000);
 	bool deliver_one(std::uint32_t core); // false: nothing to deliver on it
+	// Mode::threaded: each started core on its own host thread, until `done` (called by every
+	// core's thread) or `limit` steps on one core. False: a core reached the limit or panicked.
+	bool run_threaded(const std::function<bool()>& done, std::uint64_t limit = 10'000'000);
 	// Runs `f` as kernel code on `core` (it must have started): what a test does to act as the
 	// core between deliveries, until the core's own code exists.
 	void on_core(std::uint32_t core, const std::function<void()>& f);
@@ -149,7 +178,7 @@ class HostMachine
 	bool panicked() const { return panicked_; }
 	std::string_view panic_message() const { return panic_message_; }
 	const HostCore& core(std::uint32_t i) const { return cores_.at(i); }
-	std::uint32_t current_core() const { return current_; }
+	std::uint32_t current_core() const;
 	std::uint64_t steps() const { return steps_; }
 
 	// ---- Checks (§4.4, §4.6, §4.8): each returns its findings; the automatic ones (T1, T3,
@@ -170,7 +199,11 @@ class HostMachine
 	bool read_phys64(PhysAddr pa, std::uint64_t& v) const; // no failure recorded
 
 	// ---- The Crucible side, on the current core ----
-	std::uint64_t time_now() const { return clock_.ticks(); }
+	std::uint64_t time_now() const
+	{
+		const Guard g(*this);
+		return clock_.ticks();
+	}
 	void timer_arm(std::uint64_t ticks);
 	void switch_space(PhysAddr root, std::uint16_t asid);
 	void sfence(std::optional<std::uint16_t> asid, std::optional<VirtAddr> va); // sfence.vma
@@ -196,6 +229,12 @@ class HostMachine
 	                                  bool user);
 	// A return to user mode on `core`: in prefetch mode, every valid leaf enters its TLB.
 	void resume_user(std::uint32_t core);
+	// The kernel's return to the user thread whose state is `f` (§4.5).
+	void resume_user(std::uint32_t core, rv64::Frame& f);
+	// The kernel's user copies, through the current core's TLB and tables, one page at a time.
+	// The faulting address, or nullopt when all was copied.
+	std::optional<VirtAddr> user_copy_from(void* dst, VirtAddr src, std::uint64_t n);
+	std::optional<VirtAddr> user_copy_to(VirtAddr dst, const void* src, std::uint64_t n);
 
   private:
 	struct RamBank {
@@ -204,8 +243,34 @@ class HostMachine
 		std::byte* host; // [host, host + bytes), with a guard page each side
 		std::size_t map_len;
 	};
-	bool deliverable(std::uint32_t core) const;
+	// The machine's own state, in threaded mode.
+	class Guard
+	{
+	  public:
+		explicit Guard(const HostMachine& m) : m_(m.cfg_.mode == Mode::threaded ? &m.mu_ : nullptr)
+		{
+			if (m_) {
+				m_->lock();
+			}
+		}
+		Guard(const Guard&) = delete;
+		Guard& operator=(const Guard&) = delete;
+		~Guard()
+		{
+			if (m_) {
+				m_->unlock();
+			}
+		}
+
+	  private:
+		std::recursive_mutex* m_;
+	};
+	bool deliverable(std::uint32_t core) const; // an event: an IPI, a timer, an interrupt
+	bool user_ready(std::uint32_t core) const;  // a user thread with something to do
 	void deliver(std::uint32_t core);
+	void user_step(std::uint32_t core);
+	void kernel_entry(std::uint32_t core, const std::function<void()>& f);
+	std::optional<VirtAddr> user_copy(std::byte* k, VirtAddr u, std::uint64_t n, bool to_user);
 	void after_delivery(std::uint32_t core);
 	void fail(std::string s);
 	PteReader reader() const;
@@ -222,17 +287,28 @@ class HostMachine
 	std::string console_;
 	std::vector<std::uint8_t> dtb_;
 	std::unique_ptr<kaos::boot::BootFacts> facts_;
+	mutable std::recursive_mutex mu_;
 	Upcall upcall_;
+	EnterFn enter_;
+	WakeFn wake_;
+	struct Script {
+		std::unique_ptr<UserThread> thread;
+		std::optional<UserStep> retry; // an access that faulted: done again on the next resume
+		std::optional<std::uint64_t> loaded; // the last load's value
+		bool over = false;
+	};
+	std::map<VirtAddr, std::deque<std::unique_ptr<UserThread>>> scripts_; // by entry pc
+	std::map<const rv64::Frame*, Script> bound_;
+	Nanos user_step_ns_ = 1000;
+	std::uint32_t last_user_ = 0; // user steps go round the cores
 	std::function<std::uint32_t(std::uint32_t)> queue_length_;
 	PhysAddr kernel_root_ = 0;                     // 0: not told
 	std::map<std::uint64_t, std::uint64_t> freed_; // pfn -> sequence of its free
 	std::vector<std::string> failures_;
-	std::uint32_t current_ = ~0u;
 	std::uint64_t steps_ = 0;
 	std::uint64_t rng_;
 	bool panicked_ = false;
 	std::string panic_message_;
-	bool in_delivery_ = false;
 };
 
 // The machine of the calling thread (set by HostMachine's constructor, cleared by its

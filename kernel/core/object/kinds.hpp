@@ -78,7 +78,8 @@ template <class W> struct Kinds {
 	}
 	static void scrub(ObjectHeader& o)
 	{
-		auto* body = reinterpret_cast<uint64_t*>(&o + 1);
+		auto* body =
+		    reinterpret_cast<uint64_t*>(reinterpret_cast<uintptr_t>(&o) + obj::kHeaderBytes);
 		for (uint32_t i = 0, n = body_words(kind_of(o)); i < n; i++) {
 			W::store(&body[i], kBodyPoison, sync::Order::relaxed);
 		}

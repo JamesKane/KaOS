@@ -7,6 +7,7 @@ configs   virt-vec1024-1
 kernel    release
 timeout   30
 expect    ^KaOS trap: user=ok fp=ok vec=ok copy=ok guard=ok vlenb=0x0+80 cbom=0x0+40 cboz=0x0+40 ucbo=11 svpbmt=0 selftest=ok$   within 20
+expect    ^KaOS threads: created=3 exited=3 reclaim=[0-9]+ frames=ok$
 forbid    ^PANIC
 forbid    ^KAOS E[0-9]+
 forbid    selftest=FAIL

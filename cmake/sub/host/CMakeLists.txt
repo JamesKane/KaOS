@@ -409,3 +409,21 @@ set_tests_properties(object_boot_test.control-early-free PROPERTIES LABELS "ktes
 add_test(NAME object_boot_test.control-lost-part2 COMMAND $<TARGET_FILE:object_boot_test_flaw2> --suite object_boot --case stress)
 set_tests_properties(object_boot_test.control-lost-part2 PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "a create was refused")
+
+# ---- M5.threads: the kernel core on Crucible-Host (LLD-01.8 §4.12). The core is header
+#      templates over a platform, so `kaos_core_host` is what its tests compile and link: a core
+#      header that needs anything of kernel/crucible/rv64 but the portable halves fails here. ----
+add_library(kaos_core_host INTERFACE)
+target_compile_definitions(kaos_core_host INTERFACE KAOS_CRUCIBLE_HOST=1)
+target_link_libraries(kaos_core_host INTERFACE kaos_crucible_host kaos_object kaos_sync)
+kaos_add_ktest(threads_test SOURCES ${S}/tests/host/core/threads_test.cpp LIBS kaos_core_host LABELS h1)
+foreach(c "carry;KAOS_LOCK_FLAW_CARRY;ticket;wrap;the served half carried into the tickets"
+          "self-ref;KAOS_THREADS_FLAW_NO_SELF_REF;threads;runs_without_handles;the thread died with its last handle"
+          "dying;KAOS_THREADS_FLAW_JOIN_DYING;threads;dying_domain;a thread joined a dying domain")
+  list(POP_FRONT c name def suite case regex)
+  add_executable(threads_test_flaw_${name} ${S}/tests/host/core/threads_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(threads_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
+  target_compile_definitions(threads_test_flaw_${name} PRIVATE ${def}=1)
+  add_test(NAME threads_test.control-${name} COMMAND $<TARGET_FILE:threads_test_flaw_${name}> --suite ${suite} --case ${case})
+  set_tests_properties(threads_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()

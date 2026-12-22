@@ -9,11 +9,13 @@
 #include "intc.hpp"
 #include "kmem.hpp"
 #include "kspace.hpp"
+#include "kthreads.hpp"
 #include "kworld.hpp"
 #include "sbi_early.hpp"
 #include "trap_kernel.hpp"
 
 #include <crucible/barrier.hpp>
+#include <enter.hpp>
 #include <kaos/memory/frame.hpp>
 
 using namespace kaos::crucible;
@@ -42,7 +44,7 @@ u32 g_trap_flaw;
 namespace kaos::crucible {
 
 namespace {
-constinit EnterFn g_enter = nullptr;
+constinit TrapTap g_tap = nullptr;
 
 inline u64 csr_sstatus()
 {
@@ -126,27 +128,27 @@ void store(Core& c, const CoreCtx& x)
 constinit u64 g_vlenb = 0;
 constinit TrapStats g_trap_stats{};
 
-void set_enter(EnterFn fn)
+void set_trap_tap(TrapTap tap)
 {
-	g_enter = fn;
+	g_tap = tap;
 }
 
 void trap_init(Core& c)
 {
 	c.fp_owner = OWNER_NONE;
 	c.vec_owner = OWNER_NONE;
+	c.loaded = 0;
 	asm volatile("csrw sscratch, zero\n\tcsrw stvec, %0" : : "r"(&trap_entry) : "memory");
 }
 
 void set_vlenb(u64 v)
 {
-	// §3.4: boot refuses V past 64 KiB of registers; until thread_create takes contiguous frames
-	// (M5.threads), one frame is the most an external area holds.
-	g_vlenb = v > 128 ? 0 : v;
+	g_vlenb = v > kVlenbMax ? 0 : v; // §3.4
 }
 
-void ctx_leave(Core& c, ThreadContext& t, u64 koid)
+void ctx_leave(Core& c, ThreadSlot& slot)
 {
+	ThreadContext& t = KernelThreads::saved(slot);
 	KernelHw hw;
 	CoreCtx x = load(c);
 #if KAOS_TRAP_FLAWS
@@ -154,11 +156,13 @@ void ctx_leave(Core& c, ThreadContext& t, u64 koid)
 		hw.fp_save(t.fp); // saves always
 	}
 #endif
-	rv64::ctx_leave(hw, x, t, koid);
+	rv64::ctx_leave(hw, x, t, slot.header.koid);
 	store(c, x);
+	c.loaded = 0;
 }
 
-void ctx_enter(Core& c, ThreadContext& t, u64 koid)
+namespace {
+void ctx_enter(Core& c, const ThreadContext& t, u64 koid)
 {
 	KernelHw hw;
 	CoreCtx x = load(c);
@@ -170,12 +174,23 @@ void ctx_enter(Core& c, ThreadContext& t, u64 koid)
 	rv64::ctx_enter(hw, x, t, koid);
 	store(c, x);
 }
+} // namespace
 
-[[noreturn]] void exit_to_user(Core& c, ThreadContext& t, ExitKind k)
+[[noreturn]] void exit_to_user(Core& c, ThreadSlot& slot, ExitKind k)
 {
-	// §4.4 steps 1 and 2 belong to the caller until the scheduler exists (M5.sched): ctx_enter for
-	// a thread that is not the core's last, and the satp switch. Step 4: a request that came during
-	// this step is answered now; one that comes later traps right after the sret.
+	ThreadContext& t = KernelThreads::saved(slot);
+	const u64 me = reinterpret_cast<uptr>(&slot);
+	c.current = me;
+	if (c.loaded != me) { // step 1
+		if (c.loaded != 0) {
+			kpanic("a thread's registers were not saved", c.loaded);
+		}
+		ctx_enter(c, t, slot.header.koid);
+		c.loaded = me;
+	}
+	g_tlb.enter_space(KernelThreads::domain_at(slot.domain).space); // step 2
+	// Step 4: a request that came during this step is answered now; one that comes later traps
+	// right after the sret.
 	g_tlb.answer_remote();
 	object::step_end<KernelWorld>(); // LLD-02.3 §4.16 rule 3
 	const u64 s = compose_sstatus(csr_sstatus(), exit_fs(t), exit_vs(t));
@@ -245,10 +260,11 @@ extern "C" {
 	if (cause.unexpected) {
 		g_trap_stats.unexpected++;
 	}
-	if (!g_enter) {
-		panic_frame("user trap with no core", *f);
+	if (g_tap) {
+		g_tap(*c, cause, *f);
+		panic_frame("the trap tap returned", *f);
 	}
-	g_enter(*c, cause, *f);
+	kaos::core::enter<KernelPlatform>(u32(c->index), cause, *f);
 	panic_frame("enter returned", *f);
 }
 

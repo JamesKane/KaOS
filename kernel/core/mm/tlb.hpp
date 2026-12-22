@@ -170,6 +170,14 @@ template <class P> class Tlb
 		loaded(c, s);
 	}
 
+	// Nothing to do when `s` is the space this core has loaded.
+	void enter_space(sv::Space& s)
+	{
+		if (p_.core_tlb(p_.self()).loaded_space != reinterpret_cast<u64>(&s)) {
+			switch_to(s);
+		}
+	}
+
 	// §4.6, after the teardown shootdown: no core holds the space's entries any more.
 	void free_asid(sv::Space& s)
 	{

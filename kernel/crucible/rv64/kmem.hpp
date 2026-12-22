@@ -73,6 +73,9 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 u32 boot_alloc(u64 pages, u64 align = 1);
 u32 frame_alloc(bool zero); // 0: none left
 void frame_free(u32 pfn);
+// `frames` (a power of two) contiguous frames, zeroed, past the magazine; 0: none.
+u32 frames_alloc(u64 frames);
+void frames_release(u32 pfn, u64 frames);
 // Gives this core's cached frames back: a hart about to stop would strand them.
 void frame_cache_drain();
 u64 frames_total(); // the node's counts now (LLD-02.4 §4.1)

@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// Domains and threads as objects (LLD-02.3 §3.6, §4.5.1, §4.10, §4.13; LLD-02.5 §4.10): their
+// kinds' hooks, creation, and a thread's end. Which thread runs is the scheduler's.
+//
+// REFERENCES. A thread holds itself until it exits, its context until it exits, and its domain
+// until its slot is freed (the owner's reference). So a thread runs on when every handle to it is
+// closed, and its context frame outlives its exit for whoever still pins it.
+//
+// A thread is on its domain's list, and counted, from creation to exit. Both change under the
+// domain's life lock (rank 20), where a dying domain is refused new threads: after the lock that
+// made it dying is dropped, the list only shrinks.
+//
+// FRAMES. The context frame and the vector area are taken at creation (LLD-01.2 §3.4), so no
+// switch can fail for want of one, and are freed by the slot's teardown.
+#pragma once
+
+#include "../object/domain.hpp"
+#include "../object/kinds.hpp"
+#include "context.hpp"
+#include "slots.hpp"
+
+#include <concepts>
+#include <crucible/context.hpp>
+#include <kaos/object/kernel.hpp>
+#include <kaos/object/lock.hpp>
+
+namespace kaos::core::sched {
+
+using object::DomainSlot;
+using object::Life;
+namespace obj = kaos::object;
+
+struct ThreadEntry {
+	uint64_t pc = 0, sp = 0, tp = 0, arg0 = 0, arg1 = 0;
+	uint64_t exit_word = 0;
+	const char* name = nullptr; // kThreadNameMax bytes, or null
+};
+
+// The Crucible and the frame allocator, to this file. Everything is static: the kinds' hooks
+// carry no state.
+template <class P>
+concept ThreadPlatform =
+    obj::ObjectWorld<typename P::W> &&
+    requires(uint64_t pfn, crucible::sv::Space& s, uint32_t domain) {
+	    { P::objects() } -> std::same_as<obj::Kernel<typename P::W, object::Kinds<typename P::W>>&>;
+	    { P::context_alloc() } -> std::same_as<uint64_t>; // a zeroed frame; 0: none
+	    { P::context_free(pfn) } -> std::same_as<void>;
+	    { P::context_at(pfn) } -> std::same_as<crucible::ThreadContext*>;
+	    { P::context_pfn(uint64_t{}) } -> std::same_as<uint64_t>; // of a context's address
+	    { P::vlenb() } -> std::same_as<uint64_t>;                 // 0: no V
+	    { P::vec_alloc() } -> std::same_as<uint64_t>;             // 32 * vlenb contiguous; 0: none
+	    { P::vec_free(pfn) } -> std::same_as<void>;
+	    { P::space_create(s, domain) } -> std::same_as<bool>;
+	    { P::space_destroy(s) } -> std::same_as<void>;
+	    {
+		    P::domain_empty(std::declval<DomainSlot&>())
+	    } -> std::same_as<void>; // its last thread went
+    };
+
+// The host tests' controls.
+#ifdef KAOS_THREADS_FLAW_NO_SELF_REF
+inline constexpr bool kFlawNoSelfRef = true;
+#else
+inline constexpr bool kFlawNoSelfRef = false;
+#endif
+#ifdef KAOS_THREADS_FLAW_JOIN_DYING
+inline constexpr bool kFlawJoinDying = true;
+#else
+inline constexpr bool kFlawJoinDying = false;
+#endif
+
+template <ThreadPlatform P> class Threads
+{
+  public:
+	using W = typename P::W;
+	using K = object::Kinds<W>;
+	using Kernel = obj::Kernel<W, K>;
+	using Order = sync::Order;
+	using Status = obj::Status;
+	using LifeLock = obj::TicketGuard<W>;
+
+	// The kinds' hooks, before the first domain. The object self-test (stress.hpp) uses the
+	// kinds without them, so it runs first.
+	static void init()
+	{
+		K::ops[uint8_t(obj::Kind::domain)] = {.teardown_small = never_small,
+		                                      .teardown_step = domain_teardown};
+		K::ops[uint8_t(obj::Kind::thread)] = {.teardown_step = thread_teardown};
+		K::domain = {.table = table, .live = live, .charge = charge, .uncharge = uncharge};
+	}
+
+	static uint32_t index_of(ObjectHeader& o) { return P::objects().index_of(o); }
+	static DomainSlot& domain_at(uint32_t i)
+	{
+		return object::domain_of(P::objects().header(uint8_t(obj::Kind::domain), i));
+	}
+	static ThreadSlot& thread_at(Idx i)
+	{
+		return thread_of(P::objects().header(uint8_t(obj::Kind::thread), i));
+	}
+	static SchedContextSlot& context_at(Idx i)
+	{
+		return context_of(P::objects().header(uint8_t(obj::Kind::sched_context), i));
+	}
+	static crucible::ThreadContext& saved(ThreadSlot& t)
+	{
+		return *reinterpret_cast<crucible::ThreadContext*>(t.ctx_va);
+	}
+
+	// ---- Domains -----------------------------------------------------------------------------
+
+	// A live domain with an empty table and an address space, with one handle in `into`. A child
+	// is linked to its parent by the caller (M11's domain_create).
+	static Status domain_create(uint32_t owner, uint32_t authorities, uint32_t rights,
+	                            obj::CapTable& into, obj::KoidBlock& kb, uint64_t& h)
+	{
+		obj::CapTable table;
+		if (Status s = obj::table_init<W>(table); s != Status::ok) {
+			return s;
+		}
+		crucible::sv::Space space{};
+		if (!P::space_create(space, 0)) {
+			obj::table_release<W>(table);
+			return Status::no_memory;
+		}
+		bool made = false;
+		const Status s = P::objects().create(
+		    uint8_t(obj::Kind::domain), owner,
+		    [&](ObjectHeader& o) {
+			    DomainSlot& d = object::domain_of(o);
+			    zero_body(d);
+			    d.table = table;
+			    d.space = space;
+			    d.space.domain = index_of(o);
+			    d.life = Life::live;
+			    d.authorities = authorities;
+			    made = true;
+		    },
+		    rights, into, kb, h);
+		if (s != Status::ok && !made) { // else its teardown gives them back
+			P::space_destroy(space);
+			obj::table_release<W>(table);
+		}
+		return s;
+	}
+
+	// ---- Threads -----------------------------------------------------------------------------
+
+	// A `Created` thread of `d` on context `sc`, with one handle in `into`. The caller pins both.
+	// `revoked`: the domain is dying.
+	static Status thread_create(DomainSlot& d, SchedContextSlot& sc, const ThreadEntry& e,
+	                            uint32_t rights, obj::CapTable& into, obj::KoidBlock& kb,
+	                            uint64_t& h)
+	{
+		Kernel& k = P::objects();
+		if (Status s = k.add_ref(sc.header); s != Status::ok) {
+			return s;
+		}
+		const uint64_t vlenb = P::vlenb();
+		const uint64_t frame = P::context_alloc();
+		const uint64_t vec =
+		    frame != 0 && vlenb > crucible::kVecInlineMaxVlenb ? P::vec_alloc() : 0;
+		if (frame == 0 || (vlenb > crucible::kVecInlineMaxVlenb && vec == 0)) {
+			if (frame != 0) {
+				P::context_free(frame);
+			}
+			drop_context(sc);
+			return Status::no_memory;
+		}
+		crucible::ThreadContext& ctx = *P::context_at(frame);
+		crucible::ctx_init(ctx, vlenb != 0);
+		ctx.vec_ext = vec;
+		crucible::frame_init_entry(ctx.frame, e.pc, e.sp, e.arg0, e.arg1, 0, e.tp);
+		W::fetch_add32(&sc.bound_threads, 1, Order::relaxed);
+
+		ObjectHeader* made = nullptr;
+		bool refused = false;
+		const Status s = k.create(
+		    uint8_t(obj::Kind::thread), index_of(d.header),
+		    [&](ObjectHeader& o) {
+			    ThreadSlot& t = thread_of(o);
+			    slot_init(t, index_of(d.header), index_of(sc.header));
+			    t.ctx_va = reinterpret_cast<uint64_t>(&ctx);
+			    t.exit_word = e.exit_word;
+			    for (uint32_t i = 0; e.name != nullptr && i < kThreadNameMax; i++) {
+				    t.name[i] = e.name[i];
+			    }
+			    refused = !join_domain(d, t);
+			    made = &o;
+		    },
+		    rights, into, kb, h,
+		    kFlawNoSelfRef ? 1 : 2); // the handle's, and its own until it exits
+		if (made == nullptr) {
+			unbind(sc);
+			free_frames(ctx);
+			return s;
+		}
+		if (refused) { // born Exited: nobody can start it, and nothing but this ends it
+			unbind(sc);
+			if (s == Status::ok) {
+				const uint64_t gen = obj::generation(W::load(&made->state, Order::relaxed));
+				(void)k.cap_close(into, h, false);
+				k.release_ref(*made, gen);
+			}
+			return Status::revoked;
+		}
+		return s;
+	}
+
+	// The end of a thread (§4.10), once, on the core that ran it or for one that never will:
+	// it leaves its domain, its context and itself. The caller took it off every queue. The slot
+	// may be freed before this returns unless the caller pins it.
+	static void thread_exited(ThreadSlot& t)
+	{
+		const uint64_t gen = obj::generation(W::load(&t.header.state, Order::relaxed));
+		leave(t);
+		P::objects().release_ref(t.header, gen);
+	}
+
+	static State state(const ThreadSlot& t)
+	{
+		return State(__atomic_load_n(reinterpret_cast<const uint8_t*>(&t.state), __ATOMIC_ACQUIRE));
+	}
+	static void set_state(ThreadSlot& t, State s)
+	{
+		__atomic_store_n(reinterpret_cast<uint8_t*>(&t.state), uint8_t(s), __ATOMIC_RELEASE);
+	}
+
+  private:
+	template <class Slot> static void zero_body(Slot& s)
+	{
+		auto* w = reinterpret_cast<uint64_t*>(reinterpret_cast<uintptr_t>(&s) + obj::kHeaderBytes);
+		for (uint32_t i = 0; i < (sizeof(Slot) - sizeof(ObjectHeader)) / 8; i++) {
+			w[i] = 0;
+		}
+	}
+	static void slot_init(ThreadSlot& t, uint32_t domain, Idx sched)
+	{
+		zero_body(t);
+		t.domain = domain;
+		t.sched = sched;
+		t.state = State::Created;
+		t.rq_next = t.rq_prev = t.queue_next = t.queue_prev = t.throttle_next = kNull;
+		t.rq_link = t.timer_link = {kNull, kNull, 0};
+	}
+
+	// §4.12's rule: false, and the thread is Exited, if the domain is dying.
+	static bool join_domain(DomainSlot& d, ThreadSlot& t)
+	{
+		const LifeLock g(&d.header.lock, obj::kRankLife);
+		if (!kFlawJoinDying && d.life != Life::live) {
+			t.state = State::Exited;
+			return false;
+		}
+		const uint32_t me = index_of(t.header);
+		t.domain_prev = 0;
+		t.domain_next = d.threads;
+		if (d.threads != 0) {
+			thread_at(d.threads).domain_prev = me;
+		}
+		d.threads = me;
+		d.live_threads++;
+		return true;
+	}
+	static void leave(ThreadSlot& t)
+	{
+		if (t.domain != 0) {
+			DomainSlot& d = domain_at(t.domain);
+			bool last;
+			{
+				const LifeLock g(&d.header.lock, obj::kRankLife);
+				if (t.domain_prev != 0) {
+					thread_at(t.domain_prev).domain_next = t.domain_next;
+				} else {
+					d.threads = t.domain_next;
+				}
+				if (t.domain_next != 0) {
+					thread_at(t.domain_next).domain_prev = t.domain_prev;
+				}
+				t.domain_next = t.domain_prev = 0;
+				last = --d.live_threads == 0;
+			}
+			set_state(t, State::Exited);
+			if (last) {
+				P::domain_empty(d); // the thread's owner reference keeps d
+			}
+		} else {
+			set_state(t, State::Exited);
+		}
+		unbind(context_at(t.sched));
+	}
+	static void unbind(SchedContextSlot& sc)
+	{
+		W::fetch_add32(&sc.bound_threads, ~uint32_t{0}, Order::relaxed);
+		drop_context(sc);
+	}
+	static void drop_context(SchedContextSlot& sc)
+	{
+		P::objects().release_ref(sc.header,
+		                         obj::generation(W::load(&sc.header.state, Order::relaxed)));
+	}
+	static void free_frames(crucible::ThreadContext& ctx)
+	{
+		if (ctx.vec_ext != 0) {
+			P::vec_free(ctx.vec_ext);
+		}
+		P::context_free(P::context_pfn(reinterpret_cast<uint64_t>(&ctx)));
+	}
+
+	// ---- Hooks -------------------------------------------------------------------------------
+
+	static bool never_small(ObjectHeader&) { return false; }
+
+	static bool thread_teardown(ObjectHeader& o)
+	{
+		ThreadSlot& t = thread_of(o);
+		if (state(t) != State::Exited) { // its handle could not be installed: it never ran
+			leave(t);
+		}
+		free_frames(saved(t));
+		return true;
+	}
+
+	// The record's end: what a reap would have closed is closed here, K slots a step, then the
+	// table's frames and the address space.
+	static bool domain_teardown(ObjectHeader& o)
+	{
+		DomainSlot& d = object::domain_of(o);
+		uint64_t at = W::load(&o.cursor, Order::relaxed);
+		const uint64_t end = uint64_t{d.table.leaves} * obj::kLeafSlots;
+		for (uint32_t n = 0; at < end && n < obj::kStepUnits; n++, at++) {
+			obj::TableSlot* p = obj::detail::slot_ptr<W>(d.table, uint32_t(at));
+			const uint64_t w0 = W::load(&p->w0, Order::relaxed);
+			if (obj::w0_state(w0) == obj::SlotState::live) {
+				(void)P::objects().cap_close(
+				    d.table, obj::make_handle(obj::w0_gen(w0), uint32_t(at)), false);
+			}
+		}
+		W::store(&o.cursor, at, Order::relaxed);
+		if (at < end) {
+			return false;
+		}
+		obj::table_release<W>(d.table);
+		P::space_destroy(d.space);
+		return true;
+	}
+
+	static obj::CapTable* table(ObjectHeader& o) { return &object::domain_of(o).table; }
+	static bool live(ObjectHeader& o)
+	{
+		const LifeLock g(&o.lock, obj::kRankLife);
+		return object::domain_of(o).life == Life::live;
+	}
+	// §4.13 in P1: the counters without limits.
+	static Status charge(ObjectHeader& o, uint32_t n)
+	{
+		W::fetch_add32(&object::domain_of(o).objects_used, n, Order::relaxed);
+		W::fetch_add32(&object::domain_of(o).charged, n, Order::relaxed);
+		return Status::ok;
+	}
+	static void uncharge(ObjectHeader& o, uint32_t n)
+	{
+		W::fetch_add32(&object::domain_of(o).objects_used, uint32_t{0} - n, Order::relaxed);
+		W::fetch_add32(&object::domain_of(o).charged, uint32_t{0} - n, Order::relaxed);
+	}
+};
+
+} // namespace kaos::core::sched

@@ -27,6 +27,7 @@ struct KernelObjectWorld : KernelWorld {
 	static void table_frame_free(u64 pfn) { frame_free(u32(pfn)); }
 	static u64 pin_limit() { return g_pin_limit; }
 	static u32 core() { return u32(this_core().index); }
+	static void spin() { poll_remote_work(); } // a ticket lock's wait
 
 	static u64 g_pin_limit; // 0xFFFF - (2 x cores + 1), set by objects_init
 };

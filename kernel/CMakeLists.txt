@@ -25,6 +25,7 @@ set(KAOS_KERNEL_SOURCES
   ${R}/harts.cpp
   ${R}/intc.cpp
   ${R}/objects.cpp
+  ${R}/kthreads.cpp
   ${R}/ktest_kernel.cpp
   ${R}/ktest_cases.cpp
   ${R}/utest.S

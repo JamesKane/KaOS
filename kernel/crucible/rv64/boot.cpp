@@ -19,6 +19,7 @@
 #include "kmem.hpp"
 #include "kspace.hpp"
 #include "ktest_kernel.hpp"
+#include "kthreads.hpp"
 #include "objects.hpp"
 #include "sbi_early.hpp"
 #include "time.hpp"
@@ -219,6 +220,7 @@ namespace {
 	intc_selftest(g_facts);
 	shoot_selftest(g_facts, probe.asid_bits);
 	objects_selftest(g_facts);
+	threads_init();
 	trap_selftest(g_core0, g_facts, probe.cache);
 }
 
