@@ -159,7 +159,7 @@ ticked.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | M10.panic | Panic record, stuck report, log ring | M | M1.console, M5.done, M6.objects, M7.call | LLD-02.7 |
+| [x] | M10.panic | Panic record, stuck report, log ring | M | M1.console, M5.done, M6.objects, M7.call | LLD-02.7 |
 | [ ] | M10.debug | Fault endpoint and debug calls: stop, interposer, frame access | L | M7.done, M6.faults, M8.addr, M9.leases, M10.panic | LLD-02.7 |
 | [ ] | M10.models | `dbg.*` models | M | M10.debug, B.model | LLD-02.7 §8 |
 | [ ] | M10.done | **M10: debug** | gate | M10.panic, M10.models | HLD-02 §4.9 |
@@ -340,7 +340,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-52 | closed | M3.tables | The ASID width probed on each secondary and a disagreeing hart stopped; `ASID_BITS` in LLD-01.6's report (`asid_probe_qemu`). Done: `hart_probe`; `smp-class-asid.qtest`; `boot-qemu-smp` checks 16 | M3.harts |
 | D-53 | open | M3.tables | `sv::clear_ad` (LLD-01.5 §5.2), for LLD-02.4's P2 `SCAN` | P2.memops |
 | D-54 | closed | M1.console | Entropy at boot: the `seed` CSR probe, `rng-seed`'s bytes, timer jitter, the `ENTROPY` report entry and its place in the `platform:` line, and `__stack_chk_guard` reseeded from it (HLD-01 §4.12, LLD-01.6 §3.4, LLD-12.6 §4.2). Done: `entropy.cpp` (LLD-01.6 §5.2) | M5.first |
-| D-55 | open | M1.console | The panic path's console: SBI DBCN if present, else the UART's registers directly, ignoring the console lock and leases (HLD-01 §4.11); `kpanic` still writes through the legacy SBI console | M10.panic |
+| D-55 | closed | M1.console | The panic path's console: SBI DBCN if present, else the UART's registers directly, ignoring the console lock and leases (HLD-01 §4.11); `kpanic` still writes through the legacy SBI console. Done: `console::panic_write` | M10.panic |
 | D-56 | open | M1.console | The console lease: once the console driver holds the UART, the kernel stops its UART writes and keeps only the log ring (HLD-01 §4.11, R-01.12) | M9.leases |
 | D-57 | open | M1.console | The K1 UART: the unit-enable bit and the 4-byte stride checked on the RV2 (HLD-01 §4.11, K1 spec 11); the console line's `KaOS` banner seen on the board | P2.k1 |
 | D-58 | closed | B.checks | The TSan tree green: `lib/check`'s fibers switch stacks without `__tsan_create_fiber`/`__tsan_switch_to_fiber`, so `check.fiber.drop-no-leak` and the `model-short` cases `s1.early-timeouts`, `s2.counted.flaw.drain-in-part1`, `s2.counted.flaw.skip-part2-on-last-unpin`, `s2.d8-retire.counted` and `s2.weak.counted` crash under TSan (they did before B.checks). Done: `__tsan_create_fiber` per run and `__tsan_switch_to_fiber` at every switch; the TSan tree passes, `model-full` included (LLD-12.6 §4.16) | B.ci |
@@ -355,7 +355,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-67 | closed | M5.sched | `qemu.sched.realtime-denied` (`sched_create` at priority 200 without the right, LLD-02.5 §8): a user call | M5.calls |
 | D-68 | closed | M5.sched | `qemu.sched.exit-word`: `wait_for_thread` returns for an exit and for a kill (LLD-02.5 §8); exit wakes `addr_wait` waiters. Done: `qemu.addr`, `addr_test` `exit_word` | M8.addr |
 | D-69 | open | M5.reclaim | The reclaim thread's guaranteed budget, 5 % of the core per 10 ms (LLD-02.3 §4.7, LLD-02.5 §4.8) | M11.budgets |
-| D-70 | open | M5.first | The start test's `log_ring` handle (`kaos_start_info.log_ring`, LLD-02.1 §4.8, §8): the log ring is LLD-02.7's | M10.panic |
+| D-70 | closed | M5.first | The start test's `log_ring` handle (`kaos_start_info.log_ring`, LLD-02.1 §4.8, §8): the log ring is LLD-02.7's. Done: `qemu.init` maps and reads it | M10.panic |
 | D-71 | open | M6.faults | The host test "Shrink"'s loan half: pages loaned, shrink, loaned frames `Draining`, freed at unloan (LLD-02.4 §8) | M9.streams |
 | D-72 | open | M6.faults | The host test "Sealed after destroy": kill A (LLD-02.4 §8); needs the domain reap | M11.death |
 | D-73 | open | M6.models | M-5's loan-end leg (LLD-02.4 §8.2) | M9.streams |
@@ -378,7 +378,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-90 | closed | M5.calls | A call whose user buffer another thread unmaps part way leaves the kernel sound (LLD-02.1 §8's pointer row, its control): needs `vm_unmap`. Done: `qemu.vm`: a buffer mapped and unmapped under `thread_info` | M6.objects |
 | D-91 | closed | M5.calls | The calling convention of the short-frame calls: `sp`, `gp`, `tp`, FP and vector survive, every clobbered register is the caller's or zero, and the control that skips the zeroing (LLD-02.1 §8). Done: `qemu.ipc`: `call_with_regs`, with the control `short-frame` | M7.call |
 | D-92 | closed | M5.calls | `thread_create`'s message page (`msg_memory`, `msg_page`): `UNSUPPORTED` until then (LLD-02.1 §4.2, LLD-02.2). Done: `thread_create` holds the page; `qemu.ipc` | M7.call |
-| D-93 | open | M5.calls | `log_write` into the log ring, not straight to the console (LLD-02.7) | M10.panic |
+| D-93 | closed | M5.calls | `log_write` into the log ring, not straight to the console (LLD-02.7). Done: `qemu.init` finds its own line in the ring | M10.panic |
 | D-94 | closed | M6.objects | The frames of a domain's capability table charged to it (LLD-02.3 §3.5, LLD-02.4 §4.14). Done: `CapTable::domain` (LLD-02.3 §5.10) | M6.spawn |
 | D-95 | open | M6.faults | The cross-hart code patch test with harts calling the function while it is stored to, and its control without the IPI (LLD-01.3 §8.5): QEMU's translator gets this wrong | P2.k1 |
 | D-96 | closed | M5.first | `boot_secret`, the 64 bits `addr_wait`'s buckets are hashed with (LLD-02.9): derived from the boot key in `entropy.cpp` before `entropy_hand_over` wipes it. Done: `entropy_wait_secret` | M8.addr |

@@ -222,7 +222,9 @@ struct BootFacts {
 	MemRange initrd{};      // size 0 = none
 	bool initrd_rejected{}; // given but invalid (§6)
 	u64 ram_dropped_bytes{};
-	u64 panic_record_pa{}; // /reserved-memory kaos,panic-record; 0 = none
+	u64 panic_record_pa{}; // /reserved-memory kaos,panic-record, else panic_record_place's; 0 =
+	                       // none
+	bool qemu_virt{};      // the root node is compatible with riscv-virtio
 	char cmdline[CMDLINE_MAX]{};
 	u32 cmdline_len{};
 	bool cmdline_truncated{};
@@ -284,6 +286,11 @@ inline constexpr u64 span_bytes(u8 vm_mode)
 
 // §6: an initrd overlapping the kernel image or the blob is cleared.
 void check_initrd_overlap(BootFacts& f, u64 image_base, u64 image_size);
+
+// HLD-01 §4.15: a page for the panic record when the devicetree gives none: at or below 112 MiB
+// above the RAM's start on QEMU, at or below the last page of the first RAM bank elsewhere, clear
+// of everything in use. After check_initrd_overlap.
+void panic_record_place(BootFacts& f, u64 image_base, u64 image_size);
 
 // §4.8: zero the value bytes of /chosen/rng-seed in a writable copy of the blob. The property
 // and its length stay. Returns the number of bytes zeroed.

@@ -10,6 +10,7 @@
 #include <kaos/abi/kinds.h>
 #include <kaos/abi/report.h>
 #include <kaos/abi/rights.h>
+#include <kaos/abi/ring.h>
 #include <kaos/abi/structs.h>
 #include <kaos/abi/version.h>
 #include <kaos/bootfs/bootfs.hpp>
@@ -46,8 +47,7 @@ void check_start(u64 others)
 	handle(s.devicetree, KAOS_KIND_MEMORY, kReadRights, "devicetree");
 	handle(s.platform_report, KAOS_KIND_MEMORY, kReadRights, "platform_report");
 	handle(s.entropy, KAOS_KIND_MEMORY, kReadRights | KAOS_RIGHT_MAP_WRITE, "entropy");
-	check(s.log_ring == 0 && s.pressure == 0 && s.bootfs_address == 0 && s.reserved[0] == 0 &&
-	          s.reserved[1] == 0,
+	check(s.pressure == 0 && s.bootfs_address == 0 && s.reserved[0] == 0 && s.reserved[1] == 0,
 	      "a field that should be zero");
 
 	kaos_domain_info d{};
@@ -103,6 +103,47 @@ void check_memories()
 		      "the entropy page");
 		memset(&e, 0, sizeof(e));
 	}
+}
+
+// ---- LLD-02.7 §4.10 ----------------------------------------------------------------------------
+
+// Is `text` a whole record at or after sequence `from`? Everything a reader takes is checked.
+bool logged(const kaos_log_header& h, u64 from, const char* text, u64 n)
+{
+	const auto* slots = reinterpret_cast<const kaos_log_slot*>(reinterpret_cast<u64>(&h) + kPage);
+	const u64 next = __atomic_load_n(&h.next_seq, __ATOMIC_ACQUIRE);
+	for (u64 s = from; s < next; s++) {
+		const kaos_log_slot& at = slots[s % KAOS_LOG_SLOTS];
+		if (__atomic_load_n(&at.seq, __ATOMIC_ACQUIRE) != s) {
+			continue; // overwritten since
+		}
+		const kaos_log_slot r = at;
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		if (__atomic_load_n(&at.seq, __ATOMIC_RELAXED) != s) {
+			continue;
+		}
+		check(r.len <= KAOS_LOG_TEXT_MAX && r.kind == KAOS_LOG_KIND_TEXT &&
+		          r.core < g_support->cores_online,
+		      "a record of the log");
+		if (r.len == n && memcmp(r.text, text, n) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void check_log()
+{
+	handle(g_start->log_ring, KAOS_KIND_MEMORY, kReadRights, "log_ring");
+	check(map(g_start->log_ring, 0, 1, kReadWrite) == 0, "the log can be written");
+	const auto& h = *view<kaos_log_header>(g_start->log_ring, KAOS_LOG_PAGES);
+	check(h.magic == KAOS_LOG_MAGIC && h.nslots == KAOS_LOG_SLOTS &&
+	          h.slot_size == KAOS_LOG_SLOT_SIZE,
+	      "the log's header");
+	const u64 next = __atomic_load_n(&h.next_seq, __ATOMIC_ACQUIRE);
+	check(next > KAOS_LOG_SLOTS || logged(h, 1, "\n", 1), "the log does not start with the banner");
+	Line() << "init: a line for the log";
+	check(logged(h, next, "init: a line for the log\n", 25), "log_write is not in the log");
 }
 
 // ---- LLD-01.3 §8.6 ----------------------------------------------------------------------------
@@ -231,6 +272,7 @@ extern "C" [[noreturn]] void p1_main(const kaos_start_info* start, const kaos_su
 	g_support = support;
 	check_start(others);
 	check_memories();
+	check_log();
 	check_cache();
 	u32 refused = 0;
 	const u32 files = check_image(refused);

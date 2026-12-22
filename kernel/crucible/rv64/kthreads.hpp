@@ -64,6 +64,7 @@ struct KernelPlatform {
 	static ThreadSlot* current(u32) { return reinterpret_cast<ThreadSlot*>(this_core().current); }
 	static void call(u32 core, ThreadSlot& t, Frame& f);
 	static void on_timer(u32 core);
+	static void on_report();                       // LLD-02.7 §4.7
 	static void on_interrupt(u32, const Cause&) {} // trap_user has dispatched it
 	static void on_fault(u32 core, ThreadSlot& t, const Cause& c);
 	[[noreturn]] static void schedule(u32 core);

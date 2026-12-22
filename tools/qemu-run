@@ -106,6 +106,7 @@ class Qtest:
     done: int | None = None
     controls: dict = field(default_factory=dict)    # id -> Control
     long: bool = False
+    reboot: bool = False            # a reset starts the machine again
     extra: list = field(default_factory=list)
 
 
@@ -203,6 +204,8 @@ def parse_qtest(path, config=None):
             q.expects.append(Expect(_regex(text, where), text, within))
         elif word == "count":
             n, _, text = rest.partition(" ")
+            if config is None and n == "${harts}":
+                n = "0"     # --describe: any configuration's
             if not n.isdigit():
                 raise RunnerError(f"{where}: count needs a number, got {n!r}")
             q.counts.append((int(n), _regex(text.strip(), where), text.strip()))
@@ -219,6 +222,8 @@ def parse_qtest(path, config=None):
             q.controls[cid] = c
         elif word == "long":
             q.long = True
+        elif word == "reboot":
+            q.reboot = True
         elif word == "extra":
             q.extra += shlex.split(rest)
         else:
@@ -421,7 +426,7 @@ def resolve_firmware(args, q):
     return str(path)
 
 
-def qemu_command(args, cfg, image, firmware, bootfs, cmdline, extra, interactive):
+def qemu_command(args, cfg, image, firmware, bootfs, cmdline, extra, interactive, reboot=False):
     qemu = os.environ.get("KAOS_QEMU", "qemu-system-riscv64")
     cmd = [qemu, "-machine", "virt" + cfg.machine, "-cpu", cfg.cpu, "-smp", str(cfg.harts), "-m", cfg.mem,
            "-bios", firmware, "-kernel", image]
@@ -433,7 +438,9 @@ def qemu_command(args, cfg, image, firmware, bootfs, cmdline, extra, interactive
         cmd += ["-nographic"]
     else:
         cmd += ["-display", "none", "-serial", "stdio", "-monitor", "none"]
-    cmd += ["-no-reboot", "-accel", "tcg,thread=multi", "-global", "virtio-mmio.force-legacy=false",
+    if not reboot:
+        cmd += ["-no-reboot"]
+    cmd += ["-accel", "tcg,thread=multi", "-global", "virtio-mmio.force-legacy=false",
             "-rtc", "base=2026-01-01T00:00:00,clock=vm"]
     if args.gdb is not None:
         cmd += ["-S", "-gdb", f"tcp::{args.gdb}"]
@@ -650,7 +657,8 @@ def main():
             os.execvp(cmd[0], cmd)
 
         cmdline.append("kaos.panic.reset=1")
-        cmd = qemu_command(args, cfg, image, resolve_firmware(args, q), bootfs, cmdline, extra, interactive=False)
+        cmd = qemu_command(args, cfg, image, resolve_firmware(args, q), bootfs, cmdline, extra, interactive=False,
+                           reboot=q.reboot)
         workdir = Path(args.workdir or ".")
         workdir.mkdir(parents=True, exist_ok=True)
         if q.initrd_offset:

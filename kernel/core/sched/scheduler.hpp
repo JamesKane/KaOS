@@ -70,7 +70,7 @@ concept SchedPlatform = ThreadPlatform<P> && sync::BitWorld<typename P::W> &&
 
 enum class WakeHint : uint8_t { None = 0, Sync = 1 }; // Sync: the waker is about to block
 enum class EndWhy : uint8_t { Preempted, SliceEnd, Yield };
-enum class TimerClass : uint8_t { Wait = 1, Refill = 2, Release = 3 };
+enum class TimerClass : uint8_t { Wait = 1, Refill = 2, Release = 3, Report = 4 };
 
 // Deliberate flaws, compiled in through a model's world (LLD-02.8 §4.5).
 struct SchedFlaws {
@@ -497,6 +497,7 @@ template <SchedPlatform P> class Scheduler
 			uint64_t gen, serial;
 		} due[kTimerBatch];
 		uint32_t n = 0;
+		bool report = false;
 		lock_timers(c);
 		while (n < kTimerBatch && c.timer_root != 0) {
 			const uint32_t ref = Timers::min(c.timer_root);
@@ -504,6 +505,10 @@ template <SchedPlatform P> class Scheduler
 				break;
 			}
 			timer_unlink(c, ref);
+			if (is_report(ref)) {
+				report = true;
+				continue;
+			}
 			ObjectHeader& o = timer_owner(ref);
 			// Its teardown cancels before the slot is free, so the slot is still the owner's. A
 			// dead one's word has the generation of the next, which must not get this expiry.
@@ -532,6 +537,17 @@ template <SchedPlatform P> class Scheduler
 			}
 			P::objects().unpin(o);
 		}
+		if constexpr (requires { P::on_report(); }) {
+			if (report) {
+				P::on_report();
+			}
+		}
+	}
+
+	// `P::on_report()` once at `when`, on this core: the stuck report (LLD-02.7 §4.7).
+	static void report_arm(uint64_t when)
+	{
+		timer_insert(W::core(), timer_ref(TimerClass::Report, 0), when);
 	}
 
 	// ---- For the machine's checks and tests --------------------------------------------------
@@ -1174,6 +1190,13 @@ template <SchedPlatform P> class Scheduler
 	// ---- Timers (§4.5). A node's reference: the class, then the owner's index. ---------------
 	static uint32_t timer_ref(TimerClass k, Idx i) { return uint32_t(k) << 24 | i; }
 	static bool is_wait(uint32_t ref) { return ref >> 24 == uint32_t(TimerClass::Wait); }
+	static bool is_report(uint32_t ref) { return ref >> 24 == uint32_t(TimerClass::Report); }
+	struct ReportNode { // the one timer that no object owns
+		uint64_t expiry;
+		RbLink link;
+		uint8_t armed;
+	};
+	static inline constinit ReportNode report_node{};
 	static ObjectHeader& timer_owner(uint32_t ref)
 	{
 		const Idx i = ref & 0xFF'FFFF;
@@ -1181,11 +1204,17 @@ template <SchedPlatform P> class Scheduler
 	}
 	static uint64_t& timer_key(uint32_t ref)
 	{
+		if (is_report(ref)) {
+			return report_node.expiry;
+		}
 		ObjectHeader& o = timer_owner(ref);
 		return is_wait(ref) ? thread_of(o).timer_expiry : context_of(o).refill_expiry;
 	}
 	static uint8_t& timer_armed(uint32_t ref)
 	{
+		if (is_report(ref)) {
+			return report_node.armed;
+		}
 		ObjectHeader& o = timer_owner(ref);
 		return is_wait(ref) ? thread_of(o).timer_kind : context_of(o).refill_kind;
 	}
@@ -1197,6 +1226,9 @@ template <SchedPlatform P> class Scheduler
 	struct ByExpiry {
 		static RbLink& link(uint32_t ref)
 		{
+			if (is_report(ref)) {
+				return report_node.link;
+			}
 			ObjectHeader& o = timer_owner(ref);
 			return is_wait(ref) ? thread_of(o).timer_link : context_of(o).refill_link;
 		}

@@ -938,6 +938,8 @@ ParseResult parse(std::span<const u8> dtb, u64 boot_hart, BootFacts& out, Report
 
 	u32 chosen = 0;
 	const bool has_chosen = b.by_path("/chosen", chosen) == fdt::Error::Ok;
+	u32 root;
+	out.qemu_virt = b.by_path("/", root) == fdt::Error::Ok && b.compatible(root, "riscv-virtio");
 	if (has_chosen) {
 		StrView args;
 		if (get_str(b, chosen, "bootargs", args)) {
@@ -1046,6 +1048,40 @@ void check_initrd_overlap(BootFacts& f, u64 image_base, u64 image_size)
 		f.initrd = {};
 		f.initrd_rejected = true;
 	}
+}
+
+void panic_record_place(BootFacts& f, u64 image_base, u64 image_size)
+{
+	constexpr u64 kPage = 4096, kQemuOffset = u64{112} << 20;
+	if (f.panic_record_pa != 0 || f.ram_count == 0) {
+		return;
+	}
+	const MemRange& bank = f.ram[0];
+	const u64 end = bank.base + bank.size;
+	u64 at = round_down(end, kPage) - kPage;
+	if (f.qemu_virt && bank.base + kQemuOffset < at) {
+		at = round_down(bank.base + kQemuOffset, kPage);
+	}
+	// Below whatever it touches, until it touches nothing.
+	for (bool moved = true; moved;) {
+		moved = false;
+		const auto clear = [&](u64 b, u64 s) {
+			if (s != 0 && at < b + s && b < at + kPage) {
+				at = round_down(b, kPage) - kPage;
+				moved = true;
+			}
+		};
+		clear(image_base, image_size);
+		clear(f.dtb_pa, f.dtb_size);
+		clear(f.initrd.base, f.initrd.size);
+		for (u32 i = 0; i < f.reserved_count; i++) {
+			clear(f.reserved[i].base, f.reserved[i].size);
+		}
+		if (at < bank.base || at >= end) { // below the bank, or below 0
+			return;
+		}
+	}
+	f.panic_record_pa = at;
 }
 
 u32 wipe_rng_seed(std::span<u8> copy)

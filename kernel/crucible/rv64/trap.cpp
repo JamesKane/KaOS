@@ -11,7 +11,7 @@
 #include "kspace.hpp"
 #include "kthreads.hpp"
 #include "kworld.hpp"
-#include "sbi_early.hpp"
+#include "panic.hpp"
 #include "trap_kernel.hpp"
 
 #include <crucible/barrier.hpp>
@@ -55,21 +55,10 @@ inline u64 csr_sstatus()
 
 [[noreturn]] void panic_frame(const char* what, const Frame& f)
 {
-	sbi_early::puts("\r\nPANIC ");
-	sbi_early::puts(what);
-	sbi_early::puts(" scause=");
-	sbi_early::puthex(f.scause);
-	sbi_early::puts(" sepc=");
-	sbi_early::puthex(f.pc);
-	sbi_early::puts(" stval=");
-	sbi_early::puthex(f.stval);
-	sbi_early::puts(" ra=");
-	sbi_early::puthex(f.x[reg(1)]);
-	sbi_early::puts(" sp=");
-	sbi_early::puthex(f.x[reg(2)]);
-	sbi_early::puts("\r\n");
-	stop_others();
-	park_forever();
+	using ull = unsigned long long;
+	panic(PanicReason::KernelTrap, {f.pc, f.scause, f.stval}, &f,
+	      "%s scause=0x%016llx sepc=0x%016llx stval=0x%016llx ra=0x%016llx sp=0x%016llx", what,
+	      ull(f.scause), ull(f.pc), ull(f.stval), ull(f.x[reg(1)]), ull(f.x[reg(2)]));
 }
 
 // The §4.10 routines, for the generic switch in trap.hpp.
@@ -300,18 +289,13 @@ void trap_kernel(Core*, Frame* f)
 	panic_frame("kernel trap", *f);
 }
 
-[[noreturn]] void panic_stack_overflow(Core* c)
+[[noreturn]] void panic_stack_overflow(Core*)
 {
-	u64 sepc, stval;
-	asm volatile("csrr %0, sepc\n\tcsrr %1, stval" : "=r"(sepc), "=r"(stval));
-	sbi_early::puts("\r\nPANIC kernel stack overflow sepc=");
-	sbi_early::puthex(sepc);
-	sbi_early::puts(" stval=");
-	sbi_early::puthex(stval);
-	sbi_early::puts(" core=");
-	sbi_early::puthex(c->index);
-	sbi_early::puts("\r\n");
-	stop_others();
-	park_forever();
+	using ull = unsigned long long;
+	PanicTrap t;
+	asm volatile("csrr %0, sepc\n\tcsrr %1, scause\n\tcsrr %2, stval"
+	             : "=r"(t.pc), "=r"(t.scause), "=r"(t.stval));
+	panic(PanicReason::KstackOverflow, t, nullptr,
+	      "kernel stack overflow sepc=0x%016llx stval=0x%016llx", ull(t.pc), ull(t.stval));
 }
 }

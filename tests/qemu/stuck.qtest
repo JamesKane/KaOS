@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `qemu.dbg.stuck` (LLD-02.7 §4.7, §8): two threads that call each other. The report has every core
+# and both threads, each waiting on the endpoint the other should serve, and the machine runs on.
+# The control does not arm it.
+configs   virt-plic-1 virt-plic-4 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/stuck.manifest
+cmdline   kaos.test.only=init
+cmdline   kaos.watchdog=2
+timeout   30
+expect    ^stuck: two threads call each other$
+expect    ^STUCK at [0-9]+ after 2 s;   within 15
+count     ${harts} ^core [0-9]+ hart [0-9]+: (idle|running [0-9]+ ".*" prio [0-9]+ band [0-3]); queued [0-9]+; timers [0-9]+
+count     1 ^thread [0-9]+ "left" domain [0-9]+ state blocked wait committed on endpoint:[0-9]+ serial [0-9]+ pc 0x[0-9a-f]+ stop 0$
+count     1 ^thread [0-9]+ "right" domain [0-9]+ state blocked wait committed on endpoint:[0-9]+ serial [0-9]+ pc 0x[0-9a-f]+ stop 0$
+expect    ^STUCK end: 3 threads, 1 domains$
+expect    ^stuck: selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   unarmed cmdline+ kaos.watchdog=0 because STUCK at

@@ -289,11 +289,6 @@ void report_facts(const BootFacts& f, Report& r)
 	}
 	r.add(ReportKind::Ram, Severity::Info, 0, ram, f.ram_dropped_bytes, "RAM %llu MiB",
 	      static_cast<unsigned long long>(ram >> 20));
-	if (f.panic_record_pa != 0) {
-		r.add(ReportKind::PanicRecord, Severity::Info, 0, f.panic_record_pa, 0, "panic record %llx",
-		      static_cast<unsigned long long>(f.panic_record_pa));
-	}
-
 	for (u32 i = 0; i < f.hart_count; ++i) {
 		const HartFacts& h = f.harts[i];
 		if (h.usable) {

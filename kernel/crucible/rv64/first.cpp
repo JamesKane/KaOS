@@ -16,6 +16,7 @@
 
 #include <kaos/abi/calls.h>
 #include <kaos/abi/rights.h>
+#include <kaos/abi/ring.h>
 #include <kaos/abi/start.h>
 #include <kaos/abi/version.h>
 #include <libc-min/string.h>
@@ -171,6 +172,16 @@ Made devicetree(const boot::BootFacts& f)
 	     "first program: no devicetree");
 	return m;
 }
+// The kernel goes on writing it, so it is not dropped: it outlives its readers (LLD-02.7 §4.10).
+Made log_memory(u64 pa)
+{
+	Made m;
+	must(KernelVm::create_of(
+	         KAOS_LOG_PAGES, core_koids(), [&](u64 page) { return u32(mem::pfn_of(pa) + page); },
+	         m.ref),
+	     "first program: no log");
+	return m;
+}
 Made report_memory(const boot::Report& report)
 {
 	Made m;
@@ -192,7 +203,7 @@ Made report_memory(const boot::Report& report)
 
 } // namespace
 
-void first_program_prepare(const boot::BootFacts& f, boot::Report& report)
+void first_program_prepare(const boot::BootFacts& f, boot::Report& report, u64 log_pa)
 {
 	report.freeze({.boot_ns = core_clock().now(),
 	               .vm_mode = u8(g_vm_mode == VmMode::Sv48 ? 48 : 39),
@@ -272,6 +283,7 @@ void first_program_prepare(const boot::BootFacts& f, boot::Report& report)
 	info.bootfs = give(d, Made{image.memory}, image_rights);
 	info.devicetree = give(d, tree, kReadRights);
 	info.platform_report = give(d, facts, kReadRights);
+	info.log_ring = give(d, log_memory(log_pa), kReadRights); // its maker's reference stays
 	info.entropy = give(d, seed, kReadRights | KAOS_RIGHT_MAP_WRITE);
 	for (const Made& m : {stack, msg, start, tree, facts, seed, Made{image.memory}}) {
 		m.drop();

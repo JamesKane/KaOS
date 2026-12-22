@@ -606,6 +606,37 @@ KTEST_CASE(ram_span, reservations)
 	CHECK(p.r->count() == 1 && p.r->entry(0).kind == KAOS_REPORT_RESERVED_IGNORED);
 }
 
+// HLD-01 §4.15's places for the panic record, clear of whatever is there.
+KTEST_CASE(ram_span, panic_record_place)
+{
+	const auto facts = [](u64 size) {
+		auto f = std::make_unique<BootFacts>();
+		f->ram[0] = {0x80000000, size, 0, 0};
+		f->ram_count = 1;
+		return f;
+	};
+	auto f = facts(0x10000000);
+	panic_record_place(*f, 0x80200000, 0x400000);
+	CHECK(f->panic_record_pa == 0x8ffff000);
+	panic_record_place(*f, 0x8f000000, 0x1000000); // it stays where it is
+	CHECK(f->panic_record_pa == 0x8ffff000);
+	f = facts(0x10000000);
+	f->qemu_virt = true;
+	panic_record_place(*f, 0x80200000, 0x400000);
+	CHECK(f->panic_record_pa == 0x87000000);
+	f = facts(0x10000000);
+	f->dtb_pa = 0x8fffe800; // the last page; then the initrd just below, then a reservation
+	f->dtb_size = 0x1800;
+	f->initrd = {0x8fff0000, 0xe000, 0, 0};
+	f->reserved[0] = {0x8ffef800, 0x800, 0, 0};
+	f->reserved_count = 1;
+	panic_record_place(*f, 0x80200000, 0x400000);
+	CHECK(f->panic_record_pa == 0x8ffee000);
+	f = facts(0x400000);
+	panic_record_place(*f, 0x80000000, 0x400000); // no room
+	CHECK(f->panic_record_pa == 0);
+}
+
 KTEST_CASE(ram_span, beyond_span_dropped)
 {
 	// 2 GiB at 2 GiB, then 256 GiB from 64 GiB: Sv39's 128 GiB span from base 2 GiB keeps

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `qemu.dbg.panic-reset` (LLD-02.7 §8): a kernel trap's record outlives the warm reset, the next
+# boot prints it, with every line marked, and goes on to the first program. The control spoils one
+# byte of the record: it is not believed. virt-noext-4, without Zicbom and Svpbmt, keeps none.
+configs   virt-plic-1 virt-plic-4 virt-aia-8 virt-sv48-4
+kernel    debug
+bootfs    tests/qemu/manifests/init.manifest
+cmdline   kaos.test.only=init kaos.test.panic=once
+timeout   60
+reboot
+expect    ^PANIC KERNEL_TRAP core 0: kernel trap scause=0x0+f sepc=0xffffffff8[0-9a-f]+ stval=0xffffffff00000000
+expect    ^previous boot panicked: KERNEL_TRAP core 0 at [0-9]+ ns pc=0xffffffff8[0-9a-f]+ scause=0xf stval=0xffffffff00000000$   within 20
+expect    ^\| KaOS harts: up
+expect    ^\| PANIC KERNEL_TRAP core 0: kernel trap
+expect    ^init: files=2 refused=0 credited=1 selftest=ok$
+count     1 ^PANIC
+count     1 ^previous boot panicked
+control   spoilt cmdline+ kaos.test.spoil=1 because ^panic record corrupt, cleared$

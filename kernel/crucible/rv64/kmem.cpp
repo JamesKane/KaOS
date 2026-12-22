@@ -16,6 +16,7 @@
 #include "kworld.hpp"
 #include "sbi_early.hpp"
 
+#include <kaos/abi/ring.h>
 #include <kaos/memory/boot_alloc.hpp>
 #include <kaos/memory/buddy.hpp>
 #include <kaos/memory/frame_table.hpp>
@@ -200,32 +201,6 @@ sv::KRoot kernel_root()
 	return {image_pa(g_kernel_root), 3, g_upper_sealed};
 }
 
-[[noreturn]] void kpanic(const char* what, u64 a)
-{
-	sbi_early::puts("\r\nPANIC ");
-	sbi_early::puts(what);
-	sbi_early::puts(" ");
-	sbi_early::puthex(a);
-	sbi_early::puts("\r\n");
-	stop_others();
-	park_forever();
-}
-
-[[noreturn]] void kpanic3(const char* what, const char* file, u64 line, const char* detail)
-{
-	sbi_early::puts("\r\nPANIC ");
-	sbi_early::puts(what);
-	sbi_early::puts(" ");
-	sbi_early::puts(file);
-	sbi_early::puts(":");
-	sbi_early::puthex(line);
-	sbi_early::puts(" ");
-	sbi_early::puts(detail);
-	sbi_early::puts("\r\n");
-	stop_others();
-	park_forever();
-}
-
 u32 boot_alloc(u64 pages, u64 align)
 {
 	if (g_ba.closed()) {
@@ -323,6 +298,7 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 	g_dmap_pa_base = boot::apply_span(f, vm, report);
 	g_dmap_va_base = vm == 48 ? layout::DMAP_BASE_SV48 : layout::DMAP_BASE_SV39;
 	boot::check_initrd_overlap(f, load_pa, image_size);
+	boot::panic_record_place(f, load_pa, image_size);
 
 	// Step 6: the boot allocator over RAM minus everything in use.
 	mem::ByteRange ram[boot::MAX_RAM_RANGES];
@@ -376,6 +352,10 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 		boot::wipe_rng_seed(std::span<u8>(copy, f.dtb_size));
 		f.dtb_copy_pa = pa;
 	}
+
+	// The system log's pages (LLD-02.7 §4.10): the kernel's for good.
+	bm.log_pa = mem::pa_of(boot_alloc(KAOS_LOG_PAGES));
+	memset(phys_to_virt(bm.log_pa), 0, KAOS_LOG_PAGES * PAGE_SIZE);
 
 	// Step 8: the early window goes (LLD-01.1 §4.3).
 	g_kernel_root[layout::root_index(layout::KVA_EARLY)] = 0;

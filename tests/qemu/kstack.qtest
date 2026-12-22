@@ -8,6 +8,6 @@ configs   virt-base-1
 kernel    flaw
 timeout   30
 cmdline   kaos.test=kstack
-expect    ^PANIC kernel stack overflow sepc=0xffffffff8[0-9a-f]+ stval=0x[0-9a-f]+ core=0x0+$   within 10
+expect    ^PANIC KSTACK_OVERFLOW core 0: kernel stack overflow sepc=0xffffffff8[0-9a-f]+ stval=0x[0-9a-f]+$   within 10
 forbid    ^KAOS E[0-9]+
-control   flaw-5 cmdline+ kaos.flaw=5 because core=0x0\+\$' not seen within 10 s
+control   flaw-5 cmdline+ kaos.flaw=5 because KSTACK_OVERFLOW .* not seen within 10 s

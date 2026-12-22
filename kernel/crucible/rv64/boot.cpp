@@ -24,7 +24,7 @@
 #include "ktest_kernel.hpp"
 #include "kthreads.hpp"
 #include "objects.hpp"
-#include "sbi_early.hpp"
+#include "panic.hpp"
 #include "time.hpp"
 #include "trap_kernel.hpp"
 #include "trap_selftest.hpp"
@@ -107,17 +107,20 @@ const char* memory_selftest(const BootMemory& bm)
 namespace kaos::crucible {
 [[noreturn]] void boot_finish()
 {
-	first_program_prepare(g_facts, g_report);
+	first_program_prepare(g_facts, g_report, g_boot_memory.log_pa);
+	panic_booted();
 #if KAOS_DEBUG
 	char only[8] = "";
 	if (!test_option(g_facts, "kaos.test.only=", only, sizeof(only)) || only[0] != 'i') {
 		calls_selftest(g_facts); // before it: their code is in place at the instruction sync
 		vm_selftest(g_facts);
 		sched_selftest(g_facts); // the last of the three starts the first program
+		stuck_report_arm(g_facts.opt.watchdog_s);
 		KernelPlatform::schedule(0);
 	}
 #endif
 	first_program_start();
+	stuck_report_arm(g_facts.opt.watchdog_s);
 	KernelPlatform::schedule(0);
 }
 } // namespace kaos::crucible
@@ -131,10 +134,8 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 
 [[noreturn]] void __stack_chk_fail()
 {
-	sbi_early::puts("\r\nPANIC stack smashed pc=");
-	sbi_early::puthex(reinterpret_cast<uptr>(__builtin_return_address(0)));
-	sbi_early::puts("\r\n");
-	park_forever();
+	const auto pc = reinterpret_cast<uptr>(__builtin_return_address(0));
+	panic(PanicReason::Invariant, {.pc = pc}, nullptr, "stack smashed pc=0x%016llx", ull(pc));
 }
 
 [[noreturn]] void kernel_main(u64 boot_hart, u64 dtb_pa, u64 load_pa)
@@ -170,11 +171,13 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 	g_facts.dtb_pa = dtb_pa;
 	g_facts.dtb_size = dtb_size;
 	kaos::boot::parse_options(kstd::StrView(g_facts.cmdline, g_facts.cmdline_len), g_facts.opt);
+	panic_options(g_facts.opt);
 
 	// Steps 4 to 9.
 	const u64 image_size =
 	    u64(reinterpret_cast<uptr>(__image_end) - reinterpret_cast<uptr>(__image_start));
 	const BootMemory& bm = g_boot_memory = boot_memory(g_facts, load_pa, image_size, &g_report);
+	console::log_init(phys_to_virt(bm.log_pa));
 	const u32 copy_magic =
 	    __builtin_bswap32(*reinterpret_cast<const volatile u32*>(dmap_va(g_facts.dtb_copy_pa)));
 	console::printf("KaOS memory: %s dmap=0x%016llx dmap_pa=0x%016llx ranges=0x%016llx "
@@ -212,6 +215,7 @@ namespace {
 	trap_init(g_core0);
 	const HartProbe probe = hart_probe(g_facts, g_facts.boot_index);
 	cache::set_facts(probe.cache);
+	panic_record_boot_check(g_facts, g_report);
 	set_vlenb(probe.vlenb);
 	timer_choose(probe.sstc);
 	timer_init(g_facts.timebase_hz);
@@ -246,6 +250,7 @@ namespace {
 	boot_image_claim(g_facts, bm, g_report); // step 15's second half
 	support_alloc();
 	harts_start(g_facts, probe, bm.load_pa, bm.image_size, g_report);
+	panic_selftest(g_facts);
 	intc_selftest(g_facts);
 	shoot_selftest(g_facts, probe.asid_bits);
 	objects_selftest(g_facts);

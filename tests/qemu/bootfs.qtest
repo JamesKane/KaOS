@@ -19,5 +19,5 @@ forbid    ^PANIC
 forbid    ^KAOS E[0-9]+
 forbid    selftest=FAIL
 control   corrupt bootfs tests/qemu/manifests/text-corrupt.manifest because BOOTFS_INVALID BadChecksum
-control   no-init bootfs tests/qemu/manifests/text.manifest cmdline+ kaos.test.only=init because ^PANIC NO_INIT
+control   no-init bootfs tests/qemu/manifests/text.manifest cmdline+ kaos.test.only=init because ^PANIC INVARIANT core [0-9]+: NO_INIT
 control   writable-image kernel flaw cmdline+ kaos.test.only=init kaos.test.first=writable because ^init: wrong: bootfs$

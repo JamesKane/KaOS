@@ -8,6 +8,6 @@ configs   virt-plic-4
 kernel    flaw
 timeout   30
 cmdline   kaos.test=guard
-expect    ^PANIC kernel stack overflow sepc=0xffffffff8[0-9a-f]+ stval=0xffffffec00010[0-9a-f]{3} core=0x0+1$   within 20
+expect    ^PANIC KSTACK_OVERFLOW core 1: kernel stack overflow sepc=0xffffffff8[0-9a-f]+ stval=0xffffffec00010[0-9a-f]{3}$   within 20
 forbid    stval=0xffffffec0000
-control   guard-mapped cmdline+ kaos.flaw=9 because stval=0xffffffec0000f[0-9a-f]{3} core=0x0+1$
+control   guard-mapped cmdline+ kaos.flaw=9 because stval=0xffffffec0000f[0-9a-f]{3}$

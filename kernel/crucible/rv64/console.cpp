@@ -6,9 +6,13 @@
 
 #include "boot.hpp"
 #include "kmem.hpp"
+#include "kworld.hpp"
 #include "sbi.hpp"
 #include "sbi_early.hpp"
 #include "sv/space.hpp"
+#include "time.hpp"
+
+#include <debug/log_ring.hpp>
 
 namespace kaos::crucible::console {
 
@@ -24,6 +28,11 @@ constinit Sink g_sink = Sink::Legacy;
 constinit uptr g_uart = 0;
 constinit u8 g_shift = 0, g_width = 1;
 constinit u32 g_lock = 0;
+// The system log (LLD-02.7 §4.10), under the console lock. What is written before its pages exist
+// waits in the image.
+constinit core::debug::LogRing<KernelWorld> g_log{};
+constinit char g_early_log[1024];
+constinit u32 g_early_used = 0;
 // DBCN takes a physical address: lines are copied here (in the image, whose PA is fixed).
 alignas(64) constinit char g_dbcn_buf[256];
 
@@ -48,6 +57,22 @@ void uart_putc(char c)
 	for (u32 spin = 0; !(uart_reg(UART_LSR) & LSR_THRE) && spin < (1u << 20); spin++) {
 	}
 	uart_put(UART_THR, u8(c));
+}
+
+void uart_write(const char* s, u32 n)
+{
+	for (u32 i = 0; i < n; i++) {
+		if (s[i] == '\n') {
+			uart_putc('\r');
+		}
+		uart_putc(s[i]);
+	}
+}
+void legacy_write(const char* s, u32 n)
+{
+	for (u32 i = 0; i < n; i++) {
+		sbi_early::putc(s[i]);
+	}
 }
 
 void dbcn_write(const char* s, u32 n)
@@ -89,26 +114,31 @@ void unlock()
 	__atomic_store_n(&g_lock, 0, __ATOMIC_RELEASE);
 }
 
+void log_append(const char* s, u32 n)
+{
+	if (g_log) {
+		g_log.append(u32(this_core().index), core_clock().now(), s, n);
+		return;
+	}
+	for (u32 i = 0; i < n && g_early_used < sizeof(g_early_log); i++) {
+		g_early_log[g_early_used++] = s[i];
+	}
+}
+
 void write_locked(const char* s, u32 n)
 {
+	log_append(s, n);
 	switch (g_sink) {
 	case Sink::None:
 		return;
 	case Sink::Uart:
-		for (u32 i = 0; i < n; i++) {
-			if (s[i] == '\n') {
-				uart_putc('\r');
-			}
-			uart_putc(s[i]);
-		}
+		uart_write(s, n);
 		return;
 	case Sink::Dbcn:
 		dbcn_write(s, n);
 		return;
 	case Sink::Legacy:
-		for (u32 i = 0; i < n; i++) {
-			sbi_early::putc(s[i]);
-		}
+		legacy_write(s, n);
 		return;
 	}
 }
@@ -197,6 +227,36 @@ void write(const char* s, u32 n)
 	lock();
 	write_locked(s, n);
 	unlock();
+}
+
+void log_init(void* pages)
+{
+	lock();
+	g_log = core::debug::LogRing<KernelWorld>(pages);
+	log_append(g_early_log, g_early_used);
+	unlock();
+}
+
+void panic_write(const char* s, u32 n)
+{
+	log_append(s, n);
+	if (g_sbi.dbcn) {
+		dbcn_write(s, n);
+	} else if (g_uart != 0) {
+		uart_write(s, n);
+	} else {
+		legacy_write(s, n);
+	}
+}
+
+u32 log_tail(char* out, u32 cap)
+{
+	return g_log ? g_log.tail(out, cap) : 0;
+}
+
+void puthex(u64 v)
+{
+	printf("0x%016llx", static_cast<unsigned long long>(v));
 }
 
 void puts(const char* s)

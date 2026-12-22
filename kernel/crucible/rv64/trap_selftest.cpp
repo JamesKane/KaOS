@@ -16,7 +16,6 @@
 #include "kmem.hpp"
 #include "kspace.hpp"
 #include "kthreads.hpp"
-#include "sbi_early.hpp"
 #include "time.hpp"
 #include "trap_kernel.hpp"
 #include "utest_layout.h"
@@ -77,11 +76,11 @@ u64 uva(const char* label)
 
 [[noreturn]] void fail(const char* what, u64 v)
 {
-	sbi_early::puts("\r\nKaOS trap: selftest=FAIL ");
-	sbi_early::puts(what);
-	sbi_early::puts(" ");
-	sbi_early::puthex(v);
-	sbi_early::puts("\r\n");
+	console::puts("\nKaOS trap: selftest=FAIL ");
+	console::puts(what);
+	console::puts(" ");
+	console::puthex(v);
+	console::puts("\n");
 	park_forever();
 }
 void expect(bool ok, const char* what, u64 v)
@@ -126,8 +125,8 @@ void expect_fault(const Cause& cause, const Frame& f, FaultKind k, const char* a
 
 void print_bool(const char* k, bool v)
 {
-	sbi_early::puts(k);
-	sbi_early::puts(v ? "1" : "0");
+	console::puts(k);
+	console::puts(v ? "1" : "0");
 }
 
 // LLD-01.5 on the hardware: the tables translate, a second space under its own ASID sees its own
@@ -169,16 +168,16 @@ void space_checks()
 	const CopyResult f = user_load_u32(UTEST_DATA, &got);
 	expect(f.status == 1 && f.address == UTEST_DATA, "unmap-fault", f.status);
 
-	sbi_early::puts("KaOS space: asid_bits=");
-	sbi_early::puthex(g_tlb.asid_bits());
-	sbi_early::puts(g_tlb.flush_mode() ? " mode=flush" : " mode=asid");
-	sbi_early::puts(" asid=");
-	sbi_early::puthex(g_space.asid);
-	sbi_early::puts(" asid2=");
-	sbi_early::puthex(g_space2.asid);
-	sbi_early::puts(" tables=");
-	sbi_early::puthex(g_space.tables);
-	sbi_early::puts(" switch=ok unmap=ok\r\n");
+	console::puts("KaOS space: asid_bits=");
+	console::puthex(g_tlb.asid_bits());
+	console::puts(g_tlb.flush_mode() ? " mode=flush" : " mode=asid");
+	console::puts(" asid=");
+	console::puthex(g_space.asid);
+	console::puts(" asid2=");
+	console::puthex(g_space2.asid);
+	console::puts(" tables=");
+	console::puthex(g_space.tables);
+	console::puts(" switch=ok unmap=ok\n");
 }
 
 void create(object::Status s, const char* what)
@@ -286,18 +285,18 @@ void end_threads()
 	expect(guarded_ebreak() == (1u | (3u << 8)), "guard", 0);
 	space_checks();
 
-	sbi_early::puts("KaOS trap: user=ok fp=ok vec=");
-	sbi_early::puts(g_has_v ? "ok" : "none");
-	sbi_early::puts(" copy=ok guard=ok vlenb=");
-	sbi_early::puthex(g_vlenb);
-	sbi_early::puts(" cbom=");
-	sbi_early::puthex(g_cache.cbom_block);
-	sbi_early::puts(" cboz=");
-	sbi_early::puthex(g_cache.cboz_block);
+	console::puts("KaOS trap: user=ok fp=ok vec=");
+	console::puts(g_has_v ? "ok" : "none");
+	console::puts(" copy=ok guard=ok vlenb=");
+	console::puthex(g_vlenb);
+	console::puts(" cbom=");
+	console::puthex(g_cache.cbom_block);
+	console::puts(" cboz=");
+	console::puthex(g_cache.cboz_block);
 	print_bool(" ucbo=", g_cache.user_clean_flush);
 	print_bool("", g_cache.user_zero);
 	print_bool(" svpbmt=", g_cache.svpbmt);
-	sbi_early::puts(" selftest=ok\r\n");
+	console::puts(" selftest=ok\n");
 	end_threads();
 	set_trap_tap(nullptr);
 	boot_finish();

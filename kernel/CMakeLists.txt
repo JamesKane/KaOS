@@ -28,6 +28,8 @@ set(KAOS_KERNEL_SOURCES
   ${R}/harts.cpp
   ${R}/intc.cpp
   ${R}/objects.cpp
+  ${R}/panic.cpp
+  ${R}/stuck.cpp
   ${R}/kthreads.cpp
   ${R}/support.cpp
   ${R}/sched_selftest.cpp

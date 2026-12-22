@@ -3,8 +3,8 @@
 //
 // The kernel's console (HLD-01 §4.11; LLD-01.1 §4.6 steps 1 and 10): SBI DBCN when the firmware
 // has it, else the legacy console_putchar, until step 10 moves the console to the stdout-path
-// UART mapped in KVA_DEVICE. Whole lines go out under the console lock. The panic path keeps
-// using sbi_early directly (HLD-01 §4.11's last row).
+// UART mapped in KVA_DEVICE. Whole lines go out under the console lock, and every byte also into
+// the system log (LLD-02.7 §4.10), whatever the console is. A panic takes no lock.
 #pragma once
 
 #include "facts/facts.hpp"
@@ -36,7 +36,15 @@ void uart_thre_irq(bool on);
 
 void write(const char* s, u32 n);
 void puts(const char* s);
+void puthex(u64 v);
 [[gnu::format(printf, 1, 2)]] void printf(const char* fmt, ...);
+// The system log's KAOS_LOG_PAGES zeroed pages, once they exist: what was written so far goes in.
+void log_init(void* pages);
+// A panic's: to SBI DBCN if there is one, else to the UART itself (HLD-01 §4.11's last row), and to
+// the log. No lock: every other core has stopped.
+void panic_write(const char* s, u32 n);
+u32 log_tail(char* out, u32 cap); // the log's end, whole records; its length
+
 // A Report::summary sink: one line, plus the newline.
 void line_sink(const char* line, u32 len, void* ctx);
 

@@ -38,6 +38,7 @@ constinit Plic g_plic{};
 constinit LineSlot g_lines[PLIC_MAX_SOURCES + 1]{};
 constinit u64 g_line_table_lock = 0;
 constinit bool g_ipi_ready = false;
+constinit u64 g_stopped = 0; // cores that have obeyed a Stop
 
 #if KAOS_DEBUG
 constinit bool g_flaw_no_mask = false; // intc_selftest's control
@@ -159,11 +160,7 @@ struct KernelIntcPlatform {
 		}
 #endif
 	}
-	[[noreturn]] void stop_core()
-	{
-		asm volatile("csrw sie, zero");
-		park_forever();
-	}
+	[[noreturn]] void stop_core() { stop_this_core(); }
 };
 
 constinit KernelIntcPlatform g_platform{};
@@ -257,6 +254,13 @@ void poll_stop()
 	}
 }
 
+[[noreturn]] void stop_this_core()
+{
+	asm volatile("csrw sie, zero");
+	__atomic_fetch_or(&g_stopped, u64(1) << this_core().index, __ATOMIC_RELEASE);
+	park_forever();
+}
+
 void stop_others()
 {
 	static constinit u32 once = 0;
@@ -271,6 +275,11 @@ void stop_others()
 	}
 	full_fence();
 	(void)sbi_ipi(others); // best effort: this core is already panicking
+	const u64 until = core_clock().now() + 1'000'000;
+	while ((__atomic_load_n(&g_stopped, __ATOMIC_ACQUIRE) & others) != others &&
+	       core_clock().now() < until) {
+		cpu_relax();
+	}
 }
 
 #if KAOS_DEBUG

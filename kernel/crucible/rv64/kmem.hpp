@@ -48,7 +48,9 @@ void zero_page(void* p);
 // The kernel's root for sv:: (Sv39: g_kernel_root; Sv48: the L3 root over it).
 sv::KRoot kernel_root();
 
+// panic.cpp's, for a check that failed: BOOT until the first program runs, then INVARIANT.
 [[noreturn]] void kpanic(const char* what, u64 a);
+// ASSERT.
 [[noreturn]] void kpanic3(const char* what, const char* file, u64 line, const char* detail);
 
 // What steps 4-9 did, for the boot line and the self-test.
@@ -58,6 +60,7 @@ struct BootMemory {
 	u64 window_slots; // of them, reached through the boot window before the direct map
 	u64 dmap_bytes;   // mapped by the direct map
 	u32 dmap_ranges;
+	u64 log_pa;     // the system log's KAOS_LOG_PAGES
 	u64 boot_pages; // frames the boot allocator handed out
 	u64 frames_total, frames_free;
 };

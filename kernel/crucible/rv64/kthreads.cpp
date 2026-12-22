@@ -236,7 +236,7 @@ void KernelPlatform::write_exit_word(ThreadSlot& t)
 	}
 }
 
-// Whole, or not at all: the text is here before any of it goes out. The log ring is M10.panic's.
+// Whole, or not at all: the text is here before any of it goes out.
 u32 KernelPlatform::log_write(u64 va, u64 n)
 {
 	const u32 p = frame_alloc(false);

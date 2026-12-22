@@ -13,4 +13,4 @@ expect    kaos\.arena\.nosuch=1$
 expect    ^KTEST mm/accounting PASS
 expect    ^KaOS objects: cores=1 .* selftest=ok$
 forbid    ^PANIC
-control   over-two-percent cmdline+ kaos.arena.badge=1000000 because ^PANIC ARENAS_OVER_2_PERCENT
+control   over-two-percent cmdline+ kaos.arena.badge=1000000 because ^PANIC BOOT core 0: ARENAS_OVER_2_PERCENT
