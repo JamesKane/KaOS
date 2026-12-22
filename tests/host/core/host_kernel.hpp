@@ -258,6 +258,7 @@ class HostKernel
 		{
 			core::publish_utc<World>(g->support_page, s, ns, g->m.time_now());
 		}
+		static void stream_over(uint64_t, bool) {}
 		static bool stream_facts(uint64_t device_id, core::hw::Reach& reach)
 		{
 			reach = g->reach;

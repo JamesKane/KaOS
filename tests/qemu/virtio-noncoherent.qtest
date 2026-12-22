@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# virtio.qtest with the random-number source (65544: its transport's page) taken for a device that the
+# caches do not see (LLD-01.3 §8.4). QEMU has no caches, so what is checked is the maintenance itself,
+# which the debug kernel counts in blocks of 64 bytes from the stream's start to its end:
+#   cleaned  the queue's 512 bytes before each of 5 requests: 5 x 8
+#   flushed  the queue's two pages and four more, attached and detached: 2 x 6 x 64; the 256 bytes
+#            asked for, before and after each of 4 requests: 4 x 2 x 4; the used ring after each of 5:
+#            5 x 2
+# The control's kernel cleans nothing.
+configs   virt-plic-4 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/virtio.manifest
+extra     -device virtio-rng-device
+disk      64
+cmdline   kaos.test.only=init
+cmdline   kaos.lease_quiesce_ms=50
+cmdline   kaos.test.noncoherent=65544
+timeout   60
+expect    ^KaOS handover: device=65544 cleaned=40 flushed=810$
+expect    ^KaOS handover: device=65544 cleaned=40 flushed=810$
+expect    ^virtio: reads=2000 selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+forbid    cleaned=0
+control   no-cleans cmdline+ kaos.test.cleans=none because forbid 'cleaned=0' matched

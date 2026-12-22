@@ -25,6 +25,10 @@ constinit u32 g_utc_lock = 0;
 void hw_init(const boot::BootFacts& f)
 {
 	g_hw_facts = &f;
+#if KAOS_DEBUG
+	char v[8] = "";
+	cache::skip_cleans(test_option(f, "kaos.test.cleans=", v, sizeof(v)) && v[0] == 'n');
+#endif
 }
 
 bool KernelPlatform::svpbmt()
@@ -60,6 +64,21 @@ bool KernelPlatform::stream_facts(u64 device_id, core::hw::Reach& reach)
 	(void)device_id;
 #endif
 	return cache::facts().coherent_dma;
+}
+// §8.4 of LLD-01.3: what was maintained for a device the caches do not see, from its stream's start
+// to its end. A test knows how much that must be.
+void KernelPlatform::stream_over(u64 device_id, bool coherent)
+{
+#if KAOS_DEBUG
+	if (!coherent) {
+		const cache::Done d = cache::done();
+		console::printf("KaOS handover: device=%lu cleaned=%lu flushed=%lu\n", device_id, d.cleaned,
+		                d.flushed);
+	}
+#else
+	(void)device_id;
+	(void)coherent;
+#endif
 }
 bool KernelPlatform::system_reset_works()
 {

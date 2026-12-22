@@ -189,6 +189,7 @@ template <class M, bool kUserCores> struct HwPlatform : Platform<M> {
 	}
 	static uint64_t lease_quiesce_ns() { return 1000; }
 	static void platform_fb(kaos_platform_fb&) {}
+	static void stream_over(uint64_t, bool) {}
 	static bool stream_facts(uint64_t, hw::Reach& r)
 	{
 		r = {.nwin = 1, .reserved = 0, .win = {{0, ~uint64_t{0}, 0}, {}}};

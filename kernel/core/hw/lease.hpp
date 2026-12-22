@@ -43,6 +43,8 @@ concept HwPlatform = wait::WaitPlatform<P> && vm::VmPlatform<P> &&
 	                     { P::platform_fb(fb) } -> std::same_as<void>;
 	                     // What the device `gen` gets at; whether the caches see what it does.
 	                     { P::stream_facts(gen, reach) } -> std::same_as<bool>;
+	                     // Its last attachment is over: for a test's record of the handovers.
+	                     { P::stream_over(gen, true) } -> std::same_as<void>;
 	                     // Resets the machine or turns it off; returns only if the firmware
 	                     // refuses.
 	                     { P::system_reset_works() } -> std::same_as<bool>;
@@ -788,6 +790,7 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		if (!Attached::teardown_step(stream_of(o))) {
 			return false;
 		}
+		P::stream_over(stream_of(o).device_id, Attached::coherent(stream_of(o)));
 		derived_gone(o);
 		return true;
 	}

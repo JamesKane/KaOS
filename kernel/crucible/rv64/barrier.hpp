@@ -115,6 +115,15 @@ void flush(const void* p, std::size_t n);
 void zero_frame(void* frame);
 const CacheFacts& facts();
 void set_facts(const CacheFacts& f);
+#if KAOS_DEBUG
+// The blocks cleaned and flushed since the last call, for a test of what a device was handed; and
+// that test's control, a kernel that cleans nothing.
+struct Done {
+	std::uint64_t cleaned, flushed;
+};
+Done done();
+void skip_cleans(bool skip);
+#endif
 
 // One CMO on the block containing `a`.
 [[gnu::always_inline]] inline void cbo_clean(std::uintptr_t a)

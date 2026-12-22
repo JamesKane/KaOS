@@ -152,7 +152,7 @@ ticked.
 | [x] | M9.streams | Direct streams, per-frame loans, the DMA handover | L | M9.leases, M6.faults | LLD-02.6, LLD-01.3 |
 | [x] | M9.traps | Hardware traps | S | M9.leases, M9.facts, M10.panic | LLD-02.6 |
 | [x] | M9.models | `hw.*` models H-3 to H-6 | M | M9.leases, B.model, M9.streams | LLD-02.6 §8.2 |
-| [ ] | M9.virtio | A virtio test driver in user space | M | M9.streams, M8.rings, M9.aia | HLD-02 §4.9 |
+| [x] | M9.virtio | A virtio test driver in user space | M | M9.streams, M8.rings, M9.aia | HLD-02 §4.9 |
 | [ ] | M9.done | **M9: a user-space driver works** | gate | M9.aia, M9.traps, M9.models, M9.virtio | HLD-02 §4.9 |
 
 ### M10: Debug
@@ -295,7 +295,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-7 | closed | M2.barriers | The support page's `dma_fence`, `user_cbo`, `cbom_block` and `cboz_block` words (LLD-01.3 §2.5) | M5.calls |
 | D-8 | closed | M2.barriers | The probe tests on QEMU with `zicbom`, `zicboz`, `svpbmt` on and off, U-mode `cbo.inval` faulting and `cbo.clean` per `user_cbo` (LLD-01.3 §8.6). Done: `init.qtest` and the `probe-*` tests (LLD-01.3 §8.6) | M5.first |
 | D-9 | closed | M2.barriers | Crucible-Host's cache operations go to a hook with a simple log; LLD-01.8's recorder and DMA model replace it, and the cache-model test of LLD-01.3 §8.4 runs against them. Done: the recorder and `DmaModel` replaced the hook; the Stream and libdriver half of §8.4 is D-10's | M2.host |
-| D-10 | open | M2.barriers | The non-coherent virtio handover recorder and its QEMU test (LLD-01.3 §8.4) | M9.virtio |
+| D-10 | closed | M2.barriers | The non-coherent virtio handover recorder and its QEMU test (LLD-01.3 §8.4) | M9.virtio |
 | D-11 | open | M2.barriers | The K1 board tests: PDMA copy and the weaker fence (LLD-01.3 §8.4, Q-LLD-01.3.1), and the litmus runner's board results | P2.k1 |
 | D-12 | closed | M2.barriers | Instruction-fetch sync across harts: the shootdown's `ICACHE` flag, `mem SYNC_ICACHE`, and the cross-hart code patch test (LLD-01.3 §4.9, §8.5) | M6.faults |
 | D-13 | closed | M2.barriers | Rule A-2 (every atomic names its order, no `seq_cst`) at the source level: the clang-tidy check `kaos-atomic-explicit-order` (LLD-01.3 §4.4) | B.checks |
@@ -351,7 +351,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-63 | closed | M2.trap | The two-core lazy-restore test: a thread migrating A → B → A with an FP change on B sees it on A (LLD-01.2 §8); needs placement. Done: `sched.qtest`, with its control (LLD-02.5 §5.2) | M5.sched |
 | D-64 | closed | M3.plic | `ipi_all_pairs` on `aia=aplic-imsic`: IPIs through the IMSIC (`IMSIC_SETEIPNUM_LE`, LLD-01.4 §4.6.1, §8) | M9.aia |
 | D-65 | closed | M3.plic | `intc_destroy_race`: destroying a `Line` while it fires leaks no pin (LLD-01.4 §8); needs `Line` objects | M9.leases |
-| D-66 | open | M3.plic | `intc_virtio_qemu`: a user-space virtio-blk test driver's interrupts (LLD-01.4 §8) | M9.virtio |
+| D-66 | closed | M3.plic | `intc_virtio_qemu`: a user-space virtio-blk test driver's interrupts (LLD-01.4 §8) | M9.virtio |
 | D-67 | closed | M5.sched | `qemu.sched.realtime-denied` (`sched_create` at priority 200 without the right, LLD-02.5 §8): a user call | M5.calls |
 | D-68 | closed | M5.sched | `qemu.sched.exit-word`: `wait_for_thread` returns for an exit and for a kill (LLD-02.5 §8); exit wakes `addr_wait` waiters. Done: `qemu.addr`, `addr_test` `exit_word` | M8.addr |
 | D-69 | closed | M5.reclaim | The reclaim thread's guaranteed budget, 5 % of the core per 10 ms (LLD-02.3 §4.7, LLD-02.5 §4.8) | M11.budgets |

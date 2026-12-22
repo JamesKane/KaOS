@@ -11,7 +11,23 @@ namespace kaos::crucible::cache {
 
 namespace {
 constinit CacheFacts g_facts{};
+#if KAOS_DEBUG
+constinit Done g_done{};
+constinit bool g_no_cleans = false; // the recorder's control
+#endif
+} // namespace
+
+#if KAOS_DEBUG
+Done done()
+{
+	return {__atomic_exchange_n(&g_done.cleaned, 0, __ATOMIC_RELAXED),
+	        __atomic_exchange_n(&g_done.flushed, 0, __ATOMIC_RELAXED)};
 }
+void skip_cleans(bool skip)
+{
+	g_no_cleans = skip;
+}
+#endif
 
 const CacheFacts& facts()
 {
@@ -27,15 +43,34 @@ void set_facts(const CacheFacts& f)
 // any buffer reaches here (§4.8), and coherent DMA needs no maintenance.
 void clean(const void* p, std::size_t n)
 {
+#if KAOS_DEBUG
+	if (g_no_cleans) {
+		return;
+	}
+	const auto one = [](std::uintptr_t a) {
+		__atomic_fetch_add(&g_done.cleaned, 1, __ATOMIC_RELAXED);
+		cbo_clean(a);
+	};
+#else
+	constexpr auto one = cbo_clean;
+#endif
 	if (g_facts.cbom_block != 0) {
-		for_each_block(p, n, g_facts.cbom_block, cbo_clean);
+		for_each_block(p, n, g_facts.cbom_block, one);
 	}
 }
 
 void flush(const void* p, std::size_t n)
 {
+#if KAOS_DEBUG
+	const auto one = [](std::uintptr_t a) {
+		__atomic_fetch_add(&g_done.flushed, 1, __ATOMIC_RELAXED);
+		cbo_flush(a);
+	};
+#else
+	constexpr auto one = cbo_flush;
+#endif
 	if (g_facts.cbom_block != 0) {
-		for_each_block(p, n, g_facts.cbom_block, cbo_flush);
+		for_each_block(p, n, g_facts.cbom_block, one);
 	}
 }
 

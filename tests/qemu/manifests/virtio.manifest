@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A driver of QEMU's virtio devices, and a domain it grants a line to.
+file system/init             files/virtio      exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/test/virtiopeer  files/virtiopeer  exec type=application/x-vnd.kaos-elf-executable
