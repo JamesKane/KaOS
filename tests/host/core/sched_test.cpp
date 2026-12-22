@@ -479,6 +479,20 @@ KAOS_HOST_TEST(sched, budget, MachineBuilder::qemu_virt().cores(3))
 	CHECK(before > 950 * kMs);
 }
 
+// Ten slices of 1 ms a period, each seen to end up to 0.7 ms late: only the last one's lateness is
+// not paid for.
+KAOS_HOST_TEST(sched, budget_overrun, MachineBuilder::qemu_virt().cores(1))
+{
+	Rig r(m, 1);
+	m.set_user_step(850'000);
+	ThreadSlot& t = r.spinner(r.context(config(KAOS_SCHED_FIXED, 100, 10 * kMs, 100 * kMs, kMs)));
+	r.start(t);
+	CHECK(r.run_for(10'000 * kMs));
+	const uint64_t ran = Sched::cpu_time(t);
+	CHECK(ran >= 1000 * kMs);
+	CHECK_MSG(ran <= 1100 * kMs, "the slices' late ends were free");
+}
+
 // §4.3: a slice that spans a refill gives nothing to the new period.
 KTEST_CASE(sched, budget_epoch)
 {

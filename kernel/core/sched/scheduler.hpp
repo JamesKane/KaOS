@@ -701,6 +701,11 @@ template <SchedPlatform P> class Scheduler
 #else
 	static constexpr bool kFlawLag = false;
 #endif
+#ifdef KAOS_SCHED_FLAW_OVERRUN
+	static constexpr bool kFlawFreeOverrun = true;
+#else
+	static constexpr bool kFlawFreeOverrun = false;
+#endif
 #ifdef KAOS_SCHED_FLAW_IDLE
 	static constexpr bool kFlawIdle = true;
 #else
@@ -979,6 +984,9 @@ template <SchedPlatform P> class Scheduler
 		if (used < slice) {
 			budget_give_back<W>(&Threads::context_at(t.sched).budget, t.slice_epoch_left >> 48,
 			                    slice - used);
+		} else if (slice != 0 && !kFlawFreeOverrun) {
+			budget_charge<W>(&Threads::context_at(t.sched).budget, t.slice_epoch_left >> 48,
+			                 used - slice);
 		}
 		t.slice_epoch_left = 0;
 	}

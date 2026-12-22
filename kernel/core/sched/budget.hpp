@@ -48,6 +48,19 @@ template <sync::BitWorld W> void budget_give_back(uint64_t* word, uint64_t epoch
 	}
 }
 
+// What a slice ran past its end, for the timer came late: off what is left of its period.
+template <sync::BitWorld W> void budget_charge(uint64_t* word, uint64_t epoch, uint64_t over)
+{
+	for (;;) {
+		const uint64_t w = W::load(word, sync::Order::relaxed);
+		const uint64_t left = w & kBudgetLeft;
+		const uint64_t s = left < over ? left : over;
+		if (w >> 48 != epoch || s == 0 || W::cas(word, w, w - s, sync::Order::relaxed)) {
+			return;
+		}
+	}
+}
+
 // Under the context lock: a new epoch with a full budget. Nothing carries over.
 template <sync::BitWorld W> void budget_refill(uint64_t* word, uint64_t budget_ns)
 {

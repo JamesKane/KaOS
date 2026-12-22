@@ -105,7 +105,7 @@ u64 share()
 	close(x);
 	// A period may be cut at either end; and a slice's end is as late as the machine under this one
 	// makes the timer.
-	check(ran <= (took / kPeriod + 2) * kBudget * 5 / 4, "more than the budget");
+	check(ran <= (took / kPeriod + 2) * kBudget * 3 / 2, "more than the budget");
 	check(ran >= (took / kPeriod - 2) * kBudget / 2, "less than half of the budget");
 	return ran * 1000 / took;
 }

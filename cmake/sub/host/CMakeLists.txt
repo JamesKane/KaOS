@@ -705,6 +705,7 @@ foreach(c "recolour;KAOS_RB_FLAW_NO_RECOLOUR;rbtree;reference;reference FAIL .*d
           "weight;KAOS_SCHED_FLAW_WEIGHT;sched;ts_share;the shares are not 1 : 2"
           "lag;KAOS_SCHED_FLAW_LAG;sched;sleeper_bound;the sleeper took more than its bonus"
           "epoch;KAOS_SCHED_FLAW_EPOCH;sched;budget_epoch;a slice of the old period added to the new budget"
+          "overrun;KAOS_SCHED_FLAW_OVERRUN;sched;budget_overrun;late ends were free"
           "reclaim-starves;KAOS_SCHED_FLAW_RECLAIM_STARVES;sched;reclaim_guaranteed;the reclaim thread never ran"
           "idle;KAOS_SCHED_FLAW_IDLE;threaded;ping_pong_pinned;a core sleeps with a thread to run"
           "on-core;KAOS_SCHED_FLAW_ON_CORE;threaded;ping_pong_free;a thread ran before its last core had saved it")
