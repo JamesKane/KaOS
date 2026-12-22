@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A first program whose children fill large memories all at once.
+file system/init           files/storm      exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/test/stormer   files/stormer    exec type=application/x-vnd.kaos-elf-executable
