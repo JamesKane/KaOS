@@ -89,6 +89,8 @@ struct SchedFlaws {
 	bool stop_unsettled = false;     // a stop that finds a thread on its way to sleep leaves it to
 	bool resume_blind = false;       // a resume releases without a look at the count
 	bool kill_leaves_parked = false; // a kill does not end a park
+	bool stop_ends_calls = false;    // a stop ends a call that will be answered
+	bool rewind_blind = false;       // a stop ends a park as it ends a wait, and rewinds it again
 };
 template <class W> consteval SchedFlaws sched_flaws_of()
 {
@@ -633,7 +635,7 @@ template <SchedPlatform P> class Scheduler
 				const uint64_t ref = W::load(&wait_record(t).blocked_ref, Order::acquire);
 				if (ref != 0) { // else the wait has ended
 					if (auto* expire = queue_ops(uint8_t(ref >> 56)).expire) {
-						expire(t, due[i].serial);
+						expire(t, ref, due[i].serial);
 					}
 				}
 			}
@@ -1161,7 +1163,8 @@ template <SchedPlatform P> class Scheduler
 	// stopped one makes its call again when it is resumed.
 	static void end_sleep(ThreadSlot& t, Ends ends)
 	{
-		if (!end_wait(t, ends)) {
+		const bool any = kFlaws.stop_ends_calls && Threads::state(t) != State::Parked;
+		if (!end_wait(t, any ? Ends::Any : ends)) {
 			return;
 		}
 		if (ends == Ends::Restartable) { // on no queue: nobody else looks at its frame
@@ -1191,7 +1194,7 @@ template <SchedPlatform P> class Scheduler
 			return false;
 		}
 		auto* unlink = queue_ops(uint8_t(ref >> 56)).unlink;
-		return unlink != nullptr && unlink(t, ends);
+		return unlink != nullptr && unlink(t, ref, ends);
 	}
 
 	// A picked thread with a stop pending. False: it runs on, or to its end. On true the caller
@@ -1218,10 +1221,12 @@ template <SchedPlatform P> class Scheduler
 		return true;
 	}
 	// QueueOps, of the one place where a thread is parked.
-	static bool unpark_dying(ThreadSlot& t, Ends ends)
+	static bool unpark_dying(ThreadSlot& t, uint64_t /*ref*/, Ends ends)
 	{
 		const Guard g(&t.lock, obj::kRankObject);
-		return ends == Ends::Any && !kFlaws.kill_leaves_parked && unpark(t);
+		return (ends == Ends::Any ? !kFlaws.kill_leaves_parked
+		                          : kFlaws.rewind_blind && t.stop_count > 1) &&
+		       unpark(t);
 	}
 
 	// The end, on its core (§4.10). The slot may be gone when this returns.

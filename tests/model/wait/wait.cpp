@@ -625,15 +625,17 @@ template <class W> Result wake_all_steps()
 			(void)T::Addr::wait(thread(i + 3), domain(1), kVa[i], 0, 0);
 		}
 	};
-	m.threads = {[] { woken = addr_wake<W>(); },
-	             [] {
-		             ThreadSlot& t =
-		                 thread(5); // a waiter for the other word, which a step stops at
-		             killed = T::S::queues[sched::kQueueAddress].unlink(t, sched::Ends::Any);
-		             if (killed) {
-			             T::S::wake(t);
-		             }
-	             }};
+	m.threads = {
+	    [] { woken = addr_wake<W>(); },
+	    [] {
+		    ThreadSlot& t = thread(5); // a waiter for the other word, which a step stops at
+		    const uint64_t ref = W::load(&sched::wait_record(t).blocked_ref, Order::acquire);
+		    killed =
+		        ref != 0 && T::S::queues[sched::kQueueAddress].unlink(t, ref, sched::Ends::Any);
+		    if (killed) {
+			    T::S::wake(t);
+		    }
+	    }};
 	m.final = [](std::span<const bool> done, std::span<const std::int64_t> c) -> Why {
 		if (Why y = unfinished(done)) {
 			return y;

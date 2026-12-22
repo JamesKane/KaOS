@@ -741,12 +741,8 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 
 	// Takes `t` off the queue it is on, if it is there still and that is wait `serial`, if one is
 	// given. A dead object's slot is not reused before its queue is empty.
-	static bool leave(ThreadSlot& t, const uint64_t* serial)
+	static bool leave(ThreadSlot& t, uint64_t ref, const uint64_t* serial)
 	{
-		const uint64_t ref = W::load(&sched::wait_record(t).blocked_ref, Order::acquire);
-		if (ref == 0) {
-			return false;
-		}
 		obj::ObjectHeader& o = k().header(uint8_t(ref >> 56), uint32_t(ref));
 		const auto there = [&] {
 			return W::load(&sched::wait_record(t).blocked_ref, Order::relaxed) == ref &&
@@ -778,10 +774,13 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 		return true;
 	}
 	// Every wait here can be made again.
-	static bool unlink(ThreadSlot& t, sched::Ends /*ends*/) { return leave(t, nullptr); }
-	static void expire(ThreadSlot& t, uint64_t serial)
+	static bool unlink(ThreadSlot& t, uint64_t ref, sched::Ends /*ends*/)
 	{
-		if (leave(t, &serial)) {
+		return leave(t, ref, nullptr);
+	}
+	static void expire(ThreadSlot& t, uint64_t ref, uint64_t serial)
+	{
+		if (leave(t, ref, &serial)) {
 			complete(t, KAOS_TIMED_OUT);
 			S::wake(t);
 		}

@@ -105,7 +105,7 @@ struct Rig {
 		Sched::wait_leave(t);
 		return true;
 	}
-	static void expire(ThreadSlot& t, uint64_t serial)
+	static void expire(ThreadSlot& t, uint64_t /*ref*/, uint64_t serial)
 	{
 		{
 			const obj::TicketGuard<HostKernel::World> g(&q_lock, obj::kRankObject);
@@ -117,7 +117,7 @@ struct Rig {
 		}
 		Sched::wake(t);
 	}
-	static bool unlink(ThreadSlot& t, core::sched::Ends /*ends*/)
+	static bool unlink(ThreadSlot& t, uint64_t /*ref*/, core::sched::Ends /*ends*/)
 	{
 		const obj::TicketGuard<HostKernel::World> g(&q_lock, obj::kRankObject);
 		return take(t);

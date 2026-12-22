@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <debug/debug.hpp>
 #include <ipc/ipc.hpp>
 #include <memory>
 #include <wait/addr.hpp>
@@ -51,6 +52,7 @@ constexpr uint32_t kReclaim = kThreads;         // counters: the threads', the r
 constexpr uint32_t kSaid = kReclaim + kThreads; // and one for the scenarios
 constexpr uint32_t kKicks = kSaid + 1;          // the cores', in a scenario of `Cores`
 constexpr uint32_t kCores = 2;
+constexpr uint32_t kMoved = kKicks + kCores; // for whoever polls
 constexpr uint64_t kFrameBytes = 4096;
 
 // ---- Memory
@@ -155,10 +157,18 @@ struct Flaws {
 	ipc::IpcFlaws ipc{};
 	sched::SchedFlaws sched{};
 	obj::LifeFlaws life{};
+	kaos::core::debug::DebugFlaws debug{};
 	bool space_unlocked = false; // an address is translated, and its space let go
 	bool serial_kept = false;    // a queue's join and leave do not count as new waits
 };
 
+struct Pollers {
+	uint32_t waiting, moves; // and the locks let go of
+	std::array<uint32_t, kThreads> since;
+	std::array<bool, kThreads> turning;
+	std::int64_t told;
+};
+inline Pollers g_pollers;
 inline bool g_frame_freed;                         // the first memory's frame
 alignas(8) inline std::array<uint32_t, 4> g_words; // word 0: the first memory's; 2: the second's
 
@@ -169,6 +179,7 @@ template <Flaws F> struct World : CheckedWorld {
 	static constexpr ipc::IpcFlaws ipc_flaws = F.ipc;
 	static constexpr sched::SchedFlaws sched_flaws = F.sched;
 	static constexpr obj::LifeFlaws life_flaws = F.life;
+	static constexpr kaos::core::debug::DebugFlaws debug_flaws = F.debug;
 	static constexpr bool space_unlocked = F.space_unlocked;
 	static constexpr bool serial_kept = F.serial_kept;
 	static constexpr uint32_t wake_units = 2;
@@ -200,8 +211,52 @@ template <Flaws F> struct World : CheckedWorld {
 	{
 		CheckedWorld::store(p, v == kaos::core::object::kBodyPoison ? 0 : v, o);
 	}
-	static void lock32(uint32_t* p) { CheckedWorld::lock(g_locks.find(p)); }
-	static void unlock32(uint32_t* p) { CheckedWorld::unlock(g_locks.find(p)); }
+	static void lock32(uint32_t* p)
+	{
+		CheckedWorld::lock(g_locks.find(p));
+		g_pollers.since[self()] = g_pollers.moves;
+	}
+	static void unlock32(uint32_t* p)
+	{
+		CheckedWorld::unlock(g_locks.find(p));
+		moved();
+	}
+	static uint32_t fetch_add32(uint32_t* p, uint32_t v, Order o)
+	{
+		const uint32_t was = CheckedWorld::fetch_add32(p, v, o);
+		moved();
+		return was;
+	}
+	// A turn of a loop that looks at what is plain in the model, and so would never let go: it
+	// waits until a lock is let go of, unless one has been since it last took one or turned.
+	static void spin()
+	{
+		g_pollers.turning[self()] = true;
+		uint32_t& since = g_pollers.since[self()];
+		const bool news = since != g_pollers.moves;
+		ck::observe(news);
+		since = g_pollers.moves;
+		if (!news) {
+			g_pollers.waiting++;
+			ck::kernel_wait_above(int(kMoved), g_pollers.told);
+			g_pollers.waiting--;
+			since = g_pollers.moves;
+		}
+	}
+	static void moved()
+	{
+		if (g_pollers.turning[self()]) { // it looked, and has changed nothing
+			g_pollers.turning[self()] = false;
+			return;
+		}
+		uint32_t& since = g_pollers.since[self()];
+		since += since == g_pollers.moves ? 1 : 0; // its own are no news to it
+		g_pollers.moves++;
+		if (g_pollers.waiting != 0) {
+			g_pollers.told++;
+			ck::kernel_add(int(kMoved));
+		}
+	}
 	static uint64_t table_frame_alloc()
 	{
 		return ++g_tables_used <= g_tables.size() ? g_tables_used : 0;
@@ -230,6 +285,8 @@ struct Machine {
 	std::array<kaos_core_load, kCores> loads;
 	bool saved;    // thread 1's registers are in its frame
 	uint32_t runs; // how often it went on
+	// Instead of its end: a thread of the scenario's goes on in user mode.
+	void (*goes_on)(uint32_t core, ThreadSlot&);
 };
 inline Machine g_machine;
 constexpr std::int64_t kQuit = 100; // on a core's counter: thread 1 has run
@@ -306,6 +363,10 @@ template <class M> struct Platform {
 	}
 	static void resume(uint32_t core, ThreadSlot& t)
 	{
+		if (ck::current_thread() >= 0 && g_machine.goes_on != nullptr) {
+			g_machine.goes_on(core, t);
+			return;
+		}
 		if (ck::current_thread() < 0 || &t != &thread(1)) {
 			return;
 		}
@@ -396,7 +457,7 @@ template <class P> struct Mini {
 		const uint64_t serial = g_sleepers.armed[index_of(t)];
 		const uint64_t ref = W::load(&sched::wait_record(t).blocked_ref, Order::acquire);
 		if (ref != 0 && queues[ref >> 56].expire != nullptr) {
-			queues[ref >> 56].expire(t, serial);
+			queues[ref >> 56].expire(t, ref, serial);
 		}
 	}
 	static bool kill(ThreadSlot& t)
@@ -404,7 +465,7 @@ template <class P> struct Mini {
 		(void)W::fetch_or32(&t.orders, sched::kDying, Order::release);
 		W::fence(Order::seq_cst);
 		const uint64_t ref = W::load(&sched::wait_record(t).blocked_ref, Order::acquire);
-		if (ref == 0 || !queues[ref >> 56].unlink(t, sched::Ends::Any)) {
+		if (ref == 0 || !queues[ref >> 56].unlink(t, ref, sched::Ends::Any)) {
 			return false;
 		}
 		wake(t);
@@ -487,6 +548,7 @@ template <class W, template <class> class Sched = Mini> struct Kit {
 		g_seen = {};
 		std::memset(g_messages.data(), 0, sizeof(g_messages));
 		g_machine = {};
+		g_pollers = {};
 		g_sleepers = {};
 		g_setup_core = 0;
 		g_now = 1000;
@@ -794,7 +856,7 @@ inline Model model(const char* name, const Kinds& kinds)
 			}
 		}
 	}
-	m.counters = int(kKicks + kCores);
+	m.counters = int(kMoved + 1);
 	return m;
 }
 

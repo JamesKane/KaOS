@@ -83,7 +83,7 @@ bool leave(ThreadSlot& t)
 	KernelSched::wait_leave(t);
 	return true;
 }
-void expire(ThreadSlot& t, u64 serial)
+void expire(ThreadSlot& t, u64 /*ref*/, u64 serial)
 {
 	{
 		const object::TicketGuard<KernelObjectWorld> g(&g_queue_lock, object::kRankObject);
@@ -93,7 +93,7 @@ void expire(ThreadSlot& t, u64 serial)
 	}
 	KernelSched::wake(t);
 }
-bool unlink(ThreadSlot& t, core::sched::Ends /*ends*/)
+bool unlink(ThreadSlot& t, u64 /*ref*/, core::sched::Ends /*ends*/)
 {
 	const object::TicketGuard<KernelObjectWorld> g(&g_queue_lock, object::kRankObject);
 	return leave(t);

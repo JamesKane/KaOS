@@ -247,6 +247,7 @@ template <class P> class Debug
 				}
 			}
 			if (kFlaws.frame_unlocked) {
+				W::fence(Order::seq_cst); // a step of its own, for the models
 				then(w);
 			}
 			return w;

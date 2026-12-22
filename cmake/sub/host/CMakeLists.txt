@@ -146,6 +146,18 @@ kaos_add_model(model_ipc SOURCES ${S}/tests/model/ipc/ipc.cpp LIBS kaos_core_hos
   SMOKE_BOUND ipc.fifo=1
   TIMEOUT 300)  # the full runs are not yet recorded: a release candidate's
 
+# LLD-02.7 §8's models and LLD-02.2's ipc.k59-read, on the kernel's scheduler.
+kaos_add_model(model_dbg SOURCES ${S}/tests/model/dbg/dbg.cpp LIBS kaos_core_host_checked
+  FLAWS dbg.stop-vs-waits.flaw.stop-unsettled
+        dbg.stop-late-reply.flaw.stop-ends-calls
+        dbg.two-holders.flaw.resume-blind
+        dbg.kill-parked.flaw.leaves-parked
+        dbg.rewind-once.flaw.rewind-blind
+        dbg.frame-read.flaw.ref-trusted
+        ipc.k59-read.flaw.frame-unlocked
+        dbg.set-fault-wait.flaw.frame-unlocked
+  TIMEOUT 300)  # the full runs are not yet recorded: a release candidate's
+
 # LLD-02.9 §8.2's models on the kernel's signals, wait sets, doorbells, address waits and calls.
 kaos_add_model(model_wait SOURCES ${S}/tests/model/wait/wait.cpp LIBS kaos_core_host_checked kaos_ring
   FLAWS sig.raise-vs-wait.flaw.bits-unlocked

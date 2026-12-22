@@ -1136,12 +1136,8 @@ template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 	}
 
 	// QueueOps::unlink. What it held goes at its end (thread_end).
-	static bool unlink(ThreadSlot& t, sched::Ends ends)
+	static bool unlink(ThreadSlot& t, uint64_t ref, sched::Ends ends)
 	{
-		const uint64_t ref = W::load(&sched::wait_record(t).blocked_ref, Order::acquire);
-		if (ref == 0) {
-			return false;
-		}
 		obj::ObjectHeader& q = queue_at(ref);
 		const Guard g(&q.lock, obj::kRankObject);
 		if (!still_on(t, ref) || !sched::may_end(t, ends)) {
@@ -1156,12 +1152,8 @@ template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 	}
 
 	// QueueOps::expire.
-	static void expire(ThreadSlot& t, uint64_t serial)
+	static void expire(ThreadSlot& t, uint64_t ref, uint64_t serial)
 	{
-		const uint64_t ref = W::load(&sched::wait_record(t).blocked_ref, Order::acquire);
-		if (ref == 0 || !on_endpoint(ref)) {
-			return; // a deadline bounds the wait, not the server's work
-		}
 		EndpointSlot& e = endpoint_of(queue_at(ref));
 		{
 			const Guard g(&e.header.lock, obj::kRankObject);
