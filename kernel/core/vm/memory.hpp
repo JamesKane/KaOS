@@ -4,6 +4,7 @@
 // The Memory object's record (LLD-02.4 §3.3) and a domain's mapping records (§3.6).
 #pragma once
 
+#include "../hw/slots.hpp"
 #include "../object/domain.hpp"
 #include "../sched/slots.hpp"
 
@@ -90,6 +91,8 @@ constexpr uint64_t map_id(uint32_t domain, Idx n)
 {
 	return uint64_t{domain} << 32 | n;
 }
+
+inline constexpr uint8_t kMapListed = 1 << 0; // MapRecord::flags: on its target's list
 
 struct MapRecord {
 	uint64_t va;

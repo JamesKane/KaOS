@@ -272,6 +272,7 @@ template <class M, bool kUserCores> struct Platform {
 	}
 	static Phys& phys() { return g_phys; }
 	static Tables& tables() { return g_tables; }
+	static bool svpbmt() { return false; }
 	static auto& tlb()
 	{
 		if constexpr (kUserCores) {

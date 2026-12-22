@@ -18,6 +18,7 @@
 #include "time.hpp"
 
 #include <crucible/barrier.hpp>
+#include <hw/lease.hpp>
 
 namespace kaos::crucible {
 namespace {
@@ -128,14 +129,15 @@ struct KernelIntcPlatform {
 		mmio::write32(w, mmio::read32(w) & ~(1u << (s % 32)));
 	}
 	[[noreturn]] void bad_source(u32 s) { kpanic("the PLIC claimed an unknown source", s); }
-	// LLD-02.6's Line objects come with M9.leases; until then only the self-test binds a line.
-	void line_fired([[maybe_unused]] LineSlot& l, [[maybe_unused]] u64 stamp)
+	void line_fired(LineSlot& l, u64 stamp)
 	{
 #if KAOS_DEBUG
 		if (g_line_test != nullptr) {
 			g_line_test(l, stamp);
+			return;
 		}
 #endif
+		core::hw::Hw<KernelPlatform>::line_fired(l, stamp);
 	}
 
 	void raise_ipi(u64 cores)
@@ -238,6 +240,23 @@ void intc_dispatch(u64 sip)
 	if ((sip & SIP_SEIP) && g_plic.prio != 0) {
 		g_intc.take_lines();
 	}
+}
+
+core::intc::Status KernelPlatform::line_bind(u32 source, u32 owner, u64 gen, u32& core)
+{
+	return g_intc.bind(source, owner, gen, core);
+}
+void KernelPlatform::line_ack(u32 source)
+{
+	g_intc.ack(source);
+}
+void KernelPlatform::line_kill(u32 source)
+{
+	g_intc.kill(source);
+}
+void KernelPlatform::line_unbind(u32 source)
+{
+	g_intc.unbind(source);
 }
 
 void send_ipi(u64 cores, IpiKind k)

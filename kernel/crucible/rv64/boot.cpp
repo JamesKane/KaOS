@@ -239,6 +239,7 @@ namespace {
 	intc_init(g_facts, hart.ext.has(Ext::svpbmt)); // step 12
 	intc_init_core(g_facts, g_facts.boot_index);
 	objects_init(g_facts, g_report); // step 13
+	hw_init(g_facts);
 	platform_line(bm);
 	g_report.summary(console::line_sink, nullptr);
 	boot_image_check(g_facts); // step 15's first half: before anything else could write there

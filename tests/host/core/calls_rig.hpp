@@ -127,7 +127,8 @@ struct Rig {
 		});
 		return k.slots_out(obj::Kind::thread) == 0 && k.slots_out(obj::Kind::sched_context) == 0 &&
 		       k.slots_out(obj::Kind::domain) == 0 && k.slots_out(obj::Kind::memory) == 0 &&
-		       k.frames_out == k.frames_at_start;
+		       k.slots_out(obj::Kind::lease) == 0 && k.slots_out(obj::Kind::window) == 0 &&
+		       k.slots_out(obj::Kind::line) == 0 && k.frames_out == k.frames_at_start;
 	}
 };
 

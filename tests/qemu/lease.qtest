@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `hw.lease` (LLD-02.6 §8.3, without DMA): the clock chip's alarm through a window and a line of
+# the program's own, 200 times; the UART taken from the kernel, driven by its interrupt, and given
+# back (HLD-01 §4.11); a lease ended by DONE, by its deadline and at once, after which a load is a
+# page fault. The control lets the deadline take its whole second.
+configs   virt-plic-1 virt-plic-4 virt-plic-8 virt-sv48-4 virt-noext-4
+kernel    debug
+bootfs    tests/qemu/manifests/lease.manifest
+cmdline   kaos.test.only=init
+cmdline   kaos.lease_quiesce_ms=50
+timeout   60
+expect    ^lease: the driver has the UART$
+expect    ^lease: the kernel has it back, 32 interrupts$
+expect    ^lease: alarms=200 selftest=ok$
+forbid    this line is in the log only
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   slow cmdline+ kaos.lease_quiesce_ms=1000 because the time a lease took to end

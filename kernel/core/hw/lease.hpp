@@ -1,0 +1,617 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// Leases, windows and lines (LLD-02.6 §4.1-§4.5, §4.12).
+//
+// A LEASE is the right to a part of the machine, and what is made from it (a window, a line) is
+// DERIVED: it holds a reference on the lease and is on its list. A lease ends in order. Its holder
+// is asked (Quiescing), then everything derived is destroyed (Severing), and when the last of it is
+// torn down, every core's TLB included, it is Clear: nothing reaches the device through it.
+//
+// SEVERING needs no thread of its own. Whoever begins it destroys the first kStepUnits objects.
+// If more are left, those go to the reclaim queue, whose thread destroys the next as it tears
+// each down. So while the list has something, some object's teardown is still to come, and the
+// last teardown of all makes the lease Clear.
+//
+// Locks: the lease's and a derived object's are both rank 40, never held together. Nothing is
+// destroyed, released or posted under a lock.
+#pragma once
+
+#include "../intc/intc.hpp"
+#include "../vm/vm.hpp"
+#include "../wait/wait.hpp"
+#include "slots.hpp"
+
+#include <kaos/abi/calls.h>
+#include <kaos/abi/structs.h>
+
+namespace kaos::core::hw {
+
+// Pa: physical bytes from `pa`.
+template <class P>
+concept HwPlatform =
+    wait::WaitPlatform<P> && vm::VmPlatform<P> &&
+    requires(uint64_t pa, uint32_t s, uint64_t gen, uint32_t& core, kaos_platform_fb& fb) {
+	    // Not a page of the kernel's own, nor RAM it manages (§4.1).
+	    { P::window_allowed(pa, pa) } -> std::same_as<bool>;
+	    { P::console_covers(pa, pa) } -> std::same_as<bool>;
+	    { P::console_yield() } -> std::same_as<void>;
+	    { P::console_resume() } -> std::same_as<void>;
+	    { P::lease_quiesce_ns() } -> std::same_as<uint64_t>;
+	    { P::platform_fb(fb) } -> std::same_as<void>;
+	    // The controller's side of a line (LLD-01.4 §5.2).
+	    { P::line_bind(s, s, gen, core) } -> std::same_as<intc::Status>;
+	    { P::line_ack(s) } -> std::same_as<void>;
+	    { P::line_kill(s) } -> std::same_as<void>;
+	    { P::line_unbind(s) } -> std::same_as<void>;
+    };
+
+// The controls of the tests and the models.
+struct HwFlaws {
+	bool clear_early = false;   // Clear once everything is killed, torn down or not
+	bool sever_twice = false;   // severing begins without a look at whether it has
+	bool ack_unmasks = false;   // an ACK lets the line fire before it takes the last event back
+	bool fire_unpinned = false; // a delivery goes to whatever line is in the slot now
+	bool sever_once = false;    // what the first step leaves is left
+};
+template <class W> consteval HwFlaws hw_flaws_of()
+{
+	if constexpr (requires { W::hw_flaws; }) {
+		return W::hw_flaws;
+	} else {
+		HwFlaws f{};
+#ifdef KAOS_HW_FLAW_CLEAR_EARLY
+		f.clear_early = true;
+#endif
+#ifdef KAOS_HW_FLAW_SEVER_ONCE
+		f.sever_once = true;
+#endif
+#ifdef KAOS_HW_FLAW_FIRE_UNPINNED
+		f.fire_unpinned = true;
+#endif
+		return f;
+	}
+}
+
+template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
+{
+  public:
+	using W = typename P::W;
+	using Order = sync::Order;
+	using Status = obj::Status;
+	using Kernel = std::remove_cvref_t<decltype(P::objects())>;
+	using Pinned = typename Kernel::Pinned;
+	using Wait = wait::Wait<P, S>;
+	using Vm = vm::Vm<P>;
+
+	static constexpr uint32_t kLeaseRights =
+	    uint32_t{KAOS_RIGHTS_COMMON} | KAOS_RIGHT_DMA_DIRECT | KAOS_RIGHT_DIVIDE;
+	static constexpr uint32_t kWindowRights = uint32_t{KAOS_RIGHT_GRANT} | KAOS_RIGHT_INSPECT |
+	                                          KAOS_RIGHT_MAP_READ | KAOS_RIGHT_MAP_WRITE;
+	static constexpr uint32_t kLineRights =
+	    uint32_t{KAOS_RIGHT_GRANT} | KAOS_RIGHT_INSPECT | KAOS_RIGHT_WAIT | KAOS_RIGHT_ACK;
+
+	static void init()
+	{
+		using K = object::Kinds<W>;
+		K::ops[kLease] = {
+		    .counted_right = KAOS_RIGHT_MANAGE,
+		    .side = [](obj::ObjectHeader& o) { return &lease_of(o).side; },
+		    .on_side_zero = [](obj::ObjectHeader& o) { sever(o, kLeaseForced); },
+		    .on_kill = [](obj::ObjectHeader& o) { sever(o, kLeaseForced); },
+		    .teardown_small = lease_quiet,
+		    .teardown_step = lease_ends,
+		};
+		K::ops[kWindow] = {
+		    .on_kill = unlink, .teardown_small = window_quiet, .teardown_step = window_ends};
+		K::ops[kLine] = {
+		    .on_kill = line_killed, .teardown_small = nothing_waits, .teardown_step = line_ends};
+		Wait::sources[kLease] = {
+		    .right = KAOS_RIGHT_INSPECT,
+		    .head = [](obj::ObjectHeader& o) { return &lease_of(o).watch_head; },
+		    .count = [](obj::ObjectHeader& o) { return &lease_of(o).watch_count; },
+		    .now =
+		        [](obj::ObjectHeader& o) {
+			        const LeaseState s = state(lease_of(o));
+			        return s == LeaseState::Quiescing || s == LeaseState::Severing
+			                   ? uint64_t{KAOS_WS_QUIESCING}
+						   : s == LeaseState::Clear ? uint64_t{KAOS_WS_CLEAR}
+							                        : 0;
+		        },
+		};
+		Wait::sources[kLine] = {
+		    .right = KAOS_RIGHT_WAIT,
+		    .head = [](obj::ObjectHeader& o) { return &line_of(o).watch_head; },
+		    .count = [](obj::ObjectHeader& o) { return &line_of(o).watch_count; },
+		    .now =
+		        [](obj::ObjectHeader& o) {
+			        return (line_of(o).st & kLineDelivered) != 0 ? uint64_t{KAOS_WS_FIRED} : 0;
+		        },
+		};
+		S::register_timer(sched::TimerClass::Lease,
+		                  {.kind = kLease,
+		                   .node = [](obj::ObjectHeader& o) { return &lease_of(o).timer; },
+		                   .expire = deadline_passed});
+	}
+
+	static LeaseState state(const LeaseSlot& l)
+	{
+		return LeaseState(__atomic_load_n(&l.state, __ATOMIC_ACQUIRE));
+	}
+	// STATE's answer: KAOS_LEASE_*.
+	static uint64_t abi_state(const LeaseSlot& l)
+	{
+		const LeaseState s = state(l);
+		return s == LeaseState::Clear  ? uint64_t{KAOS_LEASE_CLEAR}
+		       : s == LeaseState::Held ? uint64_t{KAOS_LEASE_HELD}
+		                               : uint64_t{KAOS_LEASE_QUIESCING};
+	}
+
+	// ---- Making (§4.1, §4.4, §4.5.1) ---------------------------------------------------------
+
+	static Status root(uint32_t core, uint32_t owner, obj::CapTable& into, uint64_t& h)
+	{
+		return k().create(
+		    kLease, owner,
+		    [](obj::ObjectHeader& o) {
+			    zero<LeaseSlot>(o);
+			    lease_of(o).state = uint8_t(LeaseState::Held);
+			    lease_of(o).flags = kLeaseRoot;
+		    },
+		    kLeaseRights, into, P::koids(core), h);
+	}
+
+	static uint32_t window(uint32_t core, uint32_t owner, const Pinned& lease, uint64_t phys,
+	                       uint64_t pages, uint64_t flags, obj::CapTable& into, uint64_t& h)
+	{
+		constexpr uint64_t kPhysEnd = uint64_t{1} << 56;
+		if ((flags & ~uint64_t{KAOS_LEASE_WINDOW_WC}) != 0 || pages == 0 ||
+		    pages > kWindowPagesMax || phys % mem::kPageSize != 0 || phys >= kPhysEnd ||
+		    pages > (kPhysEnd - phys) / mem::kPageSize) {
+			return KAOS_INVALID;
+		}
+		if (flags != 0) {
+			return KAOS_UNSUPPORTED;
+		}
+		if (state(lease_of(*lease.obj)) != LeaseState::Held) {
+			return KAOS_REVOKED;
+		}
+		const uint64_t bytes = pages * mem::kPageSize;
+		if (!P::window_allowed(phys, bytes)) {
+			return KAOS_NO_RIGHTS;
+		}
+		Pinned made;
+		if (const Status s = make<WindowSlot>(
+		        core, owner, lease, kWindow, P::console_covers(phys, bytes),
+		        [&](WindowSlot& w) {
+			        w.phys = phys;
+			        w.pages = pages;
+			        w.attr = uint8_t(vm::sv::Attr::Device);
+		        },
+		        made);
+		    s != Status::ok) {
+			return uint32_t(s);
+		}
+		return uint32_t(give(made, kWindowRights, into, h));
+	}
+
+	static uint32_t line(uint32_t core, uint32_t owner, const Pinned& lease, uint64_t source,
+	                     obj::CapTable& into, uint64_t& h)
+	{
+		if (source == 0 || source > ~uint32_t{0}) {
+			return KAOS_INVALID;
+		}
+		Pinned made;
+		if (const Status s = make<LineObject>(
+		        core, owner, lease, kLine, false,
+		        [&](LineObject& n) { n.source = uint32_t(source); }, made);
+		    s != Status::ok) {
+			return uint32_t(s);
+		}
+		LineObject& n = line_of(*made.obj);
+		uint32_t s = KAOS_REVOKED; // the lease was severed as it was made
+		{
+			const Guard g(&n.header.lock, obj::kRankObject);
+			if ((n.st & kLineDying) == 0) {
+				uint32_t to = 0;
+				const intc::Status b = P::line_bind(n.source, k().index_of(n.header), made.gen, to);
+				s = b == intc::Status::ok     ? uint32_t{KAOS_OK}
+				    : b == intc::Status::busy ? uint32_t{KAOS_BUSY}
+				                              : uint32_t{KAOS_INVALID};
+				if (s == KAOS_OK) {
+					n.core = uint16_t(to);
+					n.st |= kLineBound;
+				}
+			}
+		}
+		if (s != KAOS_OK) {
+			k().release_ref(n.header, made.gen);
+			return s;
+		}
+		return uint32_t(give(made, kLineRights, into, h));
+	}
+
+	// ---- Lines (§4.5) ------------------------------------------------------------------------
+
+	// What the controller claimed for the slot `l`, on the core it is routed to, with no lock held.
+	static void line_fired(intc::LineSlot& l, uint64_t stamp)
+	{
+		obj::ObjectHeader& o = k().header(kLine, __atomic_load_n(&l.owner, __ATOMIC_RELAXED));
+		const uint64_t gen = kFlaws.fire_unpinned
+		                         ? obj::generation(W::load(&o.state, Order::relaxed))
+		                         : __atomic_load_n(&l.owner_gen, __ATOMIC_RELAXED);
+		Pinned p;
+		if (!pin(o, gen, p)) {
+			return; // it is dying, and masked
+		}
+		LineObject& n = line_of(o);
+		typename Wait::Watchers to;
+		{
+			const Guard g(&n.header.lock, obj::kRankObject);
+			// The slot may have been another line's when its owner was read.
+			if ((!kFlaws.fire_unpinned && n.source != l.source) || !intc::fire(l)) {
+				return;
+			}
+			n.st |= kLineDelivered;
+			n.count++;
+			n.last_ns = stamp;
+			Wait::watchers(n.header, kLine, to);
+		}
+		Wait::post(to, KAOS_WS_FIRED, stamp);
+	}
+	static uint32_t ack(const Pinned& line)
+	{
+		LineObject& n = line_of(*line.obj);
+		if (state(lease_at(n.link)) != LeaseState::Held) {
+			return KAOS_REVOKED;
+		}
+		if constexpr (kFlaws.ack_unmasks) {
+			P::line_ack(n.source);
+		}
+		const Guard g(&n.header.lock, obj::kRankObject);
+		n.st &= uint8_t(~unsigned{kLineDelivered});
+		if constexpr (!kFlaws.ack_unmasks) {
+			P::line_ack(n.source); // nothing, unless it had fired
+		}
+		return KAOS_OK;
+	}
+	static void info(const Pinned& line, uint64_t& last_ns, uint64_t& count, uint64_t& source)
+	{
+		LineObject& n = line_of(*line.obj);
+		const Guard g(&n.header.lock, obj::kRankObject);
+		last_ns = n.last_ns;
+		count = n.count;
+		source = n.source;
+	}
+
+	// ---- The ordered end (§4.3, §4.12) -------------------------------------------------------
+
+	static uint32_t end(const Pinned& lease, uint64_t flags)
+	{
+		if ((flags & ~uint64_t{KAOS_LEASE_END_GONE}) != 0) {
+			return KAOS_INVALID;
+		}
+		LeaseSlot& l = lease_of(*lease.obj);
+		if (flags == 0) {
+			typename Wait::Watchers to;
+			bool asked = false;
+			{
+				const Guard g(&l.header.lock, obj::kRankObject);
+				if (state(l) == LeaseState::Held) {
+					set_state(l, LeaseState::Quiescing);
+					l.deadline_ns = P::now_ns() + P::lease_quiesce_ns();
+					S::ktimer_arm(sched::TimerClass::Lease, l.header, l.deadline_ns);
+					Wait::watchers(l.header, kLease, to);
+					asked = true;
+				}
+			}
+			if (asked) {
+				Wait::post(to, KAOS_WS_QUIESCING);
+				return KAOS_BUSY;
+			}
+		}
+		sever(l.header, flags != 0 ? kLeaseGone : kLeaseForced);
+		return KAOS_OK;
+	}
+	static uint32_t done(const Pinned& lease)
+	{
+		sever(*lease.obj, kLeaseDone);
+		return KAOS_OK;
+	}
+	static uint32_t destroy_derived(const Pinned& lease, const Pinned& what)
+	{
+		const DerivedLink& d = link_of(*what.obj);
+		if (d.lease != k().index_of(*lease.obj) || d.lease_gen != lease.gen) {
+			return KAOS_INVALID;
+		}
+		k().destroy(*what.obj, what.gen);
+		return KAOS_OK;
+	}
+
+  private:
+	using Guard = obj::TicketGuard<W>;
+	static constexpr HwFlaws kFlaws = hw_flaws_of<W>();
+	static constexpr uint8_t kLease = uint8_t(obj::Kind::lease),
+	                         kWindow = uint8_t(obj::Kind::window), kLine = uint8_t(obj::Kind::line);
+
+	static Kernel& k() { return P::objects(); }
+	static LeaseSlot& lease_at(const DerivedLink& d)
+	{
+		return lease_of(k().header(kLease, d.lease));
+	}
+	static obj::ObjectHeader& at_code(uint32_t code)
+	{
+		return k().header(uint8_t(code >> 24), code & 0xFF'FFFF);
+	}
+	static uint32_t code_of(obj::ObjectHeader& o)
+	{
+		return obj::reclaim_code(k().kind_of(o), k().index_of(o));
+	}
+	static void set_state(LeaseSlot& l, LeaseState s)
+	{
+		__atomic_store_n(&l.state, uint8_t(s), __ATOMIC_RELEASE);
+	}
+	template <class Slot> static void zero(obj::ObjectHeader& o)
+	{
+		auto* w = reinterpret_cast<uint64_t*>(&o);
+		for (uint32_t i = obj::kHeaderBytes / 8; i < sizeof(Slot) / 8; i++) {
+			W::store(&w[i], 0, Order::relaxed);
+		}
+	}
+	static bool pin(obj::ObjectHeader& o, uint64_t gen, Pinned& out)
+	{
+		obj::PinResult got;
+		while ((got = k().try_pin(o, gen)) == obj::PinResult::limit) {
+		} // pins last one step
+		if (got != obj::PinResult::pinned) {
+			return false;
+		}
+		out = Pinned(&k(), &o, gen, 0, k().kind_of(o));
+		return true;
+	}
+
+	// ---- What is derived ---------------------------------------------------------------------
+
+	// A new object on the lease's list, pinned, with the one reference its handle will have.
+	template <class Slot, class Init>
+	static Status make(uint32_t core, uint32_t owner, const Pinned& lease, uint8_t kind,
+	                   bool console, Init&& init, Pinned& out)
+	{
+		KAOS_WORLD_ASSERT(W, lease.obj != nullptr);
+		LeaseSlot& l = lease_of(*lease.obj);
+		if (const Status s = k().add_ref(l.header); s != Status::ok) {
+			return s;
+		}
+		obj::ObjectHeader* o = nullptr;
+		uint64_t gen = 0;
+		if (const Status s = k().make(
+		        kind, owner,
+		        [&](obj::ObjectHeader& h) {
+			        zero<Slot>(h);
+			        auto& slot = reinterpret_cast<Slot&>(h);
+			        slot.link.lease = k().index_of(l.header);
+			        slot.link.lease_gen = lease.gen;
+			        init(slot);
+		        },
+		        0, P::koids(core), 1, o, gen);
+		    s != Status::ok) {
+			k().release_ref(l.header, lease.gen);
+			return s;
+		}
+		KAOS_WORLD_ASSERT(W, o != nullptr);
+		(void)pin(*o, gen, out); // nobody else can name it yet
+		bool held = false;
+		{
+			const Guard g(&l.header.lock, obj::kRankObject);
+			held = state(l) == LeaseState::Held;
+			if (held) {
+				DerivedLink& d = link_of(*o);
+				d.linked = d.counted = 1;
+				d.next = l.derived_head;
+				if (d.next != 0) {
+					link_of(at_code(d.next)).prev = code_of(*o);
+				}
+				l.derived_head = code_of(*o);
+				l.derived++;
+				if (console && (l.flags & kLeaseConsole) == 0) {
+					l.flags |= kLeaseConsole;
+					P::console_yield(); // in this step: the lease cannot be Clear before it
+				}
+			}
+		}
+		if (!held) {
+			k().release_ref(*o, gen);
+			return Status::revoked;
+		}
+		return Status::ok;
+	}
+	static Status give(const Pinned& made, uint32_t rights, obj::CapTable& into, uint64_t& h)
+	{
+		const Status s = k().install(into, *made.obj, made.gen, rights, false, h);
+		if (s != Status::ok) {
+			k().release_ref(*made.obj, made.gen);
+		}
+		return s;
+	}
+	static void unlink(obj::ObjectHeader& o)
+	{
+		DerivedLink& d = link_of(o);
+		LeaseSlot& l = lease_at(d);
+		const Guard g(&l.header.lock, obj::kRankObject);
+		if (d.linked == 0) {
+			return;
+		}
+		(d.prev != 0 ? link_of(at_code(d.prev)).next : l.derived_head) = d.next;
+		if (d.next != 0) {
+			link_of(at_code(d.next)).prev = d.prev;
+		}
+		d.linked = 0;
+	}
+	// The end of a derived object's teardown. Its slot, and its lease's, are there until it has
+	// been taken off the count.
+	static void derived_gone(obj::ObjectHeader& o)
+	{
+		const DerivedLink d = link_of(o);
+		LeaseSlot& l = lease_at(d);
+		if (d.counted == 0) {
+			k().release_ref(l.header, d.lease_gen);
+			return;
+		}
+		if (!kFlaws.sever_once) {
+			sever_step(l);
+		}
+		k().release_ref(l.header, d.lease_gen); // it may die, but waits for the count
+		Cleared c;
+		{
+			const Guard g(&l.header.lock, obj::kRankObject);
+			l.derived--;
+			clear_if_over(l, c);
+		}
+		announce(c);
+	}
+	// Whether a derived object's end may be made in the caller's step: not if it has to go on with
+	// a severing (see the top).
+	static bool nothing_waits(obj::ObjectHeader& o)
+	{
+		const DerivedLink& d = link_of(o);
+		if (d.counted == 0) {
+			return true;
+		}
+		LeaseSlot& l = lease_at(d);
+		const Guard g(&l.header.lock, obj::kRankObject);
+		return state(l) != LeaseState::Severing || l.derived_head == 0;
+	}
+
+	static bool window_quiet(obj::ObjectHeader& o)
+	{
+		return Vm::window_unmapped(o) && nothing_waits(o);
+	}
+	static bool window_ends(obj::ObjectHeader& o)
+	{
+		if (!Vm::window_unmap_step(o)) {
+			return false;
+		}
+		derived_gone(o);
+		return true;
+	}
+	static void line_killed(obj::ObjectHeader& o)
+	{
+		LineObject& n = line_of(o);
+		{
+			const Guard g(&n.header.lock, obj::kRankObject);
+			n.st |= kLineDying;
+			if ((n.st & kLineBound) != 0) {
+				P::line_kill(n.source);
+			}
+		}
+		unlink(o);
+	}
+	static bool line_ends(obj::ObjectHeader& o)
+	{
+		const LineObject& n = line_of(o);
+		Wait::source_ends(o);
+		if ((n.st & kLineBound) != 0) {
+			P::line_unbind(n.source);
+		}
+		derived_gone(o);
+		return true;
+	}
+
+	// ---- Severing ----------------------------------------------------------------------------
+
+	struct Cleared {
+		bool now = false, console = false;
+		typename Wait::Watchers to;
+	};
+	// Under the lease's lock.
+	static void clear_if_over(LeaseSlot& l, Cleared& c)
+	{
+		if (state(l) == LeaseState::Severing &&
+		    (kFlaws.clear_early ? l.derived_head == 0 : l.derived == 0)) {
+			c.now = true;
+			c.console = (l.flags & kLeaseConsole) != 0;
+			Wait::watchers(l.header, kLease, c.to);
+			set_state(l, LeaseState::Clear);
+		}
+	}
+	static void announce(const Cleared& c)
+	{
+		if (c.console) {
+			P::console_resume();
+		}
+		if (c.now) {
+			Wait::post(c.to, KAOS_WS_CLEAR);
+		}
+	}
+	// Begins it, once a lease; `why` is a kLease flag. The caller keeps the slot.
+	static void sever(obj::ObjectHeader& o, uint8_t why, bool only_quiescing = false)
+	{
+		LeaseSlot& l = lease_of(o);
+		{
+			const Guard g(&l.header.lock, obj::kRankObject);
+			const LeaseState s = state(l);
+			if (kFlaws.sever_twice
+			        ? s == LeaseState::Clear
+					: s >= LeaseState::Severing || (only_quiescing && s != LeaseState::Quiescing)) {
+				return;
+			}
+			l.flags |= why;
+			if (s == LeaseState::Quiescing) {
+				S::ktimer_cancel(sched::TimerClass::Lease, l.header);
+			}
+			set_state(l, LeaseState::Severing);
+		}
+		sever_step(l);
+		Cleared c; // if there was nothing: else its last teardown does it
+		{
+			const Guard g(&l.header.lock, obj::kRankObject);
+			clear_if_over(l, c);
+		}
+		announce(c);
+	}
+	// Destroys up to kStepUnits of what is left. The first that is dying already ends the step:
+	// its own teardown goes on.
+	static void sever_step(LeaseSlot& l)
+	{
+		for (uint32_t i = 0; i < obj::kStepUnits; i++) {
+			obj::ObjectHeader* o = nullptr;
+			uint64_t gen = 0;
+			{
+				const Guard g(&l.header.lock, obj::kRankObject);
+				if (state(l) != LeaseState::Severing || l.derived_head == 0) {
+					return;
+				}
+				o = &at_code(l.derived_head); // on the list, so in its slot
+				const uint64_t s = W::load(&o->state, Order::relaxed);
+				if ((s & obj::kDead) != 0) {
+					return;
+				}
+				gen = obj::generation(s);
+			}
+			Pinned p;
+			if (!pin(*o, gen, p)) {
+				return;
+			}
+			k().destroy(*o, gen);
+		}
+	}
+	static void deadline_passed(obj::ObjectHeader& o) { sever(o, kLeaseForced, true); }
+
+	static bool lease_quiet(obj::ObjectHeader& o)
+	{
+		LeaseSlot& l = lease_of(o);
+		const Guard g(&l.header.lock, obj::kRankObject);
+		return l.derived == 0;
+	}
+	// Destroyed with things still derived from it, it waits for their ends.
+	static bool lease_ends(obj::ObjectHeader& o)
+	{
+		if (!lease_quiet(o)) {
+			return false;
+		}
+		Wait::source_ends(o);
+		return true;
+	}
+};
+
+} // namespace kaos::core::hw

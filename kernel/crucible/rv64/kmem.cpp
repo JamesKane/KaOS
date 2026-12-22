@@ -40,6 +40,8 @@ u64 image_pa(const void* p)
 namespace {
 
 using FW = KernelFrameWorld;
+constinit sv::PaRange g_dmap_ranges[boot::MAX_RAM_RANGES + boot::MAX_RESERVED]{};
+constinit u32 g_dmap_range_count = 0;
 #define PAGETABLE [[gnu::section(".bss.pagetables")]] alignas(4096)
 PAGETABLE u64 g_root48[sv::kPtes];      // the Sv48 L3 root (LLD-01.1 §4.4)
 PAGETABLE u64 g_boot_window[sv::kPtes]; // the boot window's level-0 table
@@ -170,6 +172,16 @@ u32 exclusions(const boot::BootFacts& f, const BootMemory& bm,
 
 // ---- kmem.hpp -----------------------------------------------------------------------------------
 
+bool dmap_covers(u64 pa, u64 bytes)
+{
+	for (u32 i = 0; i < g_dmap_range_count; i++) {
+		const sv::PaRange& r = g_dmap_ranges[i];
+		if (pa < r.base + r.size && r.base < pa + bytes) {
+			return true;
+		}
+	}
+	return false;
+}
 void* phys_to_virt(u64 pa)
 {
 	if (g_dmap_ready) {
@@ -315,8 +327,8 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 	}
 
 	// The direct map: RAM minus no-map reservations, in the largest leaves that fit.
-	sv::PaRange rr[boot::MAX_RAM_RANGES], nomap[boot::MAX_RESERVED],
-	    dm[boot::MAX_RAM_RANGES + boot::MAX_RESERVED];
+	sv::PaRange rr[boot::MAX_RAM_RANGES], nomap[boot::MAX_RESERVED];
+	auto& dm = g_dmap_ranges;
 	u32 nn = 0;
 	for (u32 i = 0; i < f.ram_count; i++) {
 		rr[i] = {f.ram[i].base, f.ram[i].size};
@@ -334,7 +346,7 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 		kmap_or_panic(dmap_va(dm[i].base), dm[i].base, dm[i].size, PTE_KERN_RW, 2, "direct map");
 		bm.dmap_bytes += dm[i].size;
 	}
-	bm.dmap_ranges = ndm;
+	bm.dmap_ranges = g_dmap_range_count = ndm;
 	bm.window_slots = g_window_used;
 	g_dmap_ready = true;
 	for (u32 i = 0; i < g_window_used; i++) {

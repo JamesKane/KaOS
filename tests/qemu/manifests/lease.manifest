@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A program that drives two devices of the machine.
+file system/init           files/lease      exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init

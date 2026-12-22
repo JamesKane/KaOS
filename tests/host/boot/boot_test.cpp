@@ -822,10 +822,12 @@ KTEST_CASE(cmdline, options)
 	Options o;
 	parse_options(
 	    "console=ttyS0  kaos.vm=sv48 kaos.maxcpus=3 kaos.isa=+zkr,+bogus kaos.cbom=64 "
-	    "kaos.intc=aia kaos.console=sbi kaos.watchdog=30 kaos.panic.reset=1 kaos.maxcpus=99",
+	    "kaos.intc=aia kaos.console=sbi kaos.watchdog=30 kaos.panic.reset=1 kaos.maxcpus=99 "
+	    "kaos.lease_quiesce_ms=50",
 	    o);
 	CHECK(o.vm == 48 && o.maxcpus == 3 && o.cbom == 64 && o.intc == IntcChoice::Aia);
 	CHECK(o.console == ConsoleChoice::Sbi && o.watchdog_s == 30 && o.panic_reset == 1);
+	CHECK(o.lease_quiesce_ms == 50);
 	CHECK(o.isa_add.has(Ext::zkr) && o.isa_unknown == 1);
 	parse_options("kaos.cbom=48 kaos.vm=sv57 kaos.maxcpus=0", o);
 	CHECK(o.cbom == 0 && o.vm == 0 && o.maxcpus == 0 && o.panic_reset == 0xFF);

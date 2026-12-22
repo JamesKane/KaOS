@@ -38,6 +38,10 @@ void write(const char* s, u32 n);
 void puts(const char* s);
 void puthex(u64 v);
 [[gnu::format(printf, 1, 2)]] void printf(const char* fmt, ...);
+// HLD-01 §4.11: a program has a window on the UART. From yield's return the kernel writes to the
+// log only, the firmware's console included, until as many calls of resume.
+void yield();
+void resume();
 // The system log's KAOS_LOG_PAGES zeroed pages, once they exist: what was written so far goes in.
 void log_init(void* pages);
 // A panic's: to SBI DBCN if there is one, else to the UART itself (HLD-01 §4.11's last row), and to

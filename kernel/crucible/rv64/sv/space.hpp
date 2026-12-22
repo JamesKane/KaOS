@@ -245,7 +245,7 @@ Slot walk(Space& s, Phys& ph, u64 va, u8 stop, Alloc* al)
 	u64 table = s.root_pa;
 	for (u8 l = u8(s.levels - 1);; l--) {
 		u64* p = ph.table(table) + level_index_of(va, l);
-		if (l == stop) {
+		if (l <= stop) { // no space has fewer levels: equal
 			return {p, l, Status::ok};
 		}
 		const u64 e = detail::load(p);
@@ -495,6 +495,17 @@ StepResult edit_range(Space& s, Phys& ph, Alloc& al, u64 va, u64 len, Walker w)
 }
 
 } // namespace detail
+
+// Makes `va` a boundary between two leaves, so that no later unmap or protect up to it has to split
+// one. `no_memory`: nothing changed.
+template <TablePhys Phys, TableAlloc Alloc> Status cut(Space& s, Phys& ph, Alloc& al, u64 va)
+{
+	const Translation t = translate(s, ph, va);
+	if (!t.ok || t.level == 0 || (va & (level_size(t.level) - 1)) == 0) {
+		return Status::ok;
+	}
+	return detail::split(s, ph, al, walk<Phys, Alloc>(s, ph, va, t.level, nullptr).p);
+}
 
 // Unmaps at most UNMAP_STEP_LEAVES leaves of [va, va + len) into `g` (§4.3); the caller flushes
 // `g` (§4.5) and, if `next` < va + len, continues from `next` in its next step. A 2 MiB leaf only

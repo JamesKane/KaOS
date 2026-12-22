@@ -118,6 +118,16 @@ struct RbLink { // indices into one arena; the colour is bit 31 of parent_colour
 };
 static_assert(sizeof(RbLink) == 12);
 
+// A timer in an object that is neither a thread nor a context (LLD-02.5 §3.7).
+struct KTimer {
+	std::uint64_t expiry;
+	RbLink link;
+	std::uint8_t armed;
+	std::uint8_t reserved;
+	std::uint16_t core; // whose tree it is in
+};
+static_assert(sizeof(KTimer) == 24);
+
 // ---- §3.2 ------------------------------------------------------------------------------------
 // Each group of flags is written under one lock, or never again.
 inline constexpr uint8_t kOnCore = 1 << 0, kWokenEarly = 1 << 1,

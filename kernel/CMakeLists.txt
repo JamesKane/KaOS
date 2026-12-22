@@ -27,6 +27,7 @@ set(KAOS_KERNEL_SOURCES
   ${R}/time.cpp
   ${R}/harts.cpp
   ${R}/intc.cpp
+  ${R}/hw.cpp
   ${R}/objects.cpp
   ${R}/panic.cpp
   ${R}/stuck.cpp

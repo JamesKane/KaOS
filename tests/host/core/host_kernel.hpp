@@ -16,6 +16,7 @@
 #include <cstring>
 #include <enter.hpp>
 #include <functional>
+#include <hw/lease.hpp>
 #include <kaos/object/profile.hpp>
 #include <kaos/sync/native_world.hpp>
 #include <mm/tlb.hpp>
@@ -139,8 +140,12 @@ class HostKernel
 				g->on_timer(core);
 			}
 		}
-		static void on_interrupt(uint32_t core, const crucible::Cause&)
+		static void on_interrupt(uint32_t core, const crucible::Cause& c)
 		{
+			if (c.kind == crucible::TrapKind::External) {
+				g->lines.take_lines();
+				return;
+			}
 			g->tlb.answer_remote();
 			if (g->on_kick) {
 				g->on_kick(core);
@@ -227,6 +232,29 @@ class HostKernel
 		}
 		static void message_page_drop(uint32_t pfn) { Vm::drop_page(pfn); }
 		static void ipc_end(core::sched::ThreadSlot& t) { Ipc::thread_end(t); }
+		// The hardware objects' (LLD-02.6): every physical page but the machine's RAM.
+		static bool svpbmt() { return g->svpbmt; }
+		static bool window_allowed(uint64_t pa, uint64_t bytes)
+		{
+			return (g->base_ << 12 >= pa + bytes || pa >= g->end_ << 12) &&
+			       (g->kernel_owned >= pa + bytes || pa >= g->kernel_owned + 4096);
+		}
+		static bool console_covers(uint64_t pa, uint64_t bytes)
+		{
+			return g->console_at < pa + bytes && pa <= g->console_at;
+		}
+		static void console_yield() { g->console_yields++; }
+		static void console_resume() { g->console_yields--; }
+		static uint64_t lease_quiesce_ns() { return g->quiesce_ns; }
+		static void platform_fb(kaos_platform_fb&) {}
+		static core::intc::Status line_bind(uint32_t s, uint32_t owner, uint64_t gen,
+		                                    uint32_t& core)
+		{
+			return g->lines.bind(s, owner, gen, core);
+		}
+		static void line_ack(uint32_t s) { g->lines.ack(s); }
+		static void line_kill(uint32_t s) { g->lines.kill(s); }
+		static void line_unbind(uint32_t s) { g->lines.unbind(s); }
 		static uint32_t log_write(uint64_t va, uint64_t n)
 		{
 			std::string s(n, 0);
@@ -245,6 +273,46 @@ class HostKernel
 	using AddrWait = core::wait::AddrWait<P>;
 	using Ipc = core::ipc::Ipc<P>;
 	using Paging = core::ipc::Paging<P>;
+	using Hw = core::hw::Hw<P>;
+
+	// The interrupt controller's side of a Line, over the machine's model of one.
+	struct Lines {
+		using W = World;
+		core::intc::CoreIntc& intc(uint32_t core) { return g->core_intc_[core]; }
+		uint32_t self() { return World::core(); }
+		uint64_t started() { return g->started; }
+		uint64_t now_ns() { return P::now_ns(); }
+		void lock() { World::lock(&g->line_lock_); }
+		void unlock() { World::unlock(&g->line_lock_); }
+		uint32_t claim() { return g->m.claim().value_or(0); }
+		void line_complete(uint32_t s) { g->m.complete(s); }
+		void line_mask(uint32_t s) { g->m.line_mask(s); }
+		void line_unmask(uint32_t s) { g->m.line_unmask(s); }
+		void line_route(uint32_t s, uint32_t core) { g->m.line_route(s, core); }
+		void line_unroute(uint32_t, uint32_t) {}
+		void bad_source(uint32_t) { g->m.halt("a source the facts do not know"); }
+		void line_fired(core::intc::LineSlot& l, uint64_t stamp)
+		{
+			if (g->before_fired) {
+				core::intc::LineSlot seen = l; // as it was before all that happens now
+				g->before_fired(l);
+				Hw::line_fired(seen, stamp);
+				return;
+			}
+			Hw::line_fired(l, stamp);
+		}
+		// The machine's own IPIs are the kernel's here.
+		void raise_ipi(uint64_t) {}
+		void clear_ipi() {}
+		void answer_remote() {}
+		void note_kick() {}
+		void stop_core() {}
+	};
+	static constexpr uint32_t kSources = 63;
+	uint64_t kernel_owned = 0x0C00'0000, console_at = 0x1000'0000, quiesce_ns = 50'000'000;
+	bool svpbmt = false;
+	std::atomic<int> console_yields = 0;
+	std::function<void(core::intc::LineSlot&)> before_fired; // its owner read, and not yet pinned
 
 	std::vector<core::wait::WaitBucket> bucket_memory{core::wait::kBucketsMin};
 	core::wait::Buckets buckets{bucket_memory.data(), core::wait::kBucketsMin, 0x5EC2E7};
@@ -278,6 +346,8 @@ class HostKernel
 		Wait::init();
 		AddrWait::init();
 		core::wait::Doorbell<P>::init();
+		Hw::init();
+		lines.init(kSources);
 		Ipc::init();
 		Paging::init();
 		struct Tables {
@@ -590,6 +660,13 @@ class HostKernel
 	std::array<obj::ArenaDesc, obj::kArenaCount> arenas_{};
 	std::array<std::byte*, obj::kArenaCount> memory_{};
 	std::array<obj::ReclaimQueue, 64> reclaim_{};
+	std::array<core::intc::CoreIntc, 64> core_intc_{};
+	std::array<core::intc::LineSlot, kSources + 1> line_slots_{};
+	uint64_t line_lock_ = 0;
+	Lines line_platform_;
+
+  public:
+	core::intc::Intc<Lines> lines{line_platform_, line_slots_.data()};
 };
 static_assert(core::EntryPlatform<HostKernel::P> && core::CallPlatform<HostKernel::P>);
 

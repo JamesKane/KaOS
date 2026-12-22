@@ -147,7 +147,7 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | M9.facts | Boot facts for hardware objects: the kernel-owned range list, firmware-mediated ranges, the "SRST broken" quirk (an LLD-01.6 revision, then the code) | M | M1.dt | LLD-02.6 §9.1, LLD-01.6 |
-| [ ] | M9.leases | Leases, windows, lines on the PLIC | L | M6.done, M3.plic, M8.signals, M9.facts, M10.panic | LLD-02.6 |
+| [x] | M9.leases | Leases, windows, lines on the PLIC | L | M6.done, M3.plic, M8.signals, M9.facts, M10.panic | LLD-02.6 |
 | [ ] | M9.aia | AIA: APLIC, IMSIC, MSI lines | M | M9.leases | LLD-01.4 |
 | [ ] | M9.streams | Direct streams, per-frame loans, the DMA handover | L | M9.leases, M6.faults | LLD-02.6, LLD-01.3 |
 | [ ] | M9.traps | Hardware traps | S | M9.leases, M9.facts, M10.panic | LLD-02.6 |
@@ -341,7 +341,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-53 | open | M3.tables | `sv::clear_ad` (LLD-01.5 §5.2), for LLD-02.4's P2 `SCAN` | P2.memops |
 | D-54 | closed | M1.console | Entropy at boot: the `seed` CSR probe, `rng-seed`'s bytes, timer jitter, the `ENTROPY` report entry and its place in the `platform:` line, and `__stack_chk_guard` reseeded from it (HLD-01 §4.12, LLD-01.6 §3.4, LLD-12.6 §4.2). Done: `entropy.cpp` (LLD-01.6 §5.2) | M5.first |
 | D-55 | closed | M1.console | The panic path's console: SBI DBCN if present, else the UART's registers directly, ignoring the console lock and leases (HLD-01 §4.11); `kpanic` still writes through the legacy SBI console. Done: `console::panic_write` | M10.panic |
-| D-56 | open | M1.console | The console lease: once the console driver holds the UART, the kernel stops its UART writes and keeps only the log ring (HLD-01 §4.11, R-01.12) | M9.leases |
+| D-56 | closed | M1.console | The console lease: once the console driver holds the UART, the kernel stops its UART writes and keeps only the log ring (HLD-01 §4.11, R-01.12) | M9.leases |
 | D-57 | open | M1.console | The K1 UART: the unit-enable bit and the 4-byte stride checked on the RV2 (HLD-01 §4.11, K1 spec 11); the console line's `KaOS` banner seen on the board | P2.k1 |
 | D-58 | closed | B.checks | The TSan tree green: `lib/check`'s fibers switch stacks without `__tsan_create_fiber`/`__tsan_switch_to_fiber`, so `check.fiber.drop-no-leak` and the `model-short` cases `s1.early-timeouts`, `s2.counted.flaw.drain-in-part1`, `s2.counted.flaw.skip-part2-on-last-unpin`, `s2.d8-retire.counted` and `s2.weak.counted` crash under TSan (they did before B.checks). Done: `__tsan_create_fiber` per run and `__tsan_switch_to_fiber` at every switch; the TSan tree passes, `model-full` included (LLD-12.6 §4.16) | B.ci |
 | D-59 | closed | B.checks | `check-regimes` rule 4 on `user-p1`'s compile commands (`-ffreestanding` on regime S), registered once `user-p1` builds an object (LLD-12.6 §4.14). Done, with the control `check-regimes.control-user` (LLD-12.6 §4.17) | M5.first |
@@ -350,7 +350,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-62 | closed | M2.timer | The support page's `timebase_hz`, `ticks_to_ns_mult` and `ticks_to_ns_shift` (LLD-02.1 §4.9, offsets 0x028-0x038) from `core_clock().clock()` (LLD-01.2 §4.14) | M5.calls |
 | D-63 | closed | M2.trap | The two-core lazy-restore test: a thread migrating A → B → A with an FP change on B sees it on A (LLD-01.2 §8); needs placement. Done: `sched.qtest`, with its control (LLD-02.5 §5.2) | M5.sched |
 | D-64 | open | M3.plic | `ipi_all_pairs` on `aia=aplic-imsic`: IPIs through the IMSIC (`IMSIC_SETEIPNUM_LE`, LLD-01.4 §4.6.1, §8) | M9.aia |
-| D-65 | open | M3.plic | `intc_destroy_race`: destroying a `Line` while it fires leaks no pin (LLD-01.4 §8); needs `Line` objects | M9.leases |
+| D-65 | closed | M3.plic | `intc_destroy_race`: destroying a `Line` while it fires leaks no pin (LLD-01.4 §8); needs `Line` objects | M9.leases |
 | D-66 | open | M3.plic | `intc_virtio_qemu`: a user-space virtio-blk test driver's interrupts (LLD-01.4 §8) | M9.virtio |
 | D-67 | closed | M5.sched | `qemu.sched.realtime-denied` (`sched_create` at priority 200 without the right, LLD-02.5 §8): a user call | M5.calls |
 | D-68 | closed | M5.sched | `qemu.sched.exit-word`: `wait_for_thread` returns for an exit and for a kill (LLD-02.5 §8); exit wakes `addr_wait` waiters. Done: `qemu.addr`, `addr_test` `exit_word` | M8.addr |

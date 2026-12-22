@@ -203,10 +203,11 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 {
 	constexpr uint32_t kCalls = 20'000;
 	const auto table = statuses();
-	Rig r(m, KAOS_AUTH_LOG | KAOS_AUTH_REALTIME);
+	Rig r(m, uint32_t{KAOS_AUTH_LOG} | KAOS_AUTH_REALTIME | KAOS_AUTH_HARDWARE);
 	std::mt19937_64 rng(kt_.seed + 1);
 	std::vector<uint64_t> handles;
 	std::map<uint64_t, uint32_t> ok; // by call
+	std::array<uint64_t, 3> hw{};    // the newest lease, window and line
 	uint32_t calls = 0;
 	UserStep last;
 	const auto pick = [&](std::initializer_list<uint64_t> from) {
@@ -255,8 +256,12 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 				if (number == KAOS_SYS_CAP_COPY || number == KAOS_SYS_SCHED_CREATE ||
 				    number == KAOS_SYS_THREAD_CREATE || number == KAOS_SYS_DOMAIN_CREATE ||
 				    number == KAOS_SYS_ENDPOINT_CREATE || number == KAOS_SYS_SIGNAL_CREATE ||
-				    number == KAOS_SYS_WAITSET_CREATE) {
+				    number == KAOS_SYS_WAITSET_CREATE ||
+				    (number == KAOS_SYS_LEASE && op <= KAOS_LEASE_OP_LINE)) {
 					handles.push_back(a[1]);
+				}
+				if (number == KAOS_SYS_LEASE && op < hw.size()) {
+					hw[op] = a[1];
 				}
 			}
 			if (handles.size() > 200) { // forget some; the table's end closes them
@@ -278,7 +283,7 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 		c.kind = uint8_t(rng() % 4);
 		c.priority = uint8_t(rng());
 		const auto good = [&]() -> UserStep {
-			switch (rng() % 20) {
+			switch (rng() % 22) {
 			case 0:
 				return user_call(KAOS_SYS_CAP_CLOSE, handles.back(), rng() % 3);
 			case 1:
@@ -326,6 +331,22 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 					   : n == KAOS_SYS_WAITSET_WAIT ? user_call(n, handle(), pointer(), rng() % 10)
 						                            : user_call(n, handle(), rng() % 4);
 			}
+			case 19: {
+				const uint64_t op = pick({0, 1, 1, 1, 2, 3, 4, 8, 9, 10, 11, 14});
+				const uint64_t of =
+				    op == KAOS_LEASE_OP_ACK || op == KAOS_LEASE_OP_INFO ? hw[2] : hw[0];
+				return user_call(KAOS_SYS_LEASE, op, rng() % 4 == 0 ? handle() : of,
+				                 pick({0, 1, rng() % 64, hw[1], 0x4000'0000, 0x8000'0000}),
+				                 pick({1, 3, 700}), rng() % 16 == 0);
+			}
+			case 20: { // in eight places: the machine looks at every page there is, at every step
+				const uint64_t at = 0x10'0000'0000 + rng() % 8 * 0x2000;
+				return rng() % 3 == 0
+				           ? user_call(KAOS_SYS_VM_UNMAP, r.self, at, 2)
+						   : user_call(KAOS_SYS_VM_MAP, r.self, rng() % 4 == 0 ? handle() : hw[1],
+						               rng() % 2, pick({1, 2}), at,
+						               KAOS_PROT_READ | KAOS_MAP_FIXED);
+			}
 			default:
 				return user_call(rng() % 70, any(), any(), any(), any(), any(), any());
 			}
@@ -355,8 +376,12 @@ KAOS_HOST_TEST(calls, random, MachineBuilder::qemu_virt().cores(1))
 	     {KAOS_SYS_CAP_CLOSE, KAOS_SYS_CAP_ATTENUATE, KAOS_SYS_CAP_COPY, KAOS_SYS_CAP_INFO,
 	      KAOS_SYS_SCHED_CREATE, KAOS_SYS_THREAD_CREATE, KAOS_SYS_THREAD_START,
 	      KAOS_SYS_THREAD_INFO, KAOS_SYS_DOMAIN_INFO, KAOS_SYS_DOMAIN_CREATE, KAOS_SYS_LOG_WRITE,
-	      KAOS_SYS_SCHED, KAOS_SYS_THREAD_CTL, KAOS_SYS_ENDPOINT_CREATE}) {
-		CHECK_MSG(ok[n] > 20, std::to_string(n).c_str());
+	      KAOS_SYS_SCHED, KAOS_SYS_THREAD_CTL, KAOS_SYS_ENDPOINT_CREATE, KAOS_SYS_LEASE,
+	      KAOS_SYS_VM_MAP}) {
+		if (ok[n] <= 20) {
+			std::fprintf(stderr, "call %u: %u OK\n", uint32_t(n), ok[n]);
+			CHECK_MSG(false, "a call that hardly ever succeeds");
+		}
 	}
 	(void)m.run_until([&] { return false; }, 1000); // those that were started end
 	CHECK(r.all_back());

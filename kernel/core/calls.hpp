@@ -16,6 +16,7 @@
 #pragma once
 
 #include "enter.hpp"
+#include "hw/lease.hpp"
 #include "ipc/ipc.hpp"
 #include "ipc/paging.hpp"
 #include "sched/scheduler.hpp"
@@ -37,7 +38,7 @@ namespace obj = kaos::object;
 template <class P>
 concept CallPlatform =
     sched::SchedPlatform<P> && vm::VmPlatform<P> && ipc::IpcPlatform<P> && wait::AddrPlatform<P> &&
-    requires(uint32_t core, void* k, const void* ck, uint64_t va) {
+    hw::HwPlatform<P> && requires(uint32_t core, void* k, const void* ck, uint64_t va) {
 	    { P::copy_in(k, va, uint64_t{}) } -> std::same_as<bool>;   // false: BAD_ADDRESS
 	    { P::copy_out(va, ck, uint64_t{}) } -> std::same_as<bool>; // false: BAD_ADDRESS
 	    { P::koids(core) } -> std::same_as<kaos::object::KoidBlock&>;
@@ -112,6 +113,7 @@ template <CallPlatform P> class Calls
 	using AddrWait = wait::AddrWait<P>;
 	using Doorbell = wait::Doorbell<P>;
 	using Ipc = ipc::Ipc<P>;
+	using Hw = hw::Hw<P>;
 	using SchedContextSlot = sched::SchedContextSlot;
 	using W = typename P::W;
 	using Kernel = std::remove_cvref_t<decltype(P::objects())>;
@@ -230,6 +232,8 @@ template <CallPlatform P> class Calls
 			return thread_ctl(t, a);
 		case KAOS_SYS_MEM:
 			return mem_ctl(core, t, a);
+		case KAOS_SYS_LEASE:
+			return lease_ctl(core, t, a);
 		default:
 			return KAOS_UNSUPPORTED;
 		}
@@ -282,6 +286,9 @@ template <CallPlatform P> class Calls
 				const Guard g(&m.header.lock, obj::kRankObject);
 				i.aux0 = m.size;
 				i.aux1 = Vm::abi_flags(m);
+			} else if (r.kind == uint8_t(Kind::lease) &&
+			           find(t, a.a0, Kind::lease, KAOS_RIGHT_INSPECT, p) == Status::ok) {
+				i.aux0 = Hw::abi_state(hw::lease_of(*p.obj));
 			}
 			if (!write(a.a1, i)) {
 				return KAOS_BAD_ADDRESS;
@@ -350,16 +357,32 @@ template <CallPlatform P> class Calls
 		if (const Status s = find(t, a.a0, Kind::domain, KAOS_RIGHT_MANAGE, d); s != Status::ok) {
 			return s;
 		}
-		if (const Status s = find(t, a.a1, Kind::memory, 0, m); s != Status::ok) {
-			return s; // a Window is M9.leases'
+		if (t.step_kind != StepKind::MapUndo) {
+			Status s = find(t, a.a1, Kind::memory, 0, m);
+			if (s == Status::bad_handle) {
+				s = find(t, a.a1, Kind::window, 0, m);
+			}
+			if (s != Status::ok && t.step_kind == StepKind::MapFill) { // gone since the last step
+				t.step_kind = StepKind::MapUndo;
+				t.step_cursor = uint64_t(s);
+				return vm::kAgain;
+			}
+			if (s != Status::ok) {
+				return s;
+			}
 		}
 		const uint64_t prot = a.a5 & ~uint64_t{KAOS_MAP_FIXED};
 		// The rights before the other arguments, W+X among them.
-		if ((prot & ~uint64_t{Vm::prot_of_rights(m.rights)} & 7) != 0) {
-			return KAOS_NO_RIGHTS;
-		}
-		if (!Vm::prot_ok(prot)) {
-			return KAOS_INVALID;
+		if (m.obj != nullptr) {
+			if (m.kind == uint8_t(Kind::window) && (prot & KAOS_PROT_EXEC) != 0) {
+				return KAOS_INVALID; // no handle of one has the right
+			}
+			if ((prot & ~uint64_t{Vm::prot_of_rights(m.rights)} & 7) != 0) {
+				return KAOS_NO_RIGHTS;
+			}
+			if (!Vm::prot_ok(prot)) {
+				return KAOS_INVALID;
+			}
 		}
 		object::DomainSlot& into = object::domain_of(*d.obj);
 		if (t.step_kind == StepKind::None) {
@@ -890,6 +913,88 @@ template <CallPlatform P> class Calls
 			return vm::kAgain;
 		}
 		return {s, at.woken};
+	}
+
+	// ---- Hardware (LLD-02.6) -----------------------------------------------------------------
+
+	static Result lease_ctl(uint32_t core, ThreadSlot& t, const Args& a)
+	{
+		if (a.a0 == KAOS_LEASE_OP_ROOT) {
+			if (!has(t, KAOS_AUTH_HARDWARE)) {
+				return KAOS_NO_RIGHTS;
+			}
+			uint64_t h = 0;
+			const Status s = Hw::root(core, t.domain, table(t), h);
+			return {uint32_t(s), h};
+		}
+		struct Need {
+			Kind kind = Kind::none; // none: not built
+			uint32_t right = 0;
+		};
+		const Need need = [&]() -> Need {
+			switch (a.a0) {
+			case KAOS_LEASE_OP_WINDOW:
+			case KAOS_LEASE_OP_LINE:
+			case KAOS_LEASE_OP_DONE:
+			case KAOS_LEASE_OP_DESTROY_DERIVED:
+				return {Kind::lease, KAOS_RIGHT_MANAGE};
+			case KAOS_LEASE_OP_PLATFORM:
+			case KAOS_LEASE_OP_STATE:
+				return {Kind::lease, KAOS_RIGHT_INSPECT};
+			case KAOS_LEASE_OP_END:
+				return {Kind::lease, KAOS_RIGHT_DESTROY};
+			case KAOS_LEASE_OP_ACK:
+				return {Kind::line, KAOS_RIGHT_ACK};
+			case KAOS_LEASE_OP_INFO:
+				return {Kind::line, KAOS_RIGHT_INSPECT};
+			default:
+				return {};
+			}
+		}();
+		if (need.kind == Kind::none) {
+			return KAOS_UNSUPPORTED;
+		}
+		Pinned p;
+		if (const Status s = find(t, a.a1, need.kind, need.right, p); s != Status::ok) {
+			return s;
+		}
+		uint64_t h = 0;
+		switch (a.a0) {
+		case KAOS_LEASE_OP_WINDOW: {
+			const uint32_t s = Hw::window(core, t.domain, p, a.a2, a.a3, a.a4, table(t), h);
+			return {s, h};
+		}
+		case KAOS_LEASE_OP_LINE: {
+			const uint32_t s = Hw::line(core, t.domain, p, a.a2, table(t), h);
+			return {s, h};
+		}
+		case KAOS_LEASE_OP_ACK:
+			return Hw::ack(p);
+		case KAOS_LEASE_OP_INFO: {
+			uint64_t last = 0, count = 0, source = 0;
+			Hw::info(p, last, count, source);
+			return {KAOS_OK, last, count, source};
+		}
+		case KAOS_LEASE_OP_PLATFORM: {
+			kaos_platform_fb fb{};
+			P::platform_fb(fb);
+			return write(a.a2, fb) ? KAOS_OK : KAOS_BAD_ADDRESS;
+		}
+		case KAOS_LEASE_OP_STATE:
+			return {KAOS_OK, Hw::abi_state(hw::lease_of(*p.obj))};
+		case KAOS_LEASE_OP_END:
+			return Hw::end(p, a.a2);
+		case KAOS_LEASE_OP_DONE:
+			return Hw::done(p);
+		default: { // DESTROY_DERIVED
+			Pinned what;
+			Status s = find(t, a.a2, Kind::window, 0, what);
+			if (s == Status::bad_handle) {
+				s = find(t, a.a2, Kind::line, 0, what);
+			}
+			return s != Status::ok ? uint32_t(s) : Hw::destroy_derived(p, what);
+		}
+		}
 	}
 
 	static Result log_write(ThreadSlot& t, const Args& a)

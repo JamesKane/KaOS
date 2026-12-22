@@ -28,6 +28,7 @@ constinit Sink g_sink = Sink::Legacy;
 constinit uptr g_uart = 0;
 constinit u8 g_shift = 0, g_width = 1;
 constinit u32 g_lock = 0;
+constinit u32 g_yielded = 0, g_lcr = 0; // under it: leases that have the UART, and its format
 // The system log (LLD-02.7 §4.10), under the console lock. What is written before its pages exist
 // waits in the image.
 constinit core::debug::LogRing<KernelWorld> g_log{};
@@ -36,7 +37,8 @@ constinit u32 g_early_used = 0;
 // DBCN takes a physical address: lines are copied here (in the image, whose PA is fixed).
 alignas(64) constinit char g_dbcn_buf[256];
 
-constexpr u32 UART_THR = 0, UART_IER = 1, UART_LSR = 5, IER_THRI = 1u << 1, LSR_THRE = 1u << 5;
+constexpr u32 UART_THR = 0, UART_IER = 1, UART_LCR = 3, UART_LSR = 5, IER_THRI = 1u << 1,
+              LSR_THRE = 1u << 5;
 
 u32 uart_reg(u32 r)
 {
@@ -128,6 +130,9 @@ void log_append(const char* s, u32 n)
 void write_locked(const char* s, u32 n)
 {
 	log_append(s, n);
+	if (g_yielded != 0) {
+		return;
+	}
 	switch (g_sink) {
 	case Sink::None:
 		return;
@@ -226,6 +231,24 @@ void write(const char* s, u32 n)
 {
 	lock();
 	write_locked(s, n);
+	unlock();
+}
+
+void yield()
+{
+	lock();
+	if (g_yielded++ == 0 && g_uart != 0) {
+		g_lcr = uart_reg(UART_LCR);
+	}
+	unlock();
+}
+void resume()
+{
+	lock();
+	if (--g_yielded == 0 && g_uart != 0) {
+		uart_put(UART_LCR, g_lcr); // first: it chooses what the next register is
+		uart_put(UART_IER, 0);
+	}
 	unlock();
 }
 

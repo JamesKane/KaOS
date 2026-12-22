@@ -14,6 +14,7 @@
 #include "trap_kernel.hpp"
 
 #include <enter.hpp>
+#include <kaos/abi/structs.h>
 #include <sched/scheduler.hpp>
 #include <wait/addr.hpp>
 
@@ -99,6 +100,18 @@ struct KernelPlatform {
 	static bool copy_out(u64 va, const void* k, u64 n);
 	static u32 log_write(u64 va, u64 n);
 	static core::wait::Buckets& wait_buckets(); // LLD-02.9 §4.7
+	// The hardware objects' (LLD-02.6): hw.cpp, and the lines in intc.cpp.
+	static bool svpbmt();
+	static bool window_allowed(u64 pa, u64 bytes);
+	static bool console_covers(u64 pa, u64 bytes);
+	static void console_yield();
+	static void console_resume();
+	static u64 lease_quiesce_ns();
+	static void platform_fb(kaos_platform_fb& fb);
+	static core::intc::Status line_bind(u32 source, u32 owner, u64 gen, u32& core);
+	static void line_ack(u32 source);
+	static void line_kill(u32 source);
+	static void line_unbind(u32 source);
 	// Messages (LLD-02.2).
 	static u64* message_words(u32 pfn) { return static_cast<u64*>(phys_to_virt(mem::pa_of(pfn))); }
 	static void message_page_drop(u32 pfn);
@@ -109,6 +122,9 @@ struct KernelPlatform {
 };
 using KernelThreads = core::sched::Threads<KernelPlatform>;
 using KernelSched = core::sched::Scheduler<KernelPlatform>;
+
+// Step 13, for hw.cpp: the facts, which stay.
+void hw_init(const boot::BootFacts& f);
 
 // The kinds' hooks and every core's reclaim thread. After harts_start and objects_selftest, which
 // uses the kinds bare.

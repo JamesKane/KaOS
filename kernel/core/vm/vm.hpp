@@ -8,6 +8,11 @@
 // object lock (rank 40: its body, index and list of mappings), then the frames'. References to a
 // target are released with no lock held: the last one starts its death.
 //
+// A WINDOW's record is mapped whole from the start, and its pages have no frames. The window's end
+// takes its entries away, but not the record: the addresses stay used until they are unmapped. The
+// window's slot is there for as long as a record is on its list, so that a domain can take one off
+// though the window is dying.
+//
 // A record holds one reference on its target. If the target is destroyed under it, the pages it
 // has mapped stay (their frames have the unit of their entries), a fault on any other is Bus, and
 // the record's end finds the incarnation gone and gives nothing back.
@@ -45,6 +50,7 @@ struct PageWanted {
 // to the space's domain), P::tlb(), and charge_frames.
 template <class P>
 concept VmPlatform = mem::MemWorld<typename P::F> && requires(uint32_t domain, int64_t n) {
+	{ P::svpbmt() } -> std::same_as<bool>;
 	P::objects();
 	P::phys();
 	P::tables();
@@ -499,16 +505,17 @@ template <VmPlatform P> class Vm
 			return KAOS_INVALID;
 		}
 		KAOS_WORLD_ASSERT(W, target.obj != nullptr);
-		MemorySlot& m = memory_of(*target.obj);
-		if (first > m.max || pages > m.max - first) {
+		obj::ObjectHeader& o = *target.obj;
+		const uint64_t max = is_window(target.kind) ? hw::window_of(o).pages : memory_of(o).max;
+		if (first > max || pages > max - first) {
 			return KAOS_OUT_OF_RANGE;
 		}
-		if (const Status s = P::objects().add_ref(m.header); s != Status::ok) {
+		if (const Status s = P::objects().add_ref(o); s != Status::ok) {
 			return uint32_t(s);
 		}
 		const uint32_t s = map_locked(d, target, first, pages, hint, fixed, prot, va, prefill);
 		if (s != KAOS_OK) {
-			P::objects().release_ref(m.header, target.gen);
+			P::objects().release_ref(o, target.gen);
 		}
 		return s;
 	}
@@ -524,9 +531,17 @@ template <VmPlatform P> class Vm
 		if (n == 0 || rec(d, n).va >= end) {
 			return KAOS_OK;
 		}
+		KAOS_WORLD_ASSERT(W, target.obj != nullptr);
 		const MapRecord& r = rec(d, n);
-		if (r.target.index != index_of(*target.obj) || r.target.gen != target.gen) {
+		if (r.target.kind != target.kind || r.target.index != index_of(*target.obj) ||
+		    r.target.gen != target.gen) {
 			return KAOS_OK; // another thread has unmapped it and mapped something else
+		}
+		if (is_window(target.kind)) {
+			at = at > r.va ? at : r.va;
+			return !window_fill(d, r, hw::window_of(*target.obj), at) ? uint32_t{KAOS_NO_MEMORY}
+			       : at >= end                                        ? uint32_t{KAOS_OK}
+			                                                          : kAgain;
 		}
 		uint64_t page = r.first + (at > r.va ? (at - r.va) / mem::kPageSize : 0);
 		const uint32_t s = fill_range(d, r, memory_of(*target.obj), page);
@@ -622,7 +637,16 @@ template <VmPlatform P> class Vm
 		}
 		Pinned target;
 		if (!pin(r.target, target)) {
-			return Fault::Bus;
+			return is_window(r.target.kind) ? Fault::Unmapped : Fault::Bus;
+		}
+		if (is_window(r.target.kind)) { // vm_map has yet to come to it, or vm_protect
+			uint64_t at = page_va;
+			if (!sv::translate(d.space, ph, page_va).ok) {
+				return window_fill(d, r, hw::window_of(*target.obj), at) ? Fault::Resolved
+				                                                         : Fault::NoMemory;
+			}
+			allow_more(d, r, page_va);
+			return Fault::Resolved;
 		}
 		const Fault f = fill(d, r, memory_of(*target.obj), page_va);
 		if (f == Fault::Pager && want != nullptr) {
@@ -673,6 +697,50 @@ template <VmPlatform P> class Vm
 			at.word = static_cast<const uint32_t*>(W::table_frame(mem::pfn_of(t.pa))) + offset;
 		}
 		return then(at);
+	}
+
+	// ---- Windows (LLD-02.6 §4.4) ---------------------------------------------------------------
+
+	static bool window_unmapped(obj::ObjectHeader& o)
+	{
+		const ObjectGuard g(&o.lock, obj::kRankObject);
+		return hw::window_of(o).maps_head == 0;
+	}
+	// One step of a dying window's teardown: the entries of its mappings gone, from every TLB too.
+	// True: all of them.
+	static bool window_unmap_step(obj::ObjectHeader& o)
+	{
+		hw::WindowSlot& w = hw::window_of(o);
+		for (uint32_t i = 0; i < kWalkUnits; i++) {
+			Pinned who; // unpinned last, with no lock held
+			uint64_t id = 0;
+			ObjRef in{};
+			{
+				const ObjectGuard g(&o.lock, obj::kRankObject);
+				id = w.maps_head;
+				if (id == 0) {
+					return true;
+				}
+				in = domain_of_record(id);
+			}
+			if (!pin(in, who)) {
+				return false; // a dying domain takes its own mappings down, this one too
+			}
+			DomainSlot& d = object::domain_of(*who.obj);
+			const SpaceGuard g(&d.space_lock, obj::kRankSpace);
+			{
+				const ObjectGuard og(&o.lock, obj::kRankObject);
+				if (w.maps_head != id) {
+					continue;
+				}
+			}
+			MapRecord& r = rec(id); // listed, and stays so under the domain's lock
+			if (unmap_leaves(d, r.va, r.end() - r.va, false) < r.end()) {
+				return false;
+			}
+			unlink_target(r);
+		}
+		return false;
 	}
 
 	// ---- The end of an address space (§4.15) ---------------------------------------------------
@@ -738,6 +806,7 @@ template <VmPlatform P> class Vm
 	};
 
 	static uint32_t index_of(const obj::ObjectHeader& o) { return P::objects().index_of(o); }
+	static bool is_window(uint8_t kind) { return kind == uint8_t(obj::Kind::window); }
 	static uint32_t owner_of(const MemorySlot& m)
 	{
 		return W::load32(&m.header.owner, Order::relaxed);
@@ -851,6 +920,14 @@ template <VmPlatform P> class Vm
 		    object::domain_of(P::objects().header(uint8_t(obj::Kind::domain), uint32_t(id >> 32))),
 		    Idx(id));
 	}
+	// A record that is linked keeps its domain's slot.
+	static ObjRef domain_of_record(uint64_t id)
+	{
+		ObjRef in{uint32_t(id >> 32), uint8_t(obj::Kind::domain), {}, 0};
+		in.gen =
+		    obj::generation(W::load(&P::objects().header(in.kind, in.index).state, Order::relaxed));
+		return in;
+	}
 	// The first record that ends above `va`: the one that has it, or the next.
 	static Idx first_over(DomainSlot& d, uint64_t va)
 	{
@@ -904,21 +981,28 @@ template <VmPlatform P> class Vm
 	}
 	// At the head of its target's list, before any walk's cursor, or after `prev` (whose other half
 	// it is: a walk that has yet to reach one has yet to reach both). The target's lock is held.
-	static void link_target(DomainSlot& d, Idx n, MemorySlot& m, uint64_t prev = 0)
+	static void link_target(DomainSlot& d, Idx n, obj::ObjectHeader& o, uint64_t prev = 0)
 	{
 		MapRecord& r = rec(d, n);
+		const bool window = is_window(r.target.kind);
 		const uint64_t id = map_id(index_of(d.header), n);
-		uint64_t& from = prev != 0 ? rec(prev).obj_next : m.maps_head;
+		uint64_t& head = window ? hw::window_of(o).maps_head : memory_of(o).maps_head;
+		uint64_t& from = prev != 0 ? rec(prev).obj_next : head;
+		r.flags |= kMapListed;
 		r.obj_prev = prev;
 		r.obj_next = from;
 		if (from != 0) {
 			rec(from).obj_prev = id;
 		}
 		from = id;
-		m.maps_count++;
+		(window ? hw::window_of(o).maps : memory_of(o).maps_count)++;
 	}
 	static void unlink_target(MapRecord& r)
 	{
+		if (is_window(r.target.kind)) {
+			unlink_window(r);
+			return;
+		}
 		Pinned p;
 		if (!pin(r.target, p)) {
 			return; // destroyed: its list went with it
@@ -937,18 +1021,39 @@ template <VmPlatform P> class Vm
 		m.maps_count--;
 	}
 
-	// The first gap of `len` bytes at or above `from`, or 0.
-	static uint64_t gap(DomainSlot& d, uint64_t from, uint64_t len)
+	// The window need not live: see the top. The domain's lock is held.
+	static void unlink_window(MapRecord& r)
 	{
+		if ((r.flags & kMapListed) == 0) {
+			return; // its window's end has done it
+		}
+		hw::WindowSlot& w = hw::window_of(P::objects().header(r.target.kind, r.target.index));
+		const ObjectGuard g(&w.header.lock, obj::kRankObject);
+		(r.obj_prev != 0 ? rec(r.obj_prev).obj_next : w.maps_head) = r.obj_next;
+		if (r.obj_next != 0) {
+			rec(r.obj_next).obj_prev = r.obj_prev;
+		}
+		r.obj_next = r.obj_prev = 0;
+		r.flags &= uint8_t(~unsigned{kMapListed});
+		w.maps--;
+	}
+	// The first gap of `len` bytes at or above `from`, or 0. `like`: the physical address a run of
+	// large leaves needs its own address to match, or 0.
+	static uint64_t gap(DomainSlot& d, uint64_t from, uint64_t len, uint64_t like = 0)
+	{
+		constexpr uint64_t kLarge = crucible::sv::level_size(1);
+		const auto fit = [&](uint64_t va) {
+			return len < kLarge || like == 0 ? va : va + ((like - va) & (kLarge - 1));
+		};
 		const Tree t{Records{&d}};
 		const uint64_t end = window_end(d);
-		uint64_t at = from;
+		uint64_t at = fit(from);
 		for (Idx n = first_over(d, from); n != 0; n = t.next(n)) {
 			const MapRecord& r = rec(d, n);
 			if (r.va >= at && r.va - at >= len) {
 				break;
 			}
-			at = r.end();
+			at = r.end() > at ? fit(r.end()) : at;
 		}
 		return at < end && end - at >= len ? at : 0;
 	}
@@ -968,9 +1073,12 @@ template <VmPlatform P> class Vm
 		} else {
 			uint64_t from = hint != 0 ? hint : d.map_hint;
 			from = from < base || from >= window_end(d) ? base : from;
-			va = gap(d, from, len);
+			const uint64_t like = is_window(target.kind)
+			                          ? hw::window_of(*target.obj).phys + first * mem::kPageSize
+			                          : 0;
+			va = gap(d, from, len, like);
 			if (va == 0 && from != base) {
-				va = gap(d, base, len);
+				va = gap(d, base, len, like);
 			}
 			if (va == 0) {
 				return KAOS_NO_MEMORY;
@@ -987,17 +1095,17 @@ template <VmPlatform P> class Vm
 		r.target = {index_of(*target.obj), target.kind, {}, target.gen};
 		r.prot = prot;
 		r.maxprot = prot_of_rights(target.rights);
-		r.attr = uint8_t(sv::Attr::Cached);
+		r.attr =
+		    is_window(target.kind) ? hw::window_of(*target.obj).attr : uint8_t(sv::Attr::Cached);
 		Tree{Records{&d}}.insert(d.map_root, n);
 		d.map_count++;
 		if (hint == 0) {
 			d.map_hint = va + len;
 		}
-		MemorySlot& m = memory_of(*target.obj);
-		const ObjectGuard og(&m.header.lock, obj::kRankObject);
-		link_target(d, n, m);
+		const ObjectGuard og(&target.obj->lock, obj::kRankObject);
+		link_target(d, n, *target.obj);
 		// Under the lock SEAL sets the flag in: its walk fills this one, or map_fill does.
-		prefill = (m.mflags & kMemSealed) != 0;
+		prefill = is_window(target.kind) || (memory_of(*target.obj).mflags & kMemSealed) != 0;
 		return KAOS_OK;
 	}
 
@@ -1009,6 +1117,14 @@ template <VmPlatform P> class Vm
 	{
 		MapRecord& r = rec(d, n);
 		MapRecord& s = rec(d, n2);
+		const bool window = is_window(r.target.kind);
+		if (window) { // now, so that no unmap needs a frame for it
+			auto&& ph = P::phys();
+			auto&& al = P::tables();
+			if (sv::cut(d.space, ph, al, at) != sv::Status::ok) {
+				return KAOS_NO_MEMORY;
+			}
+		}
 		Pinned p;
 		const bool alive = pin(r.target, p);
 		if (alive) {
@@ -1025,10 +1141,10 @@ template <VmPlatform P> class Vm
 		r.pages = before;
 		Tree{Records{&d}}.insert(d.map_root, n2);
 		d.map_count++;
-		if (alive) {
-			MemorySlot& m = memory_of(*p.obj);
-			const ObjectGuard g(&m.header.lock, obj::kRankObject);
-			link_target(d, n2, m, map_id(index_of(d.header), n));
+		if (window ? (r.flags & kMapListed) != 0 : alive) {
+			obj::ObjectHeader& o = P::objects().header(r.target.kind, r.target.index);
+			const ObjectGuard g(&o.lock, obj::kRankObject);
+			link_target(d, n2, o, map_id(index_of(d.header), n));
 		}
 		return KAOS_OK;
 	}
@@ -1047,7 +1163,7 @@ template <VmPlatform P> class Vm
 
 	// One step's entries gone from [va, va + len), then from every TLB, then their units given
 	// back. Where to go on. Whole leaves: no split, nothing to allocate.
-	static uint64_t unmap_leaves(DomainSlot& d, uint64_t va, uint64_t len)
+	static uint64_t unmap_leaves(DomainSlot& d, uint64_t va, uint64_t len, bool frames = true)
 	{
 		auto&& ph = P::phys();
 		auto&& al = P::tables();
@@ -1059,8 +1175,11 @@ template <VmPlatform P> class Vm
 			}
 			batch.n_leaf_frames = 0;
 		}
-		P::tlb().finish(batch, al, d.space.domain,
-		                [](uint64_t e) { mem::map_unref<F>(mem::pfn_of(e)); });
+		P::tlb().finish(batch, al, d.space.domain, [&](uint64_t e) {
+			if (frames) {
+				mem::map_unref<F>(mem::pfn_of(e));
+			}
+		});
 		return step.next;
 	}
 
@@ -1098,7 +1217,7 @@ template <VmPlatform P> class Vm
 				}
 			}
 			MapRecord& r = rec(d, n);
-			const uint64_t next = unmap_leaves(d, r.va, r.end() - r.va);
+			const uint64_t next = unmap_leaves(d, r.va, r.end() - r.va, !is_window(r.target.kind));
 			if (next < r.end()) { // more of it next time: it keeps what is left
 				r.first += (next - r.va) / mem::kPageSize;
 				r.pages -= (next - r.va) / mem::kPageSize;
@@ -1188,10 +1307,7 @@ template <VmPlatform P> class Vm
 				if (id == 0) {
 					return true;
 				}
-				// A record that is linked keeps its domain's slot.
-				in = {uint32_t(id >> 32), uint8_t(obj::Kind::domain), {}, 0};
-				in.gen = obj::generation(
-				    W::load(&P::objects().header(in.kind, in.index).state, Order::relaxed));
+				in = domain_of_record(id);
 			}
 			if (!pin(in, who)) { // a dying domain takes its own mappings down
 				const ObjectGuard g(&m.header.lock, obj::kRankObject);
@@ -1275,6 +1391,41 @@ template <VmPlatform P> class Vm
 		return s;
 	}
 
+	// One step of a window's entries from `at` on, in leaves as large as fit: `at` is where to go
+	// on. False: no memory for a table. What is there already stays.
+	static bool window_fill(DomainSlot& d, const MapRecord& r, const hw::WindowSlot& w,
+	                        uint64_t& at)
+	{
+		constexpr uint64_t kLarge = sv::level_size(1);
+		auto&& ph = P::phys();
+		auto&& al = P::tables();
+		for (uint32_t i = 0; i < kWindowUnits && at < r.end(); i++) {
+			const uint64_t pa = w.phys + r.first * mem::kPageSize + (at - r.va);
+			uint64_t len = kLarge - at % kLarge; // up to the next table
+			len = len < r.end() - at ? len : r.end() - at;
+			switch (
+			    sv::map(d.space, ph, al, at, pa, len, r.prot, sv::Attr(r.attr), 0, P::svpbmt())) {
+			case sv::Status::ok:
+				at += len;
+				break;
+			case sv::Status::conflict: // some of it is there
+				for (const uint64_t end = at + len; at < end; at += mem::kPageSize) {
+					if (!sv::translate(d.space, ph, at).ok &&
+					    sv::map(d.space, ph, al, at, pa + (at - (end - len)), mem::kPageSize,
+					            r.prot, sv::Attr(r.attr), sv::MAP_NO_LARGE,
+					            P::svpbmt()) != sv::Status::ok) {
+						return false;
+					}
+				}
+				break;
+			default:
+				return false;
+			}
+		}
+		return true;
+	}
+	static constexpr uint32_t kWindowUnits = 16; // tables' worth a step
+
 	// ---- One page ------------------------------------------------------------------------------
 
 	// Where an object's pages are: a slice's are its parent's, whose index does not change, so it
@@ -1357,10 +1508,19 @@ template <VmPlatform P> class Vm
 		return KAOS_OK;
 	}
 
-	static Fault fill(DomainSlot& d, const MapRecord& r, MemorySlot& m, uint64_t page_va)
+	// The entry of one page, with all that its record now allows.
+	static void allow_more(DomainSlot& d, const MapRecord& r, uint64_t page_va)
 	{
 		auto&& ph = P::phys();
 		auto&& al = P::tables();
+		sv::Gather batch; // NOLINT(cppcoreguidelines-pro-type-member-init): its own rule
+		(void)sv::protect(d.space, ph, al, page_va, mem::kPageSize, r.prot, batch);
+		P::tlb().finish(batch, al, d.space.domain, [](uint64_t) {});
+		(void)P::tlb().fix_spurious(d.space, ph, page_va, false, false); // this core's entry
+	}
+	static Fault fill(DomainSlot& d, const MapRecord& r, MemorySlot& m, uint64_t page_va)
+	{
+		auto&& ph = P::phys();
 		const uint64_t page = r.first + (page_va - r.va) / mem::kPageSize;
 		const Source from(m);
 		const ObjectGuard g(&m.header.lock, obj::kRankObject);
@@ -1368,10 +1528,7 @@ template <VmPlatform P> class Vm
 			return Fault::Bus;
 		}
 		if (sv::translate(d.space, ph, page_va).ok) { // there with less than the record now allows
-			sv::Gather batch; // NOLINT(cppcoreguidelines-pro-type-member-init): its own rule
-			(void)sv::protect(d.space, ph, al, page_va, mem::kPageSize, r.prot, batch);
-			P::tlb().finish(batch, al, d.space.domain, [](uint64_t) {});
-			(void)P::tlb().fix_spurious(d.space, ph, page_va, false, false); // this core's entry
+			allow_more(d, r, page_va);
 			return Fault::Resolved;
 		}
 		if (m.backing == Backing::Paged && Index::lookup(m.root, m.height, page) == mem::kNoPfn) {

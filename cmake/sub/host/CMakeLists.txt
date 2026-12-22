@@ -600,6 +600,19 @@ foreach(c "raise-to-all;KAOS_WAIT_FLAW_RAISE_TO_ALL;raises;one raise was taken t
   set_tests_properties(wait_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
+# ---- M9.leases: leases, windows and lines (LLD-02.6 §8). ----
+kaos_add_ktest(hw_test SOURCES ${S}/tests/host/core/hw_test.cpp LIBS kaos_core_host LABELS h1)
+foreach(c "clear-early;KAOS_HW_FLAW_CLEAR_EARLY;sever_many;clear with something left of it"
+          "sever-once;KAOS_HW_FLAW_SEVER_ONCE;sever_many;a severed lease left something of its own"
+          "fire-unpinned;KAOS_HW_FLAW_FIRE_UNPINNED;line_destroy_race;a line was told of another's interrupt")
+  list(POP_FRONT c name def case regex)
+  add_executable(hw_test_flaw_${name} ${S}/tests/host/core/hw_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(hw_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
+  target_compile_definitions(hw_test_flaw_${name} PRIVATE ${def}=1)
+  add_test(NAME hw_test.control-${name} COMMAND $<TARGET_FILE:hw_test_flaw_${name}> --suite hw --case ${case})
+  set_tests_properties(hw_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
+
 # ---- M10.panic: the system log and the panic record (LLD-02.7 §4.8, §4.10) ----
 kaos_add_ktest(debug_test SOURCES ${S}/tests/host/debug/debug_test.cpp LIBS kaos_core_host LABELS h1)
 add_executable(debug_test_flaw_mark ${S}/tests/host/debug/debug_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)

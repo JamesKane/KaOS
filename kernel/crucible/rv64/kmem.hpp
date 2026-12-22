@@ -38,6 +38,9 @@ inline u64 dmap_pa(uptr va)
 	return va - g_dmap_va_base + g_dmap_pa_base;
 }
 
+// Whether the direct map has any of [pa, pa + bytes): RAM the kernel manages.
+bool dmap_covers(u64 pa, u64 bytes);
+
 // LLD-01.5 §5.1: a table or frame by physical address. Before the direct map exists, only the
 // image and the boot window's frames are reachable.
 void* phys_to_virt(u64 pa);

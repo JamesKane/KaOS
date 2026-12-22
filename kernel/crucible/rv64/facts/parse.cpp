@@ -985,6 +985,10 @@ void parse_options(StrView line, Options& opt)
 			if (number(val, n)) {
 				opt.watchdog_s = n;
 			}
+		} else if (key == "kaos.lease_quiesce_ms") {
+			if (number(val, n)) {
+				opt.lease_quiesce_ms = n;
+			}
 		} else if (key == "kaos.panic.reset") {
 			if (val == "0" || val == "1") {
 				opt.panic_reset = u8(val[0] - '0');

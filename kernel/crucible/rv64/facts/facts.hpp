@@ -199,17 +199,19 @@ struct IrqSpec {
 // §4.7, the command line.
 enum class ConsoleChoice : u8 { Default, Uart, Sbi, None };
 enum class IntcChoice : u8 { Default, Plic, Aia };
+inline constexpr u32 LEASE_QUIESCE_MS = 1000; // LLD-02.6 §4.3
 struct Options {
 	ConsoleChoice console{};
 	u8 vm{};          // 0 = default, 39, 48
 	u8 panic_reset{}; // 0 or 1; 0xFF = not given
 	u8 pad{};
 	IntcChoice intc{};
-	u32 maxcpus{};     // 0 = not given
-	u32 watchdog_s{};  // 0 = not given
-	u16 cbom{};        // 0 = not given
-	ExtSet isa_add{};  // kaos.isa=
-	u32 isa_unknown{}; // names in kaos.isa= the kernel does not know
+	u32 maxcpus{};          // 0 = not given
+	u32 watchdog_s{};       // 0 = not given
+	u32 lease_quiesce_ms{}; // 0 = not given: LEASE_QUIESCE_MS
+	u16 cbom{};             // 0 = not given
+	ExtSet isa_add{};       // kaos.isa=
+	u32 isa_unknown{};      // names in kaos.isa= the kernel does not know
 };
 
 struct BootFacts {

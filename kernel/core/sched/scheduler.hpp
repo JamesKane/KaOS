@@ -70,7 +70,14 @@ concept SchedPlatform = ThreadPlatform<P> && sync::BitWorld<typename P::W> &&
 
 enum class WakeHint : uint8_t { None = 0, Sync = 1 }; // Sync: the waker is about to block
 enum class EndWhy : uint8_t { Preempted, SliceEnd, Yield };
-enum class TimerClass : uint8_t { Wait = 1, Refill = 2, Release = 3, Report = 4 };
+enum class TimerClass : uint8_t { Wait = 1, Refill = 2, Release = 3, Report = 4, Lease = 5 };
+// The classes from Lease on: whose KTimer it is, and what its expiry does, the owner pinned and no
+// lock held.
+struct TimerOps {
+	uint8_t kind = 0;
+	KTimer* (*node)(obj::ObjectHeader&) = nullptr;
+	void (*expire)(obj::ObjectHeader&) = nullptr;
+};
 
 // Deliberate flaws, compiled in through a model's world (LLD-02.8 §4.5).
 struct SchedFlaws {
@@ -109,6 +116,21 @@ template <SchedPlatform P> class Scheduler
 		c.cflags = kCoreIdle;
 	}
 	static void register_queue(uint8_t kind, QueueOps ops) { queue_ops(kind) = ops; }
+	static void register_timer(TimerClass c, TimerOps ops) { timer_ops(uint32_t(c)) = ops; }
+
+	// An object's own timer, on this core. It is armed and cancelled under the object's lock, and
+	// is not armed when it is armed again or its object's slot is given back.
+	static void ktimer_arm(TimerClass c, ObjectHeader& o, uint64_t when)
+	{
+		const uint32_t core = W::core();
+		timer_ops(uint32_t(c)).node(o)->core = uint16_t(core);
+		timer_insert(core, timer_ref(c, Threads::index_of(o)), when);
+	}
+	// False: it has expired.
+	static bool ktimer_cancel(TimerClass c, ObjectHeader& o)
+	{
+		return timer_cancel(timer_ref(c, Threads::index_of(o)));
+	}
 
 	// ---- The core's loop (§4.2) --------------------------------------------------------------
 
@@ -524,7 +546,9 @@ template <SchedPlatform P> class Scheduler
 			if (!pin(o, due[i].gen)) {
 				continue; // it died since
 			}
-			if (!is_wait(due[i].ref)) {
+			if (is_object(due[i].ref)) {
+				timer_ops(due[i].ref >> 24).expire(o);
+			} else if (!is_wait(due[i].ref)) {
 				refill(core, context_of(o));
 			} else {
 				ThreadSlot& t = thread_of(o);
@@ -1191,6 +1215,18 @@ template <SchedPlatform P> class Scheduler
 	static uint32_t timer_ref(TimerClass k, Idx i) { return uint32_t(k) << 24 | i; }
 	static bool is_wait(uint32_t ref) { return ref >> 24 == uint32_t(TimerClass::Wait); }
 	static bool is_report(uint32_t ref) { return ref >> 24 == uint32_t(TimerClass::Report); }
+	static bool is_object(uint32_t ref) { return ref >> 24 >= uint32_t(TimerClass::Lease); }
+	static TimerOps& timer_ops(uint32_t c)
+	{
+		static constinit TimerOps ops[4]{};
+		return ops[(c - uint32_t(TimerClass::Lease)) % 4];
+	}
+	static KTimer& ktimer(uint32_t ref)
+	{
+		const TimerOps& ops = timer_ops(ref >> 24);
+		KAOS_WORLD_ASSERT(W, ops.node != nullptr);
+		return *ops.node(timer_owner(ref));
+	}
 	struct ReportNode { // the one timer that no object owns
 		uint64_t expiry;
 		RbLink link;
@@ -1200,12 +1236,18 @@ template <SchedPlatform P> class Scheduler
 	static ObjectHeader& timer_owner(uint32_t ref)
 	{
 		const Idx i = ref & 0xFF'FFFF;
+		if (is_object(ref)) {
+			return P::objects().header(timer_ops(ref >> 24).kind, i);
+		}
 		return is_wait(ref) ? Threads::thread_at(i).header : Threads::context_at(i).header;
 	}
 	static uint64_t& timer_key(uint32_t ref)
 	{
 		if (is_report(ref)) {
 			return report_node.expiry;
+		}
+		if (is_object(ref)) {
+			return ktimer(ref).expiry;
 		}
 		ObjectHeader& o = timer_owner(ref);
 		return is_wait(ref) ? thread_of(o).timer_expiry : context_of(o).refill_expiry;
@@ -1215,11 +1257,17 @@ template <SchedPlatform P> class Scheduler
 		if (is_report(ref)) {
 			return report_node.armed;
 		}
+		if (is_object(ref)) {
+			return ktimer(ref).armed;
+		}
 		ObjectHeader& o = timer_owner(ref);
 		return is_wait(ref) ? thread_of(o).timer_kind : context_of(o).refill_kind;
 	}
 	static uint32_t timer_core(uint32_t ref)
 	{
+		if (is_object(ref)) {
+			return ktimer(ref).core;
+		}
 		ObjectHeader& o = timer_owner(ref);
 		return is_wait(ref) ? thread_of(o).timer_core : context_of(o).home_core;
 	}
@@ -1228,6 +1276,9 @@ template <SchedPlatform P> class Scheduler
 		{
 			if (is_report(ref)) {
 				return report_node.link;
+			}
+			if (is_object(ref)) {
+				return ktimer(ref).link;
 			}
 			ObjectHeader& o = timer_owner(ref);
 			return is_wait(ref) ? thread_of(o).timer_link : context_of(o).refill_link;
