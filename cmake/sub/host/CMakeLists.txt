@@ -115,7 +115,7 @@ kaos_add_model(model_objects SOURCES ${S}/tests/model/object/objects.cpp LIBS ka
         obj.handle-table.flaw.close-keeps-generation
   SMOKE_BOUND 2 obj.o6=1
   # 3x the last recorded time (2026-12-21, plain), 10 s at least
-  TIMEOUT 10 obj.o1=180 obj.o2=40 obj.o6=820 obj.handle-table=150 obj.handle-table.weak=100)
+  TIMEOUT 10 obj.o1=25 obj.o2=10 obj.o6=50 obj.handle-table=15 obj.handle-table.weak=35)
 
 # ---- M1.dt: the devicetree reader, boot facts and the platform report (LLD-01.6) ----
 include(${S}/cmake/KaosKtest.cmake)
@@ -162,13 +162,16 @@ if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
     file(MAKE_DIRECTORY ${corpus})
     set(exe fdt_fuzz)
     set(runs 200000)
+    set(cap "")
     if(t STREQUAL "full")
+      # Capped in time as well as runs: 2 minutes, where 10 M runs took over 10 under ASan.
       set(runs 10000000)
+      set(cap -max_total_time=120)
     elseif(t STREQUAL "control")
       set(exe fdt_fuzz_flaw)
     endif()
     add_test(NAME fdt_fuzz.${t}
-      COMMAND ${fuzz_launch} $<TARGET_FILE:${exe}> ${fuzz_args} -runs=${runs} -seed=1
+      COMMAND ${fuzz_launch} $<TARGET_FILE:${exe}> ${fuzz_args} ${cap} -runs=${runs} -seed=1
               -artifact_prefix=${corpus}/ ${corpus} ${S}/tests/data/dtb ${S}/tests/data/fuzz/fdt)
   endforeach()
   set_tests_properties(fdt_fuzz.smoke PROPERTIES LABELS "fuzz;h1")

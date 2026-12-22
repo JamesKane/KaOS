@@ -64,7 +64,7 @@ ticked.
 | [x] | M1.ktables | Permanent kernel page tables and the direct map | M | M1.entry, M1.frames | LLD-01.5 |
 | [ ] | M1.bootfs | `bootfs` format and its builder (`mkimage bootfs`) | M | B.super | LLD-01.7 |
 | [x] | M1.qtest | `boot-qemu-1` and its `KAOS E3` control through `tools/qemu-run`, retiring `kernel.entry-qemu.*` | S | M1.console, M1.ktables, B.qemu | LLD-01.1 §8 |
-| [ ] | M1.done | **M1: boots on QEMU (1 hart)** | gate | M1.console, M1.ktables, M1.qtest | HLD-02 §4.9 |
+| [x] | M1.done | **M1: boots on QEMU (1 hart)** | gate | M1.console, M1.ktables, M1.qtest | HLD-02 §4.9 |
 
 ### M2: Traps, timer, the host harness
 

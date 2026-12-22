@@ -853,10 +853,10 @@ S2 late_reader(const char* name, Mutation mu = {}, Bound bound = {})
 // Every flaw's search runs at this preemption bound: each is caught within it in well under a
 // second, and a counterexample inside a bound is a real one. Unbounded, some take minutes.
 constexpr Bound kFlawBound = 2;
-// The pass cases' full runs (model-full) are unbounded where the search ends in minutes; the
-// kernel paths of O-1, O-2, O-6, O-7 (SC), O-8 and the handle table do not, so those carry the
-// largest bound that does (tests/model/object/RESULTS.md has the measurements). Their .smoke
-// runs use --bound 2 (O-6: 1), which overrides these.
+// The pass cases' full runs (model-full) are unbounded where the search ends in seconds. The
+// kernel paths of O-1, O-2, O-6, O-7 (SC), O-8 and the handle table do not, so those carry a
+// bound whose search stays under 15 s (tests/model/object/RESULTS.md); deeper bounds took
+// minutes and caught nothing bound 2 does not. Their .smoke runs use --bound 2 (O-6: 1).
 
 using E = Case::Expect;
 
@@ -864,7 +864,7 @@ using E = Case::Expect;
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 const Case cases[] = {
     // O-1: S2's base.
-    {"obj.o1", E::pass, [] { return s2<SC>({.name = "obj.o1", .bound = 4}); }, nullptr, true},
+    {"obj.o1", E::pass, [] { return s2<SC>({.name = "obj.o1", .bound = 3}); }, nullptr, true},
     {"obj.o1.flaw.check-then-count", E::flaw,
 	 [] {
 	     return s2<SCP<PinFlaws{.check_then_count = true}>>({.name = "ctc", .bound = kFlawBound});
@@ -897,7 +897,7 @@ const Case cases[] = {
      },
 	 "ticket names"},
     // O-2: two deaths.
-    {"obj.o2", E::pass, [] { return s2<SC>(two_deaths("obj.o2", 4)); }, nullptr, true},
+    {"obj.o2", E::pass, [] { return s2<SC>(two_deaths("obj.o2", 3)); }, nullptr, true},
     {"obj.o2.flaw.plain-claim-flag", E::flaw,
 	 [] { return s2<SCP<PinFlaws{.plain_claim_flag = true}>>(two_deaths("pcf", kFlawBound)); },
 	 "pinned"},
@@ -940,7 +940,7 @@ const Case cases[] = {
 	 [] { return o5<WKL<LifeFlaws{.release_ref_relaxed = true}>>("relaxed release", kFlawBound); },
 	 "B's reference"},
     // O-6: three destroyers.
-    {"obj.o6", E::pass, [] { return o6<SC>("obj.o6", 3); }, nullptr, true},
+    {"obj.o6", E::pass, [] { return o6<SC>("obj.o6", 2); }, nullptr, true},
     {"obj.o6.flaw.no-kill-claim", E::flaw,
 	 [] { return o6<SCL<LifeFlaws{.no_kill_claim = true}>>("nkc", kFlawBound); }, "ended twice"},
     {"obj.o6.flaw.equality-kill-claim", E::flaw,
@@ -964,9 +964,9 @@ const Case cases[] = {
 	 [] { return o8<SCL<LifeFlaws{.close_releases_unpinned = true}>>("cru", kFlawBound); },
 	 "next incarnation"},
     // The handle table.
-    {"obj.handle-table", E::pass, [] { return handle_table<SC>("obj.handle-table", 4); }, nullptr,
+    {"obj.handle-table", E::pass, [] { return handle_table<SC>("obj.handle-table", 3); }, nullptr,
 	 true},
-    {"obj.handle-table.weak", E::pass, [] { return handle_table<WK>("obj.handle-table.weak", 4); },
+    {"obj.handle-table.weak", E::pass, [] { return handle_table<WK>("obj.handle-table.weak", 3); },
 	 nullptr, true},
     {"obj.handle-table.flaw.close-keeps-generation", E::flaw,
 	 [] {

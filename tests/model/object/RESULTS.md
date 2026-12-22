@@ -88,24 +88,27 @@ layout, with handles in a real table. Same toolchain and host, 2026-12-21, plain
 
 **Every scenario passes, and every deliberate flaw is caught for its reason.** The kernel's
 paths are much longer than the spike's: an owner's close and create are 56 steps. So the
-pass cases that do not end unbounded carry a preemption bound (LLD-02.3 §5.6). Within those
-bounds the searches are exhaustive.
+pass cases that do not end unbounded in seconds carry a preemption bound that keeps each under
+15 s (LLD-02.3 §5.6). Within those bounds the searches are exhaustive. Deeper bounds were
+measured and dropped: `obj.o1` at 4 (16 M states, 59 s plain, 460 s under ASan), `obj.o6` at
+3 (75 M states, 273 s plain, 480 s under ASan), the handle table at 4 (13 M states, 48 s). None
+found anything bound 2 does not, and every flaw is caught at bound 2.
 
 ## Sound models
 
 | Case | Threads | Bound | Result | States | Seconds |
 |---|---|---|---|---|---|
-| `obj.o1` | owner (close with DESTROY, create), reader (2 steps), waiter | 4 | pass | 15,985,611 | 59.4 |
-| `obj.o2` | two deaths and reuses; the reader tries generations 1 to 3 | 4 | pass | 4,181,120 | 12.2 |
+| `obj.o1` | owner (close with DESTROY, create), reader (2 steps), waiter | 3 | pass | 2,092,112 | 7.0 |
+| `obj.o2` | two deaths and reuses; the reader tries generations 1 to 3 | 3 | pass | 867,117 | 2.4 |
 | `obj.o3.retire` | death into the maximum generation (2) | none | pass | 262,766 | 1.2 |
 | `obj.o3.overflow` | two pinners at the limit and an observer | none | pass | 90 | 0.0 |
 | `obj.o4.weak` | O-1 without the waiter, weak | none | pass | 3,924 | 0.0 |
 | `obj.o4.weak.reader-of-reused` | the reader pins B | none | pass | 4,033 | 0.0 |
 | `obj.o5` / `.weak` | last reference against add_ref | none | pass | 78,059 / 1,647 | 0.2 / 0.0 |
-| `obj.o6` | three destroyers, two reuses, a late destroyer | 3 | pass | 74,674,949 | 272.5 |
+| `obj.o6` | three destroyers, two reuses, a late destroyer | 2 | pass | 4,227,530 | 14.2 |
 | `obj.o7` / `.weak` | close and reinstall against lookups by both handles | 4 / none | pass | 168,279 / 8,079 | 0.6 / 0.1 |
 | `obj.o8` | a close of a handle to a dead incarnation | 4 | pass | 405,246 | 1.2 |
-| `obj.handle-table` / `.weak` | close and reinstall, cap_copy, lookup | 4 / 4 | pass | 13,011,401 / 3,756,138 | 48.0 / 32.7 |
+| `obj.handle-table` / `.weak` | close and reinstall, cap_copy, lookup | 3 / 3 | pass | 1,368,731 / 1,584,823 | 4.6 / 10.3 |
 | `obj.o4.gap.relaxed-unpin-release` | **known gap**, as `s2.gap` | none | passes | 3,924 | 0.0 |
 
 ## Deliberate flaws (bound 2; each must fail for its reason)

@@ -7,7 +7,8 @@
 #
 #   check   the source checks and their controls                  qemu tree
 #   h1      host unit tests, the checker's own tests               qemu, host-asan, host-tsan
-#   h2      model checking at the short bounds (nightly: full)     qemu, host-asan, host-tsan
+#   h2      model checking at the short bounds; the full depth     qemu, host-asan, host-tsan
+#           searches (model-full) only with --release-candidate, on the qemu tree
 #   h3      the libsys-host integration tests: none yet (M6)
 #   h4      the fuzz targets' short runs (nightly: the long ones)  qemu, host-asan
 #   qemu    the QEMU tests and their controls (nightly: qemu-long) qemu
@@ -17,7 +18,10 @@
 # registered test belongs to one, so a test with a new label cannot drop out of CI unseen.
 #
 #   tools/ci                 every stage, the per-change bounds
-#   tools/ci --nightly       the long bounds too, and every file through check-format/check-tidy
+#   tools/ci --nightly       the long fuzz and QEMU runs too, and every file through check-format
+#                            and check-tidy (also an Epic's close)
+#   tools/ci --release-candidate   --nightly, plus the model checker's full depth searches,
+#                            which never run in normal development
 #   tools/ci --stage h1,h2   only these stages (the build and the coverage check still run)
 #   tools/ci --no-build      use the trees as they stand
 #   tools/ci --plan          print the commands and run nothing
@@ -42,12 +46,17 @@ class Stage:
     labels: str          # ctest -L, per change
     nightly: str         # ctest -L, nightly
     exclude: str = ""    # ctest -LE
+    rc: str = ""         # ctest -L, a release candidate (default: the nightly labels)
+    rc_trees: tuple = () # if set, the only trees the rc labels run on; the rest run nightly's
 
 
 STAGES = [
     Stage("check", ("qemu",), "^check$", "^check$"),
     Stage("h1", TREES, "^(h1|check-unit)$", "^(h1|check-unit)$", exclude="^fuzz"),
-    Stage("h2", TREES, "^model-short$", "^(model-short|model-full)$"),
+    # The full depth searches (model-full) are for a release candidate only, and on the plain
+    # tree only: the sanitizers check memory use, which the short tier already exercises.
+    Stage("h2", TREES, "^model-short$", "^model-short$", rc="^(model-short|model-full)$",
+          rc_trees=("qemu",)),
     Stage("h3", (), "", ""),
     Stage("h4", ("qemu", "host-asan"), "^fuzz$", "^(fuzz|fuzz-full)$"),
     Stage("qemu", ("qemu",), "^(qemu|qemu-control)$", "^(qemu|qemu-control|qemu-long)$"),
@@ -87,9 +96,17 @@ def run(cmd, plan, env=None):
     return subprocess.run(cmd, cwd=ROOT, env=env).returncode
 
 
+def labels_for(s, tree, a):
+    if a.release_candidate and s.rc and (not s.rc_trees or tree in s.rc_trees):
+        return s.rc
+    return s.nightly if a.nightly else s.labels
+
+
 def main():
     ap = argparse.ArgumentParser(prog="ci")
     ap.add_argument("--nightly", action="store_true")
+    ap.add_argument("--release-candidate", action="store_true",
+                    help="--nightly plus the full depth searches (model-full)")
     ap.add_argument("--stage", help="comma-separated stages to run")
     ap.add_argument("--no-build", action="store_true")
     ap.add_argument("--plan", action="store_true")
@@ -113,6 +130,8 @@ def main():
         if c not in names:
             ap.error(f"unknown stage {c!r}; stages: {', '.join(names)}")
 
+    if a.release_candidate:
+        a.nightly = True
     env = dict(os.environ)
     if a.nightly:
         env["KAOS_CHECK_ALL"] = "1"
@@ -143,7 +162,7 @@ def main():
             continue
         for t in s.trees:
             cmd = ["ctest", "--test-dir", f"build/{t}", "-j", str(a.jobs), "--output-on-failure",
-                   "--no-tests=ignore", "-L", s.nightly if a.nightly else s.labels]
+                   "--no-tests=ignore", "-L", labels_for(s, t, a)]
             if s.exclude:
                 cmd += ["-LE", s.exclude]
             start = time.monotonic()
