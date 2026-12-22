@@ -133,9 +133,10 @@ struct WaitFlaws {
 	bool initial_unseen = false;  // a new registration is not shown the source's state
 	bool attach_drops = false;    // what is posted while a registration attaches is lost
 	// The models' alone.
-	bool bits_unlocked = false; // a wait looks at a signal's bits before it has the lock
-	bool post_unpinned = false; // a post goes to whatever registration is in the slot now
-	bool death_frees = false;   // a source's end frees its registrations, told or not
+	bool bits_unlocked = false;   // a wait looks at a signal's bits before it has the lock
+	bool post_unpinned = false;   // a post goes to whatever registration is in the slot now
+	bool death_frees = false;     // a source's end frees its registrations, told or not
+	bool expire_unlocked = false; // an expiry looks at its thread's wait before it has the lock
 };
 template <class W> consteval WaitFlaws wait_flaws_of()
 {
@@ -730,9 +731,13 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 			return false;
 		}
 		obj::ObjectHeader& o = k().header(uint8_t(ref >> 56), uint32_t(ref));
+		const auto there = [&] {
+			return W::load(&sched::wait_record(t).blocked_ref, Order::relaxed) == ref &&
+			       (serial == nullptr || sched::wait_record(t).wait_serial == *serial);
+		};
+		const bool early = kFlaws.expire_unlocked && there();
 		const Guard g(&o.lock, obj::kRankObject);
-		if (W::load(&sched::wait_record(t).blocked_ref, Order::relaxed) != ref ||
-		    (serial != nullptr && sched::wait_record(t).wait_serial != *serial)) {
+		if (!early && !there()) {
 			return false; // whoever took it off wakes it
 		}
 		if (ref >> 56 == uint8_t(obj::Kind::wait_set)) {
@@ -743,6 +748,7 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 		const Idx me = index_of(t);
 		Idx prev = kNull;
 		for (Idx i = s.wq_head; i != me; i = next_of(thread_at(i))) {
+			KAOS_WORLD_ASSERT(W, i != kNull); // it is there: blocked_ref says so
 			prev = i;
 		}
 		(prev != kNull ? next_of(thread_at(prev)) : s.wq_head) = next_of(t);

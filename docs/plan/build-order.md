@@ -115,7 +115,7 @@ ticked.
 |---|---|---|---|---|---|
 | [x] | M7.call | Endpoints, call and reply, the message page, the short frame | L | M5.done, M6.objects, M6.spawn, M5.reclaim | LLD-02.2 |
 | [x] | M7.tokens | Badges, reply tokens, the deadline path (`K.59`) | L | M7.call | LLD-02.2 |
-| [ ] | M7.models | `ipc.*` models (not `ipc.k59-read`, M10, or `ipc.readable-lost`, M8), `wait.deadline-vs-wake`, `obj.badge-last-close`, O-9 (the endpoint cycle) | M | M7.call, B.model, M7.tokens | LLD-02.2 §8 |
+| [x] | M7.models | `ipc.*` models (not `ipc.k59-read`, M10, or `ipc.readable-lost`, M8), `wait.deadline-vs-wake`, `obj.badge-last-close`, O-9 (the endpoint cycle) | M | M7.call, B.model, M7.tokens | LLD-02.2 §8 |
 | [ ] | M7.timing | Round-trip timing recorded on QEMU | S | M7.tokens | HLD-02 §4.9 |
 | [ ] | M7.done | **M7: IPC** | gate | M7.tokens, M7.models, M7.timing | HLD-02 §4.9 |
 
@@ -307,7 +307,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-19 | closed | M1.frames | The QEMU boot frame accounting test (LLD-02.4 §8.3): `frames_total` against the devicetree less the reservations, `frames_free` after boot; 1 hart, 512 MiB and 4 GiB, Sv39 here, the other variants with M12.variants | M1.qtest |
 | D-20 | closed | M2.host | `kaos::core::enter` replaces Crucible-Host's stand-in upcall, with LLD-01.2's `Frame` and causes; `kernel/core/crucible.hpp`'s free functions route to `current_machine()`; the `kaos_core_host` targets and the architecture link check (LLD-01.8 §4.12). Moved from M2.trap: the core's `enter` comes with the core's threads; M2.trap gave `Frame`, `Cause` and `decode` in `trap.hpp`, which build for the host. Done: `kernel/core/enter.hpp`; the core is templates over a platform, so no free functions (LLD-01.8 §4.14) | M5.threads |
 | D-21 | closed | M2.host | Crucible-Host's user threads and scripts, `resume_user` binding by entry `pc`, `user_copy` and its injected faults (LLD-01.8 §4.5, §4.9); the threaded mode, `host.threaded.smoke`, and the `direct_syscall` hook (§4.11). Done: `user.hpp`, `run_threaded`, `DirectThread`, `threads_test` (LLD-01.8 §4.14) | M5.threads |
-| D-22 | open | M2.host | Crucible-Host's checked mode and `kaos_core_host_checked` (LLD-01.8 §4.10) | M7.models |
+| D-22 | closed | M2.host | Crucible-Host's checked mode and `kaos_core_host_checked` (LLD-01.8 §4.10) | M7.models |
 | D-23 | closed | M2.host | The kernel's `sv/` table code built into Crucible-Host; TLB checks T4 (ASID rollover) and T5 (kernel mappings) and `host.asid.rollover` (LLD-01.8 §4.4, §8) | M3.tables |
 | D-24 | closed | M4.arenas | The pin half of LLD-02.3 over `lib/object`'s table: `try_pin`, `unpin`, `add_ref`, `release_ref`, `create` (§4.4), destroy parts 1 and 2 with `arena_give` and `arena_retire`, `Pinned`, and `lookup`, `install`, `cap_close`, `cap_attenuate`, `cap_copy` composed from `resolve` and the `table_*` halves; §5.1's `load32`, `fetch_add32`, `pin_limit`; the §6 rows that need a pin | M4.pins |
 | D-25 | closed | M4.arenas | Scenarios O-7 (the table seqlock, with `TableFlaws`' `lookup_no_reread` and `install_w0_first` as its flaws) and O-8 (stale close) on the checker (LLD-02.3 §8.2). Done: `obj.o7` (SC and weak) and `obj.o8` in `tests/model/object/objects.cpp`, with `lookup_no_reread`, `install_w0_first`, a reader without acquire and `close_releases_unpinned` as flaws (LLD-02.3 §5.6) | M4.models |

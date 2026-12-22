@@ -241,7 +241,11 @@ template <ObjectWorld W, KindTable K> class Kernel
 	Status side_add(ObjectHeader& o) { return count_up(K::side(o)); }
 	void side_release(ObjectHeader& o)
 	{
-		if (W::fetch_add32(K::side(o), ~u32{0}, Order::acq_rel) == 1) {
+		bool last = W::fetch_add32(K::side(o), ~u32{0}, Order::acq_rel) == 1;
+		if constexpr (life_flaws_of<W>().side_read_apart) {
+			last = W::load32(K::side(o), Order::acquire) == 0;
+		}
+		if (last) {
 			K::on_side_zero(o);
 		}
 	}

@@ -112,11 +112,18 @@ concept IpcPlatform = wait::WaitPlatform<P> && requires(uint32_t pfn) {
 struct IpcFlaws {
 	bool busy_keeps_caps = false; // a refused call's capabilities are not released
 	bool token_unchecked = false; // a closed token's handle ends whatever call its thread is in
-	bool kill_unchecked = false;  // a taken caller's kill is not looked for
 	bool lifo_callers = false;
 	bool notice_queued = false;  // a notice does not look for a waiting receiver
 	bool kernel_limited = false; // the queue's limit holds for the kernel's calls
-	bool posted_early = false;   // the watchers are told of a call before it is queued
+	// The models' alone.
+	bool posted_early = false;       // the watchers are told of a call before it is queued
+	bool kill_unchecked = false;     // a taken caller's kill is not looked for
+	bool expire_unchecked = false;   // an expiry ends whatever wait its thread has there now
+	bool revoked_keeps_caps = false; // a reply nobody waits for does not release its capabilities
+	bool dead_unchecked = false;     // a call does not look whether its endpoint is dead
+	bool notice_on_refs = false;     // a session ends with its last handle, whatever its rights
+	bool session_early = false;      // its place is given up before the server is told
+	bool ends_on_refs = false;       // an endpoint outlives its last REPLY
 };
 template <class W> consteval IpcFlaws ipc_flaws_of()
 {
@@ -750,7 +757,7 @@ template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 	                     ThreadSlot*& server, typename Wait::Watchers& told)
 	{
 		const Guard g(&e.header.lock, obj::kRankObject);
-		if (e.dead != 0) {
+		if (e.dead != 0 && !kFlaws.dead_unchecked) {
 			return KAOS_REVOKED;
 		}
 		server = pop_receiver(e);
@@ -924,7 +931,9 @@ template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 		obj::Resolved closed{};
 		(void)obj::table_close<W>(table(t), token_h, false, closed);
 		if (c == nullptr) {
-			release(caps, held);
+			if (!kFlaws.revoked_keeps_caps) {
+				release(caps, held);
+			}
 			return {.status = KAOS_REVOKED};
 		}
 		const uint32_t n = kaos_meta_words(meta);
@@ -1044,6 +1053,8 @@ template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 		(e.notice_tail != kNull ? badge_at(e.notice_tail).notice_next : e.notice_head) = i;
 		e.notice_tail = i;
 		e.notices++;
+		KAOS_WORLD_ASSERT(W,
+		                  e.notices <= e.sessions); // once each, and before its place is another's
 	}
 	// The notice in a receiver's registers. Its reference on the badge goes.
 	static void tell(ThreadSlot& s, BadgeSlot& b)
@@ -1061,11 +1072,17 @@ template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 	{
 		BadgeSlot& b = badge_of(o);
 		Pinned ep;
+		if (kFlaws.notice_on_refs && W::load32(&o.refs, Order::relaxed) > 1) {
+			return;
+		}
 		if (k().pin_named(endpoint_name(b.ep_index, b.ep_gen), ep) != Status::ok ||
 		    k().add_ref(o) != Status::ok) {
 			return; // the server is gone
 		}
 		EndpointSlot& e = endpoint_of(*ep.obj);
+		if constexpr (kFlaws.session_early) {
+			session_end(e);
+		}
 		ThreadSlot* s = nullptr;
 		typename Wait::Watchers told;
 		bool dead = false;
@@ -1094,7 +1111,9 @@ template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 		const BadgeSlot& b = badge_of(o);
 		Pinned ep;
 		if (k().pin_named(endpoint_name(b.ep_index, b.ep_gen), ep) == Status::ok) {
-			session_end(endpoint_of(*ep.obj));
+			if constexpr (!kFlaws.session_early) {
+				session_end(endpoint_of(*ep.obj));
+			}
 			k().release_ref(*ep.obj, ep.gen);
 		}
 		return true;
@@ -1144,7 +1163,8 @@ template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 		EndpointSlot& e = endpoint_of(queue_at(ref));
 		{
 			const Guard g(&e.header.lock, obj::kRankObject);
-			if (!still_on(t, ref) || sched::wait_record(t).wait_serial != serial) {
+			if (!still_on(t, ref) ||
+			    (!kFlaws.expire_unchecked && sched::wait_record(t).wait_serial != serial)) {
 				return;
 			}
 			remove(e, t);
@@ -1159,7 +1179,7 @@ template <IpcPlatform P, class S = sched::Scheduler<P>> class Ipc
 	static void last_reply_gone(obj::ObjectHeader& o)
 	{
 		const uint64_t state = W::load(&o.state, Order::relaxed);
-		if ((state & obj::kDead) == 0) {
+		if ((state & obj::kDead) == 0 && !kFlaws.ends_on_refs) {
 			k().destroy(o, obj::generation(state));
 		}
 	}

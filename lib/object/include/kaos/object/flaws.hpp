@@ -67,7 +67,8 @@ struct LifeFlaws {
 	bool equality_kill_claim = false;  // O-6: part 1 claimed by exchange-and-compare
 	bool kill_claim_after_add = false; // O-6: part 1 claimed after the state add
 	bool close_releases_unpinned = false; // O-8: close releases the reference without a pin
-	bool side_kept_on_attenuate = false;  // O-9: attenuate drops a counted right, keeps its count
+	bool side_read_apart = false; // a side count is lowered, then read to see whether it is 0
+	bool side_kept_on_attenuate = false; // O-9: attenuate drops a counted right, keeps its count
 	bool help_leaves_queued = false; // O-10: the helper works on an object the queue still holds
 	bool pushed_twice = false;       // O-10: a torn object is queued twice
 };

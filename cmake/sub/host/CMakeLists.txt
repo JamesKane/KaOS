@@ -106,23 +106,48 @@ kaos_add_model(model_ipi SOURCES ${S}/tests/model/intc/ipi.cpp LIBS kaos_sync
 target_include_directories(model_ipi PRIVATE ${S}/kernel/core)
 
 # LLD-01.5 §8's tlb.order and asid.fastpath on core::mm::Tlb.
-kaos_add_model(model_tlb SOURCES ${S}/tests/model/mm/tlb.cpp LIBS kaos_sync
+kaos_add_model(model_tlb SOURCES ${S}/tests/model/mm/tlb.cpp LIBS kaos_core_host_checked
   FLAWS tlb.order.flaw.clear-mark-first tlb.order.flaw.mask-without-fence
         tlb.order.flaw.free-before-flush tlb.order.flaw.table-by-address
         tlb.order.flaw.link-without-release asid.fastpath.flaw.exchange TIMEOUT 60)
-target_include_directories(model_tlb PRIVATE ${S}/kernel/core ${S}/kernel ${S}/kernel/include ${S}/kernel/crucible/rv64)
-target_compile_definitions(model_tlb PRIVATE KAOS_CRUCIBLE_DIR=crucible/host)
 
 # LLD-02.5 §8's models on the kernel's Scheduler and load words.
-kaos_add_model(model_sched SOURCES ${S}/tests/model/sched/sched.cpp LIBS kaos_object
+kaos_add_model(model_sched SOURCES ${S}/tests/model/sched/sched.cpp LIBS kaos_core_host_checked
   FLAWS sched.load-words.flaw.plain-sequence sched.timer-cancel.flaw.unchecked
         sched.timer-cancel.flaw.expire-dead
         sched.early-wake.flaw.ignore-on-core TIMEOUT 60)
-target_include_directories(model_sched PRIVATE ${S}/kernel/core ${S}/kernel ${S}/kernel/include ${S}/kernel/crucible/rv64)
-target_compile_definitions(model_sched PRIVATE KAOS_CRUCIBLE_DIR=crucible/host)
+
+# LLD-01.8 §4.10's checked build: kernel/core is templates over a platform and a world, so this is
+# what its models compile with; the world is each one's own, over kaos::check::CheckedWorld.
+add_library(kaos_core_host_checked INTERFACE)
+target_include_directories(kaos_core_host_checked INTERFACE ${S}/kernel/core ${S}/kernel
+  ${S}/kernel/include ${S}/kernel/crucible/rv64 ${S}/lib/memory/include)
+target_compile_definitions(kaos_core_host_checked INTERFACE KAOS_CRUCIBLE_DIR=crucible/host)
+target_link_libraries(kaos_core_host_checked INTERFACE kaos_check kaos_object kaos_sync)
+
+# LLD-02.2 §8.2's models, LLD-02.3's O-9, LLD-02.8's obj.badge-last-close and
+# wait.deadline-vs-wake on the kernel's calls, its object kernel and its scheduler.
+kaos_add_model(model_ipc SOURCES ${S}/tests/model/ipc/ipc.cpp LIBS kaos_core_host_checked
+  FLAWS ipc.take-vs-expire.flaw.expire-unchecked
+        ipc.take-vs-expire.flaw.serial-kept
+        ipc.take-vs-kill.flaw.kill-unchecked
+        ipc.reply-vs-kill.flaw.revoked-keeps-caps
+        ipc.token-unanswered.flaw.token-unchecked
+        ipc.dead-enqueue.flaw.dead-unchecked
+        ipc.limit-bypass.flaw.kernel-limited
+        ipc.badge-notice.flaw.on-refs
+        ipc.badge-notice.flaw.session-early
+        obj.badge-last-close.flaw.read-apart
+        ipc.fifo.flaw.lifo
+        ipc.wake-before-block.flaw.ignore-on-core
+        wait.deadline-vs-wake.flaw.expire-unlocked
+        obj.o9.flaw.side-kept
+        obj.o9.flaw.ends-on-refs
+  SMOKE_BOUND ipc.fifo=1
+  TIMEOUT 300)  # the full runs are not yet recorded: a release candidate's
 
 # LLD-02.9 §8.2's models on the kernel's signals, wait sets, doorbells, address waits and calls.
-kaos_add_model(model_wait SOURCES ${S}/tests/model/wait/wait.cpp LIBS kaos_object kaos_ring
+kaos_add_model(model_wait SOURCES ${S}/tests/model/wait/wait.cpp LIBS kaos_core_host_checked kaos_ring
   FLAWS sig.raise-vs-wait.flaw.bits-unlocked
         sig.two-waiters.flaw.raise-to-all
         ws.post-vs-wait.flaw.wake-forgotten
@@ -144,9 +169,6 @@ kaos_add_model(model_wait SOURCES ${S}/tests/model/wait/wait.cpp LIBS kaos_objec
         aw.wake-all-steps.flaw.resume-blind
         ipc.readable-lost.flaw.posted-early
   TIMEOUT 300)  # the full runs are not yet recorded: a release candidate's
-target_include_directories(model_wait PRIVATE ${S}/kernel/core ${S}/kernel ${S}/kernel/include
-  ${S}/kernel/crucible/rv64 ${S}/lib/memory/include)
-target_compile_definitions(model_wait PRIVATE KAOS_CRUCIBLE_DIR=crucible/host)
 
 # LLD-02.4 §8.2's M-7 on the kernel's buddy and magazines.
 kaos_add_model(model_frames SOURCES ${S}/tests/model/mm/frames.cpp LIBS kaos_sync
@@ -157,13 +179,10 @@ target_include_directories(model_frames PRIVATE ${S}/lib/memory/include)
 kaos_add_model(model_units SOURCES ${S}/tests/model/mm/units.cpp LIBS kaos_sync
   FLAWS mm.m5.flaw.unit-late mm.m5.flaw.map-unlocked mm.m6.flaw.no-undo TIMEOUT 60)
 target_include_directories(model_units PRIVATE ${S}/lib/memory/include)
-kaos_add_model(model_memory SOURCES ${S}/tests/model/mm/memory.cpp LIBS kaos_object
+kaos_add_model(model_memory SOURCES ${S}/tests/model/mm/memory.cpp LIBS kaos_core_host_checked
   FLAWS mm.m8.flaw.fault-past-shrink mm.m8.unmap.flaw.cursor-stays mm.m9.flaw.early-free
         mm.m9.flaw.free-before-flush mm.m10.flaw.no-pin mm.m10.shrink.flaw.no-end-check
   TIMEOUT 60 mm.m8=300 mm.m10=300 mm.m10.shrink=300)  # not yet recorded: a release candidate's
-target_include_directories(model_memory PRIVATE ${S}/kernel/core ${S}/kernel ${S}/kernel/include
-  ${S}/kernel/crucible/rv64 ${S}/lib/memory/include)
-target_compile_definitions(model_memory PRIVATE KAOS_CRUCIBLE_DIR=crucible/host)
 
 # LLD-02.3 §8.2's O-1 to O-8, O-10 and obj.handle-table on kernel.hpp at the production layout.
 kaos_add_model(model_objects SOURCES ${S}/tests/model/object/objects.cpp LIBS kaos_object
