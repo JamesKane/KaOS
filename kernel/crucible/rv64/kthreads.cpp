@@ -6,16 +6,38 @@
 
 #include "console.hpp"
 
+#include <calls.hpp>
+#include <kaos/abi/version.h>
+
+#if KAOS_TRAP_FLAWS
+extern "C" kaos::crucible::u32 g_trap_flaw;
+#endif
+
 namespace kaos::crucible {
 
 static_assert(core::EntryPlatform<KernelPlatform>);
-static_assert(core::sched::SchedPlatform<KernelPlatform>);
+static_assert(core::CallPlatform<KernelPlatform>);
 
 namespace {
-// The support page's part (K.60) until M5.calls maps it for the user.
-constinit kaos_core_load g_core_load[layout::MAX_CORES]{};
 #if KAOS_DEBUG
 constinit TestCall g_test_call = nullptr;
+
+// Every status a call has returned, printed at its first: qemu-run holds them against
+// tests/abi/call-statuses.txt (LLD-02.1 §8).
+void note_status(u64 number, u64 op, u64 status)
+{
+	static constinit u32 seen[KAOS_CALL_MAX + 1][32]{};
+	if (number > KAOS_CALL_MAX || status > 31) {
+		return;
+	}
+	const bool with_op = core::has_operation(number);
+	const u32 slot = with_op ? u32(op < 31 ? op : 31) : 0;
+	const u32 bit = u32(1) << status;
+	if ((__atomic_fetch_or(&seen[number][slot], bit, __ATOMIC_RELAXED) & bit) == 0) {
+		console::printf("KaOS status: call=%u op=%d status=%u\n", u32(number),
+		                with_op ? int(slot) : -1, u32(status));
+	}
+}
 #endif
 } // namespace
 
@@ -46,13 +68,29 @@ void KernelPlatform::call([[maybe_unused]] u32 core, [[maybe_unused]] ThreadSlot
 		return;
 	}
 #endif
-	core::answer(f, KAOS_UNSUPPORTED); // the dispatch is M5.calls'
+#if KAOS_DEBUG
+	const u64 number = frame_call_number(f), op = frame_arg(f, 0);
+#endif
+	core::Calls<KernelPlatform>::dispatch(core, t, f);
+#if KAOS_TRAP_FLAWS
+	if (g_trap_flaw == 11 && number == KAOS_SYS_CAP_INFO && frame_result(f, 0) == KAOS_OK) {
+		frame_result(f, 0) = KAOS_BUSY; // a status no call-status table has
+	}
+#endif
+#if KAOS_DEBUG
+	if (number != KAOS_SYS_THREAD_EXIT) {
+		note_status(number, op, frame_result(f, 0));
+	}
+#endif
 }
 
 void KernelPlatform::on_timer(u32 core)
 {
 	(void)core_clock().take();
 	KernelSched::on_timer(core);
+	if (core == 0) {
+		support_tick(core_clock().now());
+	}
 }
 
 // Fault messages are M10's: a fault ends its thread.
@@ -93,11 +131,6 @@ bool KernelPlatform::idle(u32 core)
 	return true;
 }
 
-kaos_core_load& KernelPlatform::load(u32 core)
-{
-	return g_core_load[core];
-}
-
 // §4.10: the thread may never have run here, so its space may not be the one loaded.
 void KernelPlatform::write_exit_word(ThreadSlot& t)
 {
@@ -106,6 +139,22 @@ void KernelPlatform::write_exit_word(ThreadSlot& t)
 		g_tlb.enter_space(KernelThreads::domain_at(t.domain).space);
 		(void)copy_to_user(t.exit_word, &one, 4);
 	}
+}
+
+// Whole, or not at all: the text is here before any of it goes out. The log ring is M10.panic's.
+u32 KernelPlatform::log_write(u64 va, u64 n)
+{
+	const u32 p = frame_alloc(false);
+	if (p == 0) {
+		return KAOS_NO_MEMORY;
+	}
+	char* text = static_cast<char*>(phys_to_virt(u64(p) << 12));
+	const bool ok = copy_in(text, va, n);
+	if (ok) {
+		console::write(text, u32(n));
+	}
+	frame_free(p);
+	return ok ? KAOS_OK : KAOS_BAD_ADDRESS;
 }
 
 } // namespace kaos::crucible

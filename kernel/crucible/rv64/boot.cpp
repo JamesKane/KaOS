@@ -102,6 +102,7 @@ const char* memory_selftest(const BootMemory& bm)
 namespace kaos::crucible {
 [[noreturn]] void boot_finish()
 {
+	calls_selftest(g_facts); // before it: its code is in place at the instruction sync
 	sched_selftest(g_facts);
 	KernelPlatform::schedule(0);
 }
@@ -224,10 +225,12 @@ namespace {
 	// the debug kernel's ktest cases (LLD-12.6 §4.7), and step 14.
 	seal_upper_half();
 	ktest_run(g_facts, bm);
+	support_alloc();
 	harts_start(g_facts, probe, bm.load_pa, bm.image_size, g_report);
 	intc_selftest(g_facts);
 	shoot_selftest(g_facts, probe.asid_bits);
 	objects_selftest(g_facts);
+	support_init(g_facts, probe.cache);
 	KernelSched::core_init(0);
 	threads_init();
 	trap_selftest(g_core0, g_facts, probe.cache);

@@ -103,7 +103,7 @@ ticked.
 | [x] | M5.threads | Domains and threads; U-mode entry and exit | L | M3.done, M4.done | LLD-01.2, LLD-02.5 |
 | [x] | M5.sched | Scheduler: run queues, `Fixed` and `Timeshare`, block, wake, placement | L | M5.threads, M3.plic, M2.timer, M3.harts | LLD-02.5 |
 | [x] | M5.reclaim | The per-core reclaim queue and reclaim thread (on a `Fixed` context); scenario O-10, reclaim with a helper | M | M5.sched, M4.done, B.model | LLD-02.3 §4.7, LLD-02.5 §4.8 |
-| [ ] | M5.calls | Call dispatch and the support page | M | B.abi, M5.threads, M5.sched, M3.harts | LLD-02.1 |
+| [x] | M5.calls | Call dispatch and the support page | M | B.abi, M5.threads, M5.sched, M3.harts | LLD-02.1 |
 | [ ] | M5.initspec | Reconcile how the kernel finds `init`: LLD-02.1 §4.8 loads the entry LLD-01.7 marks as the init program; LLD-01.7 §4.1 says the kernel reads no entry and links only `validate_header` and `xxh64` | S | P0.exit | LLD-02.1 §4.8, LLD-01.7 §4.1 |
 | [ ] | M5.first | The first program from `bootfs`, with its start handles | M | M1.bootfs, M5.calls, M5.sched, M5.initspec, M6.objects, M6.faults, M6.slice | LLD-01.7, LLD-02.1 |
 | [ ] | M5.models | `sched.load-words`, `sched.timer-cancel`, `sched.early-wake` | S | M5.sched, B.model | LLD-02.5 §8 |
@@ -292,7 +292,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-4 | closed | M1.entry | The QEMU smoke tests `kernel.entry-qemu.*` (a fixed 5 s timeout, the stub's output line) replaced by `boot-qemu-1` through the runner | M1.qtest |
 | D-5 | closed | M1.entry | A test of `secondary_main`'s self-stop (`status = 0xBAD`, `HART_CLASS_MISMATCH`). The K3 never exercises it: the vendor tree's A100 harts lack `h` and list the same vector extensions as the X100s, so check 5 of LLD-01.6 §4.5 rejects them before they are started. The test must force a mismatch, such as a debug `kaos.test.*` option faking `vlenb` on one secondary. Done: `kaos.test.fake_mismatch=`, `smp-class-vlenb.qtest` and `smp-class-asid.qtest` | M3.harts |
 | D-6 | closed | M2.barriers | `cache::probe()` (LLD-01.3 §4.7, §4.8): the CMO and `PBMT` probes under a trap guard, `senvcfg`, and `set_facts` from the boot facts; until then the facts stay at their defaults (no `Zicbom`, coherent). Done: `cache_probe` (trap.cpp) runs each CMO and the `Svpbmt` load under the `.ex_guard` trap guard, writes `senvcfg` and reads it back, and `kernel_main` passes the result to `set_facts`; on the boot hart only (D-39) | M2.trap |
-| D-7 | open | M2.barriers | The support page's `dma_fence`, `user_cbo`, `cbom_block` and `cboz_block` words (LLD-01.3 §2.5) | M5.calls |
+| D-7 | closed | M2.barriers | The support page's `dma_fence`, `user_cbo`, `cbom_block` and `cboz_block` words (LLD-01.3 §2.5) | M5.calls |
 | D-8 | open | M2.barriers | The probe tests on QEMU with `zicbom`, `zicboz`, `svpbmt` on and off, U-mode `cbo.inval` faulting and `cbo.clean` per `user_cbo` (LLD-01.3 §8.6) | M5.first |
 | D-9 | closed | M2.barriers | Crucible-Host's cache operations go to a hook with a simple log; LLD-01.8's recorder and DMA model replace it, and the cache-model test of LLD-01.3 §8.4 runs against them. Done: the recorder and `DmaModel` replaced the hook; the Stream and libdriver half of §8.4 is D-10's | M2.host |
 | D-10 | open | M2.barriers | The non-coherent virtio handover recorder and its QEMU test (LLD-01.3 §8.4) | M9.virtio |
@@ -300,7 +300,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-12 | open | M2.barriers | Instruction-fetch sync across harts: the shootdown's `ICACHE` flag, `mem SYNC_ICACHE`, and the cross-hart code patch test (LLD-01.3 §4.9, §8.5) | M6.faults |
 | D-13 | closed | M2.barriers | Rule A-2 (every atomic names its order, no `seq_cst`) at the source level: the clang-tidy check `kaos-atomic-explicit-order` (LLD-01.3 §4.4) | B.checks |
 | D-14 | closed | M1.frames | The kernel's frame world (records through `KVA_FRAMES`, frames through the direct map); `boot_alloc_init` with the exclusion list from the boot facts; `frame_table_map` through the kernel mapping, `frame_table_fill`, closing the boot allocator; `g_mags` and the panicking wrappers (LLD-02.4 §4.1, §5.2) | M1.ktables |
-| D-15 | open | M1.frames | `frames_total` and `frames_free` in the support page with `K.60`'s sequence protocol (LLD-02.4 §4.1 step 4) | M5.calls |
+| D-15 | closed | M1.frames | `frames_total` and `frames_free` in the support page with `K.60`'s sequence protocol (LLD-02.4 §4.1 step 4) | M5.calls |
 | D-16 | open | M1.frames | The holding units of LLD-02.4 §4.2 (`hold`, `drop`, `map_ref`, `map_unref`, `free_frame` with `note_frame_free`, and `note_frame_alloc` on reuse), their overflow refusal and its test, and `set_alloc_fault` | M6.objects |
 | D-17 | open | M1.frames | Scenario M-7 (magazine flush against merge against another core's refill) with a checked frame world (LLD-02.4 §8.2) | M6.objects |
 | D-18 | open | M1.frames | `dma_low_limit` in the boot facts from the buses' `dma-ranges`, so the K1 gets its `Low` zone (LLD-02.4 §4.4; LLD-01.6 has no such fact yet) | P2.k1 |
@@ -317,12 +317,12 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-29 | closed | M4.pins | LLD-02.3 §4.16's debug-build checks in the kernel's world: per-core `pins_held`, the step's `(object, count)` array against `kP`, `max_pins` in the header's `meta` word, lock ranks; on for the M4 boot self-test. Done: `debug.hpp`; `object_boot_test` and `objects.qtest`'s controls. The block and wait points are D-87 | M4.boot |
 | D-30 | closed | M4.pins | The object lock (LLD-02.3 §7.1): a 32-bit ticket lock in the header's `lock` word, since the world's lock is 64-bit; first needed by the `Domain` life lock. Done: `lib/object/lock.hpp` (LLD-02.3 §5.8) | M5.threads |
 | D-31 | closed | M4.pins | The `Domain` kind's hooks for `Kernel` (`domain_table`, `domain_live`, `charge`, `uncharge` with §4.13's counters) and its body (LLD-02.3 §3.6, §5.5). Done: `domain.hpp`, `threads.hpp` (LLD-02.3 §5.8) | M5.threads |
-| D-32 | open | M4.pins | LLD-02.1's call table gives `cap_close` only `a0 h`, but LLD-02.3 §4.9 closes with a `DESTROY` flag: add the flags argument to the ABI | M5.calls |
+| D-32 | closed | M4.pins | LLD-02.1's call table gives `cap_close` only `a0 h`, but LLD-02.3 §4.9 closes with a `DESTROY` flag: add the flags argument to the ABI | M5.calls |
 | D-33 | closed | M1.ktables | `sv/`'s user-space interface (LLD-01.5 §5.2) beside `ktables.hpp`; `g_upper_sealed` set at boot step 13 and the debug check at every `space_create` that a user root's kernel entries equal the kernel root's (`sv_upper_half`, LLD-01.5 §4.8, §8) | M3.tables |
 | D-34 | closed | M1.ktables | Boot step 9's per-core areas for every usable core and core 0's move to its per-core stack (`switch_stack`, LLD-01.1 §3.3, §4.6). Done: `percore_init`; ktest `space/percore_areas`; `boot-qemu-stack-guard` | M3.harts |
 | D-35 | closed | M1.ktables | `kernel_main` parses the devicetree and applies the span with no `Report`, and prints through the legacy SBI console: the console of steps 1 and 10, the boot lines, and the report entries `parse` and `apply_span` give (RAM_DROPPED, RESERVED_IGNORED...) | M1.console |
 | D-36 | closed | M1.ktables | `kernel.memory-qemu.*` (the memory line and its self-test) move to `tools/qemu-run` with `boot-qemu-1`, as `kernel.entry-qemu.*` do | M1.qtest |
-| D-37 | open | M1.ktables | `frames_total` and `frames_free` into the support page (LLD-02.4 §4.1 step 4, LLD-02.1 §4.9) | M5.calls |
+| D-37 | closed | M1.ktables | `frames_total` and `frames_free` into the support page (LLD-02.4 §4.1 step 4, LLD-02.1 §4.9) | M5.calls |
 | D-38 | closed | M2.trap | The core's side of the exits (LLD-01.2 §4.4, §5): `exit_to_user(Core&, Thread&, ExitKind)` over the core's thread, with step 1 (`ctx_enter` for a thread that is not the core's last), step 2 (the `satp` switch) and `cur_frame`; `enter` replaces `set_enter`'s self-test upcall; vector areas past one frame (`vlenb` > 128) taken contiguous at `thread_create` (§3.4); the trap self-test's three threads become real threads. Done: LLD-01.2 §4.15; QEMU's V stops at VLEN 1024, so the contiguous area is tested on the host | M5.threads |
 | D-39 | closed | M2.trap | Per hart: `trap_init` with each core's own stacks and emergency stack, `cache_probe` and the probe facts' agreement rule (LLD-01.3 §4.7 step 4), `probe_vlenb` against the boot hart's (the two-core lazy-restore test moved to its own tracker: it migrates a thread). Done: `hart_probe` and `compare_probes` on every hart | M3.harts |
 | D-40 | closed | M2.trap | §4.4 step 4: the exit answers a pending shootdown (`tlb_answer_remote`) before `sret`, and the idle loop's check (§4.5) Done: `exit_to_user`, the idle loop and every lock spin call `answer_remote` | M3.shoot |
@@ -347,12 +347,12 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-59 | open | B.checks | `check-regimes` rule 4 on `user-p1`'s compile commands (`-ffreestanding` on regime S), registered once `user-p1` builds an object (LLD-12.6 §4.14) | M5.first |
 | D-60 | open | M1.qtest | `tests/qemu/release-boot.qtest`: the release kernel boots `init` and reaches `KAOS DONE status=0` on every configuration, with its `debug-kernel` control (LLD-12.6 §8, §4.15); `release.qtest` holds the no-`KTEST` half until then | M12.variants |
 | D-61 | closed | M2.timer | Each core's `CoreClock` in its core record (LLD-02.5 §3.5's `armed`), with `timer_init` and `sie.STIE` on every hart; core 0's is a static until then (LLD-01.2 §4.14). Done: `core_clock()` at offset 2624, `timer_init` on each hart; the debug kernel fires each secondary's compare | M3.harts |
-| D-62 | open | M2.timer | The support page's `timebase_hz`, `ticks_to_ns_mult` and `ticks_to_ns_shift` (LLD-02.1 §4.9, offsets 0x028-0x038) from `core_clock().clock()` (LLD-01.2 §4.14) | M5.calls |
+| D-62 | closed | M2.timer | The support page's `timebase_hz`, `ticks_to_ns_mult` and `ticks_to_ns_shift` (LLD-02.1 §4.9, offsets 0x028-0x038) from `core_clock().clock()` (LLD-01.2 §4.14) | M5.calls |
 | D-63 | closed | M2.trap | The two-core lazy-restore test: a thread migrating A → B → A with an FP change on B sees it on A (LLD-01.2 §8); needs placement. Done: `sched.qtest`, with its control (LLD-02.5 §5.2) | M5.sched |
 | D-64 | open | M3.plic | `ipi_all_pairs` on `aia=aplic-imsic`: IPIs through the IMSIC (`IMSIC_SETEIPNUM_LE`, LLD-01.4 §4.6.1, §8) | M9.aia |
 | D-65 | open | M3.plic | `intc_destroy_race`: destroying a `Line` while it fires leaks no pin (LLD-01.4 §8); needs `Line` objects | M9.leases |
 | D-66 | open | M3.plic | `intc_virtio_qemu`: a user-space virtio-blk test driver's interrupts (LLD-01.4 §8) | M9.virtio |
-| D-67 | open | M5.sched | `qemu.sched.realtime-denied` (`sched_create` at priority 200 without the right, LLD-02.5 §8): a user call | M5.calls |
+| D-67 | closed | M5.sched | `qemu.sched.realtime-denied` (`sched_create` at priority 200 without the right, LLD-02.5 §8): a user call | M5.calls |
 | D-68 | open | M5.sched | `qemu.sched.exit-word`: `wait_for_thread` returns for an exit and for a kill (LLD-02.5 §8); exit wakes `addr_wait` waiters | M8.addr |
 | D-69 | open | M5.reclaim | The reclaim thread's guaranteed budget, 5 % of the core per 10 ms (LLD-02.3 §4.7, LLD-02.5 §4.8) | M11.budgets |
 | D-70 | open | M5.first | The start test's `log_ring` handle (`kaos_start_info.log_ring`, LLD-02.1 §4.8, §8): the log ring is LLD-02.7's | M10.panic |
@@ -375,3 +375,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-87 | closed | M4.boot | `step_end()` before a thread blocks or parks, on entry to every wait, and at a `Restart` (LLD-02.3 §4.16 rules 3 to 5). Done: in `block`, `schedule` and `exit_to_user` | M5.sched |
 | D-88 | open | M3.plic | `INTC_STRAY`: each core's `stray` and `claims` counts, printed at a `debug` request (LLD-01.4 §5.3) | M10.debug |
 | D-89 | open | M3.shoot | `kaos.shootdown=sbi`: SBI `RFENCE` in place of the IPI, to measure one against the other (LLD-01.5 §4.7, Q-LLD-01.5.4) | P2.k1 |
+| D-90 | open | M5.calls | A call whose user buffer another thread unmaps part way leaves the kernel sound (LLD-02.1 §8's pointer row, its control): needs `vm_unmap` | M6.objects |
+| D-91 | open | M5.calls | The calling convention of the short-frame calls: `sp`, `gp`, `tp`, FP and vector survive, every clobbered register is the caller's or zero, and the control that skips the zeroing (LLD-02.1 §8) | M7.call |
+| D-92 | open | M5.calls | `thread_create`'s message page (`msg_memory`, `msg_page`): `UNSUPPORTED` until then (LLD-02.1 §4.2, LLD-02.2) | M7.call |
+| D-93 | open | M5.calls | `log_write` into the log ring, not straight to the console (LLD-02.7) | M10.panic |

@@ -53,6 +53,11 @@ enum {
 	KAOS_SYS_THREAD_CTL = 41,
 };
 
+/* cap_close a1: end the object too; the handle needs DESTROY. */
+enum {
+	KAOS_CAP_CLOSE_DESTROY = 1 << 0,
+};
+
 /* §4.3 mem_create flags (a1); cap_info aux1 of a Memory reports them, with SEALED. */
 enum {
 	KAOS_MEM_EAGER = 1 << 0,

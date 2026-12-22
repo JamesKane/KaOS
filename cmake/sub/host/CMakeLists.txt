@@ -429,6 +429,10 @@ foreach(c "carry;KAOS_LOCK_FLAW_CARRY;ticket;wrap;the served half carried into t
   set_tests_properties(threads_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
+# ---- M5.calls: the calls on Crucible-Host (LLD-02.1 §2.3, §8). ----
+kaos_add_ktest(calls_test SOURCES ${S}/tests/host/core/calls_test.cpp LIBS kaos_core_host LABELS h1)
+target_compile_definitions(calls_test PRIVATE KAOS_ABI_TESTS="${S}/tests/abi")
+
 # ---- M5.sched: the scheduler on Crucible-Host (LLD-02.5 §8). ----
 kaos_add_ktest(sched_test SOURCES ${S}/tests/host/core/sched_test.cpp LIBS kaos_core_host LABELS h1)
 foreach(c "recolour;KAOS_RB_FLAW_NO_RECOLOUR;rbtree;reference;reference FAIL .*deep"

@@ -375,7 +375,7 @@ template <ObjectWorld W, KindTable K> class Kernel
 	// holds itself until it exits, §4.5.1).
 	template <class Init>
 	Status create(u8 kind, u32 owner, Init&& init, u32 rights, CapTable& into, KoidBlock& kb,
-	              u64& h, u32 refs = 1)
+	              u64& h, u32 refs = 1, u64* koid_out = nullptr)
 	{
 		ArenaDesc* a = arena(kind);
 		if (!a) {
@@ -408,6 +408,9 @@ template <ObjectWorld W, KindTable K> class Kernel
 		init(o);
 		const u64 koid = next_koid<W>(koids, kb);
 		W::store(&o.koid, koid, Order::relaxed);
+		if (koid_out != nullptr) {
+			*koid_out = koid;
+		}
 		W::store32(&o.refs, refs, Order::relaxed); // no one else can name it yet
 		if (K::counted_right(kind) & rights) {
 			W::store32(K::side(o), 1, Order::relaxed);

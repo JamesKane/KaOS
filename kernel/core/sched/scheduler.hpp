@@ -23,6 +23,7 @@
 // sleep reads kDying under the same lock afterwards. One of the two sees the other.
 #pragma once
 
+#include "../support_words.hpp"
 #include "budget.hpp"
 #include "core.hpp"
 #include "rbtree.hpp"
@@ -509,6 +510,19 @@ template <SchedPlatform P> class Scheduler
 	static uint64_t cpu_time(const ThreadSlot& t)
 	{
 		return W::load(&t.cpu_time_ns, Order::relaxed);
+	}
+	// Where it is, or ran last; 0 for one that never did.
+	static uint16_t last_core(const ThreadSlot& t)
+	{
+		const uint32_t c = core_of(t);
+		return uint16_t(c == kNoCore ? 0 : c);
+	}
+	// Its context's: what the thread takes at its next enqueue.
+	static uint8_t priority(ThreadSlot& t)
+	{
+		const Idx i = W::load32(&t.sched, Order::relaxed);
+		return Threads::state(t) == State::Exited ? t.base_prio
+		                                          : params(Threads::context_at(i)).priority;
 	}
 
   private:
@@ -1224,14 +1238,7 @@ template <SchedPlatform P> class Scheduler
 	// ---- Load words (§4.9, K.60) -------------------------------------------------------------
 	static void publish_load(uint32_t core, uint64_t now, bool running)
 	{
-		kaos_core_load& l = P::load(core);
-		const uint64_t s = l.seq;
-		W::store(&l.seq, s + 1, Order::relaxed); // odd
-		W::fence(Order::release);
-		W::store(&l.busy_ns, l.busy_ns + (l.running != 0 ? now - l.since_ns : 0), Order::relaxed);
-		W::store(&l.since_ns, now, Order::relaxed);
-		W::store(&l.running, running ? 1 : 0, Order::relaxed);
-		W::store(&l.seq, s + 2, Order::release);
+		core::publish_load<W>(P::load(core), now, running);
 	}
 
 	static QueueOps& queue_ops(uint8_t kind)

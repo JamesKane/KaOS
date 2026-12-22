@@ -331,6 +331,7 @@ bool test_call(u32 core, ThreadSlot& t, Frame& f)
 		report();
 		set_test_call(nullptr);
 		object::table_release<KernelObjectWorld>(g_table);
+		calls_selftest_start();
 		KernelSched::exit_self(t, 0);
 		return true;
 	default:

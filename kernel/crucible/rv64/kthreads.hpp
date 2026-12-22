@@ -9,6 +9,7 @@
 #include "intc.hpp"
 #include "kspace.hpp"
 #include "objects.hpp"
+#include "support.hpp"
 #include "time.hpp"
 #include "trap_kernel.hpp"
 
@@ -36,12 +37,16 @@ struct KernelPlatform {
 
 	static bool space_create(sv::Space& s, u32 domain)
 	{
-		return crucible::space_create(s, domain) == sv::Status::ok;
+		if (crucible::space_create(s, domain) != sv::Status::ok) {
+			return false;
+		}
+		if (!support_map(s)) {
+			space_destroy(s);
+			return false;
+		}
+		return true;
 	}
-	static void space_destroy(sv::Space& s)
-	{
-		crucible::space_destroy(s, [](u64 e) { frame_free(u32(e >> 12)); });
-	}
+	static void space_destroy(sv::Space& s) { crucible::space_destroy(s, user_leaf_free); }
 	static void domain_empty(core::object::DomainSlot&) {} // the reap is M11's
 
 	// The upcall's.
@@ -73,8 +78,20 @@ struct KernelPlatform {
 	}
 	static bool idle(u32 core);
 	static void poll(u32 core);
-	static kaos_core_load& load(u32 core);
+	static kaos_core_load& load(u32 core) { return support().core_load[core]; }
 	static void write_exit_word(ThreadSlot& t);
+
+	// The calls'.
+	static object::KoidBlock& koids(u32) { return core_koids(); }
+	static bool copy_in(void* k, u64 va, u64 n)
+	{
+		return user_range_ok(va, n) && copy_from_user(k, va, n).status == 0;
+	}
+	static bool copy_out(u64 va, const void* k, u64 n)
+	{
+		return user_range_ok(va, n) && copy_to_user(va, k, n).status == 0;
+	}
+	static u32 log_write(u64 va, u64 n);
 };
 using KernelThreads = core::sched::Threads<KernelPlatform>;
 using KernelSched = core::sched::Scheduler<KernelPlatform>;
@@ -89,7 +106,13 @@ using TestCall = bool (*)(u32 core, ThreadSlot&, Frame&);
 void set_test_call(TestCall fn);
 // Starts its threads; they report when core 0 has gone on into the scheduler.
 void sched_selftest(const boot::BootFacts& f);
+// Prepares the call self-test; the scheduler's starts it at its end.
+void calls_selftest(const boot::BootFacts& f);
+void calls_selftest_start();
 #else
+inline void calls_selftest(const boot::BootFacts&)
+{
+}
 inline void sched_selftest(const boot::BootFacts&)
 {
 }

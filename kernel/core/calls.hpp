@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// Call dispatch (LLD-02.1 §4.1, §4.2): from the frame of a thread's ecall to its answer. The number
+// first, then handles, rights and authorities, the other arguments, resources (§2.3). A number or
+// an operation that is not built yet is UNSUPPORTED and changes nothing.
+//
+// `P` is the scheduler's platform with the user copies, which reach the running thread's space.
+// A copy out has no effect before it that would need undoing: only calls that change nothing else
+// write to user memory.
+#pragma once
+
+#include "enter.hpp"
+#include "sched/scheduler.hpp"
+
+#include <kaos/abi/calls.h>
+#include <kaos/abi/rights.h>
+#include <kaos/abi/status.h>
+#include <kaos/abi/structs.h>
+#include <kaos/abi/version.h>
+
+namespace kaos::core {
+
+namespace obj = kaos::object;
+
+template <class P>
+concept CallPlatform =
+    sched::SchedPlatform<P> && requires(uint32_t core, void* k, const void* ck, uint64_t va) {
+	    { P::copy_in(k, va, uint64_t{}) } -> std::same_as<bool>;   // false: BAD_ADDRESS
+	    { P::copy_out(va, ck, uint64_t{}) } -> std::same_as<bool>; // false: BAD_ADDRESS
+	    { P::koids(core) } -> std::same_as<kaos::object::KoidBlock&>;
+	    // log_write's: n <= KAOS_LOG_WRITE_MAX user bytes, all of them or none.
+	    { P::log_write(va, uint64_t{}) } -> std::same_as<uint32_t>;
+    };
+
+// The calls whose first argument is an operation word (§4.2).
+constexpr bool has_operation(uint64_t number)
+{
+	return (number >= KAOS_SYS_LEASE && number <= KAOS_SYS_SIGNAL_CTL) ||
+	       number == KAOS_SYS_THREAD_CTL;
+}
+
+template <CallPlatform P> class Calls
+{
+  public:
+	using ThreadSlot = sched::ThreadSlot;
+
+	static void dispatch(uint32_t core, ThreadSlot& t, crucible::Frame& f)
+	{
+		const uint64_t number = crucible::frame_call_number(f);
+		const Args a{crucible::frame_arg(f, 0), crucible::frame_arg(f, 1),
+		             crucible::frame_arg(f, 2), crucible::frame_arg(f, 3),
+		             crucible::frame_arg(f, 4), crucible::frame_arg(f, 5)};
+		if (number == KAOS_SYS_THREAD_EXIT) { // no answer: it does not return
+			Sched::exit_self(t, int64_t(a.a0));
+			return;
+		}
+		const Result r = call(core, t, number, a);
+		answer(f, r.status, r.r1, r.r2, r.r3, r.r4);
+		// The answer is in the frame before anything can save or resume it.
+		if (number == KAOS_SYS_SCHED && a.a0 == KAOS_SCHED_OP_YIELD) {
+			Sched::end_run(core, t, sched::EndWhy::Yield);
+		}
+	}
+
+  private:
+	using Threads = sched::Threads<P>;
+	using Sched = sched::Scheduler<P>;
+	using SchedContextSlot = sched::SchedContextSlot;
+	using W = typename P::W;
+	using Kernel = std::remove_cvref_t<decltype(P::objects())>;
+	using Pinned = typename Kernel::Pinned;
+	using Kind = obj::Kind;
+	using Status = obj::Status;
+	using Guard = obj::TicketGuard<W>;
+
+	struct Args {
+		uint64_t a0, a1, a2, a3, a4, a5;
+	};
+	struct Result {
+		uint32_t status = KAOS_OK;
+		uint64_t r1 = 0, r2 = 0, r3 = 0, r4 = 0;
+		// NOLINTBEGIN(google-explicit-constructor): a call returns its status
+		constexpr Result(uint32_t s, uint64_t a = 0, uint64_t b = 0, uint64_t c = 0)
+		    : status(s), r1(a), r2(b), r3(c)
+		{
+		}
+		constexpr Result(Status s) : status(uint32_t(s)) {}
+		// NOLINTEND(google-explicit-constructor)
+	};
+
+	static constexpr uint32_t kThreadRights = KAOS_RIGHTS_COMMON | KAOS_RIGHT_START;
+	static constexpr uint32_t kContextRights =
+	    uint32_t{KAOS_RIGHTS_COMMON} | KAOS_RIGHT_BIND | KAOS_RIGHT_CONFIGURE;
+
+	static Kernel& k() { return P::objects(); }
+	static object::DomainSlot& domain(ThreadSlot& t) { return Threads::domain_at(t.domain); }
+	static obj::CapTable& table(ThreadSlot& t) { return domain(t).table; }
+	static bool has(ThreadSlot& t, uint32_t authority)
+	{
+		return (domain(t).authorities & authority) != 0;
+	}
+	static Status find(ThreadSlot& t, uint64_t h, Kind kind, uint32_t rights, Pinned& out)
+	{
+		return k().lookup(table(t), h, uint8_t(kind), rights, out);
+	}
+	// Every structure of the ABI is 8-aligned (§4.1).
+	template <class T> static bool read(uint64_t va, T& out)
+	{
+		return va % 8 == 0 && P::copy_in(&out, va, sizeof(T));
+	}
+	template <class T> static bool write(uint64_t va, const T& in)
+	{
+		return va % 8 == 0 && P::copy_out(va, &in, sizeof(T));
+	}
+
+	static Result call(uint32_t core, ThreadSlot& t, uint64_t number, const Args& a)
+	{
+		switch (number) {
+		case KAOS_SYS_CAP_CLOSE:
+			return cap_close(t, a);
+		case KAOS_SYS_CAP_ATTENUATE:
+			return cap_attenuate(t, a);
+		case KAOS_SYS_CAP_COPY:
+			return cap_copy(t, a);
+		case KAOS_SYS_CAP_INFO:
+			return cap_info(t, a);
+		case KAOS_SYS_SCHED_CREATE:
+			return sched_create(core, t, a);
+		case KAOS_SYS_THREAD_CREATE:
+			return thread_create(core, t, a);
+		case KAOS_SYS_THREAD_START:
+			return thread_start(t, a);
+		case KAOS_SYS_THREAD_INFO:
+			return thread_info(t, a);
+		case KAOS_SYS_DOMAIN_INFO:
+			return domain_info(t, a);
+		case KAOS_SYS_LOG_WRITE:
+			return log_write(t, a);
+		case KAOS_SYS_SCHED:
+			return sched_ctl(t, a);
+		case KAOS_SYS_THREAD_CTL:
+			return thread_ctl(t, a);
+		default:
+			return KAOS_UNSUPPORTED;
+		}
+	}
+
+	// ---- Handles (LLD-02.3 §4.9) -------------------------------------------------------------
+
+	static Result cap_close(ThreadSlot& t, const Args& a)
+	{
+		if ((a.a1 & ~uint64_t{KAOS_CAP_CLOSE_DESTROY}) != 0) {
+			return bad_argument(t, a.a0);
+		}
+		return k().cap_close(table(t), a.a0, a.a1 != 0);
+	}
+	static Result cap_attenuate(ThreadSlot& t, const Args& a)
+	{
+		if (!rights_word(a.a1)) {
+			return bad_argument(t, a.a0);
+		}
+		return k().cap_attenuate(table(t), a.a0, uint32_t(a.a1));
+	}
+	static Result cap_copy(ThreadSlot& t, const Args& a)
+	{
+		if (!rights_word(a.a1)) {
+			return bad_argument(t, a.a0);
+		}
+		uint64_t h = 0;
+		const Status s = k().cap_copy(table(t), a.a0, uint32_t(a.a1), a.a2, h);
+		return {uint32_t(s), h};
+	}
+	// Works without INSPECT, and on a dead object: what the handle itself says.
+	static Result cap_info(ThreadSlot& t, const Args& a)
+	{
+		obj::Resolved r{};
+		if (const Status s = obj::resolve<W>(table(t), a.a0, 0, 0, r); s != Status::ok) {
+			return s;
+		}
+		if (a.a1 != 0) {
+			kaos_cap_info i{};
+			i.koid = r.koid;
+			i.rights = r.rights;
+			i.kind = r.kind;
+			Pinned p;
+			if (r.kind == uint8_t(Kind::domain) &&
+			    find(t, a.a0, Kind::domain, KAOS_RIGHT_INSPECT, p) == Status::ok) {
+				i.aux0 = uint64_t(life(object::domain_of(*p.obj)));
+			}
+			if (!write(a.a1, i)) {
+				return KAOS_BAD_ADDRESS;
+			}
+		}
+		return {KAOS_OK, r.kind, r.rights, r.koid};
+	}
+	static constexpr bool rights_word(uint64_t rights)
+	{
+		return rights >> 32 == 0 && (rights & KAOS_RIGHTS_RESERVED) == 0;
+	}
+	// INVALID, unless the handle is wrong already.
+	static Result bad_argument(ThreadSlot& t, uint64_t h)
+	{
+		obj::Resolved r{};
+		const Status s = obj::resolve<W>(table(t), h, 0, 0, r);
+		return s != Status::ok ? s : Status::invalid;
+	}
+
+	// ---- Scheduling contexts (LLD-02.5 §4.13) ------------------------------------------------
+
+	static Result sched_create(uint32_t core, ThreadSlot& t, const Args& a)
+	{
+		if (a.a0 > 0xFF || a.a1 > 0xFF) {
+			return KAOS_INVALID;
+		}
+		kaos_sched_config c{};
+		c.kind = uint8_t(a.a0);
+		c.priority = uint8_t(a.a1);
+		c.quantum_ns = a.a2;
+		c.budget_ns = a.a3;
+		c.period_ns = a.a4;
+		uint64_t h = 0;
+		const uint32_t s = Sched::context_create(c, has(t, KAOS_AUTH_REALTIME), t.domain,
+		                                         kContextRights, table(t), P::koids(core), h);
+		return {s, h};
+	}
+	static Result sched_ctl(ThreadSlot& t, const Args& a)
+	{
+		switch (a.a0) {
+		case KAOS_SCHED_OP_CONFIGURE: {
+			Pinned x;
+			if (const Status s = find(t, a.a1, Kind::sched_context, KAOS_RIGHT_CONFIGURE, x);
+			    s != Status::ok) {
+				return s;
+			}
+			kaos_sched_config c{};
+			if (!read(a.a2, c)) {
+				return KAOS_BAD_ADDRESS;
+			}
+			return Sched::configure(sched::context_of(*x.obj), c, has(t, KAOS_AUTH_REALTIME));
+		}
+		case KAOS_SCHED_OP_INFO: {
+			Pinned x;
+			if (const Status s = find(t, a.a1, Kind::sched_context, KAOS_RIGHT_INSPECT, x);
+			    s != Status::ok) {
+				return s;
+			}
+			kaos_sched_config c{};
+			const uint64_t left = Sched::info(sched::context_of(*x.obj), c);
+			if (!write(a.a2, c)) {
+				return KAOS_BAD_ADDRESS;
+			}
+			return {KAOS_OK, left};
+		}
+		case KAOS_SCHED_OP_BIND: {
+			Pinned who, x;
+			if (const Status s = find(t, a.a1, Kind::thread, KAOS_RIGHT_MANAGE, who);
+			    s != Status::ok) {
+				return s;
+			}
+			if (const Status s = find(t, a.a2, Kind::sched_context, KAOS_RIGHT_BIND, x);
+			    s != Status::ok) {
+				return s;
+			}
+			return Sched::bind(sched::thread_of(*who.obj), sched::context_of(*x.obj));
+		}
+		case KAOS_SCHED_OP_YIELD: // dispatch ends the run
+			return KAOS_OK;
+		default:
+			return KAOS_UNSUPPORTED;
+		}
+	}
+
+	// ---- Threads (LLD-02.5 §4.10) ------------------------------------------------------------
+
+	static Result thread_create(uint32_t core, ThreadSlot& t, const Args& a)
+	{
+		Pinned d, x;
+		if (const Status s = find(t, a.a0, Kind::domain, KAOS_RIGHT_MANAGE, d); s != Status::ok) {
+			return s;
+		}
+		kaos_thread_args n{};
+		if (!read(a.a1, n)) {
+			return KAOS_BAD_ADDRESS;
+		}
+		if (const Status s = find(t, n.sched, Kind::sched_context, KAOS_RIGHT_BIND, x);
+		    s != Status::ok) {
+			return s;
+		}
+		if (n.msg_memory != 0) { // the message page is M7.call's
+			Pinned m;
+			const Status s =
+			    find(t, n.msg_memory, Kind::memory, KAOS_RIGHT_MAP_READ | KAOS_RIGHT_MAP_WRITE, m);
+			return s != Status::ok ? Result(s) : Result(KAOS_UNSUPPORTED);
+		}
+		if (n.flags != 0 || n.reserved0 != 0 || n.msg_page != 0 || n.sp % 16 != 0 ||
+		    n.pc % 2 != 0 || n.exit_word % 4 != 0) {
+			return KAOS_INVALID;
+		}
+		uint64_t h = 0, koid = 0;
+		const Status s =
+		    Threads::thread_create(object::domain_of(*d.obj), sched::context_of(*x.obj),
+			                       {.pc = n.pc,
+			                        .sp = n.sp,
+			                        .tp = n.tp,
+			                        .arg0 = n.arg0,
+			                        .arg1 = n.arg1,
+			                        .exit_word = n.exit_word,
+			                        .name = n.name},
+			                       kThreadRights, table(t), P::koids(core), h, &koid);
+		return {uint32_t(s), h, koid};
+	}
+	static Result thread_start(ThreadSlot& t, const Args& a)
+	{
+		Pinned p;
+		if (const Status s = find(t, a.a0, Kind::thread, KAOS_RIGHT_START, p); s != Status::ok) {
+			return s;
+		}
+		return Sched::start(sched::thread_of(*p.obj));
+	}
+	static Result thread_info(ThreadSlot& t, const Args& a)
+	{
+		Pinned p;
+		if (const Status s = find(t, a.a0, Kind::thread, KAOS_RIGHT_INSPECT, p); s != Status::ok) {
+			return s;
+		}
+		ThreadSlot& o = sched::thread_of(*p.obj);
+		kaos_thread_info i{};
+		i.koid = W::load(&o.header.koid, sync::Order::relaxed);
+		i.domain_koid = W::load(&Threads::domain_at(o.domain).header.koid, sync::Order::relaxed);
+		const sched::State state = Threads::state(o); // acquire: an ended thread's code is there
+		// Throttled: it runs again when its budget is back.
+		i.state = state == sched::State::Throttled ? uint32_t(KAOS_THREAD_READY) : uint32_t(state);
+		i.exit_code = state == sched::State::Exited ? o.exit_code : 0;
+		i.cpu_time_ns = Sched::cpu_time(o);
+		i.last_core = Sched::last_core(o);
+		i.priority = i.effective_priority = Sched::priority(o);
+		{
+			const Guard g(&o.lock, obj::kRankObject);
+			for (uint32_t c = 0; c < sizeof(i.name); c++) {
+				i.name[c] = o.name[c];
+			}
+		}
+		return write(a.a1, i) ? KAOS_OK : KAOS_BAD_ADDRESS;
+	}
+	static Result thread_ctl(ThreadSlot& t, const Args& a)
+	{
+		switch (a.a0) {
+		case KAOS_THREAD_OP_SET_NAME: {
+			Pinned p;
+			if (const Status s = find(t, a.a1, Kind::thread, KAOS_RIGHT_MANAGE, p);
+			    s != Status::ok) {
+				return s;
+			}
+			if (a.a3 > sched::kThreadNameMax) {
+				return KAOS_INVALID;
+			}
+			char name[sched::kThreadNameMax]{};
+			if (a.a3 != 0 && !P::copy_in(name, a.a2, a.a3)) {
+				return KAOS_BAD_ADDRESS;
+			}
+			ThreadSlot& o = sched::thread_of(*p.obj);
+			const Guard g(&o.lock, obj::kRankObject);
+			for (uint32_t c = 0; c < sched::kThreadNameMax; c++) {
+				o.name[c] = name[c];
+			}
+			return KAOS_OK;
+		}
+		case KAOS_THREAD_OP_KILL: {
+			Pinned p;
+			if (const Status s = find(t, a.a1, Kind::thread, KAOS_RIGHT_DESTROY, p);
+			    s != Status::ok) {
+				return s;
+			}
+			ThreadSlot& o = sched::thread_of(*p.obj);
+			if (&o == &t) {
+				return KAOS_INVALID; // thread_exit
+			}
+			Sched::kill(o, int64_t(a.a2));
+			return KAOS_OK;
+		}
+		default:
+			return KAOS_UNSUPPORTED;
+		}
+	}
+	// ---- Domains -----------------------------------------------------------------------------
+
+	static object::Life life(const object::DomainSlot& d)
+	{
+		return object::Life(
+		    __atomic_load_n(reinterpret_cast<const uint8_t*>(&d.life), __ATOMIC_ACQUIRE));
+	}
+	static Result domain_info(ThreadSlot& t, const Args& a)
+	{
+		Pinned p;
+		if (const Status s = find(t, a.a0, Kind::domain, KAOS_RIGHT_INSPECT, p); s != Status::ok) {
+			return s;
+		}
+		object::DomainSlot& d = object::domain_of(*p.obj);
+		kaos_domain_info i{};
+		i.koid = W::load(&d.header.koid, sync::Order::relaxed);
+		{
+			const Guard g(&d.header.lock, obj::kRankLife);
+			i.state = uint32_t(d.life);
+			i.exit_code = d.life == object::Life::reaped ? d.exit_code : 0;
+			i.live_threads = d.live_threads;
+		}
+		i.authorities = d.authorities;
+		i.frames_used = W::load(&d.frames_used, sync::Order::relaxed);
+		i.frames_reserve = d.frames_reserve;
+		i.frames_limit = d.frames_limit;
+		return write(a.a1, i) ? KAOS_OK : KAOS_BAD_ADDRESS;
+	}
+
+	static Result log_write(ThreadSlot& t, const Args& a)
+	{
+		if (!has(t, KAOS_AUTH_LOG)) {
+			return KAOS_NO_RIGHTS;
+		}
+		if (a.a1 > KAOS_LOG_WRITE_MAX) {
+			return KAOS_INVALID;
+		}
+		return a.a1 == 0 ? uint32_t(KAOS_OK) : P::log_write(a.a0, a.a1);
+	}
+};
+
+} // namespace kaos::core

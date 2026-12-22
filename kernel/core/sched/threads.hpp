@@ -152,7 +152,7 @@ template <ThreadPlatform P> class Threads
 	// `revoked`: the domain is dying.
 	static Status thread_create(DomainSlot& d, SchedContextSlot& sc, const ThreadEntry& e,
 	                            uint32_t rights, obj::CapTable& into, obj::KoidBlock& kb,
-	                            uint64_t& h)
+	                            uint64_t& h, uint64_t* koid = nullptr)
 	{
 		Kernel& k = P::objects();
 		if (Status s = k.add_ref(sc.header); s != Status::ok) {
@@ -191,7 +191,8 @@ template <ThreadPlatform P> class Threads
 			    made = &o;
 		    },
 		    rights, into, kb, h,
-		    kFlawNoSelfRef ? 1 : 2); // the handle's, and its own until it exits
+		    kFlawNoSelfRef ? 1 : 2, // the handle's, and its own until it exits
+		    koid);
 		if (made == nullptr) {
 			unbind(sc);
 			free_frames(ctx);

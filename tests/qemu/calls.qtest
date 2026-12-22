@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The calls that exist at M5.calls, from U-mode (LLD-02.1 §8): each case's status and results,
+# and that a call changes no register but a0-a4; bad pointers of every sort; numbers and
+# operations that are not built; sched_create at a real-time priority without REALTIME (D-67);
+# the support page: `rdtime` with its numbers, core 1's load words under a writer at full rate
+# (10^6 readings, none torn), the memory words. The runner holds every status against
+# tests/abi/call-statuses.txt. The controls: a kernel with a stray status, and a reader that
+# ignores the sequence.
+configs   virt-plic-4 virt-sv48-4
+kernel    debug
+timeout   40
+expect    ^KaOS calls: a line from U-mode$   within 30
+expect    ^KaOS calls: cases=[0-9]+ reads=1000000 different=[0-9]+ torn=0 frames=[0-9]+/[0-9]+ selftest=ok$   within 30
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   stray-status kernel flaw cmdline+ kaos.test.stray=1 because ^KaOS status: call=4 op=-1 status=6$
+control   torn-read cmdline+ kaos.test.calls=torn because bad=torn load words

@@ -239,6 +239,46 @@ def apply_control(q, cid):
 
 # ---- Matching (§4.9 steps 4-8) ------------------------------------------------------------------
 
+STATUS_LINE = re.compile(r"^KaOS status: call=(\d+) op=(-?\d+) status=(\d+)$")
+_statuses = None
+
+
+def load_statuses(golden=ROOT / "tests/abi/abi1.golden", table=ROOT / "tests/abi/call-statuses.txt"):
+    """{(call, op or -1): {status, ...}} from tests/abi/call-statuses.txt (LLD-02.1 §8)."""
+    num = {}
+    for line in golden.read_text().splitlines():
+        w = line.split()
+        if len(w) == 3 and w[0] == "const":
+            num[w[1]] = int(w[2], 0)
+    out = {}
+    for n, line in enumerate(table.read_text().splitlines(), 1):
+        w = line.split("#")[0].split()
+        if not w:
+            continue
+        call, _, op = w[0].partition(".")
+        try:
+            key = (num[f"KAOS_SYS_{call}"], num[f"KAOS_{call.removesuffix('_CTL')}_OP_{op}"] if op else -1)
+            out[key] = {num[f"KAOS_{s}"] for s in w[1:]}
+        except KeyError as e:
+            raise RunnerError(f"{table}:{n}: no {e.args[0]} in the ABI")
+    return out
+
+
+def stray_status(text):
+    """Why a debug kernel's `KaOS status:` line is wrong, or None. A call without a line in the
+    table is not built: UNSUPPORTED only."""
+    global _statuses
+    m = STATUS_LINE.match(text)
+    if not m:
+        return None
+    if _statuses is None:
+        _statuses = load_statuses()
+    call, op, status = (int(x) for x in m.groups())
+    if status in _statuses.get((call, op), {16}):
+        return None
+    return f"a status that tests/abi/call-statuses.txt does not list: {text}"
+
+
 class Matcher:
     """Fed (seconds, line) in order; decides PASS or FAIL."""
 
@@ -265,6 +305,10 @@ class Matcher:
             return
         self.check_within(t)
         if self.failure:
+            return
+        stray = stray_status(text)
+        if stray:
+            self.failure = stray
             return
         for rx, src in self.q.forbids:
             if rx.search(text):

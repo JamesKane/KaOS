@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <calls.hpp>
 #include <cstring>
 #include <enter.hpp>
 #include <functional>
@@ -133,9 +134,30 @@ class HostKernel
 			const uint32_t one = 1;
 			(void)g->m.user_copy_to(t.exit_word, &one, 4);
 		}
+
+		// The calls'.
+		static obj::KoidBlock& koids(uint32_t core) { return g->koids[core]; }
+		static bool copy_in(void* k, uint64_t va, uint64_t n)
+		{
+			return !g->m.user_copy_from(k, va, n);
+		}
+		static bool copy_out(uint64_t va, const void* k, uint64_t n)
+		{
+			return !g->m.user_copy_to(va, k, n);
+		}
+		static uint32_t log_write(uint64_t va, uint64_t n)
+		{
+			std::string s(n, 0);
+			if (!copy_in(s.data(), va, n)) {
+				return KAOS_BAD_ADDRESS;
+			}
+			g->log += s;
+			return KAOS_OK;
+		}
 	};
 	using Threads = core::sched::Threads<P>;
 	using Sched = core::sched::Scheduler<P>;
+	using Calls = core::Calls<P>;
 
 	host::HostMachine& m;
 
@@ -239,6 +261,7 @@ class HostKernel
 	std::function<void(uint32_t)> schedule, on_timer, on_kick;
 	std::function<void(core::object::DomainSlot&)> on_domain_empty;
 	uint64_t vlenb = 32;
+	std::string log; // what log_write wrote
 
 	// ---- Frames ----
 	uint64_t frame_alloc(uint64_t n = 1)
@@ -449,6 +472,6 @@ class HostKernel
 	std::array<std::byte*, obj::kArenaCount> memory_{};
 	std::array<obj::ReclaimQueue, 64> reclaim_{};
 };
-static_assert(core::EntryPlatform<HostKernel::P> && core::sched::SchedPlatform<HostKernel::P>);
+static_assert(core::EntryPlatform<HostKernel::P> && core::CallPlatform<HostKernel::P>);
 
 } // namespace kaos::hosttest
