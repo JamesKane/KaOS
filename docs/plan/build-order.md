@@ -83,7 +83,7 @@ ticked.
 | [x] | M3.tables | Sv39/48 table code, `PBMT`, A/D, ASID generations | L | M1.ktables, M2.host | LLD-01.5 |
 | [x] | M3.harts | HSM bring-up of the secondary harts, per-core records | M | M2.trap, M1.dt | LLD-01.1 |
 | [x] | M3.plic | PLIC and IPIs | M | M2.trap, M1.dt, M3.harts | LLD-01.4 |
-| [ ] | M3.shoot | TLB shootdown; `tlb.order` and `asid.fastpath` models | M | M3.tables, M3.plic, B.model, M3.harts | LLD-01.5, LLD-02.8 |
+| [x] | M3.shoot | TLB shootdown; `tlb.order` and `asid.fastpath` models | M | M3.tables, M3.plic, B.model, M3.harts | LLD-01.5, LLD-02.8 |
 | [ ] | M3.done | **M3: SMP on 4 and 8 harts** | gate | M2.done, M3.harts, M3.shoot | HLD-02 §4.9 |
 
 ### M4: Objects
@@ -325,7 +325,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-37 | open | M1.ktables | `frames_total` and `frames_free` into the support page (LLD-02.4 §4.1 step 4, LLD-02.1 §4.9) | M5.calls |
 | D-38 | open | M2.trap | The core's side of the exits (LLD-01.2 §4.4, §5): `exit_to_user(Core&, Thread&, ExitKind)` over the core's thread, with step 1 (`ctx_enter` for a thread that is not the core's last), step 2 (the `satp` switch) and `cur_frame`; `enter` replaces `set_enter`'s self-test upcall; vector areas past one frame (`vlenb` > 128) taken contiguous at `thread_create` (§3.4); the trap self-test's three threads become real threads | M5.threads |
 | D-39 | closed | M2.trap | Per hart: `trap_init` with each core's own stacks and emergency stack, `cache_probe` and the probe facts' agreement rule (LLD-01.3 §4.7 step 4), `probe_vlenb` against the boot hart's (the two-core lazy-restore test moved to its own tracker: it migrates a thread). Done: `hart_probe` and `compare_probes` on every hart | M3.harts |
-| D-40 | open | M2.trap | §4.4 step 4: the exit answers a pending shootdown (`tlb_answer_remote`) before `sret`, and the idle loop's check (§4.5) | M3.shoot |
+| D-40 | closed | M2.trap | §4.4 step 4: the exit answers a pending shootdown (`tlb_answer_remote`) before `sret`, and the idle loop's check (§4.5) Done: `exit_to_user`, the idle loop and every lock spin call `answer_remote` | M3.shoot |
 | D-41 | closed | M2.trap | The timer interrupt among the round trip's trap kinds (LLD-01.2 §8 Register round trip). Done: the self-test's program fills every register and spins until the compare fires; the frame and the dump after the full exit match, with the `kaos.flaw=8` control (LLD-01.2 §4.14) | M2.timer |
 | D-42 | open | M2.trap | `copy_in`'s resolve-and-retry loop over `resolve_user_fault` (§4.7) and the user-copy test into an unbacked `Zero` page | M6.faults |
 | D-43 | open | M2.trap | The fault message's words from the frame and `Cause` (§4.11), `REGS_GET`/`REGS_SET` over `frame_user_view_*` (FP and vector writes are P2.stop's) | M10.debug |
@@ -336,7 +336,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-48 | open | B.qemu | `tools/lldb/kaos.py` and `tools/gdb/kaos.gdb`: `kaos-early`, `kaos-late`, `kaos-cores`, `kaos-threads`, `kaos-log` (LLD-12.6 §4.11) | M10.debug |
 | D-49 | closed | B.qemu | `tests/qemu/selftest.qtest` (`KTEST-END kernel … fail=0`, control `kaos.test.inject_failure=1`) and `release-boot.qtest` once the kernel runs its `ktest` cases at boot (LLD-12.6 §4.7, §8) | M1.qtest |
 | D-50 | open | M3.tables | Page tables charged to the domain's budget: LLD-02.4's `TableAlloc` in place of `frame_alloc` in `kspace.cpp`, and the tables of a failed `map` kept charged until the space dies (LLD-01.5 §4.3, Q-LLD-01.5.2) | M6.objects |
-| D-51 | open | M3.tables | The remote halves: `Platform::shootdown` and `flush_all_others` (they panic on core 0 now); `tlb_checks` (10⁵ random operations, T1–T5 with one control each), `shoot_no_deadlock`; decide whether the rollover's eager remote `FLUSH_ALL` stays, since the join fence already keeps T4, and restate the T4 controls of LLD-01.5 §8 and LLD-01.8 §8 accordingly. (`tlb_stress_qemu` moved to M6.tlbstress: it needs user threads and `vm_*`.) | M3.shoot |
+| D-51 | closed | M3.tables | The remote halves: `Platform::shootdown` and `flush_all_others` (they panic on core 0 now); `tlb_checks` (10⁵ random operations, T1–T5 with one control each), `shoot_no_deadlock`; decide whether the rollover's eager remote `FLUSH_ALL` stays, since the join fence already keeps T4, and restate the T4 controls of LLD-01.5 §8 and LLD-01.8 §8 accordingly. (`tlb_stress_qemu` moved to M6.tlbstress: it needs user threads and `vm_*`.) Done: the protocol, `tlb_checks` with five controls, `shoot_no_deadlock`; the eager `FLUSH_ALL` stays (LLD-01.5 §5.6), the T4 controls restated | M3.shoot |
 | D-52 | closed | M3.tables | The ASID width probed on each secondary and a disagreeing hart stopped; `ASID_BITS` in LLD-01.6's report (`asid_probe_qemu`). Done: `hart_probe`; `smp-class-asid.qtest`; `boot-qemu-smp` checks 16 | M3.harts |
 | D-53 | open | M3.tables | `sv::clear_ad` (LLD-01.5 §5.2), for LLD-02.4's P2 `SCAN` | P2.memops |
 | D-54 | open | M1.console | Entropy at boot: the `seed` CSR probe, `rng-seed`'s bytes, timer jitter, the `ENTROPY` report entry and its place in the `platform:` line, and `__stack_chk_guard` reseeded from it (HLD-01 §4.12, LLD-01.6 §3.4, LLD-12.6 §4.2) | M5.first |
@@ -374,3 +374,4 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-86 | open | M3.harts | The secondaries' `wfi` loop at the end of `secondary_main` replaced by joining the scheduler (LLD-01.1 §4.7) | M5.sched |
 | D-87 | open | M4.boot | `step_end()` before a thread blocks or parks, on entry to every wait, and at a `Restart` (LLD-02.3 §4.16 rules 3 to 5) | M5.sched |
 | D-88 | open | M3.plic | `INTC_STRAY`: each core's `stray` and `claims` counts, printed at a `debug` request (LLD-01.4 §5.3) | M10.debug |
+| D-89 | open | M3.shoot | `kaos.shootdown=sbi`: SBI `RFENCE` in place of the IPI, to measure one against the other (LLD-01.5 §4.7, Q-LLD-01.5.4) | P2.k1 |

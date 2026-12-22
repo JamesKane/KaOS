@@ -232,6 +232,7 @@ void overflow_core1(u32 core)
 			__atomic_fetch_add(&g_work_done, 1, __ATOMIC_RELEASE);
 		}
 #endif
+		g_tlb.answer_remote(); // never sleep on a request (LLD-01.5 §4.7)
 		asm volatile("wfi");
 		intc_dispatch(read_sip());
 	}
@@ -292,6 +293,7 @@ u32 on_each_core(void (*fn)(u32 core))
 	send_ipi(started_cores() & ~u64{1}, IpiKind::Kick);
 	fn(0);
 	while (__atomic_load_n(&g_work_done, __ATOMIC_ACQUIRE) != others) {
+		poll_remote_work();
 	}
 	return others + 1;
 }

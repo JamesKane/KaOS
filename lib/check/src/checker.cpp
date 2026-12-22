@@ -988,6 +988,12 @@ void step(const char* label)
 	}
 }
 
+int current_thread()
+{
+	Checker* c = active_in_thread();
+	return c != nullptr ? c->running() : -1;
+}
+
 void observe(std::uint64_t value)
 {
 	if (Checker* c = active_in_thread()) {

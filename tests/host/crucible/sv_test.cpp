@@ -10,12 +10,17 @@
 //   sv_large_split    2 MiB leaves, splits         control: 2 MiB leaves on unaligned PAs
 //   sv_upper_half     the kernel's entries copied  control: entry 511 not copied
 //   unmap_gather      steps, T2, T3, table unlink
-//   asid_rollover     widths 2 and 4               controls: no reservation; no remote or join
-//   fence t5_kernel         a kernel change needs a global flush (the check detects a per-ASID one)
+//   asid_rollover     widths 2 and 4               controls: no reservation; no rollover flush
+//                                                  and no join fence
+//   kept_twice        a number kept over two       control: kept on one core only
+//   t5_kernel         a kernel change needs a global flush (the check detects a per-ASID one)
 //   flush_mode, spurious
+//   tlb_checks        10^5 random operations, T1-T5; `tlb_controls` breaks one rule for each check
 #include "../support/host_test.hpp"
 
 #include <cstring>
+#include <functional>
+#include <kaos/sync/native_world.hpp>
 #include <map>
 #include <mm/tlb.hpp>
 #include <random>
@@ -105,12 +110,20 @@ Paging paging_of(u8 levels)
 	return levels == 4 ? Paging::sv48 : Paging::sv39;
 }
 
-// The platform of core::mm::Tlb on the machine. Until M3.shoot, the remote halves act on the
-// target cores directly, as their answers would.
+// The platform of core::mm::Tlb on the machine. One host thread runs every core, so a core that
+// waits for answers runs its targets' `answer_remote` itself, as their IPIs would.
 struct HostTlbPlatform {
+	using W = kaos::sync::NativeWorld;
+	static constexpr u32 ASID_BITS_MAX = 16;
 	explicit HostTlbPlatform(HostMachine& mm_) : m(mm_) {}
 	HostMachine& m;
 	mm::CoreTlb tlbs[8] = {};
+	mm::ShootReq reqs[8] = {};
+	std::function<void()> answer; // the Tlb's answer_remote
+	u64 kernel_root = 0;
+	bool answering = false;
+	const std::vector<u64>* leaf_only = nullptr; // T3's control: these addresses for a whole ASID
+	bool kernel_by_asid = false;                 // T5's control
 	u64 started_mask = 1;
 	// asid_rollover's second control: neither the rollover's flush of the other cores nor the
 	// join fence. Either alone keeps T4 (a new number clears `cores`, so every core that loads
@@ -118,7 +131,13 @@ struct HostTlbPlatform {
 	bool remote_flush = true;
 	u32 self() { return m.current_core(); }
 	mm::CoreTlb& core_tlb(u32 i) { return tlbs[i]; }
+	mm::ShootReq& req(u32 i) { return reqs[i]; }
 	u64 started() { return started_mask; }
+	u64 leave_root()
+	{
+		m.switch_space(kernel_root, mm::ASID_KERNEL);
+		return kernel_root;
+	}
 	void switch_space(u64 root, u16 asid, bool join)
 	{
 		m.switch_space(root, asid);
@@ -128,6 +147,12 @@ struct HostTlbPlatform {
 	}
 	void tlb_flush(u16 asid, const u64* va, u32 n, bool all)
 	{
+		if (all && leaf_only != nullptr) {
+			for (u64 v : *leaf_only) {
+				m.sfence(asid, v);
+			}
+			return;
+		}
 		if (all) {
 			m.sfence(asid, std::nullopt);
 			return;
@@ -138,6 +163,10 @@ struct HostTlbPlatform {
 	}
 	void tlb_flush_global(const u64* va, u32 n, bool all)
 	{
+		if (kernel_by_asid) {
+			m.sfence(m.core(self()).asid, std::nullopt);
+			return;
+		}
 		if (all) {
 			m.sfence(std::nullopt, std::nullopt);
 			return;
@@ -146,36 +175,34 @@ struct HostTlbPlatform {
 			m.sfence(std::nullopt, va[i]);
 		}
 	}
-	void tlb_flush_all() { m.sfence(std::nullopt, std::nullopt); }
-	void icache_sync_local() {}
-	void full_fence() {}
-	void lock() {}
-	void unlock() {}
-	void flush_all_others(u64 mask)
+	void tlb_flush_all()
 	{
-		if (!remote_flush) {
-			return;
-		}
-		for (u32 c = 0; c < 8; c++) {
-			if (mask >> c & 1) {
-				m.on_core(c, [&] { m.sfence(std::nullopt, std::nullopt); });
-			}
+		if (!answering || remote_flush) {
+			m.sfence(std::nullopt, std::nullopt);
 		}
 	}
-	void shootdown(u64 mask, const sv::Gather& g)
+	void icache_sync_local() {}
+	void lock() {}
+	void unlock() {}
+	void send_ipi(u64, bool) {}
+	u64 wait_begin() { return 0; }
+	void wait_step(u64, u64 targets)
 	{
-		const u16 n = mm::asid_number(g.space ? g.space->asid : 0);
-		for (u32 c = 0; c < 8; c++) {
-			if (mask >> c & 1) {
-				m.on_core(c, [&] {
-					if (!g.space) {
-						tlb_flush_global(g.va, g.n, g.all);
-					} else {
-						tlb_flush(n, g.va, g.n, g.all);
-					}
-				});
-			}
+		for (u64 t = targets; t != 0; t &= t - 1) {
+			m.on_core(u32(__builtin_ctzll(t)), [&] {
+				answering = true;
+				answer();
+				answering = false;
+			});
 		}
+	}
+	void answered(u32) {}
+};
+
+struct HostTlb : mm::Tlb<HostTlbPlatform> {
+	explicit HostTlb(HostTlbPlatform& p) : Tlb(p)
+	{
+		p.answer = [this] { answer_remote(); };
 	}
 };
 
@@ -444,7 +471,7 @@ KAOS_HOST_TEST(sv, unmap_gather, MachineBuilder::qemu_virt().cores(2).tlb_prefet
 	HostPhys ph{m};
 	HostTlbPlatform plat{m};
 	start_cores(m, plat, 2);
-	mm::Tlb<HostTlbPlatform> tlb{plat};
+	HostTlb tlb{plat};
 	tlb.init(16, 2);
 	const sv::KRoot k = make_kernel_root(m, tabs, 3);
 	sv::Space s{};
@@ -504,7 +531,7 @@ const char* rollover_run(HostMachine& m, u32 cores, u32 bits, u32 nspaces, bool 
 	HostTlbPlatform plat{m};
 	plat.remote_flush = remote_flush;
 	start_cores(m, plat, cores);
-	mm::Tlb<HostTlbPlatform> tlb{plat};
+	HostTlb tlb{plat};
 	tlb.init(bits, cores);
 	if (tlb.flush_mode()) {
 		return "flush mode";
@@ -580,13 +607,44 @@ KTEST_CASE(tlb, asid_rollover)
 	}
 }
 
+// A space kept on a core across two rollovers, while another core that ran it at the first one
+// took it up again and left: it still has its number.
+KAOS_HOST_TEST(tlb, kept_twice, MachineBuilder::qemu_virt().cores(2))
+{
+	HostTables tabs{m};
+	HostPhys ph{m};
+	HostTlbPlatform plat{m};
+	start_cores(m, plat, 2);
+	HostTlb tlb{plat};
+	tlb.init(2, 2);
+	const sv::KRoot k = make_kernel_root(m, tabs, 3);
+	sv::Space s[4]{};
+	for (u32 i = 0; i < 4; i++) {
+		REQUIRE(sv::space_init(s[i], ph, tabs, k, i) == sv::Status::ok);
+	}
+	m.on_core(1, [&] { tlb.switch_to(s[0]); });
+	m.on_core(0, [&] {
+		for (u32 i : {1u, 2u, 0u, 3u}) {
+			tlb.switch_to(s[i]);
+		}
+		CHECK(tlb.rollovers() == 1);
+		for (u32 i : {0u, 1u, 2u}) {
+			tlb.switch_to(s[i]);
+		}
+		CHECK(tlb.rollovers() == 2);
+		tlb.switch_to(s[0]);
+	});
+	CHECK_MSG(m.core(1).asid == mm::asid_number(s[0].asid),
+	          "a core runs a number its space no longer has");
+}
+
 KAOS_HOST_TEST(tlb, flush_mode, MachineBuilder::qemu_virt().cores(4).tlb_prefetch(true))
 {
 	HostTables tabs{m};
 	HostPhys ph{m};
 	HostTlbPlatform plat{m};
 	start_cores(m, plat, 4);
-	mm::Tlb<HostTlbPlatform> tlb{plat};
+	HostTlb tlb{plat};
 	tlb.init(2, 4); // 3 numbers for 4 cores: every space runs as number 0, every switch flushes
 	CHECK(tlb.flush_mode());
 	const sv::KRoot k = make_kernel_root(m, tabs, 3);
@@ -619,7 +677,7 @@ KTEST_CASE(tlb, t5_kernel)
 		HostPhys ph{*m};
 		HostTlbPlatform plat{*m};
 		start_cores(*m, plat, 2);
-		mm::Tlb<HostTlbPlatform> tlb{plat};
+		HostTlb tlb{plat};
 		tlb.init(16, 2);
 		const sv::KRoot k = make_kernel_root(*m, tabs, 3);
 		sv::Space s{};
@@ -676,7 +734,7 @@ KAOS_HOST_TEST(tlb, spurious, MachineBuilder::qemu_virt().cores(1))
 	HostPhys ph{m};
 	HostTlbPlatform plat{m};
 	start_cores(m, plat, 1);
-	mm::Tlb<HostTlbPlatform> tlb{plat};
+	HostTlb tlb{plat};
 	tlb.init(16, 1);
 	const sv::KRoot k = make_kernel_root(m, tabs, 3);
 	sv::Space s{};
@@ -690,4 +748,223 @@ KAOS_HOST_TEST(tlb, spurious, MachineBuilder::qemu_virt().cores(1))
 		CHECK(!tlb.fix_spurious(s, ph, 0x2'0000, false, false)); // not mapped
 		CHECK(plat.tlbs[0].spurious == 1);
 	});
+}
+
+// ---- tlb_checks: T1-T5 under random work
+// ---------------------------------------------------------
+
+namespace {
+
+enum class Break : u8 { none, t1, t2, t3, t4, t5 };
+
+// Four cores, twelve spaces and seven ASIDs: maps, unmaps, protects, switches, whole tables
+// emptied, spaces ended and made again, and kernel pages moved. T2 is checked at the first free of
+// each step, the machine's checks after every operation. Returns the first failure.
+std::string random_work(HostMachine& m, u32 ops, Break broken)
+{
+	constexpr u32 kCores = 4, kSpaces = 12, kRegions = 3, kPages = 24;
+	constexpr u64 kBig = 2ull << 20, kBase = 4 * kBig;
+	HostTables tabs{m};
+	HostPhys ph{m};
+	HostTlbPlatform plat{m};
+	start_cores(m, plat, kCores);
+	HostTlb tlb{plat};
+	tlb.init(3, kCores);
+	const sv::KRoot k = make_kernel_root(m, tabs, 3);
+	m.set_kernel_root(k.root_pa);
+	plat.kernel_root = k.root_pa;
+	plat.remote_flush = broken != Break::t4;
+	plat.kernel_by_asid = broken == Break::t5;
+
+	std::vector<u32> frames;
+	frames.reserve(4096);
+	for (u32 i = 0; i < 4096; i++) {
+		frames.push_back(u32((kRam + 0x100'0000) >> 12) + i);
+	}
+	std::vector<sv::Space> spaces(kSpaces);
+	std::mt19937_64 rng(m.config().seed);
+	const auto pick = [&](u32 n) { return u32(rng() % n); };
+	u64 hits = 0;
+	std::string bad;
+	const auto note = [&](const std::vector<std::string>& found) {
+		if (bad.empty() && !found.empty()) {
+			bad = found.front();
+		}
+	};
+	const auto give_leaf = [&](u64 entry) {
+		m.note_frame_free(entry >> 12);
+		frames.push_back(u32(entry >> 12));
+	};
+
+	// Ends a step on [va, va + len): the first free comes after every core's fence (T2).
+	const auto finish = [&](sv::Space& s, sv::Gather& g, u64 va, u64 len) {
+		bool checked = false;
+		const auto before_free = [&] {
+			if (!checked) {
+				checked = true;
+				note(m.check_unmapped(mm::asid_number(s.asid), va, len));
+			}
+		};
+		struct Tables {
+			HostTables& t;
+			const std::function<void()>& before;
+			u64 take(u32 d) { return t.take(d); }
+			void give(u32 d, u64 pa)
+			{
+				before();
+				t.give(d, pa);
+			}
+		};
+		const std::function<void()> before = before_free;
+		Tables al{tabs, before};
+		std::vector<u64> vas(g.va, g.va + g.n);
+		if (broken == Break::t1) { // the leaves go back before the flush
+			for (u32 i = 0; i < g.n_leaf_frames; i++) {
+				give_leaf(g.leaf_frames[i]);
+			}
+			if (g.n_leaf_frames != 0) {
+				m.run_checks();
+			}
+			g.n_leaf_frames = 0;
+		}
+		if (broken == Break::t2) { // the initiator believes it is alone
+			plat.started_mask = u64{1} << m.current_core();
+		}
+		plat.leaf_only = broken == Break::t3 ? &vas : nullptr;
+		tlb.finish(g, al, s.domain, [&](u64 e) {
+			before_free();
+			give_leaf(e);
+		});
+		before_free();
+		plat.leaf_only = nullptr;
+		plat.started_mask = (u64{1} << kCores) - 1;
+	};
+	const auto unmap = [&](sv::Space& s, u64 va, u64 len) {
+		sv::Gather g;
+		for (u64 at = va; at < va + len;) {
+			const sv::StepResult r = sv::unmap(s, ph, tabs, at, va + len - at, g);
+			finish(s, g, at, r.next - at);
+			at = r.next;
+		}
+	};
+	const auto make = [&](u32 i) {
+		if (sv::space_init(spaces[i], ph, tabs, k, i) != sv::Status::ok) {
+			bad = "space_init";
+		}
+	};
+	for (u32 i = 0; i < kSpaces; i++) {
+		make(i);
+	}
+	u64* kpte = nullptr;
+	for (u64 table = k.root_pa, l = 2;; l--) {
+		u64* p = ph.table(table) + sv::level_index(layout::KERNEL_LINK_BASE, u8(l));
+		if (sv::is_leaf(*p)) {
+			kpte = p;
+			break;
+		}
+		table = pte_pa(*p);
+	}
+
+	for (u32 op = 0; op < ops && bad.empty(); op++) {
+		const u32 c = pick(kCores), i = pick(kSpaces);
+		sv::Space& s = spaces[i];
+		const u64 region = kBase + pick(kRegions) * kBig;
+		const u32 first = pick(kPages), n = 1 + pick(kPages - first);
+		const u64 va = region + u64{first} * PAGE_SIZE, len = u64{n} * PAGE_SIZE;
+		m.on_core(c, [&] {
+			switch (pick(16)) {
+			case 0:
+			case 1:
+			case 2:
+			case 3: // map the pages of the range that are free
+				for (u32 at = 0; at < n && !frames.empty(); at++) {
+					const u32 x = pick(u32(frames.size())), f = frames[x];
+					if (sv::map(s, ph, tabs, va + u64{at} * PAGE_SIZE, u64{f} << 12, PAGE_SIZE,
+					            sv::ProtR | sv::ProtW, sv::Attr::Cached, 0,
+					            false) == sv::Status::ok) {
+						frames[x] = frames.back();
+						frames.pop_back();
+						m.note_frame_alloc(f);
+					}
+				}
+				break;
+			case 4:
+			case 5:
+				unmap(s, va, len);
+				break;
+			case 6: { // read-only, then the write permission is gone everywhere
+				sv::Gather g;
+				(void)sv::protect(s, ph, tabs, va, len, sv::ProtR, g);
+				finish(s, g, va, len);
+				break;
+			}
+			case 7: // the region with its table
+				unmap(s, region, kBig);
+				break;
+			case 8:
+				if (pick(8) == 0) { // the space ends, and another takes its place
+					unmap(s, kBase, kRegions * kBig);
+					tlb.teardown(s);
+					sv::release_space(s, ph, tabs);
+					make(i);
+				}
+				break;
+			case 9:
+				if (pick(8) == 0) {
+					const u64 to = kRam + ((8ull + pick(4)) << 20);
+					if (pte_pa(*kpte) != to) {
+						*kpte = pte_leaf(to, PTE_KERN_RX);
+						sv::Gather g;
+						g.record(layout::KERNEL_LINK_BASE);
+						tlb.flush(g);
+					}
+				}
+				break;
+			default: { // run in the space: its pages, and the kernel's, reach this core's TLB
+				tlb.switch_to(s);
+				for (u32 t = 0; t < 6; t++) {
+					const u64 at = kBase + pick(kRegions) * kBig + u64{pick(kPages)} * PAGE_SIZE;
+					hits += m.translate(c, at, pick(2) != 0, false, true).has_value() ? 1 : 0;
+				}
+				(void)m.translate(c, layout::KERNEL_LINK_BASE, false, true, false);
+				break;
+			}
+			}
+		});
+		m.run_checks();
+		note(m.failures());
+	}
+	if (bad.empty() && (tlb.rollovers() < 100 || hits < ops / 2)) {
+		bad = "too little happened: " + std::to_string(tlb.rollovers()) + " rollovers, " +
+		      std::to_string(hits) + " hits";
+	}
+	m.detach_hooks();
+	return bad;
+}
+
+} // namespace
+
+KTEST_CASE(tlb, tlb_checks)
+{
+	auto m = MachineBuilder::qemu_virt().cores(4).seed(5).build();
+	const std::string why = random_work(*m, 100'000, Break::none);
+	CHECK_MSG(why.empty(), keep(why));
+}
+
+KTEST_CASE(tlb, tlb_controls)
+{
+	struct Control {
+		Break broken;
+		const char* because;
+	};
+	for (const Control& c : {Control{Break::t1, "stale translation"},
+	                         Control{Break::t2, "stale entry after unmap/protect"},
+	                         Control{Break::t3, "freed table frame"},
+	                         Control{Break::t4, "reused with old-generation entries"},
+	                         Control{Break::t5, "kernel mapping changed without a global flush"}}) {
+		auto m = MachineBuilder::qemu_virt().cores(4).seed(5).build();
+		const std::string why = random_work(*m, 20'000, c.broken);
+		CHECK_MSG(why.find(c.because) != std::string::npos,
+		          keep(std::string("wanted '") + c.because + "', got '" + why + "'"));
+	}
 }

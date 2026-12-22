@@ -39,7 +39,15 @@ void intc_init_core(const boot::BootFacts& f, u32 hart);
 void intc_dispatch(u64 sip);
 
 void send_ipi(u64 cores, IpiKind k); // to started cores; panics if the firmware refuses
-void stop_others();                  // a panic's last act: every other core stops for good
+void stop_others();
+
+// A spinning core takes no interrupt: it looks for another core's Stop itself.
+void poll_stop();
+// `pause` (Zihintpause); a hint, so nothing on a hart without it.
+inline void cpu_relax()
+{
+	asm volatile(".word 0x0100000f");
+} // a panic's last act: every other core stops for good
 
 // The debug kernel's self-test, with every core up: ipi_all_pairs, and the console UART's line
 // delivered on each core in turn (LLD-01.4 §8).

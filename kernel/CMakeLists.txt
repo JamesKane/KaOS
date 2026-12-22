@@ -18,6 +18,7 @@ set(KAOS_KERNEL_SOURCES
   ${R}/usercopy.S
   ${R}/trap.cpp
   ${R}/kspace.cpp
+  ${R}/shoot_selftest.cpp
   ${R}/console.cpp
   ${R}/trap_selftest.cpp
   ${R}/time.cpp

@@ -403,7 +403,8 @@ std::vector<std::string> HostMachine::check_tlb() const
 			// T5: a global entry the kernel tables no longer allow: a kernel mapping changed and no
 			// global flush reached this core.
 			if (e.global) {
-				const Walk w = walk(reader(), cfg_.paging, e.root, e.page);
+				const Walk w =
+				    walk(reader(), cfg_.paging, kernel_root_ ? kernel_root_ : e.root, e.page);
 				if (!w.ok || pte_pa(w.pte) != pte_pa(e.pte) || (e.pte & perms & ~w.pte) != 0) {
 					out.push_back(
 					    fmt("kernel mapping changed without a global flush: core %u va %#llx", k.id,

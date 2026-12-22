@@ -129,6 +129,9 @@ class HostMachine
 	// Runs `f` as kernel code on `core` (it must have started): what a test does to act as the
 	// core between deliveries, until the core's own code exists.
 	void on_core(std::uint32_t core, const std::function<void()>& f);
+	// T5 walks these tables, the kernel's own, rather than the root an entry was filled from: that
+	// root may belong to a space that is gone.
+	void set_kernel_root(PhysAddr root) { kernel_root_ = root; }
 	// Runs the automatic checks now (they also run after every delivery) into failures().
 	void run_checks();
 
@@ -221,6 +224,7 @@ class HostMachine
 	std::unique_ptr<kaos::boot::BootFacts> facts_;
 	Upcall upcall_;
 	std::function<std::uint32_t(std::uint32_t)> queue_length_;
+	PhysAddr kernel_root_ = 0;                     // 0: not told
 	std::map<std::uint64_t, std::uint64_t> freed_; // pfn -> sequence of its free
 	std::vector<std::string> failures_;
 	std::uint32_t current_ = ~0u;

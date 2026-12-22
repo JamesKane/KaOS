@@ -217,6 +217,7 @@ namespace {
 	ktest_run(g_facts, bm);
 	harts_start(g_facts, probe, bm.load_pa, bm.image_size, g_report);
 	intc_selftest(g_facts);
+	shoot_selftest(g_facts, probe.asid_bits);
 	objects_selftest(g_facts);
 	trap_selftest(g_core0, g_facts, probe.cache);
 }

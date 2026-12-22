@@ -8,6 +8,7 @@
 #include "facts/facts.hpp"
 #include "intc.hpp"
 #include "kmem.hpp"
+#include "kspace.hpp"
 #include "kworld.hpp"
 #include "sbi_early.hpp"
 #include "trap_kernel.hpp"
@@ -172,9 +173,10 @@ void ctx_enter(Core& c, ThreadContext& t, u64 koid)
 
 [[noreturn]] void exit_to_user(Core& c, ThreadContext& t, ExitKind k)
 {
-	// §4.4 steps 1, 2 and 4 belong to the caller until the core and M3 exist: ctx_enter for a
-	// thread that is not the core's last, the satp switch (M3.tables), the shootdown answer
-	// (M3.shoot).
+	// §4.4 steps 1 and 2 belong to the caller until the scheduler exists (M5.sched): ctx_enter for
+	// a thread that is not the core's last, and the satp switch. Step 4: a request that came during
+	// this step is answered now; one that comes later traps right after the sret.
+	g_tlb.answer_remote();
 	object::step_end<KernelWorld>(); // LLD-02.3 §4.16 rule 3
 	const u64 s = compose_sstatus(csr_sstatus(), exit_fs(t), exit_vs(t));
 	c.cur_frame = reinterpret_cast<uptr>(&t.frame);

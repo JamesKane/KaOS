@@ -163,11 +163,7 @@ void space_checks()
 	       "unmap", g_gather.n);
 	expect(g_space.leaves == leaves - 2 && g_gather.n_leaf_frames == 2, "unmap-leaves",
 	       g_space.leaves);
-	g_tlb.flush(g_gather);
-	sv::release_tables(g_gather, al, g_space.domain);
-	for (u32 i = 0; i < g_gather.n_leaf_frames; i++) {
-		frame_free(u32(g_gather.leaf_frames[i] >> 12));
-	}
+	g_tlb.finish(g_gather, al, g_space.domain, [](u64 e) { frame_free(u32(e >> 12)); });
 	const CopyResult f = user_load_u32(UTEST_DATA, &got);
 	expect(f.status == 1 && f.address == UTEST_DATA, "unmap-fault", f.status);
 

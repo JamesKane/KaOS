@@ -97,6 +97,7 @@ void print_result_line(std::string_view scenario, const Result&);
 // Called from inside a model thread (§5.3).
 void expect(bool condition, std::string_view why);
 void step(const char* label);         // a scheduling point for plain code (S2's style)
+int current_thread();                 // the model thread that runs, or -1 outside one
 void observe(std::uint64_t value);    // fold a value into this thread's history
 std::uint64_t peek(const void* word); // newest value; for `final` only
 void kernel_add(int counter, std::int64_t amount = 1);

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The shootdown protocol on real TLBs (LLD-01.5 §8): ASID rollovers under load, pages remapped
+# while other cores read them, every core shooting every other at once, a kernel mapping's change.
+# The control: the answering cores skip their fences.
+configs   virt-plic-4 virt-sv48-4 virt-noext-4 virt-aia-8
+kernel    debug
+timeout   60
+expect    ^KaOS shoot: cores=[48] rollovers=[1-9][0-9]* .* selftest=ok$   within 40
+expect    ^KaOS trap: .* selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   skip-fence cmdline+ kaos.test.shoot=skip because after its frame was freed|still has the old one

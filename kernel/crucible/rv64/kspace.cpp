@@ -6,8 +6,8 @@
 
 #include "boot.hpp"
 #include "harts.hpp"
-#include "kworld.hpp"
-#include "sbi_early.hpp"
+#include "intc.hpp"
+#include "time.hpp"
 
 namespace kaos::crucible {
 
@@ -124,13 +124,61 @@ void KernelTlbPlatform::unlock()
 	KernelWorld::unlock(&g_asid_lock);
 }
 
-void KernelTlbPlatform::flush_all_others(u64 mask)
+#if KAOS_DEBUG
+bool KernelTlbPlatform::skip_fence()
 {
-	kpanic("rollover: remote cores before M3.shoot", mask);
+	return g_skip_remote_fence && self() != 0;
 }
-void KernelTlbPlatform::shootdown(u64 mask, const sv::Gather&)
+#endif
+
+core::mm::ShootReq& KernelTlbPlatform::req(u32 core)
 {
-	kpanic("shootdown before M3.shoot", mask);
+	static_assert(sizeof(core::mm::ShootReq) <= sizeof(Core::req_));
+	return *reinterpret_cast<core::mm::ShootReq*>(core_record(core).req_);
+}
+
+u64 KernelTlbPlatform::leave_root()
+{
+	switch_kernel();
+	return kernel_root().root_pa;
+}
+
+void KernelTlbPlatform::send_ipi(u64 targets, bool icache_only)
+{
+	crucible::send_ipi(targets, icache_only ? IpiKind::IcacheSync : IpiKind::Shootdown);
+}
+
+u64 KernelTlbPlatform::wait_begin()
+{
+	return KAOS_DEBUG ? core_clock().now() : 0;
+}
+
+// Every target answers within one kernel step (LLD-01.5 §4.7), so a long wait is a kernel bug.
+// Ten seconds and not one: QEMU's harts are the host's threads, and a busy host stops them.
+void KernelTlbPlatform::wait_step([[maybe_unused]] u64 began, [[maybe_unused]] u64 targets)
+{
+	poll_stop();
+	cpu_relax();
+#if KAOS_DEBUG
+	constexpr u64 kWatchdog = 10'000'000'000;
+	if (core_clock().now() - began > kWatchdog) {
+		u64 silent = 0;
+		for (u64 m = targets; m != 0; m &= m - 1) {
+			const u32 i = u32(__builtin_ctzll(m));
+			if (KernelWorld::load(&core_tlb(i).shoot_in, sync::Order::relaxed) >> self() & 1) {
+				silent |= u64{1} << i;
+			}
+		}
+		kpanic("a shootdown was not answered by cores", silent);
+	}
+#endif
+}
+
+void poll_remote_work()
+{
+	g_tlb.answer_remote();
+	poll_stop();
+	cpu_relax();
 }
 
 void tlb_init(u32 asid_bits, u32 cores)
@@ -157,6 +205,24 @@ sv::Status space_create(sv::Space& s, u32 domain)
 	}
 #endif
 	return st;
+}
+
+void space_destroy(sv::Space& s, void (*free_leaf)(u64 entry))
+{
+	KernelPhys ph;
+	FrameTables al;
+	sv::Gather g;
+	const u64 top = sv::user_top(s.levels);
+	for (u64 va = layout::USER_BASE; va < top;) {
+		const sv::StepResult r = sv::unmap(s, ph, al, va, top - va, g);
+		if (r.st != sv::Status::ok) { // whole leaves only: nothing to split, no table to refuse
+			kpanic("space_destroy", va);
+		}
+		g_tlb.finish(g, al, s.domain, free_leaf);
+		va = r.next;
+	}
+	g_tlb.teardown(s);
+	sv::release_space(s, ph, al);
 }
 
 } // namespace kaos::crucible

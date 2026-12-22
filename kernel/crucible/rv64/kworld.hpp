@@ -18,6 +18,10 @@
 
 namespace kaos::crucible {
 
+// LLD-01.4 §4.6, LLD-01.5 §4.7: what a core does while it spins with interrupts off: answers
+// shootdowns, and parks if another core has panicked. In kspace.cpp.
+void poll_remote_work();
+
 namespace detail {
 constexpr int gnu_order(sync::Order o)
 {
@@ -110,6 +114,7 @@ struct KernelWorld {
 #endif
 		while (exchange(p, 1, Order::acquire) != 0) {
 			while (load(p, Order::relaxed) != 0) {
+				poll_remote_work(); // the holder may be waiting for this core's answer
 			}
 		}
 	}

@@ -9,6 +9,7 @@
 #include "facts/facts.hpp"
 #include "harts.hpp"
 #include "kmem.hpp"
+#include "kspace.hpp"
 #include "ktest_kernel.hpp"
 #include "kworld.hpp"
 #include "sbi.hpp"
@@ -147,8 +148,8 @@ struct KernelIntcPlatform {
 		asm volatile("csrc sip, %0" : : "r"(SIP_SSIP) : "memory");
 		io_full_fence(); // the clear before the word is read
 	}
-	void answer_remote() {} // M3.shoot
-	void note_kick()        // LLD-02.5: M5.sched
+	void answer_remote() { g_tlb.answer_remote(); }
+	void note_kick() // LLD-02.5: M5.sched
 	{
 #if KAOS_DEBUG
 		if (g_kick_test != nullptr) {
@@ -243,6 +244,15 @@ void intc_dispatch(u64 sip)
 void send_ipi(u64 cores, IpiKind k)
 {
 	g_intc.send_ipi(cores, k);
+}
+
+void poll_stop()
+{
+	const u32 kinds =
+	    KernelWorld::load32(&g_platform.intc(g_platform.self()).ipi_kinds, sync::Order::relaxed);
+	if (kinds & core::intc::ipi_bit(IpiKind::Stop)) {
+		g_platform.stop_core();
+	}
 }
 
 void stop_others()

@@ -105,6 +105,14 @@ kaos_add_model(model_ipi SOURCES ${S}/tests/model/intc/ipi.cpp LIBS kaos_sync
   FLAWS ipi.kinds.flaw.exchange-then-clear TIMEOUT 10)
 target_include_directories(model_ipi PRIVATE ${S}/kernel/core)
 
+# LLD-01.5 §8's tlb.order and asid.fastpath on core::mm::Tlb.
+kaos_add_model(model_tlb SOURCES ${S}/tests/model/mm/tlb.cpp LIBS kaos_sync
+  FLAWS tlb.order.flaw.clear-mark-first tlb.order.flaw.mask-without-fence
+        tlb.order.flaw.free-before-flush tlb.order.flaw.table-by-address
+        tlb.order.flaw.link-without-release asid.fastpath.flaw.exchange TIMEOUT 60)
+target_include_directories(model_tlb PRIVATE ${S}/kernel/core ${S}/kernel ${S}/kernel/include ${S}/kernel/crucible/rv64)
+target_compile_definitions(model_tlb PRIVATE KAOS_CRUCIBLE_DIR=crucible/host)
+
 # LLD-02.3 §8.2's O-1 to O-8 and obj.handle-table on kernel.hpp at the production layout.
 kaos_add_model(model_objects SOURCES ${S}/tests/model/object/objects.cpp LIBS kaos_object
   FLAWS obj.o1.flaw.check-then-count obj.o1.flaw.free-ignoring-pins obj.o1.flaw.drain-in-part1
@@ -287,22 +295,26 @@ set_tests_properties(clock_test.control-round-down PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "a tick lands before its deadline")
 
 # ---- M3.tables: user spaces and ASIDs on Crucible-Host (LLD-01.5 §8, LLD-01.8 T2-T5) ----
-kaos_add_ktest(sv_test SOURCES ${S}/tests/host/crucible/sv_test.cpp LIBS kaos_crucible_host LABELS h1)
+kaos_add_ktest(sv_test SOURCES ${S}/tests/host/crucible/sv_test.cpp LIBS kaos_crucible_host kaos_sync LABELS h1)
 target_include_directories(sv_test PRIVATE ${S}/kernel/crucible/rv64)
 foreach(c "pbmt;KAOS_SV_FLAW_PBMT_SWAP;sv;encode;KTEST sv/encode FAIL"
           "index;KAOS_SV_FLAW_INDEX;sv;walk_golden_sv39;sv39 golden: "
           "large;KAOS_SV_FLAW_LARGE_UNALIGNED;sv;large_split;an unaligned run mapped to the wrong frame"
           "upper;KAOS_SV_FLAW_SKIP_511;sv;upper_half;upper_half_mismatch"
           "reserve;KAOS_ASID_FLAW_NO_RESERVE;tlb;asid_rollover;duplicate number|reused with old-generation"
+          "reserve-one;KAOS_ASID_FLAW_RESERVE_ONE;tlb;kept_twice;a number its space no longer has"
           "remote;KAOS_HOST_TLB_FLAW_NO_REMOTE_FLUSH;tlb;asid_rollover;asid [0-9]+ reused with old-generation entries")
   list(POP_FRONT c name def suite case regex)
   add_executable(sv_test_flaw_${name} ${S}/tests/host/crucible/sv_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
-  target_link_libraries(sv_test_flaw_${name} PRIVATE kaos_ktest kaos_crucible_host)
+  target_link_libraries(sv_test_flaw_${name} PRIVATE kaos_ktest kaos_crucible_host kaos_sync)
   target_include_directories(sv_test_flaw_${name} PRIVATE ${S}/kernel/crucible/rv64)
   target_compile_definitions(sv_test_flaw_${name} PRIVATE ${def}=1)
   add_test(NAME sv_test.control-${name} COMMAND $<TARGET_FILE:sv_test_flaw_${name}> --suite ${suite} --case ${case})
   set_tests_properties(sv_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
+
+# ---- M3.shoot: cores that shoot each other, on real threads (LLD-01.5 §8) ----
+kaos_add_ktest(shoot_test SOURCES ${S}/tests/host/crucible/shoot_test.cpp LIBS kaos_crucible_host kaos_sync LABELS h1)
 
 # ---- M3.plic: the core's interrupt side on Crucible-Host (LLD-01.4 §8) ----
 kaos_add_ktest(intc_test SOURCES ${S}/tests/host/crucible/intc_test.cpp LIBS kaos_crucible_host kaos_sync LABELS h1)

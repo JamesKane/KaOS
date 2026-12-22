@@ -20,6 +20,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <kaos/sync/order.hpp>
 
 namespace kaos::crucible::sv {
 
@@ -170,9 +171,13 @@ inline u64 load(const u64* p)
 {
 	return __atomic_load_n(p, __ATOMIC_ACQUIRE);
 }
-inline void link(u64* p, u64 v)
+struct TableStores {
+	static void store(u64* p, u64 v, sync::Order) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
+};
+// The pointer to a table goes in after everything the table holds (§4.2). `W`: tlb.order's.
+template <class W = TableStores> void link(u64* p, u64 v)
 {
-	__atomic_store_n(p, v, __ATOMIC_RELEASE);
+	W::store(p, v, sync::Order::release);
 }
 inline u64 swap(u64* p, u64 v)
 {
@@ -523,6 +528,29 @@ template <TableAlloc Alloc> void release_tables(Gather& g, Alloc& al, u32 domain
 		al.give(domain, g.table_frames[i]);
 	}
 	g.n_table_frames = 0;
+}
+
+namespace detail {
+template <TablePhys Phys, TableAlloc Alloc>
+void release_under(Space& s, Phys& ph, Alloc& al, u64 table, u8 level, u32 entries)
+{
+	for (u32 i = 0; i < entries; i++) {
+		const u64 e = load(ph.table(table) + i);
+		if (level != 0 && is_valid(e) && !is_leaf(e)) {
+			release_under(s, ph, al, pte_pa(e), u8(level - 1), kPtes);
+		}
+	}
+	al.give(s.domain, table);
+	s.tables--;
+}
+} // namespace detail
+
+// §4.8 step 2, after the unmap of the whole window and Tlb::teardown: the tables that are left
+// and the root.
+template <TablePhys Phys, TableAlloc Alloc> void release_space(Space& s, Phys& ph, Alloc& al)
+{
+	detail::release_under(s, ph, al, s.root_pa, u8(s.levels - 1), 256);
+	s.root_pa = 0;
 }
 
 } // namespace kaos::crucible::sv
