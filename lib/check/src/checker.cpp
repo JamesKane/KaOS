@@ -181,6 +181,13 @@ class Checker
 	{
 		ThreadState& t = (*threads_)[static_cast<std::size_t>(running_)];
 		t.pending = op;
+		const bool counts = op.kind == OpKind::kernel_add || op.kind == OpKind::kernel_load ||
+		                    op.kind == OpKind::kernel_wait;
+		if (counts && (op.counter < 0 || op.counter >= model_.counters)) {
+			fail("counter " + std::to_string(op.counter) + " is not one of the model's");
+			t.pending = {};
+			t.pending.kind = OpKind::sync;
+		}
 		t.has_pending = true;
 		Fiber::yield();
 		return t.result;

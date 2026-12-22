@@ -89,6 +89,8 @@ template <sched::SchedFlaws F> struct World : CheckedWorld {
 	static constexpr obj::TableFlaws table_flaws{.no_reuse_delay =
 	                                                 true}; // a slot is reused at once
 	static uint32_t core() { return self(); }
+	// The object library's doorbells, after the cores' kicks.
+	static void signal(unsigned n) { ck::kernel_add(int(kCores + n)); }
 	// A word outside the model's regions is read as it is, so the reader's history must have it.
 	static void observe(uint64_t v) { ck::observe(v); }
 	static uint32_t load32(const uint32_t* p, Order o)
@@ -193,7 +195,7 @@ void common(Model& m)
 	}
 	m.regions.push_back(words(slot_at<sched::ThreadSlot>(g_threads, 1).header,
 	                          sizeof(obj::ObjectHeader), "thread"));
-	m.counters = int(kCores);
+	m.counters = int(kCores + obj::kReclaimStep + 1);
 }
 
 template <class P> void reset_state()

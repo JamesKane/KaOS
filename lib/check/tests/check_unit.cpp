@@ -669,6 +669,28 @@ struct Test {
 	void (*run)();
 };
 
+// A counter the model does not have is a violation in every build, not a write past the array.
+void counter_range()
+{
+	for (const int counter : {-1, 1}) {
+		for (const bool wait : {false, true}) {
+			kaos::check::Model m;
+			m.name = "check.counter-range";
+			m.counters = 1;
+			m.reset = [] {};
+			m.threads = {[counter, wait] {
+				if (wait) {
+					kaos::check::kernel_wait_above(counter, 0);
+				} else {
+					kaos::check::kernel_add(counter);
+				}
+			}};
+			const kaos::check::Result r = kaos::check::check(m);
+			CHECK_MSG(!r.ok, "a counter out of range was accepted");
+		}
+	}
+}
+
 // The CMake registration reads these names (lines of the form `    {"<name>", &`).
 const Test kTests[] = {
     {"fiber.round-trip", &fiber_round_trip},
@@ -679,6 +701,7 @@ const Test kTests[] = {
     {"replay.violation", &replay_violation},
     {"bound.needs-two", &bound_needs_two},
     {"bound.zero-serial", &bound_zero_serial},
+    {"counter.range", &counter_range},
     {"fence.mp", &fence_mp},
     {"fence.rmw", &fence_rmw},
     {"word32.lanes", &word32_lanes},
