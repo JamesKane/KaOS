@@ -34,6 +34,7 @@ inline constexpr uint32_t kRtPrioMin = 192;
 inline constexpr uint32_t kLendCap = 191;
 inline constexpr uint32_t kFixedLevels = kPrioMax - kFixedPrioMin + 1;
 inline constexpr uint32_t kReclaimPrio = 191;
+inline constexpr uint64_t kReclaimBudget = 500'000, kReclaimPeriod = 10'000'000; // ns: 5 %
 inline constexpr uint64_t kQuantumDefault = 4'000'000;
 inline constexpr uint64_t kQuantumMin = 100'000;
 inline constexpr uint64_t kPeriodMin = 1'000'000;

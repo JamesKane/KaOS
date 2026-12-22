@@ -22,6 +22,13 @@ constinit TestCall g_test_call = nullptr;
 void threads_init()
 {
 	KernelSched::init();
+	for (u64 m = started_cores(); m != 0; m &= m - 1) {
+		const u32 core = u32(__builtin_ctzll(m));
+		if (const auto s = KernelSched::reclaim_thread_create(core, core_koids());
+		    s != object::Status::ok) {
+			kpanic("no reclaim thread", u64(s));
+		}
+	}
 }
 
 #if KAOS_DEBUG

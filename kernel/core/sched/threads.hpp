@@ -209,6 +209,33 @@ template <ThreadPlatform P> class Threads
 		return s;
 	}
 
+	// A kernel thread (LLD-02.5 §4.8), Blocked and pinned to `core`: no frame, no domain, and it
+	// never ends. Its own reference keeps it when the caller drops the handle.
+	static Status kernel_thread_create(SchedContextSlot& sc, uint32_t core, obj::CapTable& into,
+	                                   obj::KoidBlock& kb, uint64_t& h, Idx& made)
+	{
+		Kernel& k = P::objects();
+		if (Status s = k.add_ref(sc.header); s != Status::ok) {
+			return s;
+		}
+		W::fetch_add32(&sc.bound_threads, 1, Order::relaxed);
+		const Status s = k.create(
+		    uint8_t(obj::Kind::thread), 0,
+		    [&](ObjectHeader& o) {
+			    ThreadSlot& t = thread_of(o);
+			    slot_init(t, 0, index_of(sc.header));
+			    t.tflags = kKernelThread | kPinned;
+			    t.core = uint16_t(core);
+			    t.state = State::Blocked;
+			    made = index_of(o);
+		    },
+		    0, into, kb, h, 2);
+		if (made == kNull) {
+			unbind(sc);
+		}
+		return s;
+	}
+
 	// The end of a thread (§4.10), once, on the core that ran it or for one that never will:
 	// it leaves its domain, its context and itself. The caller took it off every queue. The slot
 	// may be freed before this returns unless the caller pins it.

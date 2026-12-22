@@ -16,6 +16,7 @@
 //   obj.o6.*  Three destroyers of one incarnation, two reuses, and a late destroyer.
 //   obj.o7.*  The table seqlock: a lookup racing a close and a reinstall of its slot.
 //   obj.o8.*  A close of a handle whose incarnation died and whose slot holds the next.
+//   obj.o10.* A teardown of three steps: the requester helps while the reclaim thread runs.
 //   obj.handle-table  lookup, cap_copy and cap_close on one table slot with reuse.
 //
 // Plain fields (the arena's and the table's free lists) are touched only under their locks,
@@ -100,13 +101,15 @@ struct OW : Base {
 
 // What the kind hooks saw in this execution (threads run one at a time, so plain counters do).
 struct Obs {
-	int kills = 0, scrubs = 0;
+	int kills = 0, scrubs = 0, units = 0;
 	std::vector<u64> killed; // each death's koid, in order
 	u64 teardown_seen = 0;   // the body's data when part 2 tore the object down
 	bool b_holds = false;    // O-5: B holds a reference it took
+	bool in_step = false;    // O-10: a teardown step is running
 	std::string violation;
 };
 Obs g_obs;
+u64 g_units = 0; // O-10: the teardown's steps; 0: it is small
 
 struct Body {
 	u64 data;
@@ -144,9 +147,20 @@ template <class W> struct Kinds {
 			drain(o);
 		}
 	}
-	static bool teardown_small(ObjectHeader&) { return true; }
+	static bool teardown_small(ObjectHeader&) { return g_units == 0; }
 	static bool teardown_step(ObjectHeader& o)
 	{
+		if (g_units != 0) {
+			if (g_obs.in_step || g_obs.scrubs != 0) {
+				kaos::check::expect(false, "two at one teardown");
+			}
+			g_obs.in_step = true;
+			const u64 at = W::load(&o.cursor, Order::relaxed) + 1;
+			W::store(&o.cursor, at, Order::relaxed);
+			g_obs.in_step = false;
+			++g_obs.units;
+			return at >= g_units;
+		}
 		g_obs.teardown_seen = W::load(&body(o).data, Order::relaxed);
 		if constexpr (!ko::pin_flaws_of<W>().drain_in_part1) {
 			drain(o);
@@ -203,6 +217,7 @@ template <class W> struct Fx {
 	void reset(u32 rights = kAll, u64 first_contents = kContents[0])
 	{
 		g_obs = Obs{};
+		g_units = 0;
 		g_frames_used = 0;
 		std::memset(slots.data(), 0, slots.size());
 		arena = ArenaDesc{};
@@ -352,7 +367,7 @@ template <class W> Result s2(const S2& sc)
 	Model m;
 	m.name = sc.name;
 	fx->regions(m);
-	m.counters = 2;
+	m.counters = 3;
 	m.reset = [fx] { fx->reset(); };
 	m.threads = {owner, reader};
 	if (sc.waiter) {
@@ -401,7 +416,7 @@ template <class W> Result d8_retire(Bound bound = {})
 	Model m;
 	m.name = "obj.o3.retire";
 	fx->regions(m);
-	m.counters = 2;
+	m.counters = 3;
 	m.reset = [fx] { fx->reset(); };
 	m.threads = {
 	    [fx] { (void)fx->k.cap_close(fx->t, fx->h0, true); },
@@ -450,7 +465,7 @@ template <class W> Result d8_overflow(Bound bound = {})
 	Model m;
 	m.name = "obj.o3.overflow";
 	fx->regions(m);
-	m.counters = 2;
+	m.counters = 3;
 	m.reset = [fx, o] {
 		fx->reset();
 		preload = o->state + W::pin_limit(); // generation 1, alive, the limit's pins
@@ -507,7 +522,7 @@ template <class W> Result o5(const char* name, Bound bound = {})
 	Model m;
 	m.name = name;
 	fx->regions(m);
-	m.counters = 2;
+	m.counters = 3;
 	m.reset = [fx] {
 		fx->reset();
 		b_ok = false;
@@ -570,7 +585,7 @@ template <class W> Result o6(const char* name, Bound bound = {})
 	Model m;
 	m.name = name;
 	fx->regions(m);
-	m.counters = 2;
+	m.counters = 3;
 	m.reset = [fx, o] {
 		fx->reset();
 		h1 = 0;
@@ -653,7 +668,7 @@ template <class W> Result o7(const char* name, Mutation mu = {}, Bound bound = {
 	Model m;
 	m.name = name;
 	fx->regions(m);
-	m.counters = 2;
+	m.counters = 3;
 	m.reset = [fx] {
 		fx->reset();
 		fx->trim_free_list();
@@ -717,7 +732,7 @@ template <class W> Result o8(const char* name, Bound bound = {})
 	Model m;
 	m.name = name;
 	fx->regions(m);
-	m.counters = 2;
+	m.counters = 3;
 	m.reset = [fx, o] {
 		fx->reset();
 		h1 = 0;
@@ -762,6 +777,75 @@ template <class W> Result o8(const char* name, Bound bound = {})
 	return kaos::check::check(m);
 }
 
+// ---- O-10: reclaim with a helper --------------------------------------------------------------
+
+// T0 closes X with DESTROY and then helps until the death is over, one step at a time; T1 is the
+// reclaim thread. Every unit is done once, the object is finished once and the slot freed once.
+template <class W> Result o10(const char* name, Bound bound = {})
+{
+	auto f = std::make_unique<Fx<W>>();
+	Fx<W>* fx = f.get();
+	ObjectHeader* o = &fx->slot(1);
+	constexpr u64 kUnits = 3;
+	Model m;
+	m.name = name;
+	fx->regions(m);
+	m.regions.push_back(Region{std::span<std::byte>(reinterpret_cast<std::byte*>(&fx->rq.head), 8),
+	                           -1, false, "reclaim"});
+	m.counters = 3;
+	m.reset = [fx] {
+		fx->reset();
+		g_units = kUnits;
+	};
+	m.threads = {
+	    [fx, o] {
+		    if (fx->k.cap_close(fx->t, fx->h0, true) != Status::ok) {
+			    kaos::check::expect(false, "the close failed");
+		    }
+		    for (;;) {
+			    const std::int64_t seen = kaos::check::kernel_load(ko::kReclaimStep);
+			    const ko::Help h = fx->k.reclaim_help(*o, 2);
+			    if (h == ko::Help::done) {
+				    break;
+			    }
+			    if (h == ko::Help::busy) {
+				    kaos::check::kernel_wait_above(ko::kReclaimStep, seen);
+			    }
+		    }
+		    if (g_obs.scrubs != 1 || W::load(&o->koid, Order::relaxed) != 0) {
+			    kaos::check::expect(false, "the helper returned before the death was over");
+		    }
+	    },
+	    [fx] {
+		    for (;;) {
+			    const std::int64_t seen = kaos::check::kernel_load(ko::kReclaimStep);
+			    if (fx->k.reclaim_run_one(0)) {
+				    continue;
+			    }
+			    if (g_obs.scrubs != 0) {
+				    break;
+			    }
+			    kaos::check::kernel_wait_above(ko::kReclaimStep, seen);
+		    }
+	    },
+	};
+	m.final = [fx](std::span<const bool> done,
+	               std::span<const std::int64_t>) -> std::optional<std::string> {
+		static const char* who[] = {"T0 requester", "T1 reclaim thread"};
+		if (auto e = all_done(done, who)) {
+			return e;
+		}
+		if (g_obs.units != int(kUnits) || g_obs.scrubs != 1 || fx->arena.free_count != 1 ||
+		    fx->rq.head != 0 || fx->rq.tail != 0) {
+			return std::to_string(g_obs.units) + " units, " + std::to_string(g_obs.scrubs) +
+			       " finishes, " + std::to_string(fx->arena.free_count) + " slots freed";
+		}
+		return std::nullopt;
+	};
+	m.preemption_bound = bound;
+	return kaos::check::check(m);
+}
+
 // ---- obj.handle-table ------------------------------------------------------------------------
 
 // The handle carries GRANT and INSPECT. T0 closes it and creates an object with every right,
@@ -776,7 +860,7 @@ template <class W> Result handle_table(const char* name, Bound bound = {})
 	Model m;
 	m.name = name;
 	fx->regions(m);
-	m.counters = 2;
+	m.counters = 3;
 	m.reset = [fx] {
 		fx->reset(kOld);
 		fx->trim_free_list();
@@ -963,6 +1047,15 @@ const Case cases[] = {
     {"obj.o8.flaw.close-releases-unpinned", E::flaw,
 	 [] { return o8<SCL<LifeFlaws{.close_releases_unpinned = true}>>("cru", kFlawBound); },
 	 "next incarnation"},
+    // O-10: reclaim with a helper.
+    {"obj.o10", E::pass, [] { return o10<SC>("obj.o10", 3); }, nullptr, true},
+    {"obj.o10.weak", E::pass, [] { return o10<WK>("obj.o10.weak"); }, nullptr, true},
+    {"obj.o10.flaw.help-leaves-queued", E::flaw,
+	 [] { return o10<SCL<LifeFlaws{.help_leaves_queued = true}>>("hlq", kFlawBound); },
+	 "two at one teardown"},
+    {"obj.o10.flaw.pushed-twice", E::flaw,
+	 [] { return o10<SCL<LifeFlaws{.pushed_twice = true}>>("p2", kFlawBound); },
+	 "two at one teardown"},
     // The handle table.
     {"obj.handle-table", E::pass, [] { return handle_table<SC>("obj.handle-table", 3); }, nullptr,
 	 true},

@@ -675,6 +675,86 @@ KAOS_HOST_TEST(sched, no_leaks, MachineBuilder::qemu_virt().cores(2))
 	CHECK(m.run_until_quiescent() == host::RunResult::quiescent);
 }
 
+// ---- The reclaim thread (LLD-02.3 §4.7) --------------------------------------------------------
+
+void reclaim_threads(host::HostMachine& m, Rig& r, ktest::Context& kt_)
+{
+	m.on_core(0, [&] {
+		for (uint32_t c = 0; c < 2; c++) {
+			CHECK(Sched::reclaim_thread_create(c, r.k.koids[0]) == Status::ok);
+		}
+	});
+	r.settle_core0();
+}
+
+// 50 ms of teardown in 0.1 ms steps, on a core with a thread that would spin for ever: the reclaim
+// thread does it all, and takes no more than its 5 % for it.
+KAOS_HOST_TEST(sched, reclaim, MachineBuilder::qemu_virt().cores(2))
+{
+	Rig r(m, 2);
+	using K = core::object::Kinds<HostKernel::World>;
+	constexpr uint8_t kMemory = uint8_t(obj::Kind::memory);
+	static uint32_t steps;
+	static host::HostMachine* machine;
+	steps = 0;
+	machine = &m;
+	K::ops[kMemory] = {.teardown_small = [](obj::ObjectHeader&) { return false; },
+	                   .teardown_step =
+	                       [](obj::ObjectHeader&) {
+		                       machine->clock().advance(100'000);
+		                       return ++steps == 500;
+	                       }};
+	const uint32_t threads = r.k.slots_out(obj::Kind::thread);
+	reclaim_threads(m, r, kt_);
+	CHECK(r.k.slots_out(obj::Kind::thread) == threads + 2);
+	ThreadSlot& spin = r.spinner(r.context(fixed(100)));
+	r.pin_to(spin, 1);
+	r.start(spin);
+	CHECK(r.run_for(20 * kMs));
+	ThreadSlot& reclaimer = Threads::thread_at(r.core(1).reclaim_thread);
+	CHECK(Threads::state(reclaimer) == State::Blocked);
+
+	uint64_t h = 0;
+	m.on_core(1, [&] {
+		CHECK(r.k.kernel.create(
+		          kMemory, 0, [](obj::ObjectHeader&) {}, kAll, r.root, r.k.koids[1], h) ==
+		      Status::ok);
+		CHECK(r.k.kernel.cap_close(r.root, h, false) == Status::ok);
+	});
+	const uint64_t t0 = r.now(), before = Sched::cpu_time(spin);
+	CHECK(m.run_until([&] { return r.k.slots_out(obj::Kind::memory) == 0; }) ==
+	      host::RunResult::done);
+	const uint64_t took = r.now() - t0, ran = Sched::cpu_time(spin) - before;
+	CHECK(steps == 500);
+	CHECK(took >= 900 * kMs && took <= 1100 * kMs);
+	CHECK(ran >= took * 93 / 100);
+	CHECK(r.run_for(20 * kMs));
+	CHECK(Threads::state(reclaimer) == State::Blocked);
+}
+
+// A domain with 200 pages in as many tables ends: a reclaim thread gives everything back.
+KAOS_HOST_TEST(sched, reclaim_domain, MachineBuilder::qemu_virt().cores(2))
+{
+	Rig r(m, 2);
+	reclaim_threads(m, r, kt_);
+	const uint64_t frames = r.k.frames_out;
+	const uint32_t domains = r.k.slots_out(obj::Kind::domain);
+	m.on_core(0, [&] {
+		uint64_t h = 0;
+		CHECK(Threads::domain_create(0, 0, kAll, r.root, r.k.koids[0], h) == Status::ok);
+		DomainSlot& child = core::object::domain_of(*r.pin(h));
+		for (uint32_t i = 0; i < 200; i++) {
+			CHECK(r.k.map_page(child, 0x10000 + i * uint64_t{0x201000}, sv::ProtR) != 0);
+		}
+		CHECK(r.k.kernel.cap_close(r.root, h, false) == Status::ok);
+	});
+	CHECK(r.k.slots_out(obj::Kind::domain) == domains + 1);
+	r.settle_core0();
+	CHECK(r.run_for(50 * kMs));
+	CHECK(r.k.slots_out(obj::Kind::domain) == domains);
+	CHECK(r.k.frames_out == frames);
+}
+
 // ---- Placement ---------------------------------------------------------------------------------
 
 KAOS_HOST_TEST(sched, placement, MachineBuilder::qemu_virt().cores(4))

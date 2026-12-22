@@ -101,6 +101,7 @@ template <SchedPlatform P> class Scheduler
 	{
 		obj::step_end<W>();
 		SchedCore& c = P::sched_core(core);
+		wake_reclaim(core, c);
 		if (ThreadSlot* t = P::current(core)) {
 			if (dying(*t)) {
 				exit_thread(core, *t);
@@ -113,6 +114,7 @@ template <SchedPlatform P> class Scheduler
 			}
 		}
 		for (uint32_t throttled = 0;;) {
+			wake_reclaim(core, c); // an exit, an expiry or an IPI may have left it work
 			const uint64_t now = P::now_ns();
 			ThreadSlot* t = pick(core, now);
 			if (t == nullptr) {
@@ -139,6 +141,12 @@ template <SchedPlatform P> class Scheduler
 			}
 			c.slice_end = slice < kNever - 1 - now ? now + slice : kNever - 1;
 			t->run_start = now;
+			if ((t->tflags & kKernelThread) != 0) {
+				reprogram(c, true);
+				run_kernel(core, *t);
+				throttled = 0;
+				continue;
+			}
 			P::set_current(core, t);
 			publish_load(core, now, true);
 			reprogram(c, true);
@@ -315,6 +323,44 @@ template <SchedPlatform P> class Scheduler
 		}
 	}
 
+	// ---- Kernel threads (§4.8) ---------------------------------------------------------------
+
+	// `core`'s reclaim thread: once a core, at boot, by any core. It sleeps until its core's
+	// reclaim queue has work.
+	static Status reclaim_thread_create(uint32_t core, obj::KoidBlock& kb)
+	{
+		kaos_sched_config cfg{};
+		cfg.kind = KAOS_SCHED_FIXED;
+		cfg.priority = kReclaimPrio;
+		cfg.budget_ns = kReclaimBudget;
+		cfg.period_ns = kReclaimPeriod;
+		obj::CapTable table; // for the time of the calls: nothing names it afterwards
+		if (const Status s = obj::table_init<W>(table); s != Status::ok) {
+			return s;
+		}
+		uint64_t x = 0, h = 0;
+		Idx made = kNull;
+		Status s = Status(create_context(cfg, false, core, 0, obj::kRightManage, table, kb, x));
+		if (s == Status::ok) {
+			typename Kernel::Pinned p;
+			s = P::objects().lookup(table, x, 0, 0, p);
+			if (s == Status::ok) {
+				s = Threads::kernel_thread_create(context_of(*p.obj), core, table, kb, h, made);
+			}
+		}
+		for (const uint64_t held : {h, x}) { // the thread holds itself and its context
+			if (held != 0) {
+				(void)P::objects().cap_close(table, held, false);
+			}
+		}
+		obj::table_release<W>(table);
+		if (made != kNull) {
+			W::store32(&P::sched_core(core).reclaim_thread, made, Order::release);
+			kick(core); // its context's timer, and work it may have already
+		}
+		return s;
+	}
+
 	// ---- Contexts (§4.13). The caller pins them. ---------------------------------------------
 
 	// KAOS_OK and a handle, or the error (§6).
@@ -322,22 +368,7 @@ template <SchedPlatform P> class Scheduler
 	                               uint32_t rights, obj::CapTable& into, obj::KoidBlock& kb,
 	                               uint64_t& h)
 	{
-		uint64_t quantum = 0;
-		if (const uint32_t bad = check_config(cfg, realtime, quantum); bad != KAOS_OK) {
-			return bad;
-		}
-		const uint32_t me = W::core();
-		return uint32_t(P::objects().create(
-		    uint8_t(obj::Kind::sched_context), owner,
-		    [&](ObjectHeader& o) {
-			    SchedContextSlot& x = context_of(o);
-			    context_init(x, cfg, quantum, P::now_ns(), uint16_t(me));
-			    if (cfg.budget_ns != 0) { // it fires on this core, so not before this returns
-				    timer_insert(me, timer_ref(TimerClass::Refill, Threads::index_of(o)),
-					             x.next_refill);
-			    }
-		    },
-		    rights, into, kb, h));
+		return create_context(cfg, realtime, W::core(), owner, rights, into, kb, h);
 	}
 
 	// Kind, priority and quantum count from each thread's next enqueue; budget and period from the
@@ -481,6 +512,7 @@ template <SchedPlatform P> class Scheduler
 	}
 
   private:
+	using Kernel = std::remove_cvref_t<decltype(P::objects())>;
 	using Guard = obj::TicketGuard<W>;
 
 	// The host tests' and models' controls.
@@ -854,6 +886,68 @@ template <SchedPlatform P> class Scheduler
 		for (uint32_t i = 0; i < n; i++) {
 			wake(*released[i]);
 		}
+	}
+
+	// A context whose refill timer is `home`'s; another core's is told to look (kick) by the
+	// caller.
+	static uint32_t create_context(const kaos_sched_config& cfg, bool realtime, uint32_t home,
+	                               uint32_t owner, uint32_t rights, obj::CapTable& into,
+	                               obj::KoidBlock& kb, uint64_t& h)
+	{
+		uint64_t quantum = 0;
+		if (const uint32_t bad = check_config(cfg, realtime, quantum); bad != KAOS_OK) {
+			return bad;
+		}
+		return uint32_t(P::objects().create(
+		    uint8_t(obj::Kind::sched_context), owner,
+		    [&](ObjectHeader& o) {
+			    SchedContextSlot& x = context_of(o);
+			    context_init(x, cfg, quantum, P::now_ns(), uint16_t(home));
+			    if (cfg.budget_ns != 0) {
+				    timer_insert(home, timer_ref(TimerClass::Refill, Threads::index_of(o)),
+					             x.next_refill);
+			    }
+		    },
+		    rights, into, kb, h));
+	}
+
+	// ---- The reclaim thread (§4.8) -----------------------------------------------------------
+
+	// Only its own core pushes to a reclaim queue and only that core puts its thread to sleep, so
+	// looking here, before every pick, misses nothing, and a push takes no scheduler lock.
+	static void wake_reclaim(uint32_t core, SchedCore& c)
+	{
+		if (!P::objects().reclaim_pending(core)) {
+			return;
+		}
+		const Idx i = W::load32(&c.reclaim_thread, Order::acquire);
+		if (i != kNull && Threads::state(Threads::thread_at(i)) == State::Blocked) {
+			wake(Threads::thread_at(i));
+		}
+	}
+
+	// The picked kernel thread runs on the core's own stack, a bounded step at a time, until its
+	// slice ends, something better may run, or there is no work. It has no registers to save.
+	static void run_kernel(uint32_t core, ThreadSlot& t)
+	{
+		SchedCore& c = P::sched_core(core);
+		bool more;
+		do {
+			more = P::objects().reclaim_run_one(core);
+			obj::step_end<W>();
+			P::poll(core); // S-mode takes no interrupts
+		} while (more && c.need_resched == 0 && P::now_ns() < c.slice_end);
+		const uint64_t now = P::now_ns();
+		give_back(t, charge(t, now));
+		lock_core(c);
+		t.sflags2 &= uint8_t(~kOnCore);
+		if (more) {
+			Threads::set_state(t, State::Ready);
+			enqueue(core, c, t, false, false, now);
+		} else {
+			Threads::set_state(t, State::Blocked);
+		}
+		unlock_core(c);
 	}
 
 	// ---- Off the core (§4.2) -----------------------------------------------------------------

@@ -79,7 +79,8 @@ struct KernelPlatform {
 using KernelThreads = core::sched::Threads<KernelPlatform>;
 using KernelSched = core::sched::Scheduler<KernelPlatform>;
 
-// The kinds' hooks. After objects_selftest, which uses the kinds bare.
+// The kinds' hooks and every core's reclaim thread. After harts_start and objects_selftest, which
+// uses the kinds bare.
 void threads_init();
 
 #if KAOS_DEBUG

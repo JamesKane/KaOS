@@ -430,6 +430,36 @@ KTEST_CASE(pins, reclaim_queue)
 	CHECK(f.arena(kMem).free_count == 2 && !f.k.reclaim_run_one(0));
 }
 
+// The requester helps (§4.7): it takes its object out of the queue, wherever it is there.
+KTEST_CASE(pins, reclaim_help)
+{
+	for (int which = 0; which < 3; which++) {
+		F f;
+		u64 h[3];
+		ObjectHeader* o[3];
+		for (int i = 0; i < 3; i++) {
+			REQUIRE(f.make(kMem, kRightGrant, h[i], 2) == Status::ok);
+			o[i] = &f.obj(h[i]);
+		}
+		const u64 tag = generation(f.state(*o[which])) + 1;
+		CHECK(f.k.reclaim_help(*o[which], tag) == Help::busy); // alive yet
+		for (const u64 x : h) {
+			CHECK(f.k.cap_close(f.t, x, false) == Status::ok);
+		}
+		CHECK(f.k.reclaim_help(*o[which], tag) == Help::more);
+		CHECK(g_steps == 1 && g_scrubs == 0);
+		CHECK(f.k.reclaim_help(*o[which], tag) == Help::done);
+		CHECK(g_steps == 2 && g_scrubs == 1 && f.arena(kMem).free_count == 1);
+		CHECK(f.k.reclaim_help(*o[which], tag) == Help::done); // over: nothing more is done
+		CHECK(g_steps == 2);
+		int runs = 0;
+		while (f.k.reclaim_run_one(0)) {
+			runs++;
+		}
+		CHECK(runs == 4 && g_scrubs == 3 && f.arena(kMem).free_count == 3);
+	}
+}
+
 KTEST_CASE(pins, create_failures)
 {
 	F f;

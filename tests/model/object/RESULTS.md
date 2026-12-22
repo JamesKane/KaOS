@@ -108,6 +108,7 @@ found anything bound 2 does not, and every flaw is caught at bound 2.
 | `obj.o6` | three destroyers, two reuses, a late destroyer | 2 | pass | 4,227,530 | 14.2 |
 | `obj.o7` / `.weak` | close and reinstall against lookups by both handles | 4 / none | pass | 168,279 / 8,079 | 0.6 / 0.1 |
 | `obj.o8` | a close of a handle to a dead incarnation | 4 | pass | 405,246 | 1.2 |
+| `obj.o10` / `.weak` | a teardown of three steps: the requester helps while the reclaim thread runs | 3 / none | pass | 765,942 / 106,853 | 3.3 / 1.3 |
 | `obj.handle-table` / `.weak` | close and reinstall, cap_copy, lookup | 3 / 3 | pass | 1,368,731 / 1,584,823 | 4.6 / 10.3 |
 | `obj.o4.gap.relaxed-unpin-release` | **known gap**, as `s2.gap` | none | passes | 3,924 | 0.0 |
 
@@ -137,11 +138,13 @@ found anything bound 2 does not, and every flaw is caught at bound 2.
 | install publishes `w0` first | `obj.o7.flaw.install-w0-first` | the new handle read the slot torn | 249 |
 | no acquire in lookup | `obj.o7.weak.flaw.no-reader-acquire` | the new handle pinned the old object | 63 |
 | close releases without a pin | `obj.o8.flaw.close-releases-unpinned` | Y's count touched | 1,098 |
+| the helper leaves the object queued | `obj.o10.flaw.help-leaves-queued` | two at one teardown | 107 |
+| a torn object pushed twice | `obj.o10.flaw.pushed-twice` | two at one teardown | 146 |
 | close keeps the slot generation | `obj.handle-table.flaw.close-keeps-generation` | the stale handle resolved to the new object | 75 |
 
 ## Not covered
 
-O-9 to O-12 (endpoints, the reclaim helper, reaping) wait for their code. One kind, no counted
-right and no domain owner: `side_add`, `cap_attenuate`, `charge` and the reclaim queue are
+O-9, O-11 and O-12 (endpoints, reaping) wait for their code. One kind, no counted
+right and no domain owner: `side_add`, `cap_attenuate` and `charge` are
 not exercised here. `pins_test` covers them on the host. As in S2, load buffering is not
 modelled, and pruning by state hash is sound up to collision.

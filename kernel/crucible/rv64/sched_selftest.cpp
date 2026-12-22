@@ -6,6 +6,7 @@
 //   - a thread hops between two cores with FP state it changes on each (LLD-01.2 §8 "Lazy
 //     restore"), which also times a wake to the run on another core;
 //   - threads that spin on another core, wait, or never started are killed;
+//   - their domain ends, and a reclaim thread takes it down (LLD-02.3 §4.7);
 //   - with `kaos.test.sched=fair`, eight spinning threads at two weights for 5 s.
 // Then it prints one line and ends, and so does its domain.
 #include "kthreads.hpp"
@@ -42,8 +43,8 @@ constexpr u64 kMs = 1'000'000;
 constexpr u32 kRights = object::kRightDestroy | object::kRightManage;
 
 object::CapTable g_table;
-u64 g_domain_handle;
-core::object::DomainSlot* g_domain;
+u64 g_domain_handle, g_child_handle;
+core::object::DomainSlot *g_domain, *g_child; // the controller's, the tested threads'
 bool g_fair;
 const char* g_bad; // the first check that failed
 
@@ -54,6 +55,7 @@ u32 g_hop_over; // atomic: 1 done, 2 stale
 
 // The controller's.
 u32 g_step;
+u64 g_child_gen;
 u64 g_step_since;
 u32 g_queue_lock;
 struct Test {
@@ -121,8 +123,27 @@ u64 uva(const char* label)
 	return USCHED_CODE + u64(reinterpret_cast<uptr>(label) - reinterpret_cast<uptr>(usched_image));
 }
 
+// A domain with the program at USCHED_CODE.
+core::object::DomainSlot& make_domain(u64& h)
+{
+	if (KernelThreads::domain_create(0, 0, kRights, g_table, core_koids(), h) != Status::ok) {
+		kpanic("sched self-test: no domain", 0);
+	}
+	core::object::DomainSlot& d = core::object::domain_of(named(h));
+	const u32 p = frame_alloc(true);
+	void* page = phys_to_virt(mem::pa_of(p));
+	memcpy(page, usched_image, uva(usched_end) - USCHED_CODE);
+	KernelPhys ph;
+	FrameTables al;
+	if (sv::map(d.space, ph, al, USCHED_CODE, mem::pa_of(p), 4096, sv::ProtR | sv::ProtX,
+	            sv::Attr::Cached, 0, false) != sv::Status::ok) {
+		kpanic("sched self-test: no mapping", p);
+	}
+	return d;
+}
+
 // A thread of the test at `entry` on a context of its own.
-Test make(const char* entry, u8 kind, u8 priority)
+Test make(core::object::DomainSlot& d, const char* entry, u8 kind, u8 priority)
 {
 	kaos_sched_config cfg{};
 	cfg.kind = kind;
@@ -130,9 +151,8 @@ Test make(const char* entry, u8 kind, u8 priority)
 	u64 x = 0;
 	Test made{};
 	if (KernelSched::context_create(cfg, false, 0, kRights, g_table, core_koids(), x) != KAOS_OK ||
-	    KernelThreads::thread_create(*g_domain, core::sched::context_of(named(x)),
-	                                 {.pc = uva(entry)}, kRights, g_table, core_koids(),
-	                                 made.handle) != Status::ok) {
+	    KernelThreads::thread_create(d, core::sched::context_of(named(x)), {.pc = uva(entry)},
+	                                 kRights, g_table, core_koids(), made.handle) != Status::ok) {
 		kpanic("sched self-test: no thread", priority);
 	}
 	(void)g_objects.cap_close(g_table, x, false); // the thread keeps it
@@ -223,7 +243,7 @@ u64 control(u64 now)
 	switch (g_step) {
 	case 0:
 		if (cores() > 1) {
-			g_threads[g_count++] = make(us_hop, KAOS_SCHED_FIXED, 140);
+			g_threads[g_count++] = make(*g_child, us_hop, KAOS_SCHED_FIXED, 140);
 			pin_to(*g_threads[0].t, 1);
 			start(*g_threads[0].t);
 		} else {
@@ -243,9 +263,9 @@ u64 control(u64 now)
 		break;
 	case 2:
 		reap();
-		g_threads[g_count++] = make(us_spin, KAOS_SCHED_FIXED, 100);
-		g_threads[g_count++] = make(us_wait, KAOS_SCHED_FIXED, 101);
-		g_threads[g_count++] = make(us_spin, KAOS_SCHED_FIXED, 100);
+		g_threads[g_count++] = make(*g_child, us_spin, KAOS_SCHED_FIXED, 100);
+		g_threads[g_count++] = make(*g_child, us_wait, KAOS_SCHED_FIXED, 101);
+		g_threads[g_count++] = make(*g_child, us_spin, KAOS_SCHED_FIXED, 100);
 		pin_to(*g_threads[0].t, cores() - 1);
 		start(*g_threads[0].t);
 		start(*g_threads[1].t);
@@ -258,11 +278,13 @@ u64 control(u64 now)
 	case 4:
 		reap();
 		if (!g_fair) {
-			return 0;
+			g_step = 6;
+			return now + kMs;
 		}
 		for (u32 i = 0; i < kFairThreads; i++) {
 			g_threads[g_count++] =
-			    make(us_spin, KAOS_SCHED_TIMESHARE, i < kFairThreads / 2 ? 45 : 37);
+			    make(*g_child, us_spin, KAOS_SCHED_TIMESHARE, i < kFairThreads / 2 ? 45 : 37);
+			pin_to(*g_threads[i].t, i % cores()); // placement has its own test
 			start(*g_threads[i].t);
 		}
 		g_step++;
@@ -271,8 +293,16 @@ u64 control(u64 now)
 		check_shares();
 		kill_all();
 		break;
-	default:
+	case 6: // the last reference: from here on it is the reclaim thread's
 		reap();
+		g_child_gen = object::generation(g_child->header.state);
+		check(g_child->live_threads == 0, "a thread is left");
+		(void)g_objects.cap_close(g_table, g_child_handle, false);
+		break;
+	default:
+		check(__atomic_load_n(&g_child->header.koid, __ATOMIC_ACQUIRE) == 0 &&
+		          object::generation(g_child->header.state) == g_child_gen + 1,
+		      "the domain is not reclaimed");
 		return 0;
 	}
 	g_step++;
@@ -297,7 +327,7 @@ bool test_call(u32 core, ThreadSlot& t, Frame& f)
 			sleep(core, t, until);
 			return true;
 		}
-		check(g_domain->live_threads == 1, "a thread is left");
+		check(g_domain->live_threads == 1, "the controller is not alone");
 		report();
 		set_test_call(nullptr);
 		object::table_release<KernelObjectWorld>(g_table);
@@ -319,25 +349,15 @@ void sched_selftest(const boot::BootFacts& f)
 		g_trap_flaw = 10; // the control: ctx_enter compares the owner's koid without its serial
 	}
 #endif
-	if (object::table_init<KernelObjectWorld>(g_table) != Status::ok ||
-	    KernelThreads::domain_create(0, 0, kRights, g_table, core_koids(), g_domain_handle) !=
-	        Status::ok) {
-		kpanic("sched self-test: no domain", 0);
+	if (object::table_init<KernelObjectWorld>(g_table) != Status::ok) {
+		kpanic("sched self-test: no table", 0);
 	}
-	g_domain = &core::object::domain_of(named(g_domain_handle));
-	const u32 p = frame_alloc(true);
-	void* page = phys_to_virt(mem::pa_of(p));
-	memcpy(page, usched_image, uva(usched_end) - USCHED_CODE);
+	g_domain = &make_domain(g_domain_handle);
+	g_child = &make_domain(g_child_handle);
 	(void)on_each_core([](u32) { sync_icache_local(); });
-	KernelPhys ph;
-	FrameTables al;
-	if (sv::map(g_domain->space, ph, al, USCHED_CODE, mem::pa_of(p), 4096, sv::ProtR | sv::ProtX,
-	            sv::Attr::Cached, 0, false) != sv::Status::ok) {
-		kpanic("sched self-test: no mapping", p);
-	}
 	KernelSched::register_queue(core::sched::kQueueAddress, {.expire = expire, .unlink = unlink});
 	set_test_call(test_call);
-	const Test c = make(us_control, KAOS_SCHED_FIXED, 150);
+	const Test c = make(*g_domain, us_control, KAOS_SCHED_FIXED, 150);
 	// Its own handles go at once: it holds itself, and its domain.
 	(void)g_objects.cap_close(g_table, c.handle, false);
 	(void)g_objects.cap_close(g_table, g_domain_handle, false);

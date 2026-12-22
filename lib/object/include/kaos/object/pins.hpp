@@ -52,6 +52,7 @@ inline constexpr u64 kPoison = 0xdead;
 // Doorbells part 2 rings.
 inline constexpr unsigned kWakeWaiters = 0;
 inline constexpr unsigned kSlotFree = 1;
+inline constexpr unsigned kReclaimStep = 2; // a torn object queued again, or finished
 
 enum class PinResult : std::uint8_t { pinned, gone, limit };
 

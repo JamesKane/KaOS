@@ -88,11 +88,18 @@ template <class W> u32 core_of()
 	}
 }
 
-// A core's reclaim queue (§4.7): torn objects linked through ObjectHeader::link, each encoded
-// kind << 32 | index (0: none). The lock is a leaf.
+// A core's reclaim queue (§4.7): torn objects linked both ways through ObjectHeader::link, as
+// reclaim_code. Only its own core pushes; a helper on any core may take an object out. The lock is
+// a leaf.
 struct ReclaimQueue {
-	u64 head = 0, tail = 0;
+	u32 head = 0, tail = 0;
 	alignas(64) u64 lock = 0;
+};
+
+enum class Help : u8 {
+	done, // the death is over: its slot, its frames and its charge are given back
+	more, // one step done; more to do
+	busy, // pinned still, or in someone else's step
 };
 
 template <ObjectWorld W, KindTable K> class Kernel
@@ -309,27 +316,54 @@ template <ObjectWorld W, KindTable K> class Kernel
 	{
 		ReclaimQueue& q = reclaim[core];
 		W::lock(&q.lock);
-		const u64 code = q.head;
-		if (code != 0) {
-			ObjectHeader& o = header(u8(code >> 32), u32(code));
-			q.head = W::load(&o.link, Order::relaxed);
-			if (q.head == 0) {
-				q.tail = 0;
-			}
-			W::store(&o.link, 0, Order::relaxed);
+		const u32 head = W::load32(&q.head, Order::relaxed);
+		ObjectHeader* o = head != 0 ? &reclaim_at(head) : nullptr;
+		if (o != nullptr) {
+			reclaim_unlink(q, *o);
 		}
 		W::unlock(&q.lock);
-		if (code == 0) {
+		if (o == nullptr) {
 			return false;
 		}
-		ObjectHeader& o = header(u8(code >> 32), u32(code));
-		clear_flags(o, kFlagOnReclaim);
-		if (K::teardown_step(o)) {
-			finish(o, generation(W::load(&o.state, Order::relaxed))); // the slot waits for finish
-		} else {
-			reclaim_push(o, core);
-		}
+		(void)reclaim_step(*o);
 		return true;
+	}
+
+	// Whether `core`'s queue has work: exact on that core, which alone pushes to it.
+	bool reclaim_pending(u32 core) const
+	{
+		return W::load32(&reclaim[core].head, Order::relaxed) != 0;
+	}
+
+	// The requester helps (§4.7): one step of the death that moved o to generation `tag`, at its
+	// own cost. It works on an object only once it has taken it off its queue, so no step runs
+	// twice. One call a kernel entry; the caller restarts until `done`.
+	Help reclaim_help(ObjectHeader& o, u64 tag)
+	{
+		constexpr LifeFlaws L = life_flaws_of<W>();
+		if (death_over(o, tag)) {
+			return Help::done;
+		}
+		const u32 m = W::load32(&o.meta, Order::relaxed);
+		if ((meta_flags(m) & kFlagOnReclaim) == 0) {
+			return Help::busy;
+		}
+		const u32 core = meta_reclaim_core(m);
+		ReclaimQueue& q = reclaim[core < cores ? core : 0];
+		W::lock(&q.lock);
+		// Under the lock: a queued object stays queued, so its slot has no other occupant.
+		const u32 now = W::load32(&o.meta, Order::relaxed);
+		const bool mine = (meta_flags(now) & kFlagOnReclaim) != 0 &&
+		                  meta_reclaim_core(now) == core &&
+		                  generation(W::load(&o.state, Order::relaxed)) == tag;
+		if (mine && !L.help_leaves_queued) {
+			reclaim_unlink(q, o);
+		}
+		W::unlock(&q.lock);
+		if (!mine) {
+			return Help::busy;
+		}
+		return reclaim_step(o) ? Help::done : Help::more;
 	}
 
 	// ---- §4.4 create ---------------------------------------------------------------------------
@@ -568,23 +602,73 @@ template <ObjectWorld W, KindTable K> class Kernel
 		W::store32(&o.meta, m & ~(u32{f} << 8), Order::relaxed);
 	}
 
-	void reclaim_push(ObjectHeader& o) { reclaim_push(o, core_of<W>() % cores); }
-	void reclaim_push(ObjectHeader& o, u32 core)
+	ObjectHeader& reclaim_at(u32 code) const { return header(u8(code >> 24), code & 0xFF'FFFF); }
+
+	// One step of an object the caller took off its queue. True: that finished it.
+	bool reclaim_step(ObjectHeader& o)
 	{
+		if (K::teardown_step(o)) {
+			finish(o, generation(W::load(&o.state, Order::relaxed))); // the slot waits for finish
+			return true;
+		}
+		reclaim_push(o);
+		return false;
+	}
+
+	bool death_over(const ObjectHeader& o, u64 tag) const
+	{
+		const u64 s = W::load(&o.state, Order::acquire);
+		return generation(s) > tag || (generation(s) == tag && (s & kDead) == 0) ||
+		       (generation(s) == tag && W::load(&o.koid, Order::acquire) == 0);
+	}
+
+	// To the tail of this core's queue. The flag, the core and the links change under the lock.
+	void reclaim_push(ObjectHeader& o)
+	{
+		constexpr LifeFlaws L = life_flaws_of<W>();
 		KAOS_WORLD_ASSERT(W, reclaim != nullptr);
-		set_flags(o, kFlagOnReclaim);
-		const u8 kind = kind_of(o);
-		const u64 code = u64{kind} << 32 | index_of(o);
+		const u32 core = core_of<W>() % cores;
+		const u32 code = reclaim_code(kind_of(o), index_of(o));
 		ReclaimQueue& q = reclaim[core];
 		W::lock(&q.lock);
-		W::store(&o.link, 0, Order::relaxed);
-		if (q.tail) {
-			W::store(&header(u8(q.tail >> 32), u32(q.tail)).link, code, Order::relaxed);
-		} else {
-			q.head = code;
+		const u32 m = W::load32(&o.meta, Order::relaxed);
+		W::store32(&o.meta, (m & 0xFFFF) | u32{kFlagOnReclaim} << 8 | core << 16, Order::relaxed);
+		for (int i = 0; i < (L.pushed_twice ? 2 : 1); i++) {
+			const u32 tail = W::load32(&q.tail, Order::relaxed);
+			W::store(&o.link, u64{tail} << 32, Order::relaxed);
+			if (tail != 0) {
+				ObjectHeader& last = reclaim_at(tail);
+				const u64 l = W::load(&last.link, Order::relaxed);
+				W::store(&last.link, (l & ~u64{0xFFFF'FFFF}) | code, Order::relaxed);
+			} else {
+				W::store32(&q.head, code, Order::relaxed);
+			}
+			W::store32(&q.tail, code, Order::relaxed);
 		}
-		q.tail = code;
 		W::unlock(&q.lock);
+		W::signal(kReclaimStep);
+	}
+	// Under the queue's lock.
+	void reclaim_unlink(ReclaimQueue& q, ObjectHeader& o)
+	{
+		const u64 l = W::load(&o.link, Order::relaxed);
+		const u32 next = u32(l), prev = u32(l >> 32);
+		if (prev != 0) {
+			ObjectHeader& p = reclaim_at(prev);
+			const u64 pl = W::load(&p.link, Order::relaxed);
+			W::store(&p.link, (pl & ~u64{0xFFFF'FFFF}) | next, Order::relaxed);
+		} else {
+			W::store32(&q.head, next, Order::relaxed);
+		}
+		if (next != 0) {
+			ObjectHeader& n = reclaim_at(next);
+			const u64 nl = W::load(&n.link, Order::relaxed);
+			W::store(&n.link, u64{prev} << 32 | u32(nl), Order::relaxed);
+		} else {
+			W::store32(&q.tail, prev, Order::relaxed);
+		}
+		W::store(&o.link, 0, Order::relaxed);
+		clear_flags(o, kFlagOnReclaim);
 	}
 
 	// The end of a death: the body poisoned, the slot given back or retired, the owner's
@@ -599,11 +683,11 @@ template <ObjectWorld W, KindTable K> class Kernel
 		ArenaDesc& a = *arenas[kind_of(o)];
 		const u32 index = index_of(o);
 		const u32 owner = W::load32(&o.owner, Order::relaxed);
-		W::store(&o.koid, 0, Order::relaxed);
 		ObjectHeader* ow = owner ? &header(u8(Kind::domain), owner) : nullptr;
 		if (ow) {
 			K::uncharge(*ow, 1);
 		}
+		W::store(&o.koid, 0, Order::release); // death_over: everything it held is back
 		if (!F.never_retire && tag >= F.generation_max) {
 			set_flags(o, kFlagRetired); // D8: never reused, never wrapped
 			arena_retire<W>(a);
@@ -616,6 +700,7 @@ template <ObjectWorld W, KindTable K> class Kernel
 		if (ow) {
 			release_ref(*ow, generation(W::load(&ow->state, Order::relaxed)));
 		}
+		W::signal(kReclaimStep);
 	}
 };
 

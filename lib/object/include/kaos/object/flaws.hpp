@@ -59,7 +59,7 @@ struct TableFlaws {
 };
 
 // Deliberate flaws in references, destroy and the capability operations (LLD-02.3 §8.2 O-5,
-// O-6, O-8, O-9), read from the world the same way.
+// O-6, O-8, O-9, O-10), read from the world the same way.
 struct LifeFlaws {
 	bool add_ref_revives = false;      // O-5: add_ref takes a count from 0 (a dying object lives)
 	bool release_ref_relaxed = false;  // O-5: release_ref without acquire-release
@@ -68,6 +68,8 @@ struct LifeFlaws {
 	bool kill_claim_after_add = false; // O-6: part 1 claimed after the state add
 	bool close_releases_unpinned = false; // O-8: close releases the reference without a pin
 	bool side_kept_on_attenuate = false;  // O-9: attenuate drops a counted right, keeps its count
+	bool help_leaves_queued = false; // O-10: the helper works on an object the queue still holds
+	bool pushed_twice = false;       // O-10: a torn object is queued twice
 };
 
 template <class W> consteval LifeFlaws life_flaws_of()

@@ -113,7 +113,7 @@ kaos_add_model(model_tlb SOURCES ${S}/tests/model/mm/tlb.cpp LIBS kaos_sync
 target_include_directories(model_tlb PRIVATE ${S}/kernel/core ${S}/kernel ${S}/kernel/include ${S}/kernel/crucible/rv64)
 target_compile_definitions(model_tlb PRIVATE KAOS_CRUCIBLE_DIR=crucible/host)
 
-# LLD-02.3 §8.2's O-1 to O-8 and obj.handle-table on kernel.hpp at the production layout.
+# LLD-02.3 §8.2's O-1 to O-8, O-10 and obj.handle-table on kernel.hpp at the production layout.
 kaos_add_model(model_objects SOURCES ${S}/tests/model/object/objects.cpp LIBS kaos_object
   FLAWS obj.o1.flaw.check-then-count obj.o1.flaw.free-ignoring-pins obj.o1.flaw.drain-in-part1
         obj.o1.flaw.skip-part2-on-last-unpin obj.o1.flaw.scrub-in-part1
@@ -125,6 +125,7 @@ kaos_add_model(model_objects SOURCES ${S}/tests/model/object/objects.cpp LIBS ka
         obj.o6.flaw.equality-kill-claim obj.o6.flaw.kill-claim-after-add
         obj.o7.flaw.lookup-no-reread obj.o7.flaw.install-w0-first
         obj.o7.weak.flaw.no-reader-acquire obj.o8.flaw.close-releases-unpinned
+        obj.o10.flaw.help-leaves-queued obj.o10.flaw.pushed-twice
         obj.handle-table.flaw.close-keeps-generation
   SMOKE_BOUND 2 obj.o6=1
   # 3x the last recorded time (2026-12-21, plain), 10 s at least

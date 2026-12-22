@@ -102,7 +102,7 @@ ticked.
 |---|---|---|---|---|---|
 | [x] | M5.threads | Domains and threads; U-mode entry and exit | L | M3.done, M4.done | LLD-01.2, LLD-02.5 |
 | [x] | M5.sched | Scheduler: run queues, `Fixed` and `Timeshare`, block, wake, placement | L | M5.threads, M3.plic, M2.timer, M3.harts | LLD-02.5 |
-| [ ] | M5.reclaim | The per-core reclaim queue and reclaim thread (on a `Fixed` context); scenario O-10, reclaim with a helper | M | M5.sched, M4.done, B.model | LLD-02.3 §4.7, LLD-02.5 §4.8 |
+| [x] | M5.reclaim | The per-core reclaim queue and reclaim thread (on a `Fixed` context); scenario O-10, reclaim with a helper | M | M5.sched, M4.done, B.model | LLD-02.3 §4.7, LLD-02.5 §4.8 |
 | [ ] | M5.calls | Call dispatch and the support page | M | B.abi, M5.threads, M5.sched, M3.harts | LLD-02.1 |
 | [ ] | M5.initspec | Reconcile how the kernel finds `init`: LLD-02.1 §4.8 loads the entry LLD-01.7 marks as the init program; LLD-01.7 §4.1 says the kernel reads no entry and links only `validate_header` and `xxh64` | S | P0.exit | LLD-02.1 §4.8, LLD-01.7 §4.1 |
 | [ ] | M5.first | The first program from `bootfs`, with its start handles | M | M1.bootfs, M5.calls, M5.sched, M5.initspec, M6.objects, M6.faults, M6.slice | LLD-01.7, LLD-02.1 |

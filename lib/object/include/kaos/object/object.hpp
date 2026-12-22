@@ -111,7 +111,7 @@ struct alignas(64) ObjectHeader {
 	u32 lock;
 	u32 owner;  // the charged Domain's arena index; 0: the kernel
 	u32 meta;   // kind (bits 0-7), flags (8-15), max_pins (16-31): one world word
-	u64 link;   // free list, or reclaim queue
+	u64 link;   // free list, or reclaim queue (next | prev << 32)
 	u64 cursor; // teardown progress
 };
 static_assert(sizeof(ObjectHeader) == kHeaderBytes && alignof(ObjectHeader) == 64);
@@ -135,6 +135,18 @@ constexpr u8 meta_kind(u32 m)
 constexpr u8 meta_flags(u32 m)
 {
 	return u8(m >> 8);
+}
+// While ON_RECLAIM: whose queue. Nobody can pin a torn object, so max_pins is not written any more.
+constexpr u8 meta_reclaim_core(u32 m)
+{
+	return u8(m >> 16);
+}
+
+// An entry of a reclaim queue: kind << 24 | index, 0: none. An arena has a 1 GiB window of slots of
+// 64 bytes or more (profile.hpp), so an index has 24 bits; slot 0 is never given out.
+constexpr u32 reclaim_code(u8 kind, u32 index)
+{
+	return u32{kind} << 24 | index;
 }
 
 // ---- §3.8 ------------------------------------------------------------------------------------
