@@ -105,11 +105,11 @@ the boot volume), then the file data. Each entry names its file's offset, size, 
 `INIT` for the first program) and a **BLAKE3-256 digest** of its contents; the header carries a
 checksum of the metadata. [LLD-01.7](../lld/01.7-bootfs.md) owns the exact layout.
 
-The kernel checks only the header and the metadata checksum and hands the image to `init` as one read-only `Memory`
+The kernel checks only the header and the metadata checksum, loads the one program flagged `INIT`, and hands the image to `init` as one read-only `Memory`
 (Athanor 08 §1). Because files are page-aligned, `init` and the runtime loader map a
 program's segments straight from the image with no copy, and a file can become its own
 `Memory` later by the kernel's slice operation ([HLD-02](02-kernel.md)). The kernel reads
-no file in it. The idea is Fuchsia's BOOTFS. cpio and tar were rejected: their payloads
+no other file in it. The idea is Fuchsia's BOOTFS. cpio and tar were rejected: their payloads
 are not aligned, so every program would be copied once at boot.
 
 ### 4.4 Harts
