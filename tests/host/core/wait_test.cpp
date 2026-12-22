@@ -394,6 +394,122 @@ KAOS_HOST_TEST(wait, readable, MachineBuilder::qemu_virt().cores(1))
 
 namespace {
 
+UserStep bell(uint64_t s, uint64_t bits)
+{
+	return user_call(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_CREATE, s, bits);
+}
+UserStep ring(uint64_t h)
+{
+	return user_call(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_RING, h);
+}
+
+} // namespace
+
+// Doorbells (§4.6): what the two handles may do, and a ring of a signal that is gone.
+KAOS_HOST_TEST(wait, bells, MachineBuilder::qemu_virt().cores(1))
+{
+	WaitRig r(m);
+	Party &p = r.thread(), &q = r.thread(p.d);
+	const uint64_t s = r.signal(p), w = r.set(p);
+	const auto is = [&](UserStep step, uint64_t want, const char* what) {
+		const Answer a = r.run(p, step);
+		CHECK_MSG(a.status == want && (a.r1 | a.r2 | a.r3 | a.r4) == 0, what);
+	};
+	const uint64_t weak = r.give(p, r.object(p, s), kSignalAll & ~uint32_t{KAOS_RIGHT_MANAGE});
+	is(bell(s, 0), KAOS_INVALID, "a bell for no bits");
+	is(bell(weak, 1), KAOS_NO_RIGHTS, "a bell without the right");
+	is(bell(w, 1), KAOS_BAD_HANDLE, "a bell on a set");
+	is(user_call(KAOS_SYS_DOORBELL, 2, s, 1), KAOS_UNSUPPORTED, "an operation that is none");
+	const uint32_t held = r.held(p);
+	const Answer b = r.run(p, bell(s, 6));
+	CHECK(b.status == KAOS_OK && b.r1 != b.r2 && r.held(p) == held + 2);
+	const Answer im = r.run(p, user_call(KAOS_SYS_CAP_INFO, b.r1));
+	const Answer ir = r.run(p, user_call(KAOS_SYS_CAP_INFO, b.r2));
+	CHECK(im.r1 == KAOS_KIND_DOORBELL &&
+	      im.r2 == (uint32_t{KAOS_RIGHT_MANAGE} | KAOS_RIGHT_INSPECT | KAOS_RIGHT_DESTROY));
+	CHECK(ir.r1 == KAOS_KIND_DOORBELL && ir.r2 == (uint32_t{KAOS_RIGHT_SIGNAL} | KAOS_RIGHT_GRANT));
+	is(ring(b.r1), KAOS_NO_RIGHTS, "a ring by the manager");
+	is(ring(s), KAOS_BAD_HANDLE, "a ring of a signal");
+	is(watch(w, b.r2, 1), KAOS_NO_RIGHTS, "a watch by a ringer");
+	CHECK(r.run(q, sleep_on(s, 2)).status == kWaiting);
+	is(ring(b.r2), KAOS_OK, "a ring");
+	CHECK(!q.busy && q.last.r1 == 2 && r.sig(p, s).bits == 4);
+	is(ring(b.r2), KAOS_OK, "a ring that nobody waits for");
+	CHECK(r.sig(p, s).bits == 6);
+	// The bell keeps its signal when every handle to that has gone; not when it is destroyed.
+	core::wait::SignalSlot& slot = r.sig(p, s);
+	const uint32_t index = r.k.kernel.index_of(slot.header);
+	is(close(weak), KAOS_OK, "a close");
+	const uint64_t last = r.give(p, slot.header, kAll);
+	is(close(s), KAOS_OK, "a close");
+	is(ring(b.r2), KAOS_OK, "a ring of a signal that only its bell and one handle have");
+	is(user_call(KAOS_SYS_CAP_CLOSE, last, KAOS_CAP_CLOSE_DESTROY), KAOS_OK, "its end");
+	m.on_core(0, [&] { r.k.reclaim_all(); });
+	is(ring(b.r2), KAOS_DEAD, "a ring of nothing");
+	uint64_t next = 0;
+	for (uint32_t i = 0; i < 512; i++) {
+		next = r.signal(p);
+		if (next == 0 || r.k.kernel.index_of(r.object(p, next)) == index) {
+			break;
+		}
+		CHECK(r.run(p, close(next)).status == KAOS_OK);
+	}
+	REQUIRE(next != 0 && r.k.kernel.index_of(r.object(p, next)) == index);
+	CHECK_MSG(r.run(p, ring(b.r2)).status == KAOS_DEAD && r.sig(p, next).bits == 0,
+	          "a bell rang another signal");
+	CHECK(r.k.slots_out(obj::Kind::doorbell) == 1);
+	CHECK(r.all_back());
+}
+
+// R.9: the last ringer's end is told once, whichever way it goes, and to whoever asks later.
+KAOS_HOST_TEST(wait, last_ringer, MachineBuilder::qemu_virt().cores(1))
+{
+	WaitRig r(m);
+	Party &p = r.thread(), &q = r.thread(p.d), &peer = r.thread();
+	const uint64_t s = r.signal(p), w = r.set(p), e_h = r.endpoint(p);
+	const kaos_wait_event* e = r.events[p.d];
+	const uint64_t to = r.give(peer, r.slot(p, e_h).header, KAOS_RIGHT_CALL);
+	const Answer b = r.run(p, bell(s, 1));
+	const Answer copy =
+	    r.run(p, user_call(KAOS_SYS_CAP_COPY, b.r2, KAOS_RIGHT_SIGNAL | KAOS_RIGHT_GRANT));
+	CHECK(copy.status == KAOS_OK);
+	CHECK(r.run(p, watch(w, b.r1, KAOS_WS_PEER_GONE, 5)).status == KAOS_OK);
+	CHECK(r.run(q, gather(w)).status == kWaiting);
+	// One goes to the peer in an answer; then this domain has none.
+	CHECK(r.run(peer, call(to, 1)).status == kWaiting);
+	const Answer got = r.run(p, recv(e_h));
+	p.page[0] = copy.r1;
+	CHECK(r.run(p, reply(got.r4, 0, kaos_meta(1, 1))).status == KAOS_OK);
+	const uint64_t theirs = peer.page[0];
+	CHECK(!peer.busy && r.run(peer, ring(theirs)).status == KAOS_OK && r.sig(p, s).bits == 1);
+	for (const uint64_t h : {b.r2, copy.r1}) {
+		(void)r.run(p, close(h)); // the sent one may have moved
+	}
+	CHECK(q.busy);
+	CHECK(r.run(peer, user_call(KAOS_SYS_CAP_ATTENUATE, theirs, KAOS_RIGHT_GRANT)).status ==
+	      KAOS_OK);
+	CHECK_MSG(!q.busy && q.last.r1 == 1 && e->cookie == 5 && e->bits == KAOS_WS_PEER_GONE &&
+	              e->kind == KAOS_KIND_DOORBELL && e->flags == 0,
+	          "the last ringer went and nobody was told");
+	CHECK(r.run(peer, ring(theirs)).status == KAOS_NO_RIGHTS);
+	CHECK(r.run(p, gather(w, 8, 1)).status == KAOS_WOULD_BLOCK); // once
+	const uint64_t late = r.set(p);
+	CHECK(r.run(p, watch(late, b.r1, KAOS_WS_PEER_GONE, 6)).status == KAOS_OK);
+	CHECK_MSG(r.run(p, gather(late, 8, 1)).status == KAOS_OK && e->cookie == 6 &&
+	              e->bits == KAOS_WS_PEER_GONE,
+	          "a late watcher was not told that the ringers have gone");
+	// The bell's own end.
+	const Answer c = r.run(p, bell(s, 1));
+	CHECK(r.run(p, watch(late, c.r1, KAOS_WS_PEER_GONE, 7)).status == KAOS_OK);
+	CHECK(r.run(p, user_call(KAOS_SYS_CAP_CLOSE, c.r1, KAOS_CAP_CLOSE_DESTROY)).status == KAOS_OK);
+	CHECK(r.run(p, ring(c.r2)).status == KAOS_REVOKED);
+	CHECK(r.run(p, gather(late, 8, 1)).status == KAOS_OK && e->cookie == 7 && e->bits == 0 &&
+	      e->flags == KAOS_WAIT_EVENT_DEAD);
+	CHECK(r.all_back());
+}
+
+namespace {
+
 // Threads that all run one script each, started together on four cores.
 struct Crowd : WaitRig {
 	std::atomic<uint32_t> left = 0, wrong = 0;
@@ -567,6 +683,89 @@ KAOS_HOST_TEST(threaded, sets, MachineBuilder::qemu_virt().cores(4).mode(host::M
 	r.add( // and whoever is told of it
 	    [&](const uint64_t*) { return gather(spare, 8, 1, base + 0x800); }, false);
 	CHECK_MSG(r.go(), "an event was lost");
+	CHECK(r.wrong == 0);
+	CHECK(r.k.resumed_unsaved == 0u);
+	CHECK(r.all_back());
+}
+
+// Each round a bell of its own: a ringer rings and lets go of it while its maker watches and waits
+// for the end; the signal of one round in four dies first.
+KAOS_HOST_TEST(threaded, bells, MachineBuilder::qemu_virt().cores(4).mode(host::Mode::threaded))
+{
+	constexpr uint32_t kPairs = 3, kRounds = 1200;
+	Crowd r(m);
+	const uint64_t base = 0x40000;
+	uint64_t go[kPairs], done[kPairs], set[kPairs];
+	std::array<std::atomic<uint64_t>, kPairs> given{};
+	for (uint32_t i = 0; i < kPairs; i++) {
+		m.on_core(0, [&] {
+			(void)r.k.map_page(*r.d, base + uint64_t{0x1000} * i, sv::ProtR | sv::ProtW);
+		});
+		go[i] = r.make_signal();
+		done[i] = r.make_signal();
+		set[i] = r.make_set();
+	}
+	for (uint32_t i = 0; i < kPairs; i++) {
+		r.add([&, i, n = 0u, step = 0u, s = uint64_t{0},
+		       b = uint64_t{0}](const uint64_t* a) mutable -> UserStep {
+			r.wrong += (n | step) != 0 && a[0] != KAOS_OK;
+			switch (step++) {
+			case 0:
+				if (n == kRounds) {
+					return r.done();
+				}
+				return user_call(KAOS_SYS_SIGNAL_CREATE);
+			case 1:
+				s = a[1];
+				return bell(s, 1);
+			case 2:
+				b = a[1];
+				given[i] = a[2];
+				return raise(go[i], 1);
+			case 3:
+				return n % 4 == 0 ? close(s) : user_call(KAOS_SYS_SCHED, KAOS_SCHED_OP_YIELD);
+			case 4:
+				return watch(set[i], b, KAOS_WS_PEER_GONE, n);
+			case 5: // the ringers' end, before the watch or after
+				return gather(set[i], 8, 0, base + uint64_t{0x1000} * i);
+			case 6:
+				r.wrong += a[1] != 1;
+				return watch(set[i], b, 0);
+			case 7:
+				return close(b);
+			case 8:
+				return sleep_on(done[i], 1);
+			case 9:
+				if (n % 4 != 0) {
+					return close(s);
+				}
+				[[fallthrough]];
+			default:
+				step = 0;
+				n++;
+				return user_call(KAOS_SYS_SCHED, KAOS_SCHED_OP_YIELD);
+			}
+		});
+		r.add([&, i, n = 0u, step = 0u](const uint64_t* a) mutable -> UserStep {
+			switch (step++) {
+			case 0:
+				if (n == kRounds) {
+					return r.done();
+				}
+				return sleep_on(go[i], 1);
+			case 1:
+				return ring(given[i]);
+			case 2:
+				r.wrong += a[0] != KAOS_OK && (n % 4 != 0 || a[0] != KAOS_DEAD);
+				return close(given[i]);
+			default:
+				step = 0;
+				n++;
+				return raise(done[i], 1);
+			}
+		});
+	}
+	CHECK_MSG(r.go(), "the end of the ringers was lost");
 	CHECK(r.wrong == 0);
 	CHECK(r.k.resumed_unsaved == 0u);
 	CHECK(r.all_back());

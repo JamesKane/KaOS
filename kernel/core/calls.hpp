@@ -21,6 +21,7 @@
 #include "sched/scheduler.hpp"
 #include "vm/vm.hpp"
 #include "wait/addr.hpp"
+#include "wait/doorbell.hpp"
 #include "wait/wait.hpp"
 
 #include <kaos/abi/calls.h>
@@ -109,6 +110,7 @@ template <CallPlatform P> class Calls
 	using Vm = vm::Vm<P>;
 	using Wait = wait::Wait<P>;
 	using AddrWait = wait::AddrWait<P>;
+	using Doorbell = wait::Doorbell<P>;
 	using Ipc = ipc::Ipc<P>;
 	using SchedContextSlot = sched::SchedContextSlot;
 	using W = typename P::W;
@@ -222,6 +224,8 @@ template <CallPlatform P> class Calls
 			return log_write(t, a);
 		case KAOS_SYS_SCHED:
 			return sched_ctl(t, a);
+		case KAOS_SYS_DOORBELL:
+			return doorbell_ctl(core, t, a);
 		case KAOS_SYS_THREAD_CTL:
 			return thread_ctl(t, a);
 		case KAOS_SYS_MEM:
@@ -827,6 +831,29 @@ template <CallPlatform P> class Calls
 		return {s, n};
 	}
 
+	static Result doorbell_ctl(uint32_t core, ThreadSlot& t, const Args& a)
+	{
+		Pinned p;
+		switch (a.a0) {
+		case KAOS_DOORBELL_OP_CREATE: {
+			if (const Status s = find(t, a.a1, Kind::signal, KAOS_RIGHT_MANAGE, p);
+			    s != Status::ok) {
+				return s;
+			}
+			uint64_t manager = 0, ringer = 0;
+			const Status s = Doorbell::create(core, t.domain, p, a.a2, table(t), manager, ringer);
+			return {uint32_t(s), manager, ringer};
+		}
+		case KAOS_DOORBELL_OP_RING:
+			if (const Status s = find(t, a.a1, Kind::doorbell, KAOS_RIGHT_SIGNAL, p);
+			    s != Status::ok) {
+				return s;
+			}
+			return Doorbell::ring(wait::doorbell_of(*p.obj));
+		default:
+			return KAOS_UNSUPPORTED;
+		}
+	}
 	static Result addr_wait(ThreadSlot& t, const Args& a)
 	{
 		if (a.a3 != 0) {

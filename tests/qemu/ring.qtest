@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `ring.pingpong` (LLD-02.9 §8.3): two domains, a pair of lib/ring's rings over sealed memories, a
+# doorbell each way; 10 000 messages and their answers, the first 3 000 one at a time, each once and
+# in order; both sides sleep in wait sets, and each is told of the other's end by its own bell.
+configs   virt-plic-1 virt-plic-4 virt-aia-8 virt-sv48-4
+kernel    debug
+bootfs    tests/qemu/manifests/ring.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^ring: messages=10000 slept=yes selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL

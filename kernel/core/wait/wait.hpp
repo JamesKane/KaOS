@@ -131,6 +131,7 @@ struct WaitFlaws {
 	bool ends_unheld = false;     // an unwatch frees what a dying source still lists
 	bool wake_forgotten = false;  // a post to a set whose thread waits only queues
 	bool initial_unseen = false;  // a new registration is not shown the source's state
+	bool attach_drops = false;    // what is posted while a registration attaches is lost
 };
 template <class W> consteval WaitFlaws wait_flaws_of()
 {
@@ -152,6 +153,9 @@ template <class W> consteval WaitFlaws wait_flaws_of()
 #endif
 #ifdef KAOS_WAIT_FLAW_INITIAL_UNSEEN
 		f.initial_unseen = true;
+#endif
+#ifdef KAOS_WAIT_FLAW_ATTACH_DROPS
+		f.attach_drops = true;
 #endif
 		return f;
 	}
@@ -441,7 +445,7 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 			if (no != KAOS_OK) {
 				off_set(s, r);
 			} else {
-				r.state = RegState::Live; // what was posted before this is in `now`
+				r.state = RegState::Live;
 			}
 		}
 		if (no != KAOS_OK) {
@@ -568,7 +572,8 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 		return r == obj::PinResult::pinned;
 	}
 
-	// §4.1. What arrives while the registration attaches is in the state it is about to be shown.
+	// §4.1. What comes while the registration attaches is kept in `pending`: it may be newer than
+	// the state the watch has read, whose own post, once it is live, tells both.
 	static void post_to(Idx i, uint64_t gen, uint64_t bits, uint32_t flags, uint64_t timestamp_ns,
 	                    WakeHint hint)
 	{
@@ -583,12 +588,16 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Wait
 			const Guard g(&s.header.lock, obj::kRankObject);
 			const uint64_t add = bits & r.mask;
 			const bool dead = (flags & KAOS_WAIT_EVENT_DEAD) != 0;
-			if (r.state == RegState::Live && (add != 0 || dead)) {
+			if (r.state == RegState::Live ||
+			    (r.state == RegState::Attaching && !kFlaws.attach_drops)) {
 				r.pending |= add;
 				if (dead) {
 					r.rflags |= kDeadPending;
 				}
-				r.timestamp_ns = timestamp_ns != 0 ? timestamp_ns : r.timestamp_ns;
+				r.timestamp_ns =
+				    timestamp_ns != 0 && (add != 0 || dead) ? timestamp_ns : r.timestamp_ns;
+			}
+			if (r.state == RegState::Live && (r.pending != 0 || (r.rflags & kDeadPending) != 0)) {
 				if ((r.rflags & kQueued) == 0) {
 					r.rflags |= kQueued;
 					r.ready_next = kNull;

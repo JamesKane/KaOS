@@ -277,6 +277,7 @@ class HostKernel
 		Vm::init();
 		Wait::init();
 		AddrWait::init();
+		core::wait::Doorbell<P>::init();
 		Ipc::init();
 		Paging::init();
 		struct Tables {

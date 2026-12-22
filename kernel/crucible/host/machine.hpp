@@ -297,6 +297,7 @@ class HostMachine
 		std::optional<UserStep> call;  // the last call: made again if the kernel rewound it
 		std::optional<std::uint64_t> loaded; // the last load's value
 		bool over = false;
+		std::uint64_t call_pc = 0; // where `call` was made
 	};
 	std::map<VirtAddr, std::deque<std::unique_ptr<UserThread>>> scripts_; // by entry pc
 	std::map<const rv64::Frame*, Script> bound_;

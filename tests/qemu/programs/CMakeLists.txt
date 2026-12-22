@@ -13,12 +13,13 @@ add_library(p1_lib STATIC
   ${KAOS_SRC}/lib/bootfs/src/tables.cpp
   ${KAOS_SRC}/kernel/core/libc/string.cpp)
 set_source_files_properties(${KAOS_SRC}/kernel/core/libc/string.cpp PROPERTIES COMPILE_OPTIONS "-fno-builtin")
-target_include_directories(p1_lib PUBLIC ${KAOS_SRC}/kernel/include ${KAOS_SRC}/lib/bootfs/include)
+target_include_directories(p1_lib PUBLIC ${KAOS_SRC}/kernel/include ${KAOS_SRC}/lib/bootfs/include
+  ${KAOS_SRC}/lib/ring/include ${KAOS_SRC}/lib/sync/include)
 
 add_library(p1_rt STATIC p1.cpp loader.cpp)
 target_link_libraries(p1_rt PUBLIC p1_lib)
 
-foreach(program IN ITEMS init spawn child tlbstress ipc ipcpeer pager pagepeer storm stormer waits addr addrpeer)
+foreach(program IN ITEMS init spawn child tlbstress ipc ipcpeer pager pagepeer storm stormer waits addr addrpeer ring ringpeer)
   add_executable(${program} start.S ${program}.cpp)
   target_link_libraries(${program} PRIVATE p1_rt)
   target_link_options(${program} PRIVATE -Wl,--no-undefined -Wl,-z,separate-code -Wl,-z,norelro)

@@ -92,6 +92,7 @@ void threads_init()
 	KernelVm::init();
 	KernelWait::init();
 	KernelAddrWait::init();
+	core::wait::Doorbell<KernelPlatform>::init();
 	KernelIpc::init();
 	KernelPaging::init();
 	for (u64 m = started_cores(); m != 0; m &= m - 1) {

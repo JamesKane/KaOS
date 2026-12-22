@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A first program and the one it shares a pair of rings with.
+file system/init           files/ring       exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/test/ringpeer  files/ringpeer   exec type=application/x-vnd.kaos-elf-executable

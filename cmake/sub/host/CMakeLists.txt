@@ -561,7 +561,10 @@ kaos_add_ktest(wait_test SOURCES ${S}/tests/host/core/wait_test.cpp LIBS kaos_co
 foreach(c "raise-to-all;KAOS_WAIT_FLAW_RAISE_TO_ALL;raises;one raise was taken twice"
           "copy-fail;KAOS_WAIT_FLAW_COPY_FAIL_DROPS;bad_buffer;events lost with a bad buffer"
           "wake-forgotten;KAOS_WAIT_FLAW_WAKE_FORGOTTEN;sleeps;a thread sleeps on a set that has an event"
-          "initial-unseen;KAOS_WAIT_FLAW_INITIAL_UNSEEN;watches;bits from before the watch were not shown")
+          "initial-unseen;KAOS_WAIT_FLAW_INITIAL_UNSEEN;watches;bits from before the watch were not shown"
+          "gone-unkept;KAOS_BELL_FLAW_GONE_UNKEPT;last_ringer;a late watcher was not told that the ringers have gone"
+          "manager-rings;KAOS_BELL_FLAW_MANAGER_RINGS;last_ringer;the last ringer went and nobody was told"
+          "ring-any;KAOS_BELL_FLAW_RING_ANY;bells;a bell rang another signal")
   list(POP_FRONT c name def case regex)
   add_executable(wait_test_flaw_${name} ${S}/tests/host/core/wait_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
   target_link_libraries(wait_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
