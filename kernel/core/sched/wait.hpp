@@ -58,7 +58,10 @@ struct IpcThread {
 	uint64_t msg_pfn;   // the frame of its message page, 0: none
 	uint32_t caps_held; // of `caps`: the call's, until it is taken
 	uint32_t reserved0;
-	uint64_t reserved[3];
+	// Paged memory's (LLD-02.4 §4.17), as ipc/paging.hpp has them.
+	uint64_t page_asked; // the last page asked for, and whether it was refused
+	uint64_t copy_wants; // a page a call's copy needs, and how; 0: none
+	uint64_t reserved[1];
 };
 static_assert(sizeof(IpcCap) == 16 && sizeof(IpcThread) == 256);
 static_assert(offsetof(IpcThread, ep_index) == 2080 - 2048 &&

@@ -544,6 +544,15 @@ foreach(c "busy-caps;KAOS_IPC_FLAW_BUSY_KEEPS_CAPS;refusals;a refused call kept 
   set_tests_properties(ipc_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
+# ---- M6.paged: Paged memory and its pager (LLD-02.4 §4.17, §4.18). ----
+kaos_add_ktest(paging_test SOURCES ${S}/tests/host/core/paging_test.cpp LIBS kaos_core_host LABELS h1)
+add_executable(paging_test_flaw_shrink ${S}/tests/host/core/paging_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+target_link_libraries(paging_test_flaw_shrink PRIVATE kaos_ktest kaos_core_host)
+target_compile_definitions(paging_test_flaw_shrink PRIVATE KAOS_VM_FLAW_SUPPLY_PAST_SHRINK=1)
+add_test(NAME paging_test.control-shrink COMMAND paging_test_flaw_shrink --suite paging --case supply_shrink)
+set_tests_properties(paging_test.control-shrink PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "a page supplied above the new end")
+
 # ---- M5.sched: the scheduler on Crucible-Host (LLD-02.5 §8). ----
 kaos_add_ktest(sched_test SOURCES ${S}/tests/host/core/sched_test.cpp LIBS kaos_core_host LABELS h1)
 foreach(c "recolour;KAOS_RB_FLAW_NO_RECOLOUR;rbtree;reference;reference FAIL .*deep"

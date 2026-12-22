@@ -20,11 +20,12 @@ static_assert(core::CallPlatform<KernelPlatform>);
 
 using KernelVm = core::vm::Vm<KernelPlatform>;
 using KernelIpc = core::ipc::Ipc<KernelPlatform>;
+using KernelPaging = core::ipc::Paging<KernelPlatform>;
 
 namespace {
 // §4.17 for the kernel's copies: a page that is not there yet is filled and the copy done again,
 // whole. Another thread may unmap what one try filled, so the tries have an end.
-template <class Copy> bool copy_with_faults(core::object::DomainSlot& d, u64 va, u64 n, Copy copy)
+template <class Copy, class Fill> bool copy_with_faults(u64 va, u64 n, Copy copy, Fill fill)
 {
 	if (!user_range_ok(va, n)) {
 		return false;
@@ -34,16 +35,15 @@ template <class Copy> bool copy_with_faults(core::object::DomainSlot& d, u64 va,
 		if (r.status == 0) {
 			return true;
 		}
-		if (KernelVm::fault(d, r.address, (r.status & 2) != 0 ? Access::Write : Access::Read) !=
-		    core::vm::Fault::Resolved) {
+		if (!fill(r.address, (r.status & 2) != 0 ? Access::Write : Access::Read)) {
 			return false;
 		}
 	}
 	return false;
 }
-core::object::DomainSlot& running_domain()
+bool fill_for_call(u64 va, Access access)
 {
-	return KernelThreads::domain_at(KernelPlatform::current(0)->domain);
+	return KernelPaging::copy_fault(*KernelPlatform::current(0), va, access);
 }
 
 #if KAOS_DEBUG
@@ -73,6 +73,7 @@ void threads_init()
 	KernelSched::init();
 	KernelVm::init();
 	KernelIpc::init();
+	KernelPaging::init();
 	for (u64 m = started_cores(); m != 0; m &= m - 1) {
 		const u32 core = u32(__builtin_ctzll(m));
 		if (const auto s = KernelSched::reclaim_thread_create(core, core_koids());
@@ -149,21 +150,18 @@ void KernelPlatform::step_abandon(ThreadSlot& t)
 
 bool KernelPlatform::copy_in(void* k, u64 va, u64 n)
 {
-	return copy_with_faults(running_domain(), va, n, [&] { return copy_from_user(k, va, n); });
+	return copy_with_faults(va, n, [&] { return copy_from_user(k, va, n); }, fill_for_call);
 }
 bool KernelPlatform::copy_out(u64 va, const void* k, u64 n)
 {
-	return copy_with_faults(running_domain(), va, n, [&] { return copy_to_user(va, k, n); });
+	return copy_with_faults(va, n, [&] { return copy_to_user(va, k, n); }, fill_for_call);
 }
 
 // Fault messages are M10's: a fault that is not resolved ends its thread.
 void KernelPlatform::on_fault(u32 core, ThreadSlot& t, const Cause& c)
 {
-	if (c.translation) {
-		const auto r = KernelVm::fault(KernelThreads::domain_at(t.domain), c.address, c.access);
-		if (r == core::vm::Fault::Resolved) {
-			return;
-		}
+	if (c.translation && KernelPaging::fault(core, t, c.address, c.access)) {
+		return;
 	}
 	console::printf("KaOS fault: core %u thread %llu kind %u at 0x%016llx pc 0x%016llx\n", core,
 	                static_cast<unsigned long long>(t.header.koid), u32(c.fault),
@@ -207,8 +205,12 @@ void KernelPlatform::write_exit_word(ThreadSlot& t)
 	if (t.exit_word % 4 == 0 && user_range_ok(t.exit_word, 4)) {
 		core::object::DomainSlot& d = KernelThreads::domain_at(t.domain);
 		g_tlb.enter_space(d.space);
-		(void)copy_with_faults(d, t.exit_word, 4,
-		                       [&] { return copy_to_user(t.exit_word, &one, 4); });
+		// Its thread has ended: it waits for no pager.
+		(void)copy_with_faults(
+		    t.exit_word, 4, [&] { return copy_to_user(t.exit_word, &one, 4); },
+		    [&](u64 va, Access access) {
+			    return KernelVm::fault(d, va, access) == core::vm::Fault::Resolved;
+		    });
 	}
 }
 

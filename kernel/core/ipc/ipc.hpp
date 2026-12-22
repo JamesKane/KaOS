@@ -274,6 +274,40 @@ template <IpcPlatform P> class Ipc
 	                              uint32_t n);
 	static inline constinit KernelAnswer kernel_answer[sched::kKCalls]{};
 
+	// What a pager's Endpoint or Badge stands for, now.
+	struct Session {
+		uint32_t index;
+		uint32_t owner; // the endpoint's domain
+		uint64_t gen;
+		uint64_t badge;
+	};
+	static Status session_of(uint8_t kind, uint32_t index, uint64_t gen, Session& out)
+	{
+		obj::Resolved r{};
+		r.kind = kind;
+		r.index = index;
+		r.gen = gen;
+		Pinned e;
+		if (const Status s = pin_endpoint(r, e, out.badge); s != Status::ok) {
+			return s;
+		}
+		out.index = k().index_of(*e.obj);
+		out.gen = e.gen;
+		out.owner = W::load32(&e.obj->owner, Order::relaxed);
+		return Status::ok;
+	}
+	// A handle that may call an endpoint: `r`.
+	static Status find_callable(ThreadSlot& t, uint64_t h, obj::Resolved& r)
+	{
+		if (const Status s = obj::resolve<W>(table(t), h, 0, 0, r); s != Status::ok) {
+			return s;
+		}
+		if (r.kind != uint8_t(obj::Kind::badge) && r.kind != uint8_t(obj::Kind::endpoint)) {
+			return Status::bad_handle;
+		}
+		return (r.rights & KAOS_RIGHT_CALL) != 0 ? Status::ok : Status::no_rights;
+	}
+
 	// §4.11: a call for the current thread, to incarnation `gen` of an endpoint. OK: it waits, or
 	// is answered already; the hook has or will have the answer, and `t` is not the caller's to
 	// look at. Else nothing happened, and the hook is not called.
@@ -594,17 +628,13 @@ template <IpcPlatform P> class Ipc
 	static Status find_endpoint(ThreadSlot& t, uint64_t h, Pinned& e, uint64_t& badge)
 	{
 		obj::Resolved r{};
-		if (const Status s = obj::resolve<W>(table(t), h, 0, 0, r); s != Status::ok) {
-			return s;
-		}
-		const bool session = r.kind == uint8_t(obj::Kind::badge);
-		if (!session && r.kind != uint8_t(obj::Kind::endpoint)) {
-			return Status::bad_handle;
-		}
-		if ((r.rights & KAOS_RIGHT_CALL) == 0) {
-			return Status::no_rights;
-		}
-		if (!session) {
+		const Status s = find_callable(t, h, r);
+		return s != Status::ok ? s : pin_endpoint(r, e, badge);
+	}
+	static Status pin_endpoint(const obj::Resolved& r, Pinned& e, uint64_t& badge)
+	{
+		badge = 0;
+		if (r.kind == uint8_t(obj::Kind::endpoint)) {
 			return k().pin_named(r, e);
 		}
 		Pinned b;

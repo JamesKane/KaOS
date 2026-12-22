@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Paged memory (LLD-02.4 §4.17, §4.18): the first program is the pager of a memory that a client on
+# each core uses, up to four. Each page is supplied once, when it is asked for, by a program's own
+# touch or by a call's copy; one request in five is answered without the page, and is made again;
+# one page is refused, which is a bus fault for a touch and BAD_ADDRESS for a call; the pager's own
+# touch is a bus fault. The memory's end is told as its session's, and every frame comes back.
+configs   virt-plic-1 virt-plic-4 virt-aia-8 virt-sv48-4
+kernel    debug
+bootfs    tests/qemu/manifests/pager.manifest
+cmdline   kaos.test.only=init
+timeout   40
+expect    ^pager: clients=[1-4] pages=64 asked=enough selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL

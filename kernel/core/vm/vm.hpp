@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// Memory objects, mappings and the fault path (LLD-02.4 §4.7, §4.13-§4.15, §4.17): `Zero`, `Eager`
-// and `Exec` objects.
+// Memory objects, mappings and the fault path (LLD-02.4 §4.7, §4.13-§4.15, §4.17): `Zero`, `Eager`,
+// `Exec` and `Paged` objects and slices. A `Paged` hole is ipc/paging.hpp's to ask for.
 //
 // Locks: the domain's space_lock (rank 10: its records, tree and page tables), then a Memory's
 // object lock (rank 40: its body, index and list of mappings), then the frames'. References to a
@@ -21,6 +21,7 @@
 #include <crucible/context.hpp>
 #include <kaos/abi/rights.h>
 #include <kaos/abi/status.h>
+#include <kaos/abi/version.h>
 #include <kaos/object/kernel.hpp>
 #include <kaos/object/lock.hpp>
 #include <mm/tlb.hpp>
@@ -30,7 +31,15 @@ namespace kaos::core::vm {
 
 inline constexpr uint32_t kAgain = ~uint32_t{0}; // not a status: one step done, more to do
 
-enum class Fault : uint8_t { Resolved, Unmapped, Permission, Bus, NoMemory };
+inline constexpr uint32_t kSupplyStep = 16; // pages copied a step
+
+// Pager: a Paged object's hole, for its pager to fill.
+enum class Fault : uint8_t { Resolved, Unmapped, Permission, Bus, NoMemory, Pager };
+struct PageWanted {
+	ObjRef pager; // an Endpoint or a Badge
+	uint64_t page;
+	bool write;
+};
 
 // The platform: P::F the frames (MemWorld), P::phys() and P::tables() for sv (the tables charged
 // to the space's domain), P::tlb(), and charge_frames.
@@ -60,6 +69,12 @@ inline constexpr bool kFlawNoPrefill = true;
 inline constexpr bool kFlawNoPrefill = false;
 #endif
 
+#ifdef KAOS_VM_FLAW_SUPPLY_PAST_SHRINK // the control: a SUPPLY does not look at a shrink's end
+inline constexpr bool kFlawSupplyPastShrink = true;
+#else
+inline constexpr bool kFlawSupplyPastShrink = false;
+#endif
+
 template <VmPlatform P> class Vm
 {
   public:
@@ -83,11 +98,10 @@ template <VmPlatform P> class Vm
 	{
 		constexpr uint64_t eager = KAOS_MEM_EAGER, exec = KAOS_MEM_EXEC, paged = KAOS_MEM_PAGED,
 		                   contiguous = KAOS_MEM_CONTIGUOUS, attr = KAOS_MEM_ATTR_MASK,
-		                   p2 =
-		                       paged | contiguous | attr | KAOS_MEM_WITHIN_REACH; // PAGED: M6.paged
+		                   p2 = contiguous | attr | KAOS_MEM_WITHIN_REACH;
 		const bool resizable = (flags & KAOS_MEM_RESIZABLE) != 0;
-		if ((flags & ~(p2 | eager | exec | KAOS_MEM_RESIZABLE)) != 0 || (flags & attr) == attr ||
-		    pages > mem::kMemMaxPages || (pages == 0 && !resizable) ||
+		if ((flags & ~(p2 | eager | exec | paged | KAOS_MEM_RESIZABLE)) != 0 ||
+		    (flags & attr) == attr || pages > mem::kMemMaxPages || (pages == 0 && !resizable) ||
 		    (resizable && (max < pages || max == 0 || max > mem::kMemMaxPages ||
 		                   (flags & (eager | exec | contiguous)) != 0)) ||
 		    ((flags & exec) != 0 && (flags & (paged | contiguous | attr)) != 0) ||
@@ -103,10 +117,16 @@ template <VmPlatform P> class Vm
 		       ((flags & KAOS_MEM_EXEC) != 0 ? uint32_t{KAOS_RIGHT_MAP_EXEC} : 0);
 	}
 	// The object, which no handle names yet, with one reference; an Eager or Exec one is filled by
-	// fill_step.
+	// fill_step. A Paged one has a hold of its `pager` like a handle's: the CALL of a session too,
+	// so that its server is told when the last memory of it is gone.
 	static Status create(uint32_t owner, uint64_t pages, uint64_t flags, uint64_t max,
-	                     obj::KoidBlock& kb, ObjRef& out)
+	                     obj::KoidBlock& kb, ObjRef& out, const ObjRef& pager = {})
 	{
+		if (pager.gen != 0) {
+			if (const Status s = hold_pager(pager); s != Status::ok) {
+				return s;
+			}
+		}
 		obj::ObjectHeader* o = nullptr;
 		const Status s = P::objects().make(
 		    uint8_t(obj::Kind::memory), owner,
@@ -115,16 +135,20 @@ template <VmPlatform P> class Vm
 			    zero_body(m);
 			    m.backing = (flags & KAOS_MEM_EXEC) != 0    ? Backing::Exec
 				            : (flags & KAOS_MEM_EAGER) != 0 ? Backing::Eager
+				            : (flags & KAOS_MEM_PAGED) != 0 ? Backing::Paged
 				                                            : Backing::Zero;
 			    m.mflags = (flags & KAOS_MEM_RESIZABLE) != 0 ? kMemResizable : 0;
 			    m.size = m.shrink_to = pages;
 			    m.max = (flags & KAOS_MEM_RESIZABLE) != 0 ? max : pages;
 			    m.height = mem::index_height(m.max);
+			    m.pager = pager;
 		    },
 		    0, kb, 1, o, out.gen);
 		if (s == Status::ok) {
 			out.kind = uint8_t(obj::Kind::memory);
 			out.index = index_of(*o);
+		} else if (pager.gen != 0) {
+			drop_pager(pager);
 		}
 		return s;
 	}
@@ -172,15 +196,10 @@ template <VmPlatform P> class Vm
 		if (!stays || page >= m.size) {
 			return KAOS_INVALID;
 		}
-		if (m.backing == Backing::Slice) {
-			if (from.parent.obj == nullptr) {
-				return KAOS_REVOKED;
-			}
-			const MemorySlot& below = memory_of(*from.parent.obj);
-			p = Index::lookup(below.root, below.height, m.other_first + page);
-		} else {
-			p = Index::lookup(m.root, m.height, page);
+		if (m.backing == Backing::Slice && from.parent.obj == nullptr) {
+			return KAOS_REVOKED;
 		}
+		p = lookup(m, from, page);
 		if (p == mem::kNoPfn) {
 			return KAOS_INVALID;
 		}
@@ -388,6 +407,40 @@ template <VmPlatform P> class Vm
 		return s;
 	}
 
+	// One step of SUPPLY (§4.18): the holes among `pages` pages of `to` from `first` on, copied
+	// from `from`, whose own holes give zeroes. `at`: the pages done, 0 at the first step.
+	static uint32_t supply(MemorySlot& m, uint64_t first, MemorySlot& s, uint64_t source_first,
+	                       uint64_t pages, uint64_t& at, uint64_t& filled)
+	{
+		if (at == 0) {
+			if (m.backing != Backing::Paged || pages == 0 || pages > KAOS_SUPPLY_MAX_PAGES) {
+				return KAOS_INVALID;
+			}
+			if (!within(m, first, pages) || !within(s, source_first, pages)) {
+				return KAOS_OUT_OF_RANGE;
+			}
+		}
+		const Source below(s);
+		for (uint32_t i = 0; i < kSupplyStep && at < pages; i++, at++) {
+			Pfn p = mem::kNoPfn;
+			{
+				const ObjectGuard g(&s.header.lock, obj::kRankObject);
+				p = lookup(s, below, source_first + at);
+				if (p != mem::kNoPfn && !mem::hold<F>(p)) {
+					return KAOS_LIMIT;
+				}
+			}
+			const uint32_t r = supply_page(m, first + at, p, filled);
+			if (p != mem::kNoPfn) {
+				mem::drop<F>(p);
+			}
+			if (r != KAOS_OK) {
+				return r;
+			}
+		}
+		return at == pages ? uint32_t{KAOS_OK} : kAgain;
+	}
+
 	static uint64_t abi_flags(const MemorySlot& m)
 	{
 		return (m.backing == Backing::Eager   ? uint64_t{KAOS_MEM_EAGER}
@@ -435,6 +488,7 @@ template <VmPlatform P> class Vm
 		    (fixed && !range_ok(d, hint, pages))) {
 			return KAOS_INVALID;
 		}
+		KAOS_WORLD_ASSERT(W, target.obj != nullptr);
 		MemorySlot& m = memory_of(*target.obj);
 		if (first > m.max || pages > m.max - first) {
 			return KAOS_OUT_OF_RANGE;
@@ -532,7 +586,9 @@ template <VmPlatform P> class Vm
 
 	// ---- §4.17: faults -------------------------------------------------------------------------
 
-	static Fault fault(DomainSlot& d, uint64_t va, crucible::Access access)
+	// On Pager, `want` is what to ask for; without it, the caller cannot wait.
+	static Fault fault(DomainSlot& d, uint64_t va, crucible::Access access,
+	                   PageWanted* want = nullptr)
 	{
 		using crucible::Access;
 		const uint8_t need = access == Access::Write     ? sv::ProtW
@@ -559,6 +615,10 @@ template <VmPlatform P> class Vm
 			return Fault::Bus;
 		}
 		const Fault f = fill(d, r, memory_of(*target.obj), page_va);
+		if (f == Fault::Pager && want != nullptr) {
+			*want = {memory_of(*target.obj).pager, r.first + (page_va - r.va) / mem::kPageSize,
+			         access == Access::Write};
+		}
 		if (f == Fault::Resolved && (r.prot & sv::ProtX) != 0) {
 			sync_icache(d.space);
 		}
@@ -644,7 +704,8 @@ template <VmPlatform P> class Vm
 
 	static bool empty(obj::ObjectHeader& o)
 	{
-		return memory_of(o).root == mem::kNoPfn && memory_of(o).other.gen == 0;
+		const MemorySlot& m = memory_of(o);
+		return m.root == mem::kNoPfn && m.other.gen == 0 && m.pager.gen == 0;
 	}
 	static bool teardown(obj::ObjectHeader& o)
 	{
@@ -655,7 +716,36 @@ template <VmPlatform P> class Vm
 		}
 		Frames frames{owner_of(m)};
 		uint64_t pages = 0;
-		return Index::drop_step(m.root, m.height, o.cursor, frames, 0, pages);
+		if (!Index::drop_step(m.root, m.height, o.cursor, frames, 0, pages)) {
+			return false;
+		}
+		if (m.pager.gen != 0) {
+			drop_pager(std::exchange(m.pager, {}));
+		}
+		return true;
+	}
+	static bool counted(const ObjRef& pager)
+	{
+		return (object::Kinds<W>::counted_right(pager.kind) & KAOS_RIGHT_CALL) != 0;
+	}
+	static Status hold_pager(const ObjRef& r)
+	{
+		Pinned p;
+		if (!pin(r, p)) {
+			return Status::revoked;
+		}
+		Status s = P::objects().add_ref(*p.obj);
+		if (s == Status::ok && counted(r)) {
+			s = P::objects().side_add(*p.obj);
+			if (s != Status::ok) {
+				P::objects().release_ref(*p.obj, r.gen);
+			}
+		}
+		return s;
+	}
+	static void drop_pager(const ObjRef& r)
+	{
+		P::objects().release_named(P::objects().header(r.kind, r.index), r.gen, counted(r));
 	}
 	// A zeroed frame at `page`, under the object's lock.
 	static Pfn add_page(MemorySlot& m, uint64_t page)
@@ -1149,6 +1239,46 @@ template <VmPlatform P> class Vm
 		}
 	};
 
+	// Under `m`'s lock. kNoPfn: a hole, or a slice whose parent is destroyed.
+	static Pfn lookup(const MemorySlot& m, const Source& from, uint64_t page)
+	{
+		if (m.backing != Backing::Slice) {
+			return Index::lookup(m.root, m.height, page);
+		}
+		if (from.parent.obj == nullptr) {
+			return mem::kNoPfn;
+		}
+		const MemorySlot& below = memory_of(*from.parent.obj);
+		return Index::lookup(below.root, below.height, m.other_first + page);
+	}
+	static uint64_t end_of(const MemorySlot& m)
+	{
+		return m.size < m.shrink_to ? m.size : m.shrink_to;
+	}
+	static bool within(MemorySlot& m, uint64_t first, uint64_t pages)
+	{
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		return first <= m.size && pages <= m.size - first;
+	}
+	// A copy of `source`, or zeroes, at `page` if that is a hole below the end.
+	static uint32_t supply_page(MemorySlot& m, uint64_t page, Pfn source, uint64_t& filled)
+	{
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		if (page >= (kFlawSupplyPastShrink ? m.size : end_of(m)) ||
+		    Index::lookup(m.root, m.height, page) != mem::kNoPfn) {
+			return KAOS_OK;
+		}
+		const Pfn p = add_page(m, page);
+		if (p == mem::kNoPfn) {
+			return KAOS_NO_MEMORY;
+		}
+		if (source != mem::kNoPfn) {
+			__builtin_memcpy(W::table_frame(p), W::table_frame(source), mem::kPageSize);
+		}
+		filled++;
+		return KAOS_OK;
+	}
+
 	// The entry at `va`, where there is none, for `page`: filled if it is a hole. REVOKED: a slice
 	// whose parent is destroyed.
 	static uint32_t map_page(DomainSlot& d, const MapRecord& r, MemorySlot& m, const Source& from,
@@ -1156,16 +1286,10 @@ template <VmPlatform P> class Vm
 	{
 		auto&& ph = P::phys();
 		auto&& al = P::tables();
-		Pfn p = mem::kNoPfn;
-		if (m.backing == Backing::Slice) {
-			if (from.parent.obj == nullptr) {
-				return KAOS_REVOKED;
-			}
-			const MemorySlot& below = memory_of(*from.parent.obj);
-			p = Index::lookup(below.root, below.height, m.other_first + page);
-		} else {
-			p = Index::lookup(m.root, m.height, page);
+		if (m.backing == Backing::Slice && from.parent.obj == nullptr) {
+			return KAOS_REVOKED;
 		}
+		Pfn p = lookup(m, from, page);
 		if (p == mem::kNoPfn) {
 			p = add_page(m, page);
 			if (p == mem::kNoPfn) {
@@ -1190,7 +1314,7 @@ template <VmPlatform P> class Vm
 		const uint64_t page = r.first + (page_va - r.va) / mem::kPageSize;
 		const Source from(m);
 		const ObjectGuard g(&m.header.lock, obj::kRankObject);
-		if (page >= (m.size < m.shrink_to ? m.size : m.shrink_to)) {
+		if (page >= end_of(m)) {
 			return Fault::Bus;
 		}
 		if (sv::translate(d.space, ph, page_va).ok) { // there with less than the record now allows
@@ -1199,6 +1323,9 @@ template <VmPlatform P> class Vm
 			P::tlb().finish(batch, al, d.space.domain, [](uint64_t) {});
 			(void)P::tlb().fix_spurious(d.space, ph, page_va, false, false); // this core's entry
 			return Fault::Resolved;
+		}
+		if (m.backing == Backing::Paged && Index::lookup(m.root, m.height, page) == mem::kNoPfn) {
+			return Fault::Pager;
 		}
 		const uint32_t s = map_page(d, r, m, from, page, page_va);
 		return s == KAOS_OK ? Fault::Resolved : s == KAOS_NO_MEMORY ? Fault::NoMemory : Fault::Bus;

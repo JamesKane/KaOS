@@ -148,8 +148,7 @@ class HostKernel
 		}
 		static void on_fault(uint32_t core, core::sched::ThreadSlot& t, const crucible::Cause& c)
 		{
-			if (c.translation && Vm::fault(Threads::domain_at(t.domain), c.address, c.access) ==
-			                         core::vm::Fault::Resolved) {
+			if (c.translation && Paging::fault(core, t, c.address, c.access)) {
 				return;
 			}
 			g->on_fault(core, t, c);
@@ -179,16 +178,19 @@ class HostKernel
 		{
 			g->tlb.enter_space(Threads::domain_at(t.domain).space);
 			const uint32_t one = 1;
-			(void)copy(Threads::domain_at(t.domain), true, 4,
-			           [&] { return g->m.user_copy_to(t.exit_word, &one, 4); });
+			(void)copy(
+			    4, [&] { return g->m.user_copy_to(t.exit_word, &one, 4); },
+			    [&](uint64_t va) {
+				    return Vm::fault(Threads::domain_at(t.domain), va, crucible::Access::Write) ==
+					       core::vm::Fault::Resolved;
+			    });
 		}
 
-		static core::object::DomainSlot& running()
+		static bool fill(uint64_t va, crucible::Access access)
 		{
-			return Threads::domain_at(g->current[World::core()]->domain);
+			return Paging::copy_fault(*g->current[World::core()], va, access);
 		}
-		template <class Copy>
-		static bool copy(core::object::DomainSlot& d, bool write, uint64_t n, Copy once)
+		template <class Copy, class Fill> static bool copy(uint64_t n, Copy once, Fill fill)
 		{
 			const auto injected = g->m.faults().user_copy_fault_at;
 			for (uint64_t tries = n / 4096 + 8; tries != 0; tries--) {
@@ -196,9 +198,7 @@ class HostKernel
 				if (!at) {
 					return true;
 				}
-				if (at == injected ||
-				    Vm::fault(d, *at, write ? crucible::Access::Write : crucible::Access::Read) !=
-				        core::vm::Fault::Resolved) {
+				if (at == injected || !fill(*at)) {
 					return false;
 				}
 			}
@@ -209,11 +209,15 @@ class HostKernel
 		static obj::KoidBlock& koids(uint32_t core) { return g->koids[core]; }
 		static bool copy_in(void* k, uint64_t va, uint64_t n)
 		{
-			return copy(running(), false, n, [&] { return g->m.user_copy_from(k, va, n); });
+			return copy(
+			    n, [&] { return g->m.user_copy_from(k, va, n); },
+			    [](uint64_t at) { return fill(at, crucible::Access::Read); });
 		}
 		static bool copy_out(uint64_t va, const void* k, uint64_t n)
 		{
-			return copy(running(), true, n, [&] { return g->m.user_copy_to(va, k, n); });
+			return copy(
+			    n, [&] { return g->m.user_copy_to(va, k, n); },
+			    [](uint64_t at) { return fill(at, crucible::Access::Write); });
 		}
 		static uint64_t* message_words(uint32_t pfn)
 		{
@@ -236,6 +240,7 @@ class HostKernel
 	using Calls = core::Calls<P>;
 	using Vm = core::vm::Vm<P>;
 	using Ipc = core::ipc::Ipc<P>;
+	using Paging = core::ipc::Paging<P>;
 
 	host::HostMachine& m;
 
@@ -264,6 +269,7 @@ class HostKernel
 		Threads::init();
 		Vm::init();
 		Ipc::init();
+		Paging::init();
 		struct Tables {
 			HostKernel& k;
 			uint64_t* table(uint64_t pa) { return k.phys.table(pa); }

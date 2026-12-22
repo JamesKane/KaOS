@@ -17,6 +17,7 @@
 
 #include "enter.hpp"
 #include "ipc/ipc.hpp"
+#include "ipc/paging.hpp"
 #include "sched/scheduler.hpp"
 #include "vm/vm.hpp"
 
@@ -85,6 +86,9 @@ template <CallPlatform P> class Calls
 		t.step_cursor = 0;
 		if (t.step_kind != StepKind::None) { // refused before its last step
 			Vm::step_abandon(t);
+		}
+		if (r.status == KAOS_BAD_ADDRESS && ipc::Paging<P>::retry_call(core, t, f)) {
+			return;
 		}
 		answer(f, r.status, r.r1, r.r2, r.r3, r.r4);
 		if constexpr (requires { P::answered(number, a.a0, f); }) {
@@ -275,12 +279,20 @@ template <CallPlatform P> class Calls
 		if ((a.a1 & KAOS_MEM_EXEC) != 0 && !has(t, KAOS_AUTH_MINT_EXEC)) {
 			return KAOS_NO_RIGHTS;
 		}
+		vm::ObjRef pager{};
+		if ((a.a1 & KAOS_MEM_PAGED) != 0) {
+			obj::Resolved r{};
+			if (const Status s = Ipc::find_callable(t, a.a3, r); s != Status::ok) {
+				return s;
+			}
+			pager = {r.index, r.kind, {}, r.gen};
+		}
 		if (const uint32_t s = Vm::check_create(a.a0, a.a1, a.a2); s != KAOS_OK) {
 			return s;
 		}
 		vm::ObjRef r{t.step_index, uint8_t(Kind::memory), {}, t.step_gen};
 		if (t.step_kind == StepKind::None) {
-			if (const Status s = Vm::create(t.domain, a.a0, a.a1, a.a2, P::koids(core), r);
+			if (const Status s = Vm::create(t.domain, a.a0, a.a1, a.a2, P::koids(core), r, pager);
 			    s != Status::ok) {
 				return s;
 			}
@@ -383,6 +395,22 @@ template <CallPlatform P> class Calls
 				t.step_kind = StepKind::None; // it has cleared up after itself
 			}
 			return {s, s == KAOS_OK ? old : 0};
+		}
+		case KAOS_MEM_OP_SUPPLY: {
+			Pinned to, from;
+			if (const Status s = find(t, a.a1, Kind::memory, KAOS_RIGHT_MANAGE, to);
+			    s != Status::ok) {
+				return s;
+			}
+			if (const Status s = find(t, a.a3, Kind::memory, KAOS_RIGHT_MAP_READ, from);
+			    s != Status::ok) {
+				return s;
+			}
+			uint64_t at = uint32_t(t.step_cursor), filled = t.step_cursor >> 32;
+			const uint32_t s = Vm::supply(vm::memory_of(*to.obj), a.a2, vm::memory_of(*from.obj),
+			                              a.a4, a.a5, at, filled);
+			t.step_cursor = filled << 32 | at;
+			return {s, filled};
 		}
 		case KAOS_MEM_OP_SYNC_ICACHE: {
 			Pinned d;
