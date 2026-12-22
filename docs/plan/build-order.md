@@ -171,7 +171,7 @@ ticked.
 | [x] | M11.budgets | Budgets with refill | M | M5.sched, M2.timer | LLD-02.5 |
 | [x] | M11.death | Last-reference death, domain kill and reap | L | M4.pins, M7.done, M8.rings, M5.reclaim | LLD-02.3 |
 | [x] | M11.models | O-11 (reap against create), O-12 (the owner record), O-13 (reap against kick), `sched.slice-budget`, `sched.refill-vs-throttle` | M | M11.budgets, M11.death, B.model | LLD-02.8 §8.2 |
-| [ ] | M11.done | **M11: budgets and death** | gate | M11.models | HLD-02 §4.9 |
+| [x] | M11.done | **M11: budgets and death** | gate | M11.models | HLD-02 §4.9 |
 
 ### M12: P1 exit
 
