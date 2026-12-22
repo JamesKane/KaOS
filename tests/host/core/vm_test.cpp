@@ -105,6 +105,19 @@ struct Bench {
 		}
 		return uint32_t(s);
 	}
+	uint32_t slice(uint32_t owner, uint64_t of, uint64_t first, uint64_t pages, uint64_t& h)
+	{
+		Pinned p = pinned(of);
+		core::vm::ObjRef r{};
+		if (const uint32_t s = Vm::slice(owner, p, first, pages, k.koids[0], r); s != KAOS_OK) {
+			return s;
+		}
+		const Status s = k.kernel.install(root, Vm::at(r).header, r.gen, p.rights, false, h);
+		if (s != Status::ok) {
+			Vm::abandon(r);
+		}
+		return uint32_t(s);
+	}
 	uint32_t map(uint32_t d, uint64_t h, uint64_t first, uint64_t pages, uint64_t at, bool fixed,
 	             uint8_t prot, uint64_t& va)
 	{
@@ -247,7 +260,7 @@ KAOS_HOST_TEST(vm, rows, MachineBuilder::qemu_virt().cores(1))
 		std::function<void(uint64_t)> then = {};
 	};
 	constexpr uint64_t kAt = 0x200000, kFixed = KAOS_MAP_FIXED;
-	uint64_t h = 0, exec = 0, read_only = 0, weak = 0, grow = 0, eager = 0;
+	uint64_t h = 0, exec = 0, read_only = 0, weak = 0, grow = 0, eager = 0, part = 0;
 	const auto create = [](uint64_t pages, uint64_t flags = 0, uint64_t max = 0) {
 		return [=] { return user_call(KAOS_SYS_MEM_CREATE, pages, flags, max); };
 	};
@@ -276,6 +289,12 @@ KAOS_HOST_TEST(vm, rows, MachineBuilder::qemu_virt().cores(1))
 			return user_call(KAOS_SYS_MEM, KAOS_MEM_OP_SYNC_ICACHE, d, va, length);
 		};
 	};
+	const auto slice = [](const uint64_t& o, uint64_t first, uint64_t pages, uint64_t rights) {
+		return [&o, first, pages, rights] {
+			return user_call(KAOS_SYS_MEM, KAOS_MEM_OP_SLICE, o, first, pages, rights);
+		};
+	};
+	constexpr uint64_t kRead = KAOS_RIGHT_MAP_READ, kManage = KAOS_RIGHT_MANAGE;
 	const uint64_t top = sv::user_top(r.d->space.levels), last = top - 3 * kPage;
 	std::vector<Row> rows = {
 	    {create(0), KAOS_INVALID, "no pages"},
@@ -349,6 +368,21 @@ KAOS_HOST_TEST(vm, rows, MachineBuilder::qemu_virt().cores(1))
 	    {resize(grow, 200), KAOS_OK, "and back", [&](uint64_t v) { CHECK(v == 0); }},
 	    {seal(read_only), KAOS_NO_RIGHTS, "seal: no MANAGE"},
 	    {seal(exec), KAOS_INVALID, "seal: exec"},
+	    {slice(r.me, 0, 1, kRead), KAOS_BAD_HANDLE, "slice: not a Memory"},
+	    {slice(h, 0, 1, kRead), KAOS_INVALID, "slice: pages that may not be there"},
+	    {slice(exec, 0, 1, kRead), KAOS_INVALID, "slice: exec"},
+	    {slice(eager, 0, 0, kRead), KAOS_INVALID, "slice: no pages"},
+	    {slice(eager, 0, 1, uint64_t{1} << 40), KAOS_INVALID, "slice: no such right"},
+	    {slice(eager, 0, 1, kRead | KAOS_RIGHT_MAP_EXEC), KAOS_NO_RIGHTS, "slice: a right more"},
+	    {slice(eager, 1, 3, kRead), KAOS_OUT_OF_RANGE, "slice: over the end"},
+	    {slice(eager, ~0ull, 2, kRead), KAOS_OUT_OF_RANGE, "slice: a first page that wraps"},
+	    {slice(eager, 1, 2, kRead | kManage), KAOS_OK, "slice", [&](uint64_t v) { part = v; }},
+	    {slice(part, 0, 3, kRead), KAOS_OUT_OF_RANGE, "slice: over its slice's end"},
+	    {seal(part), KAOS_INVALID, "seal: a slice"},
+	    {resize(part, 1), KAOS_NO_RIGHTS, "resize: a slice"},
+	    {map(part, 0, 2, kAt, RW), KAOS_NO_RIGHTS, "write to a slice made to read"},
+	    {map(part, 1, 2, kAt, R), KAOS_OUT_OF_RANGE, "past a slice, within its parent"},
+	    {map(part, 0, 2, kAt + 0x3000000, R | kFixed), KAOS_OK, "a slice"},
 	    {seal(eager), KAOS_OK, "seal: eager"},
 	    {seal(grow), KAOS_OK, "seal"},
 	    {seal(grow), KAOS_OK, "sealed already"},
@@ -756,6 +790,67 @@ KAOS_HOST_TEST(vm, sealed_after_destroy, MachineBuilder::qemu_virt().cores(1))
 			wanting += !w.ok || !r.ok || w.pa != r.pa || (w.pte & kSet) != kSet;
 		}
 		CHECK_MSG(wanting == 0, "a sealed page would fault");
+		CHECK(b.all_back());
+	});
+}
+
+// A slice is a view: the parent's frames, held while the slice lives and gone when the parent is
+// destroyed, but for what is mapped.
+KAOS_HOST_TEST(vm, slice, MachineBuilder::qemu_virt().cores(1))
+{
+	Bench b(m, 2);
+	m.on_core(0, [&] {
+		for (const bool sealed : {false, true}) {
+			for (const bool destroy : {false, true}) {
+				constexpr uint64_t kSize = 700, kFirst = 510, kPages = 100, kIn = 7;
+				uint64_t h = 0, part = 0, inner = 0, whole = 0, va = 0, more = 0;
+				REQUIRE(b.create(b.index(0), kSize, sealed ? 0 : KAOS_MEM_EAGER, 0, h) == KAOS_OK);
+				CHECK(!sealed || b.slice(b.index(0), h, 0, 1, part) == KAOS_INVALID);
+				CHECK(!sealed || b.seal(h) == KAOS_OK);
+				REQUIRE(b.map(0, h, 0, kSize, 0, false, RW, whole) == KAOS_OK);
+				const long before = long(b.k.frames_out);
+				REQUIRE(b.slice(b.index(1), h, kFirst, kPages, part) == KAOS_OK);
+				REQUIRE(b.slice(b.index(1), part, kIn, 20, inner) == KAOS_OK);
+				CHECK(long(b.k.frames_out) == before);
+				CHECK(core::vm::memory_of(b.named(inner)).other_first == kFirst + kIn);
+				b.close(part, false); // the inner one is a view of the parent, not of this
+				REQUIRE(b.map(1, inner, 1, 19, 0, false, R, va) == KAOS_OK);
+				CHECK(b.domain(1).space.leaves == (sealed ? 19 : 0));
+				const auto same = [&](uint64_t n) {
+					const uint64_t there = whole + (kFirst + kIn + 1 + n) * kPage;
+					CHECK(Vm::fault(b.domain(0), there, Access::Write) == Fault::Resolved);
+					CHECK(Vm::fault(b.domain(1), va + n * kPage, Access::Read) == Fault::Resolved);
+					const auto x = sv::translate(b.domain(0).space, b.k.phys, there);
+					const auto y = sv::translate(b.domain(1).space, b.k.phys, va + n * kPage);
+					CHECK_MSG(x.ok && y.ok && x.pa == y.pa, "a slice's page is not its parent's");
+				};
+				same(0);
+				same(18);
+				CHECK(b.unmap(0, whole, kSize) == KAOS_OK);
+				b.close(h, destroy);
+				b.k.reclaim_all();
+				CHECK(Vm::fault(b.domain(1), va + 18 * kPage, Access::Read) == Fault::Resolved);
+				CHECK(Vm::fault(b.domain(1), va + 5 * kPage, Access::Read) ==
+				      (sealed || !destroy ? Fault::Resolved : Fault::Bus));
+				const uint32_t s = b.map(1, inner, 0, 20, 0, false, R, more);
+				CHECK(s == (sealed && destroy ? KAOS_REVOKED : KAOS_OK));
+				uint64_t none = 0;
+				CHECK(!destroy || b.slice(b.index(1), inner, 0, 1, none) == KAOS_REVOKED);
+				CHECK(b.unmap(1, va, 19) == KAOS_OK);
+				CHECK(s != KAOS_OK || b.unmap(1, more, 20) == KAOS_OK);
+				b.close(inner, false);
+				b.k.reclaim_all();
+			}
+		}
+		// Its parent's count at the ceiling, and no slot left.
+		uint64_t h = 0, part = 0;
+		REQUIRE(b.create(b.index(0), 1, KAOS_MEM_EAGER, 0, h) == KAOS_OK);
+		obj::ObjectHeader& o = b.named(h);
+		const uint32_t refs = std::exchange(o.refs, obj::ref_limit_of<HostKernel::World>());
+		CHECK(b.slice(0, h, 0, 1, part) == KAOS_LIMIT);
+		CHECK(o.refs == obj::ref_limit_of<HostKernel::World>());
+		o.refs = refs;
+		b.close(h, false);
 		CHECK(b.all_back());
 	});
 }

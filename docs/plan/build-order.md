@@ -125,7 +125,7 @@ ticked.
 |---|---|---|---|---|---|
 | [x] | M6.objects | `Zero`, `Eager`, `Exec` objects; mappings; `vm_*`; the plain fault path | L | M3.shoot, M5.threads, M5.calls, M5.reclaim | LLD-02.4 |
 | [x] | M6.faults | Resize, seal, prefill, the mapping walk, `SYNC_ICACHE` | M | M6.objects | LLD-02.4 |
-| [ ] | M6.slice | `mem SLICE` (bootfs files as bounded `Memory`) | S | M6.objects, M1.bootfs | LLD-02.4 §4.9, LLD-01.7 |
+| [x] | M6.slice | `mem SLICE` (bootfs files as bounded `Memory`) | S | M6.objects, M1.bootfs | LLD-02.4 §4.9, LLD-01.7 |
 | [ ] | M6.spawn | A user-side loader: `domain_create`, a sliced ELF mapped into the child, its stack, data and message page, `thread_create`/`thread_start`, start handles; every two-domain test needs it | M | M6.faults, M5.first | LLD-01.7 §4.5 |
 | [ ] | M6.tlbstress | `tlb_stress_qemu`: threads of one domain on every core map, write, unmap and remap (Sv39 and Sv48, Svinval on and off) | S | M6.faults, M3.done, M5.sched | LLD-01.5 §8 |
 | [ ] | M6.paged | `Paged` objects, served through the kernel-originated `PAGE` call | M | M6.faults, M7.call, M7.tokens | LLD-02.4, LLD-02.2 |

@@ -170,7 +170,7 @@ template <CallPlatform P> class Calls
 		case KAOS_SYS_THREAD_CTL:
 			return thread_ctl(t, a);
 		case KAOS_SYS_MEM:
-			return mem_ctl(t, a);
+			return mem_ctl(core, t, a);
 		default:
 			return KAOS_UNSUPPORTED;
 		}
@@ -333,7 +333,7 @@ template <CallPlatform P> class Calls
 		t.step_gen = gen;
 	}
 	// LLD-02.1 §4.2, `mem`.
-	static Result mem_ctl(ThreadSlot& t, const Args& a)
+	static Result mem_ctl(uint32_t core, ThreadSlot& t, const Args& a)
 	{
 		switch (a.a0) {
 		case KAOS_MEM_OP_RESIZE:
@@ -365,6 +365,31 @@ template <CallPlatform P> class Calls
 				return s;
 			}
 			return Vm::sync_range(object::domain_of(*d.obj), a.a2, a.a3);
+		}
+		case KAOS_MEM_OP_SLICE: {
+			Pinned p;
+			if (const Status s = find(t, a.a1, Kind::memory, KAOS_RIGHT_MAP_READ, p);
+			    s != Status::ok) {
+				return s;
+			}
+			if (!rights_word(a.a4)) {
+				return KAOS_INVALID;
+			}
+			if ((a.a4 & ~uint64_t{p.rights}) != 0) {
+				return KAOS_NO_RIGHTS;
+			}
+			vm::ObjRef r{};
+			if (const uint32_t s = Vm::slice(t.domain, p, a.a2, a.a3, P::koids(core), r);
+			    s != KAOS_OK) {
+				return s;
+			}
+			uint64_t h = 0;
+			const Status s =
+			    k().install(table(t), Vm::at(r).header, r.gen, uint32_t(a.a4), false, h);
+			if (s != Status::ok) {
+				Vm::abandon(r);
+			}
+			return {uint32_t(s), h};
 		}
 		default:
 			return KAOS_UNSUPPORTED;

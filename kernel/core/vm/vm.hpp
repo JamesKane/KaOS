@@ -156,6 +156,58 @@ template <VmPlatform P> class Vm
 	// Gives back the reference `create` gave.
 	static void abandon(const ObjRef& r) { P::objects().release_ref(at(r).header, r.gen); }
 
+	// §4.9: a view of `pages` pages of `parent` from `first` on, whose pages are all there and
+	// stay. The object as from `create`. A slice of a slice is one of the memory below it.
+	static uint32_t slice(uint32_t owner, Pinned& parent, uint64_t first, uint64_t pages,
+	                      obj::KoidBlock& kb, ObjRef& out)
+	{
+		MemorySlot& p = memory_of(*parent.obj);
+		ObjRef of{index_of(*parent.obj), uint8_t(obj::Kind::memory), {}, parent.gen};
+		uint8_t sealed = 0;
+		{
+			const ObjectGuard g(&p.header.lock, obj::kRankObject);
+			sealed = p.mflags & kMemSealed;
+			if (pages == 0 ||
+			    (p.backing != Backing::Eager && p.backing != Backing::Slice && sealed == 0)) {
+				return KAOS_INVALID;
+			}
+			if (first > p.size || pages > p.size - first) {
+				return KAOS_OUT_OF_RANGE;
+			}
+			if (p.backing == Backing::Slice) {
+				of = p.other;
+				first += p.other_first;
+			}
+		}
+		Pinned root;
+		if (!pin(of, root)) {
+			return KAOS_REVOKED;
+		}
+		if (const Status s = P::objects().add_ref(*root.obj); s != Status::ok) {
+			return uint32_t(s);
+		}
+		obj::ObjectHeader* o = nullptr;
+		const Status s = P::objects().make(
+		    uint8_t(obj::Kind::memory), owner,
+		    [&](obj::ObjectHeader& h) {
+			    MemorySlot& m = memory_of(h);
+			    zero_body(m);
+			    m.backing = Backing::Slice;
+			    m.mflags = sealed;
+			    m.size = m.shrink_to = m.max = pages;
+			    m.other = of;
+			    m.other_first = first;
+		    },
+		    0, kb, 1, o, out.gen);
+		if (s != Status::ok) {
+			P::objects().release_ref(*root.obj, of.gen);
+			return uint32_t(s);
+		}
+		out.kind = uint8_t(obj::Kind::memory);
+		out.index = index_of(*o);
+		return KAOS_OK;
+	}
+
 	// What a thread's call had begun when it ended without its last step (§4.10).
 	static void step_abandon(sched::ThreadSlot& t)
 	{
@@ -537,10 +589,17 @@ template <VmPlatform P> class Vm
 
 	// ---- The object ----------------------------------------------------------------------------
 
-	static bool empty(obj::ObjectHeader& o) { return memory_of(o).root == mem::kNoPfn; }
+	static bool empty(obj::ObjectHeader& o)
+	{
+		return memory_of(o).root == mem::kNoPfn && memory_of(o).other.gen == 0;
+	}
 	static bool teardown(obj::ObjectHeader& o)
 	{
 		MemorySlot& m = memory_of(o);
+		if (m.other.gen != 0) { // a slice: no index, but a reference
+			release_target(std::exchange(m.other, {}));
+			return true;
+		}
 		Frames frames{owner_of(m)};
 		uint64_t pages = 0;
 		return Index::drop_step(m.root, m.height, o.cursor, frames, 0, pages);
@@ -575,10 +634,14 @@ template <VmPlatform P> class Vm
 	static void release(const Released& gone)
 	{
 		for (uint32_t i = 0; i < gone.n; i++) {
-			Pinned p;
-			if (pin(gone.ref[i], p)) { // else its count went with it
-				P::objects().release_ref(*p.obj, gone.ref[i].gen);
-			}
+			release_target(gone.ref[i]);
+		}
+	}
+	static void release_target(const ObjRef& r)
+	{
+		Pinned p;
+		if (pin(r, p)) { // else its count went with it
+			P::objects().release_ref(*p.obj, r.gen);
 		}
 	}
 
@@ -998,13 +1061,14 @@ template <VmPlatform P> class Vm
 	{
 		auto&& ph = P::phys();
 		uint32_t s = KAOS_OK;
+		const Source from(m);
 		{
 			const ObjectGuard g(&m.header.lock, obj::kRankObject);
 			const uint64_t most = r.first + r.pages, end = most < m.size ? most : m.size;
 			for (uint32_t i = 0; i < mem::kPageUnits && page < end && s == KAOS_OK; i++) {
 				const uint64_t va = r.va + (page - r.first) * mem::kPageSize;
 				if (!sv::translate(d.space, ph, va).ok) {
-					s = map_page(d, r, m, page, va);
+					s = map_page(d, r, m, from, page, va);
 				}
 				page += s == KAOS_OK;
 			}
@@ -1020,13 +1084,35 @@ template <VmPlatform P> class Vm
 
 	// ---- One page ------------------------------------------------------------------------------
 
-	// The entry at `va`, where there is none, for `page`: filled if it is a hole.
-	static uint32_t map_page(DomainSlot& d, const MapRecord& r, MemorySlot& m, uint64_t page,
-	                         uint64_t va)
+	// Where an object's pages are: a slice's are its parent's, whose index does not change, so it
+	// needs the pin and not the lock. Made before the slice's lock is taken and gone after it.
+	struct Source {
+		Pinned parent;
+		explicit Source(const MemorySlot& m)
+		{
+			if (m.backing == Backing::Slice) { // both fixed when it was made
+				(void)pin(m.other, parent);
+			}
+		}
+	};
+
+	// The entry at `va`, where there is none, for `page`: filled if it is a hole. REVOKED: a slice
+	// whose parent is destroyed.
+	static uint32_t map_page(DomainSlot& d, const MapRecord& r, MemorySlot& m, const Source& from,
+	                         uint64_t page, uint64_t va)
 	{
 		auto&& ph = P::phys();
 		auto&& al = P::tables();
-		Pfn p = Index::lookup(m.root, m.height, page);
+		Pfn p = mem::kNoPfn;
+		if (m.backing == Backing::Slice) {
+			if (from.parent.obj == nullptr) {
+				return KAOS_REVOKED;
+			}
+			const MemorySlot& below = memory_of(*from.parent.obj);
+			p = Index::lookup(below.root, below.height, m.other_first + page);
+		} else {
+			p = Index::lookup(m.root, m.height, page);
+		}
 		if (p == mem::kNoPfn) {
 			p = add_page(m, page);
 			if (p == mem::kNoPfn) {
@@ -1049,6 +1135,7 @@ template <VmPlatform P> class Vm
 		auto&& ph = P::phys();
 		auto&& al = P::tables();
 		const uint64_t page = r.first + (page_va - r.va) / mem::kPageSize;
+		const Source from(m);
 		const ObjectGuard g(&m.header.lock, obj::kRankObject);
 		if (page >= (m.size < m.shrink_to ? m.size : m.shrink_to)) {
 			return Fault::Bus;
@@ -1060,8 +1147,8 @@ template <VmPlatform P> class Vm
 			(void)P::tlb().fix_spurious(d.space, ph, page_va, false, false); // this core's entry
 			return Fault::Resolved;
 		}
-		const uint32_t s = map_page(d, r, m, page, page_va);
-		return s == KAOS_OK ? Fault::Resolved : s == KAOS_LIMIT ? Fault::Bus : Fault::NoMemory;
+		const uint32_t s = map_page(d, r, m, from, page, page_va);
+		return s == KAOS_OK ? Fault::Resolved : s == KAOS_NO_MEMORY ? Fault::NoMemory : Fault::Bus;
 	}
 
 	// Every core that may run the space fetches what was stored before now; one that joins it later
