@@ -10,6 +10,7 @@
 #include "../wait/kit.hpp"
 
 #include <algorithm>
+#include <debug/stops.hpp>
 #include <ipc/fault.hpp>
 
 namespace {
@@ -341,6 +342,173 @@ template <class W> Result rewind_once()
 	return ck::check(m);
 }
 
+// ---- Stops of a domain
+// --------------------------------------------------------------------------------
+
+// Domain 1, live, with thread 1 on its list; `more` threads will be its too.
+Model held_domain(const char* name, const Kinds& kinds, uint32_t more = 0)
+{
+	Model m = debugged(name, kinds);
+	const auto count = reinterpret_cast<uintptr_t>(&domain(1).stop_count) & ~uintptr_t{7};
+	m.regions.push_back(words(*reinterpret_cast<uint64_t*>(count), 8, "domain stops"));
+	for (uint32_t i = 3; i < 3 + more; i++) {
+		const auto orders = reinterpret_cast<uintptr_t>(&thread(i).orders) & ~uintptr_t{7};
+		m.regions.push_back(words(thread(i).header, sizeof(obj::ObjectHeader), "thread"));
+		m.regions.push_back(words(*reinterpret_cast<uint64_t*>(orders), 8, "orders"));
+		m.regions.push_back(
+		    words(reinterpret_cast<sched::WaitRecord*>(g_contexts[i - 1].bytes.data() + 2048)
+			          ->blocked_ref,
+			      8, "blocked_ref"));
+	}
+	m.preemption_bound = kFullBound;
+	return m;
+}
+uint32_t domain_stops() // in `final`
+{
+	const auto at = reinterpret_cast<uintptr_t>(&domain(1).stop_count);
+	return uint32_t(ck::peek(reinterpret_cast<const void*>(at & ~uintptr_t{7})) >> at % 8 * 8);
+}
+template <class T> void begin_domain()
+{
+	begin<T>();
+	g_locks.add(&domain(1).header.lock);
+	obj::ObjectHeader* o = nullptr;
+	uint64_t gen = 0;
+	(void)T::k().make(uint8_t(K::domain), 0, [](obj::ObjectHeader&) {}, 0, g_koids[0], 1, o, gen);
+	ck::expect(o == &domain(1).header, "no domain");
+	domain(1).life = kaos::core::object::Life::live;
+	domain(1).threads = domain(1).threads_tail = 1;
+	domain(1).live_threads = 1;
+	thread(2).domain = 0;
+}
+template <class W, template <class> class Plat = Platform>
+using Stops = kaos::core::debug::DomainStops<Plat<W>>;
+
+// Its steps, until `gives_up` between two of them. `record` as stop_step has it.
+template <class St, class Record, class GivesUp>
+void stop_domain(Record&& record, GivesUp&& gives_up)
+{
+	typename St::Job j{};
+	for (bool over = false; !over && !gives_up();) {
+		ck::expect(St::stop_step(domain(1), j, over, record) == obj::Status::ok,
+		           "a domain's stop's status");
+	}
+}
+template <class St> void resume_domain()
+{
+	typename St::Job j{};
+	while (!St::resume_step(domain(1), j)) {
+	}
+}
+
+// S9's M3: one debugger stops the domain and another its thread, and each lets go when it likes.
+template <class W> Result domain_stop()
+{
+	using T = Bench<W>;
+	Model m = held_domain("dbg.domain-stop", {});
+	m.reset = begin_domain<T>;
+	m.threads = {core0_computes<T>,
+	             [] {
+		             stop_domain<Stops<W>>([] {}, [] { return false; });
+		             const bool p = found_parked<W>(1);
+		             ck::step("look");
+		             g_seen_by.held[0] -= p ? 1 : 0;
+		             resume_domain<Stops<W>>();
+	             },
+	             stop_and_resume<W>};
+	m.final = [](std::span<const bool> done, std::span<const std::int64_t>) -> Why {
+		if (!done[1] || !done[2] || parked(1) || g_machine.current[0] != &thread(1)) {
+			return "a thread that nobody stops does not run";
+		}
+		return thread(1).stop_count == 0 && domain_stops() == 0 ? Why{} : Why{"a stop was lost"};
+	};
+	return ck::check(m);
+}
+
+// S9's M4: a thread is made and started, on core 0, as its domain is stopped.
+template <class M> struct Births : Platform<M> {
+	static uint64_t context_alloc() { return 3; } // thread 3's
+	static uint64_t context_pfn(uint64_t) { return 3; }
+	static kaos::crucible::ThreadContext* context_at(uint64_t pfn)
+	{
+		return reinterpret_cast<kaos::crucible::ThreadContext*>(g_contexts[pfn - 1].bytes.data());
+	}
+};
+template <class W> Result born_stopped()
+{
+	using T = Kit<W, Cores, Births>;
+	Model m = held_domain("dbg.born-stopped", {{K::sched_context, 1}}, 1);
+	m.reset = [] {
+		begin_domain<T>();
+		g_locks.add(&thread(3).lock);
+		g_machine.goes_on = [](uint32_t, ThreadSlot&) {};
+	};
+	m.threads = {[] {
+		             do {
+			             T::S::schedule(0);
+		             } while (T::P::idle(0));
+	             },
+	             [] {
+		             uint64_t h = 0;
+		             const obj::Status st = T::S::Threads::thread_create(
+		                 domain(1), sched::context_of(slot(K::sched_context, 1)), {}, 0, T::table(),
+		                 h);
+		             ck::expect(st == obj::Status::ok, "no thread");
+		             thread(3).tflags |= sched::kPinned;
+		             ck::expect(T::S::start(thread(3)) == obj::Status::ok, "no start");
+	             },
+	             [] { stop_domain<Stops<W, Births>>([] {}, [] { return false; }); }};
+	m.final = [](std::span<const bool> done, std::span<const std::int64_t>) -> Why {
+		if (!done[1] || !done[2] || domain(1).live_threads != 2 || domain_stops() != 1) {
+			return "a thread was not made";
+		}
+		return parked(1) && parked(3) ? Why{} : Why{"a thread escaped its domain's stop"};
+	};
+	return ck::check(m);
+}
+
+// S9's M5: a debugger is killed at some time as it stops the domain. Its call ends between two
+// steps, and then what is recorded as its hold is let go.
+uint64_t g_killed;
+template <class W> Result debugger_dies()
+{
+	using T = Bench<W>;
+	static bool holds;
+	Model m = held_domain("dbg.debugger-dies", {});
+	m.reset = [] {
+		begin_domain<T>();
+		g_killed = 0;
+		holds = false;
+	};
+	m.threads = {core0_computes<T>,
+	             [] {
+		             stop_domain<Stops<W>>([] { holds = true; },
+					                       [] {
+			                                   ck::step("killed?");
+			                                   ck::observe(g_killed);
+			                                   return g_killed != 0;
+		                                   });
+		             ck::observe(holds);
+		             if (holds) { // its handles are closed
+			             resume_domain<Stops<W>>();
+		             }
+	             },
+	             [] {
+		             ck::step("kill");
+		             g_killed = 1;
+	             }};
+	m.folded = {std::as_bytes(std::span(&g_killed, 1))};
+	m.final = [](std::span<const bool> done, std::span<const std::int64_t>) -> Why {
+		if (!done[1] || domain_stops() != 0) {
+			return "a dead debugger's hold is left";
+		}
+		return parked(1) || g_machine.current[0] != &thread(1)
+		           ? Why{"a thread that nobody stops does not run"}
+				   : Why{};
+	};
+	return ck::check(m);
+}
+
 // ---- Registers (K.59)
 // --------------------------------------------------------------------------------
 
@@ -476,6 +644,15 @@ const Case kCases[] = {
     {"dbg.rewind-once", E::pass, rewind_once<Sound>, nullptr, true},
     {"dbg.rewind-once.flaw.rewind-blind", E::flaw, rewind_once<StopFlaw<S{.rewind_blind = true}>>,
 	 "rewound twice"},
+    {"dbg.domain-stop", E::pass, domain_stop<Sound>, nullptr, true},
+    {"dbg.domain-stop.flaw.resume-alone", E::flaw, domain_stop<StopFlaw<S{.resume_alone = true}>>,
+	 "a stopped thread runs"},
+    {"dbg.born-stopped", E::pass, born_stopped<Sound>, nullptr, true},
+    {"dbg.born-stopped.flaw.stop-early", E::flaw,
+	 born_stopped<World<Flaws{.threads = {.stop_early = true}}>>, "escaped its domain's stop"},
+    {"dbg.debugger-dies", E::pass, debugger_dies<Sound>, nullptr, true},
+    {"dbg.debugger-dies.flaw.record-late", E::flaw,
+	 debugger_dies<DebugFlaw<D{.record_late = true}>>, "hold is left"},
     {"dbg.frame-read", E::pass, [] { return frame_read<Sound>("dbg.frame-read"); }, nullptr, true},
     {"dbg.frame-read.flaw.ref-trusted", E::flaw,
 	 [] { return frame_read<DebugFlaw<D{.ref_trusted = true}>>("dbg.frame-read"); },

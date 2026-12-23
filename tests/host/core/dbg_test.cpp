@@ -6,6 +6,7 @@
 #include "ipc_rig.hpp"
 
 #include <algorithm>
+#include <debug/stops.hpp>
 #include <random>
 
 using HostDebug = core::debug::Debug<HostKernel::P>;
@@ -291,6 +292,74 @@ KAOS_HOST_TEST(dbg, status_table, MachineBuilder::qemu_virt().cores(1))
 	r.m.on_core(0, [&] { r.k.reclaim_all(); });
 	is(r.read(d, kVa, 1), KAOS_REVOKED, "a dead domain's memory");
 	CHECK(r.run(r.g, user_call(KAOS_SYS_THREAD_CTL, KAOS_THREAD_OP_KILL, h, 0)).status == KAOS_OK);
+	CHECK(r.all_back());
+}
+
+// ---- §4.11 ------------------------------------------------------------------------------------
+
+// More threads than a step looks at, some of them stopped by themselves too, and one that is made
+// while the domain is held.
+KAOS_HOST_TEST(dbg, domain_stop, MachineBuilder::qemu_virt().cores(1))
+{
+	using Stops = core::debug::DomainStops<HostKernel::P>;
+	constexpr uint32_t kMany = obj::kStepUnits + 6;
+	Bench r(m, 1024);
+	std::vector<Party*> all{&r.party()};
+	DomainSlot& d = *all[0]->d;
+	while (all.size() < kMany) {
+		all.push_back(&r.party(&d, false));
+	}
+	const auto stopped = [&] {
+		return std::ranges::count_if(all, [](const Party* p) {
+			return (__atomic_load_n(&p->t->orders, __ATOMIC_ACQUIRE) & core::sched::kStopPending) !=
+			       0;
+		});
+	};
+	uint32_t steps = 0, notes = 0;
+	const auto stop = [&] {
+		obj::Status st = obj::Status::ok;
+		r.m.on_core(0, [&] {
+			typename Stops::Job j{};
+			for (bool over = false; !over && st == obj::Status::ok; steps++) {
+				st = Stops::stop_step(d, j, over, [&] { notes++; });
+			}
+		});
+		return st;
+	};
+	const auto resume = [&] {
+		r.m.on_core(0, [&] {
+			typename Stops::Job j{};
+			while (!Stops::resume_step(d, j)) {
+			}
+		});
+	};
+	const uint64_t t = r.of(*all[3]);
+	CHECK(r.stop(t).r1 == 1);
+	CHECK(stop() == obj::Status::ok && notes == 1 && d.stop_count == 1);
+	CHECK_MSG(steps == 3, "a walk in steps of the wrong size");
+	CHECK_MSG(stopped() == kMany, "a thread of a stopped domain is not");
+	all.push_back(&r.party(&d, false));
+	CHECK_MSG(stopped() == kMany + 1, "a thread was not born stopped");
+	(void)r.m.run_until(
+	    [&] { return std::ranges::all_of(all, [](Party* p) { return Bench::parked(*p); }); },
+	    100'000);
+	CHECK(std::ranges::all_of(all, [](Party* p) { return Bench::parked(*p); }));
+	CHECK(r.resume(t).status == KAOS_OK);
+	CHECK_MSG(r.parked(*all[3]), "a thread ran with a stop on its domain");
+	// Another holder, and its end.
+	CHECK(stop() == obj::Status::ok && d.stop_count == 2);
+	resume();
+	CHECK(stopped() == kMany + 1);
+	CHECK(r.stop(t).r1 == 1);
+	resume();
+	CHECK_MSG(stopped() == 1 && r.parked(*all[3]) && !r.parked(*all[4]) && d.stop_count == 0,
+	          "the end of a domain's stop is not the end of its threads' own");
+	CHECK(r.resume(t).status == KAOS_OK && stopped() == 0);
+	d.stop_count = core::sched::kStopMax;
+	CHECK(stop() == obj::Status::limit && notes == 2);
+	d.stop_count = 0;
+	r.m.on_core(0, [&] { (void)Sched::Reap::kill(d, 0); });
+	CHECK(stop() == obj::Status::revoked && notes == 2 && d.stop_count == 0);
 	CHECK(r.all_back());
 }
 

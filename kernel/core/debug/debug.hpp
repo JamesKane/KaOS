@@ -44,6 +44,7 @@ struct DebugFlaws {
 	bool frame_unlocked = false; // the frame is copied when the lock is gone again
 	bool ref_trusted = false;    // the record is not looked at again under the lock
 	bool rewound_unseen = false; // a thread in a call that can be made again is shown after it
+	bool record_late = false;    // a domain's stop is its holder's only when the walk is over
 };
 template <class W> consteval DebugFlaws debug_flaws_of()
 {
@@ -94,11 +95,11 @@ template <class P> class Debug
 				return true;
 			}
 			if (scanned >= kThreadsScan && n == 0) { // from the first on, each is one of them
-				walk = {i, t.header.koid};
+				walk = {i, Threads::koid_of(t)};
 				return false;
 			}
-			if (t.header.koid > cursor) {
-				out[n++] = t.header.koid;
+			if (Threads::koid_of(t) > cursor) {
+				out[n++] = Threads::koid_of(t);
 			}
 			i = t.domain_next;
 		}
@@ -107,22 +108,33 @@ template <class P> class Debug
 	// The thread with that koid, pinned; none: nothing is. False: the step has ended before it.
 	static bool find(DomainSlot& d, uint64_t koid, Walk& walk, Pinned& out)
 	{
+		uint64_t found = koid;
+		return next(d, found, walk, out, true);
+	}
+	// The first from `koid` on, which becomes its own, 0: there is none. One that has ended, or has
+	// yet to be born, is not pinned. `only`: that koid or none.
+	static bool next(DomainSlot& d, uint64_t& koid, Walk& walk, Pinned& out, bool only = false)
+	{
 		const Life g(&d.header.lock, obj::kRankLife);
 		uint32_t i = begin(d, walk);
 		for (uint32_t scanned = 0; i != 0; scanned++) {
 			ThreadSlot& t = Threads::thread_at(i);
-			if (t.header.koid >= koid) {
-				if (t.header.koid == koid) {
+			const uint64_t its = Threads::koid_of(t);
+			if (its >= koid) {
+				if (!only || its == koid) {
 					pin(t, out);
 				}
+				koid = its;
+				walk = {i, its};
 				return true;
 			}
 			if (scanned >= kThreadsScan) {
-				walk = {i, t.header.koid};
+				walk = {i, its};
 				return false;
 			}
 			i = t.domain_next;
 		}
+		koid = 0;
 		return true;
 	}
 
@@ -198,7 +210,7 @@ template <class P> class Debug
 		if (walk.koid != 0) {
 			const ThreadSlot& t = Threads::thread_at(walk.thread);
 			// On this list still: a thread that left it has no neighbours and is not the only one.
-			if (t.header.koid == walk.koid && Threads::state(t) != State::Exited &&
+			if (Threads::koid_of(t) == walk.koid && Threads::state(t) != State::Exited &&
 			    (t.domain_prev != 0 || d.threads == walk.thread)) {
 				return walk.thread;
 			}

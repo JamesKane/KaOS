@@ -85,6 +85,7 @@ inline constexpr bool kFlawJoinDying = false;
 struct ThreadFlaws {
 	bool life_unlocked = false; // O-11: a parent's life is looked at before its lock is taken
 	bool linked_unborn = false; // O-11: a child is on its parent's list before it can be pinned
+	bool stop_early = false;    // a new thread's domain is asked for its stops before the link
 };
 template <class W> consteval ThreadFlaws thread_flaws_of()
 {
@@ -128,6 +129,7 @@ template <ThreadPlatform P> class Threads
 	{
 		return context_of(P::objects().header(uint8_t(obj::Kind::sched_context), i));
 	}
+	static uint64_t koid_of(const ThreadSlot& t) { return W::load(&t.header.koid, Order::relaxed); }
 	static crucible::ThreadContext& saved(ThreadSlot& t)
 	{
 		return *reinterpret_cast<crucible::ThreadContext*>(t.ctx_va);
@@ -456,6 +458,8 @@ template <ThreadPlatform P> class Threads
 	// §4.12's rule: false, and the thread is Exited, if the domain is dying.
 	static bool join_domain(DomainSlot& d, ThreadSlot& t)
 	{
+		constexpr bool kEarly = thread_flaws_of<W>().stop_early;
+		const bool early = kEarly && stopped(d);
 		const LifeLock g(&d.header.lock, obj::kRankLife);
 		if (!kFlawJoinDying && d.life != Life::live) {
 			t.state = State::Exited;
@@ -465,7 +469,7 @@ template <ThreadPlatform P> class Threads
 		// those that other cores have begun to make since.
 		const uint32_t me = index_of(t.header);
 		uint32_t after = d.threads_tail;
-		while (after != 0 && thread_at(after).header.koid > t.header.koid) {
+		while (after != 0 && koid_of(thread_at(after)) > koid_of(t)) {
 			after = thread_at(after).domain_prev;
 		}
 		t.domain_prev = after;
@@ -473,7 +477,15 @@ template <ThreadPlatform P> class Threads
 		(after != 0 ? thread_at(after).domain_next : d.threads) = me;
 		(t.domain_next != 0 ? thread_at(t.domain_next).domain_prev : d.threads_tail) = me;
 		d.live_threads++;
+		// Born stopped (LLD-02.7 §4.11): a walk that began before this does not come by here.
+		if (kEarly ? early : stopped(d)) {
+			W::store32(&t.orders, kStopPending, Order::relaxed);
+		}
 		return true;
+	}
+	static bool stopped(const DomainSlot& d)
+	{
+		return W::load32(&d.stop_count, Order::relaxed) != 0;
 	}
 	// `ran`: it ended, and was not merely never made. A live domain ends with its last thread.
 	static void leave(ThreadSlot& t, bool ran)

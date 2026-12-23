@@ -52,6 +52,10 @@ using FinalFn = std::function<std::optional<std::string>(std::span<const bool> d
 struct Model {
 	std::string name;
 	std::vector<Region> regions;
+	// State the checker does not see change: plain memory that threads write between two of their
+	// steps. Its bytes are part of what makes two states the same. What a thread reads there and
+	// keeps past its next step it must observe(). A size that is a multiple of 8.
+	std::vector<std::span<const std::byte>> folded;
 	int counters = 0; // kernel counters (doorbells, signals)
 	std::uint8_t timeouts = 1;
 	bool early_timeouts = false; // offer timeouts at every point, not only when stuck

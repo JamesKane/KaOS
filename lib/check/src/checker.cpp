@@ -845,6 +845,13 @@ Fingerprint Checker::fingerprint() const
 			h.add(w.view < 0 ? 0x5bd1e995 : pool_hash_[static_cast<std::size_t>(w.view)]);
 		}
 	}
+	for (const std::span<const std::byte> bytes : model_.folded) {
+		for (std::size_t at = 0; at + 8 <= bytes.size(); at += 8) {
+			std::uint64_t v = 0;
+			std::memcpy(&v, bytes.data() + at, sizeof(v));
+			h.add(v);
+		}
+	}
 	for (std::int32_t x : sc_view_) {
 		h.add(static_cast<std::uint32_t>(x));
 	}

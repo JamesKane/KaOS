@@ -48,6 +48,9 @@ target_link_libraries(kaos_ring INTERFACE kaos_sync kaos_abi)
 add_library(kaos_object INTERFACE)
 target_include_directories(kaos_object INTERFACE ${S}/lib/object/include)
 target_link_libraries(kaos_object INTERFACE kaos_sync kaos_abi)
+add_library(kaos_hwlife INTERFACE)
+target_include_directories(kaos_hwlife INTERFACE ${S}/lib/hwlife/include)
+target_link_libraries(kaos_hwlife INTERFACE kaos_object)
 
 # Regime H: the checker.
 add_library(kaos_check STATIC
@@ -154,6 +157,9 @@ kaos_add_model(model_dbg SOURCES ${S}/tests/model/dbg/dbg.cpp LIBS kaos_core_hos
         dbg.two-holders.flaw.resume-blind
         dbg.kill-parked.flaw.leaves-parked
         dbg.rewind-once.flaw.rewind-blind
+        dbg.domain-stop.flaw.resume-alone
+        dbg.born-stopped.flaw.stop-early
+        dbg.debugger-dies.flaw.record-late
         dbg.frame-read.flaw.ref-trusted
         ipc.k59-read.flaw.frame-unlocked
         dbg.set-fault-wait.flaw.frame-unlocked
@@ -194,6 +200,22 @@ kaos_add_model(model_hw SOURCES ${S}/tests/model/hw/hw.cpp LIBS kaos_core_host_c
         hw.window.map.flaw.unpinned hw.attach.flaw.loan-unheld hw.attach.sever.flaw.clear-early
         hw.lease-end.flaw.sever-twice
   TIMEOUT 300)  # not yet recorded: a release candidate's
+
+# LLD-02.6 §8.2's H-1 and H-2, spikes S6 and S8, on lib/hwlife.
+kaos_add_model(model_quarantine SOURCES ${S}/tests/model/hw/quarantine.cpp LIBS kaos_hwlife
+  FLAWS hw.quarantine.flaw.free-at-death hw.quarantine.flaw.stale-stop
+        hw.quarantine.flaw.begun-ignored hw.quarantine.flaw.taken-twice
+        hw.quarantine.flaw.unacknowledged hw.quarantine.flaw.end-ignored
+  SMOKE_BOUND 3 hw.quarantine.early-and-after=2 hw.quarantine.two=2
+  TIMEOUT 300)  # not yet recorded: a release candidate's
+kaos_add_model(model_supply SOURCES ${S}/tests/model/hw/supply.cpp LIBS kaos_hwlife
+  FLAWS hw.supply.flaw.take-unwaited hw.supply.flaw.take-unwaited.bus
+        hw.supply.flaw.over-before-take hw.supply.flaw.dependents-skipped
+        hw.supply.flaw.dependents-skipped.bus hw.supply.flaw.binds-ending hw.supply.flaw.cut-pinned
+        hw.supply.flaw.dependent-unwaited hw.supply.flaw.dependent-unwaited.bus
+        hw.supply.flaw.severed-refused hw.supply.flaw.token-late hw.supply.flaw.stop-at-end
+  SMOKE_BOUND 3 hw.supply.deadline=2 hw.supply.diamond=2
+  TIMEOUT 300)
 
 # LLD-02.4 §8.2's M-7 on the kernel's buddy and magazines.
 kaos_add_model(model_frames SOURCES ${S}/tests/model/mm/frames.cpp LIBS kaos_sync
@@ -537,6 +559,9 @@ set_tests_properties(frames_test.control-zones PROPERTIES LABELS "ktest;h1"
 add_test(NAME frames_test.control-flush COMMAND $<TARGET_FILE:frames_test_flaw2> --suite frames --case magazines)
 set_tests_properties(frames_test.control-flush PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "a frame was lost")
+
+# ---- P2.spikes: quarantine and supplies (LLD-02.6 §8.1) ----
+kaos_add_ktest(hwlife_test SOURCES ${S}/tests/host/hwlife/hwlife_test.cpp LIBS kaos_hwlife LABELS h1)
 
 # ---- M4.arenas: arenas, the header, handles and the capability table (LLD-02.3 §8.1) ----
 kaos_add_ktest(objects_test SOURCES ${S}/tests/host/object/objects_test.cpp LIBS kaos_object LABELS h1)

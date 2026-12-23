@@ -207,10 +207,10 @@ ticked.
 | [ ] | P2.timelines | Timeline-mode `Signal`, `signal_ctl` `ADVANCE`/`POISON` | M | P1.exit | LLD-02.9 §4.3 |
 | [ ] | P2.deadline | `Deadline` contexts and lending | M | P1.exit | LLD-02.5 |
 | [ ] | P2.budgets | Object budgets enforced; pressure | M | P1.exit | LLD-02.3 §4.13, LLD-02.4 |
-| [ ] | P2.stop | The `Stop` capability, the interposer, FP and vector register ops | M | P1.exit | LLD-02.7 |
+| [ ] | P2.stop | The `Stop` capability, the interposer, FP and vector register ops | M | P1.exit, P2.spikes | LLD-02.7 |
 | [ ] | P2.s5 | S5 clone: host model with the two-domain and shrink additions | M | M6.done | HLD-02 §7.1; LLD-02.4 §8.2 M-1 to M-4 |
 | [ ] | P2.clone | `mem_clone_cow` | M | P2.s5, M9.streams | LLD-02.4 |
-| [ ] | P2.spikes | S6, S8, S9 host legs | M | M9.done, M10.done | HLD-02 §7.1 |
+| [x] | P2.spikes | S6, S8, S9 host legs | M | M9.done, M10.done | HLD-02 §7.1 |
 | [x] | P2.libsys | libsys-host: servers run on the host | L | P2.llds.tools, P2.llds.load, M8.done, M6.done, M7.done, M10.done, M11.done | LLD-12.2 |
 | [x] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds.start, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
 | [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.m1, P2.toolchain | HLD-04 |
@@ -431,3 +431,4 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-134 | open | P2.llds.start | Measure frame pointers on the X60; above 2 %, only the system keeps them (Q-LLD-03.7.1) | P2.serial |
 | D-135 | open | P2.init | What the system's servers need a volume for: crash reports and `/var/log` as files, with rotation, and the tests `crash.vfs`, `log.block`, `log.rotate`, `log.restart`, `log.early` (LLD-03.7 §4.5, §4.9, §8); the loader's volumes, its two keys, shares and eviction, with their tests, and `launch.swap` (LLD-03.3 §4, §8, LLD-03.1 §8) | P2.storage |
 | D-136 | open | P2.init | `debug_server`'s part with the registrar: `CRASHED` and `ANSWER`, parked teams, `ATTACH`, `DETACH`, `crash.attach`, and a team's processor time in `TEAM` (LLD-03.7 §3.1, §4.6) | P2.registrar |
+| D-137 | open | P2.spikes | S9's models M7 and M8 with F7–F10 (the interposer), and F13 (`ON_CORE` ignored by an FP read): they check code that `P2.stop` builds (LLD-02.7 §8) | P2.stop |

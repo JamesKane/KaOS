@@ -88,6 +88,7 @@ struct SchedFlaws {
 	// Stops (LLD-02.7 §8).
 	bool stop_unsettled = false;     // a stop that finds a thread on its way to sleep leaves it to
 	bool resume_blind = false;       // a resume releases without a look at the count
+	bool resume_alone = false;       // or at its domain's
 	bool kill_leaves_parked = false; // a kill does not end a park
 	bool stop_ends_calls = false;    // a stop ends a call that will be answered
 	bool rewind_blind = false;       // a stop ends a park as it ends a wait, and rewinds it again
@@ -401,16 +402,38 @@ template <SchedPlatform P> class Scheduler
 				return Status::invalid;
 			}
 			count = --t.stop_count;
-			if (count == 0 || kFlaws.resume_blind) {
-				W::store32(&t.orders, W::load32(&t.orders, Order::relaxed) & ~kStopPending,
-				           Order::release);
-				parked = unpark(t);
+			if (kFlaws.resume_blind ||
+			    (count == 0 && (kFlaws.resume_alone || !domain_stopped(t)))) {
+				parked = let_run(t);
 			}
 		}
 		if (parked) {
 			wake(t);
 		}
 		return Status::ok;
+	}
+	// Its domain's count has changed (debug/stops.hpp). What holds the thread is read here and not
+	// carried over from the change, so of two walks over a domain the later one is right.
+	static void reconcile(ThreadSlot& t)
+	{
+		bool stops = false, parked = false;
+		{
+			const Guard g(&t.lock, obj::kRankObject);
+			if (Threads::state(t) == State::Exited) {
+				return;
+			}
+			stops = t.stop_count != 0 || domain_stopped(t);
+			if (stops) {
+				(void)W::fetch_or32(&t.orders, kStopPending, Order::release);
+			} else {
+				parked = let_run(t);
+			}
+		}
+		if (stops) {
+			reach(t, Ends::Restartable);
+		} else if (parked) {
+			wake(t);
+		}
 	}
 	static uint64_t park_ref(ThreadSlot& t)
 	{
@@ -1275,6 +1298,17 @@ template <SchedPlatform P> class Scheduler
 		          crucible::frame_rewound(Threads::saved(t).frame) ? WaitKind::Restartable
 		                                                           : WaitKind::None);
 		return true;
+	}
+	static bool domain_stopped(const ThreadSlot& t)
+	{
+		return t.domain != 0 &&
+		       W::load32(&Threads::domain_at(t.domain).stop_count, Order::acquire) != 0;
+	}
+	// Under the thread lock: nothing holds it any more. True: the caller owes the wake.
+	static bool let_run(ThreadSlot& t)
+	{
+		W::store32(&t.orders, W::load32(&t.orders, Order::relaxed) & ~kStopPending, Order::release);
+		return unpark(t);
 	}
 	// Under the thread lock. True: it was parked, and the caller owes the wake.
 	static bool unpark(ThreadSlot& t)
