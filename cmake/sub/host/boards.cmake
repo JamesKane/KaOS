@@ -13,6 +13,14 @@ target_link_libraries(mkimage PRIVATE kaos_image)
 set(board_tests ${S}/tests/host/boards)
 kaos_add_ktest(card_test SOURCES ${board_tests}/card_test.cpp LIBS kaos_image LABELS h1)
 target_compile_definitions(card_test PRIVATE KAOS_BOARDS="${S}/system/boot/boards")
+# The Orange Pi RV2's devicetree.
+set(tree_sources ${board_tests}/tree_test.cpp ${S}/tests/host/boot/facts_dump.cpp)
+kaos_add_ktest(tree_test SOURCES ${tree_sources} LIBS kaos_boot_facts kaos_devicegraph LABELS h1)
+kaos_h1_control(tree_test record KAOS_TEST_FLAW_NO_RECORD tree facts "FAIL .*panic record's page"
+  SOURCES ${tree_sources} LIBS kaos_boot_facts kaos_devicegraph)
+target_compile_definitions(tree_test PRIVATE KAOS_SOURCE="${S}")
+target_compile_definitions(tree_test_flaw_record PRIVATE KAOS_SOURCE="${S}")
+
 # sd-write, over recorded texts of /sys and over a plain file.
 find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
 foreach(c IN ITEMS "" mounted holes)

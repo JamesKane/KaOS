@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Binary files and their licences (LLD-12.6 §4.6 check-spdx): `path licence`. Sources and
-# details: tests/data/dtb/README.md.
+# details: tests/data/dtb/README.md, system/boot/boards/opi-rv2/README.md.
+system/boot/boards/opi-rv2/opi-rv2.dtb       MIT
 tests/data/dtb/qemu-virt-plic-4.dtb          LicenseRef-QEMU-generated-data
 tests/data/dtb/qemu-virt-aia-4.dtb           LicenseRef-QEMU-generated-data
 tests/data/dtb/qemu-virt-rva22s64.dtb        LicenseRef-QEMU-generated-data

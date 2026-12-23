@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// What KaOS adds to mainline's k1-orangepi-rv2.dts (LLD-12.3 §4.3). tools/make-test-dtbs
+// --only opi-rv2.dtb makes opi-rv2.dtb of the two.
+/ {
+	// Every RV2 has the first 2 GiB. boot.cmd puts the firmware's 32 bytes over these, or 16 of
+	// them; a bank of size 0 is none.
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x00000000 0x0 0x80000000>, <0x0 0x0 0x0 0x0>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		// OpenSBI.
+		firmware@0 {
+			reg = <0x0 0x00000000 0x0 0x00080000>;
+			no-map;
+		};
+
+		// Not where U-Boot runs, or the next boot would destroy it before it is read. boot.cmd
+		// has the address too: `panic` in board.toml.
+		panic-record@7000000 {
+			compatible = "kaos,panic-record";
+			reg = <0x0 0x07000000 0x0 0x00001000>;
+			no-map;
+		};
+
+		// U-Boot's screen, which the display goes on reading.
+		framebuffer@7f700000 {
+			reg = <0x0 0x7f700000 0x0 0x00900000>;
+		};
+	};
+
+	soc {
+		// Mainline has no node for it (LLD-05.8 §4.11).
+		watchdog@d4080000 {
+			compatible = "spacemit,k1-wdt";
+			reg = <0x0 0xd4080000 0x0 0x100>;
+			interrupts = <35>;
+			clocks = <&syscon_mpmu CLK_WDT>, <&syscon_mpmu CLK_WDT_BUS>;
+			clock-names = "func", "bus";
+			resets = <&syscon_mpmu RESET_WDT>;
+			spacemit,mpmu = <&syscon_mpmu 0x1020>;
+		};
+	};
+};

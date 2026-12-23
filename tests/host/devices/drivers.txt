@@ -30,6 +30,11 @@ driver p1_pmic
 	match     compatible spacemit,p1
 	provides  regulators time power-off reset
 	ignore    interrupts
+driver k1_wdt
+	image     system/add-ons/drivers/k1_wdt
+	match     compatible spacemit,k1-wdt
+	provides  reset
+	syscon    spacemit,mpmu
 driver uart16550
 	image     system/add-ons/drivers/uart16550
 	match     compatible ns16550a

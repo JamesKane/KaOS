@@ -2,14 +2,15 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026, The KaOS Authors
 #
-# Rebuilds the devicetree blobs under tests/data/dtb (LLD-01.6 §8). Run by hand when a source
-# or QEMU changes; the blobs are committed test data, and the tests never run this.
+# Rebuilds the devicetree blobs under tests/data/dtb (LLD-01.6 §8), and the one that KaOS's card for
+# the Orange Pi RV2 has (LLD-12.3 §4.3). Run by hand when a source or QEMU changes; the blobs are
+# committed, and neither the build nor the tests run this.
 #
 #   make-test-dtbs --dtc <dtc> --linux <mainline tree> --vendor <SpacemiT k3-br tree> [--qemu <exe>]
+#   make-test-dtbs --dtc <dtc> --linux <mainline tree> --only <a board's blob>
 #
-# Board blobs: the tree's .dts run through cpp as the kernel's build does, with
-# src/<name>.fixup.dtsi appended (what the bootloader adds at boot: memory, bootargs), then
-# dtc. QEMU blobs: `-machine ...,dumpdtb=`. dtc and cpp are host tools only (C-6); every
+# Board blobs: the tree's .dts with <name>.fixup.dtsi after it (what the bootloader adds at
+# boot: memory, bootargs; what KaOS adds), run through cpp as the kernel's build does, then dtc. QEMU blobs: `-machine ...,dumpdtb=`. dtc and cpp are host tools only (C-6); every
 # devicetree source used is GPL-2.0 OR MIT, taken under MIT.
 
 import argparse
@@ -22,10 +23,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "tests" / "data" / "dtb"
 
-BOARDS = [  # (tree, dts under arch/riscv/boot/dts/spacemit, blob)
-    ("linux", "k1-orangepi-rv2.dts", "k1-orangepi-rv2.dtb"),
-    ("linux", "k3-com260-ifx.dts", "k3-com260-ifx.dtb"),
-    ("vendor", "k3-pico-itx.dts", "k3-vendor-pico-itx.dtb"),
+RV2 = ROOT / "system/boot/boards/opi-rv2"
+BOARDS = [  # (tree, dts under arch/riscv/boot/dts/spacemit, blob, the fixup's directory)
+    ("linux", "k1-orangepi-rv2.dts", OUT / "k1-orangepi-rv2.dtb", OUT / "src"),
+    ("linux", "k3-com260-ifx.dts", OUT / "k3-com260-ifx.dtb", OUT / "src"),
+    ("vendor", "k3-pico-itx.dts", OUT / "k3-vendor-pico-itx.dtb", OUT / "src"),
+    ("linux", "k1-orangepi-rv2.dts", RV2 / "opi-rv2.dtb", RV2),
 ]
 
 QEMU = [  # (blob, machine options, extra arguments)
@@ -75,23 +78,30 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dtc", required=True)
     ap.add_argument("--linux", required=True, type=Path)
-    ap.add_argument("--vendor", required=True, type=Path)
+    ap.add_argument("--vendor", type=Path)
+    ap.add_argument("--only", choices=[blob.name for _, _, blob, _ in BOARDS])
     ap.add_argument("--qemu", default=shutil.which("qemu-system-riscv64"))
     a = ap.parse_args()
-    fuzz_seeds()
+    boards = [b for b in BOARDS if a.only in (None, b[2].name)]
+    if not a.vendor and any(b[0] == "vendor" for b in boards):
+        ap.error("--vendor is needed")
+    if not a.only:
+        fuzz_seeds()
     trees = {"linux": a.linux, "vendor": a.vendor}
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        for tree, dts, blob in BOARDS:
+        for tree, dts, blob, fixups in boards:
             t = trees[tree]
-            pre = tmp / (blob + ".dts")
+            src, pre = tmp / "in.dts", tmp / "out.dts"
+            both = (t / "arch/riscv/boot/dts/spacemit" / dts, fixups / (blob.stem + ".fixup.dtsi"))
+            src.write_text("".join(f'#include "{p.resolve()}"\n' for p in both))
             run(["cpp", "-nostdinc", "-I", t / "include", "-I", t / "arch/riscv/boot/dts",
                  "-I", t / "scripts/dtc/include-prefixes", "-undef", "-D__DTS__",
-                 "-x", "assembler-with-cpp", "-P", "-o", pre, t / "arch/riscv/boot/dts/spacemit" / dts])
-            fix = OUT / "src" / blob.replace(".dtb", ".fixup.dtsi")
-            pre.write_text(pre.read_text() + "\n" + fix.read_text())
-            run([a.dtc, "-q", "-I", "dts", "-O", "dtb", "-o", OUT / blob, pre])
-            print(f"{blob}: {(OUT / blob).stat().st_size} bytes")
+                 "-x", "assembler-with-cpp", "-P", "-o", pre, src])
+            run([a.dtc, "-q", "-I", "dts", "-O", "dtb", "-o", blob, pre])
+            print(f"{blob.name}: {blob.stat().st_size} bytes")
+        if a.only:
+            return
         run([a.dtc, "-q", "-I", "dts", "-O", "dtb", "-o", OUT / "rv2-uboot-control.dtb",
              OUT / "src" / "rv2-uboot-control.dts"])
         print("rv2-uboot-control.dtb")
