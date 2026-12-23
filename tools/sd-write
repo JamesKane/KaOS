@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# sd-write (LLD-12.3 §4.6): writes a card image of `mkimage card` to an SD card. Linux only, run
+# with sudo. It is the only tool here that can destroy somebody's data. So it opens the device
+# first, for itself alone; all that it finds out and asks is about that open device, whatever its
+# name comes to mean; and it asks for the card's size, which stands on no command line.
+#
+#   sd-write [--large] [--keep-root] <image> <device>
+#
+#   --large      cards of more than 256 GiB, up to 2 TiB
+#   --keep-root  only the boot partition, if the card has the image's; all else stays as it is
+# Exit 0 written and read back, 1 refused or failed, 2 bad usage.
+import argparse
+import errno
+import fcntl
+import os
+import re
+import stat
+import struct
+import sys
+import zlib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+SECTOR = 512
+MIB = 1 << 20
+FIRST = 2048                    # partition 1's first sector
+TABLE = 32                      # the sectors of a partition table's entries
+LIMIT, LIMIT_LARGE = 256 << 30, 2 << 40
+BLKRRPART, BLKFLSBUF, BLKZEROOUT, BLKGETSIZE64 = 0x125F, 0x1261, 0x127F, 0x80081272
+
+
+class Refused(Exception):
+    pass
+
+
+# ---- What the device is ------------------------------------------------------------------------
+
+@dataclass
+class Part:
+    name: str
+    number: str                 # "8:17"
+    size: int
+    label: str
+    holders: list
+
+
+@dataclass
+class Disk:
+    name: str
+    number: str
+    whole: bool                 # a disk, and no partition of one
+    removable: bool
+    card: bool                  # in a card slot of its own (mmc), and an SD card
+    read_only: bool
+    size: int
+    what: str                   # vendor, model, serial number
+    holders: list
+    parts: list = field(default_factory=list)
+
+
+def _text(path):
+    try:
+        return path.read_bytes().decode("utf-8", "replace").strip("\0 \n")
+    except OSError:
+        return ""
+
+
+def _names(path):
+    try:
+        return sorted(p.name for p in path.iterdir())
+    except OSError:
+        return []
+
+
+def look(number, size, sys_dir=Path("/sys")):
+    """The Disk with this device number, from /sys. `size`: what the open device said."""
+    d = (sys_dir / "dev/block" / number).resolve()
+    if not (d / "dev").is_file():
+        raise Refused(f"/sys knows no block device {number}")
+    parts = []
+    for p in sorted(d.iterdir()):
+        if (p / "partition").is_file():
+            label = re.search(r"^PARTNAME=(.*)$", _text(p / "uevent"), re.M)
+            parts.append(Part(p.name, _text(p / "dev"), int(_text(p / "size") or 0) * 512,
+                              label.group(1) if label else "", _names(p / "holders")))
+    device = d / "device"
+    what = [_text(device / n) for n in ("vendor", "model", "name", "serial")]
+    # A USB reader's own names are on the USB device, some levels up.
+    up = device.resolve()
+    while up != up.parent and up != sys_dir:
+        if (up / "idVendor").is_file():
+            what += [_text(up / n) for n in ("manufacturer", "product", "serial")]
+            break
+        up = up.parent
+    return Disk(name=d.name, number=number, whole=not (d / "partition").exists(),
+                removable=_text(d / "removable") == "1", card=_text(device / "type") == "SD",
+                read_only=_text(d / "ro") != "0", size=size, what=" ".join(dict.fromkeys(w for w in what if w)),
+                holders=_names(d / "holders"), parts=parts)
+
+
+def number_of(path):
+    """The device number that a name in /dev has now, or ""."""
+    try:
+        s = os.stat(path)
+    except OSError:
+        return ""
+    return f"{os.major(s.st_rdev)}:{os.minor(s.st_rdev)}" if stat.S_ISBLK(s.st_mode) else ""
+
+
+def _unescape(s):
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), s)
+
+
+def mounts(mountinfo, number_of=number_of):
+    """[(device number, where)] of /proc/self/mountinfo. btrfs gives a number of no device, so what
+    was mounted counts as well."""
+    out = []
+    for line in mountinfo.splitlines():
+        left, _, right = line.partition(" - ")
+        w, r = left.split(), right.split()
+        if len(w) < 5 or len(r) < 2:
+            continue
+        where = _unescape(w[4])
+        out.append((w[2], where))
+        if r[1].startswith("/"):
+            out.append((number_of(_unescape(r[1])), where))
+    return out
+
+
+def swaps(text, number_of=number_of):
+    return [number_of(_unescape(line.split()[0])) for line in text.splitlines()[1:] if line.split()]
+
+
+def refusals(disk, needed, large, mounted, swapped):
+    """Why this disk is not to be written: a list, empty if nothing speaks against it."""
+    why = []
+    if not disk.whole:
+        why.append(f"{disk.name} is a partition; give the whole card")
+    if not disk.removable and not disk.card:
+        why.append(f"{disk.name} is neither removable nor an SD card")
+    if disk.read_only:
+        why.append(f"{disk.name} is read-only: the switch on the card's side?")
+    if disk.size == 0:
+        why.append(f"there is no card in {disk.name}")
+    elif disk.size < needed:
+        why.append(f"{disk.name} has {disk.size} bytes, the image needs {needed}")
+    limit = LIMIT_LARGE if large else LIMIT
+    if disk.size > limit:
+        why.append(f"{disk.name} has {disk.size >> 30} GiB, more than {limit >> 30}"
+                   + ("" if large else ": --large, if it is a card all the same"))
+    for name, number, holders in [(disk.name, disk.number, disk.holders),
+                                  *((p.name, p.number, p.holders) for p in disk.parts)]:
+        for where in dict.fromkeys(w for n, w in mounted if n == number):
+            why.append(f"{name} is mounted at {where}")
+        if number in swapped:
+            why.append(f"{name} is swap")
+        if holders:
+            why.append(f"{name} is in use by {', '.join(holders)}")
+    return why
+
+
+def gigabytes(size):
+    return f"{size / 1e9:.1f}"      # as it stands on the card
+
+
+def describe(disk):
+    lines = [f"{disk.name}: {disk.what or 'a disk without a name'}", f"  {gigabytes(disk.size)} GB"]
+    lines += [f"  {p.name}  {gigabytes(p.size):>8} GB  {p.label}".rstrip() for p in disk.parts]
+    if not disk.parts:
+        lines.append("  no partitions")
+    return "\n".join(lines)
+
+
+def printable(text):        # names come from the device, and from whoever made the card
+    return "".join(c if c.isprintable() or c == "\n" else "?" for c in text)
+
+
+# ---- The image ---------------------------------------------------------------------------------
+
+@dataclass
+class Partition:
+    kind: bytes
+    first: int
+    last: int
+
+
+@dataclass
+class Table:
+    """The first GPT: its header, its entries as bytes, and the partitions."""
+    header: bytes
+    entries: bytes
+    other: int
+    parts: list
+
+
+def read_table(fd):
+    head = os.pread(fd, SECTOR, SECTOR)
+    if len(head) != SECTOR or head[:8] != b"EFI PART" or struct.unpack_from("<I", head, 12)[0] != 92:
+        raise Refused("no partition table")
+    if zlib.crc32(head[:16] + bytes(4) + head[20:92]) != struct.unpack_from("<I", head, 16)[0]:
+        raise Refused("the partition table's checksum is wrong")
+    other = struct.unpack_from("<Q", head, 32)[0]
+    at, count, size, crc = struct.unpack_from("<QIII", head, 72)
+    if (at, count, size) != (2, 128, 128):
+        raise Refused("a partition table of another shape")
+    entries = os.pread(fd, TABLE * SECTOR, 2 * SECTOR)
+    if zlib.crc32(entries) != crc:
+        raise Refused("the partition table's entries have a wrong checksum")
+    parts = []
+    for i in range(0, len(entries), 128):
+        if any(entries[i:i + 16]):
+            parts.append(Partition(entries[i:i + 16], *struct.unpack_from("<QQ", entries, i + 32)))
+    return Table(head, entries, other, parts)
+
+
+def read_image(fd):
+    """The image's table, after a look at whether this is a card's image at all."""
+    size = os.fstat(fd).st_size
+    t = read_table(fd)
+    end = FIRST
+    for p in t.parts:
+        if p.first != end or p.last < p.first:
+            raise Refused("not an image of `mkimage card`: its partitions do not follow each other")
+        end = p.last + 1
+    if not 1 <= len(t.parts) <= 2 or size != (t.other + 1) * SECTOR or end + TABLE + 1 > t.other + 1:
+        raise Refused("not an image of `mkimage card`, or not all of it")
+    return t
+
+
+# ---- Writing -----------------------------------------------------------------------------------
+
+@dataclass
+class Target:
+    """The open device; in the tests, a plain file."""
+    fd: int
+    size: int
+    block: bool = True
+
+    def write(self, data, at):
+        data = memoryview(data)
+        while data:
+            n = os.pwrite(self.fd, data, at)
+            data, at = data[n:], at + n
+
+    def zero(self, at, length):
+        if self.block:
+            fcntl.ioctl(self.fd, BLKZEROOUT, struct.pack("QQ", at, length))
+            return
+        for o in range(0, length, MIB):
+            self.write(bytes(min(MIB, length - o)), at + o)
+
+    def settle(self):
+        """All that was written is on the card, and what is read next comes from there."""
+        os.fsync(self.fd)
+        if self.block:
+            fcntl.ioctl(self.fd, BLKFLSBUF, 0)
+        os.posix_fadvise(self.fd, 0, 0, os.POSIX_FADV_DONTNEED)
+
+
+def pieces(start, end):
+    for at in range(start, end, MIB):
+        yield at, min(MIB, end - at)
+
+
+def data_runs(fd, start, end):
+    """[(from, to, is data)] of a sparse file, over all of start to end."""
+    at = start
+    while at < end:
+        try:
+            data = min(os.lseek(fd, at, os.SEEK_DATA), end)
+        except OSError as e:
+            if e.errno != errno.ENXIO:
+                raise
+            data = end                          # only a hole is left
+        data = max(at, data // SECTOR * SECTOR)
+        if data > at:
+            yield at, data, False
+        if data == end:
+            return
+        hole = min(-(-os.lseek(fd, data, os.SEEK_HOLE) // SECTOR) * SECTOR, end)
+        yield data, hole, True
+        at = hole
+
+
+def everything(fd, start, end):
+    """For the boot partition: its holes are parts of the FATs, and what the card had there would
+    be read as files."""
+    yield start, end, True
+
+
+def tables(image, table, size):
+    """{place: bytes}: the MBR and both partition tables for a card of `size` bytes."""
+    sectors = size // SECTOR
+    last = sectors - 1
+
+    def header(here, other, entries):
+        h = bytearray(table.header)
+        struct.pack_into("<QQ", h, 24, here, other)
+        struct.pack_into("<Q", h, 48, last - TABLE - 1)     # the last sector for partitions
+        struct.pack_into("<Q", h, 72, entries)
+        struct.pack_into("<I", h, 16, 0)
+        struct.pack_into("<I", h, 16, zlib.crc32(h[:92]))
+        return bytes(h)
+
+    mbr = bytearray(os.pread(image, SECTOR, 0))
+    struct.pack_into("<I", mbr, 446 + 12, min(last, 0xFFFFFFFF))
+    first = bytearray(os.pread(image, FIRST * SECTOR, 0))
+    first[:SECTOR] = mbr
+    first[SECTOR:2 * SECTOR] = header(1, last, 2)
+    second = table.entries + header(last, 1, last - TABLE)
+    return {0: bytes(first), (last - TABLE) * SECTOR: second}
+
+
+def write_card(image, table, target, keep_root, progress):
+    """Writes, and reads back. `target` was checked: it is large enough, and nobody uses it."""
+    boot = table.parts[0]
+    start, end = boot.first * SECTOR, (boot.last + 1) * SECTOR
+    runs = list(everything(image, start, end))
+    ends = {}
+    if keep_root:
+        on_card = read_table(target.fd)
+        if not on_card.parts or on_card.parts[0] != boot:
+            raise Refused("--keep-root: the card's first partition is not the image's")
+    else:
+        ends = tables(image, table, target.size)
+        for p in table.parts[1:]:
+            runs += data_runs(image, p.first * SECTOR, (p.last + 1) * SECTOR)
+        # Until all else is there the card has no table, so half a card does not look like one.
+        target.zero(0, FIRST * SECTOR)
+        target.zero(target.size // MIB * MIB - MIB, target.size - (target.size // MIB * MIB - MIB))
+    total = 2 * sum(b - a for a, b, is_data in runs if is_data) or 1
+    done = 0
+    for a, b, is_data in runs:
+        if not is_data:
+            target.zero(a, b - a)
+            continue
+        for at, n in pieces(a, b):
+            target.write(os.pread(image, n, at), at)
+            done += n
+            progress("writing", done / total)
+        # So that the progress is the card's and not the memory's.
+        os.fsync(target.fd)
+    target.settle()
+    for at, data in ends.items():
+        target.write(data, at)
+    target.settle()
+    for a, b, is_data in runs:
+        for at, n in pieces(a, b) if is_data else ():
+            if os.pread(target.fd, n, at) != os.pread(image, n, at):
+                raise Refused(f"what was read back differs, near byte {at}: the card is bad")
+            done += n
+            progress("reading back", done / total)
+    for at, data in ends.items():
+        if os.pread(target.fd, len(data), at) != data:
+            raise Refused(f"what was read back differs, at byte {at}: the card is bad")
+
+
+# ---- The command -------------------------------------------------------------------------------
+
+def check(fd, path, needed, large):
+    """The Disk behind the open device, or Refused with every reason."""
+    s = os.fstat(fd)
+    if not stat.S_ISBLK(s.st_mode):
+        raise Refused(f"{path} is not a disk")
+    size = struct.unpack("Q", fcntl.ioctl(fd, BLKGETSIZE64, bytes(8)))[0]
+    disk = look(f"{os.major(s.st_rdev)}:{os.minor(s.st_rdev)}", size)
+    why = refusals(disk, needed, large, mounts(Path("/proc/self/mountinfo").read_text()),
+                   swaps(Path("/proc/swaps").read_text()))
+    if why:
+        raise Refused(printable("\n".join(why)))
+    return disk
+
+
+def open_device(path):
+    try:
+        if not stat.S_ISBLK(os.stat(path).st_mode):
+            raise Refused(f"{path} is not a disk")
+        # Without O_CREAT, O_EXCL is the kernel's: no for a disk that something uses.
+        return os.open(path, os.O_RDWR | os.O_EXCL | os.O_CLOEXEC)
+    except PermissionError:
+        raise Refused(f"{path}: not allowed; run this with sudo")
+    except OSError as e:
+        if e.errno not in (errno.EBUSY, errno.EROFS, errno.ENOMEDIUM):
+            raise
+        reason = e.strerror
+    # /sys may say more: who uses it, the switch on the card, no card.
+    number = number_of(path)
+    disk = look(number, int(_text(Path("/sys/dev/block") / number / "size") or 0) * 512)
+    why = refusals(disk, 0, True, mounts(Path("/proc/self/mountinfo").read_text()),
+                   swaps(Path("/proc/swaps").read_text()))
+    raise Refused(printable("\n".join(why or [f"{path}: {reason}"])))
+
+
+def ask(text, want):
+    """True if the person at the terminal types `want`. Not standard input: `yes |` is no person."""
+    try:
+        with open("/dev/tty", "r+b", buffering=0) as tty:
+            tty.write(text.encode())
+            answer = tty.readline().decode("utf-8", "replace").strip()
+    except OSError:
+        raise Refused("there is no terminal to ask at")
+    return answer.upper().removesuffix("GB").strip() == want
+
+
+def show(what, part):
+    if sys.stdout.isatty():
+        print(f"\r  {what} {part * 100:3.0f} %   ", end="", flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="sd-write")
+    ap.add_argument("image")
+    ap.add_argument("device")
+    ap.add_argument("--large", action="store_true", help="a card of more than 256 GiB, up to 2 TiB")
+    ap.add_argument("--keep-root", action="store_true", help="write the boot partition and nothing else")
+    a = ap.parse_args()
+    begun = False
+    try:
+        image = os.open(a.image, os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            table = read_image(image)
+        except Refused as e:
+            raise Refused(f"{a.image}: {e}")
+        needed = (table.parts[0].last + 1 if a.keep_root else table.other + 1) * SECTOR
+        fd = open_device(a.device)
+        disk = check(fd, a.device, needed, a.large)
+        if a.keep_root:
+            what = "its boot partition will be written anew; the rest stays"
+        else:
+            what = "ALL that is on it will be lost"
+        size = gigabytes(disk.size)
+        print(printable(describe(disk)))
+        if not ask(f"{what}.\nType the card's size in GB, as shown, to go on: ", size):
+            raise Refused("that is not its size; nothing was written")
+        if check(fd, a.device, needed, a.large) != disk:
+            raise Refused("the device has changed meanwhile; nothing was written")
+        begun = True
+        write_card(image, table, Target(fd, disk.size), a.keep_root, show)
+        try:
+            fcntl.ioctl(fd, BLKRRPART)              # this machine sees the new partitions
+        except OSError:
+            pass                                    # it does when the card is put in again
+        os.close(fd)
+        print("\nWritten and read back. The card can be taken out.")
+        return 0
+    except Refused as e:
+        for line in str(e).splitlines():
+            print(f"sd-write: {line}", file=sys.stderr)
+    except OSError as e:
+        print(f"\nsd-write: {e}", file=sys.stderr)
+    except KeyboardInterrupt:
+        print("\nsd-write: stopped", file=sys.stderr)
+    if begun:
+        print("sd-write: the card is not finished: write it again", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

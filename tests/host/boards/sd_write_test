@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# LLD-12.3 §8.1, `sd-write.refuses` and `sd-write.writes`. The refusals: from texts of /sys and the mount
+# table, recorded on a machine with a USB reader's card, a Windows disk of 250 GB inside it, and
+# btrfs. The write path: over a plain file full of 0xFF, read back by mkimage's own reader. The
+# tool has no option for a plain file; the tests call its functions.
+#
+#   sd_write_test --mkimage <exe> --workdir <dir> [--control mounted|holes]
+import argparse
+import importlib.machinery
+import importlib.util
+import os
+import random
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent.parent
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("sd_write", str(ROOT / "tools/sd-write"))
+sd = importlib.util.module_from_spec(importlib.util.spec_from_loader("sd_write", loader))
+sys.modules["sd_write"] = sd
+loader.exec_module(sd)
+
+MIB = 1 << 20
+MKIMAGE = WORK = None
+NEEDED = 258 * MIB
+
+# btrfs: the third field is no device's number; what was mounted is a name.
+MOUNTINFO = r"""
+66 1 0:35 /root / rw,relatime shared:1 - btrfs /dev/nvme1n1p3 rw,seclabel,subvol=/root
+70 66 259:4 / /boot/efi rw,relatime shared:35 - vfat /dev/nvme1n1p1 rw,fmask=0077
+71 66 0:24 / /proc rw,nosuid shared:14 - proc proc rw
+80 66 8:17 / /run/media/someone/KAOS\040BOOT rw,nosuid shared:90 - vfat /dev/sdb1 rw
+""".lstrip()
+SWAPS = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n/dev/zram0 partition\t8388604\t\t0\t\t100\n"
+NUMBERS = {"/dev/nvme1n1p3": "259:6", "/dev/nvme1n1p1": "259:4", "/dev/sdb1": "8:17", "/dev/zram0": "251:0"}
+
+
+def machine(root):
+    """A /sys with a reader's card, an internal disk, a card slot, an eMMC, and zram."""
+    def disk(name, number, size, device, removable, texts, parts=(), ro=0, holders=()):
+        d = root / device / "block" / name
+        for sub in ("holders", *(f"{p[0]}/holders" for p in parts)):
+            (d / sub).mkdir(parents=True)
+        for h in holders:
+            (d / parts[0][0] / "holders" / h).mkdir()
+        files = {"dev": number, "size": size // 512, "removable": removable, "ro": ro}
+        for n, v in files.items():
+            (d / n).write_text(f"{v}\n")
+        for n, v in texts.items():
+            (root / device / n).write_text(v)
+        (d / "device").symlink_to(root / device)
+        links = [(number, d)]
+        for i, (p, pn, ps, label) in enumerate(parts, 1):
+            for n, v in {"dev": pn, "size": ps // 512, "partition": i,
+                         "uevent": f"DEVTYPE=partition\nPARTNAME={label}"}.items():
+                (d / p / n).write_text(f"{v}\n")
+            links.append((pn, d / p))
+        for n, to in links:
+            (root / "dev/block" / n).symlink_to(to)
+
+    (root / "dev/block").mkdir(parents=True)
+    disk("sdb", "8:16", 31914983424, "devices/usb1/1-2/host6/6:0:0:0", 1,
+         {"vendor": "Generic \n", "model": "MassStorageClass\n"}, [("sdb1", "8:17", 256 * MIB, "KaOS boot")])
+    for n, v in {"idVendor": "05e3", "product": "USB3.0 Card Reader", "serial": "000000001538"}.items():
+        (root / "devices/usb1/1-2" / n).write_text(v + "\n")
+    disk("sda", "8:0", 250059350016, "devices/ata3/2:0:0:0", 0, {"vendor": "ATA     ", "model": "Samsung SSD 840"},
+         [("sda1", "8:1", 104857600, "EFI system partition")])
+    disk("mmcblk0", "179:0", 63864569856, "devices/mmc0/mmc0:59b4", 0, {"type": "SD\n", "name": "SN64G\n"})
+    disk("mmcblk1", "179:8", 63864569856, "devices/mmc1/mmc1:0001", 0, {"type": "MMC\n", "name": "BJTD4R\n"})
+    disk("sdc", "8:32", 31914983424, "devices/usb1/1-3/host7/7:0:0:0", 1, {"model": "Reader\n"},
+         [("sdc1", "8:33", 256 * MIB, "")], ro=1, holders=["dm-0"])
+
+
+class Refuses(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sys = WORK / "sys"
+        shutil.rmtree(cls.sys, ignore_errors=True)
+        machine(cls.sys)
+
+    def why(self, number, size=31914983424, large=False, mountinfo="", swaps=""):
+        numbers = lambda name: NUMBERS.get(name, "")    # noqa: E731
+        d = sd.look(number, size, self.sys)
+        return " / ".join(sd.refusals(d, NEEDED, large, sd.mounts(mountinfo, numbers), sd.swaps(swaps, numbers)))
+
+    def test_takes(self):
+        self.assertEqual(self.why("8:16"), "")
+        self.assertEqual(self.why("179:0", 63864569856), "")
+        # Other disks' mounts and swap say nothing against a card.
+        self.assertEqual(self.why("179:0", mountinfo=MOUNTINFO, swaps=SWAPS), "")
+
+    def test_shows(self):
+        text = sd.describe(sd.look("8:16", 31914983424, self.sys))
+        for want in ("Generic MassStorageClass USB3.0 Card Reader 000000001538", "31.9 GB", "KaOS boot"):
+            self.assertIn(want, text)
+
+    def test_internal(self):        # small enough for a card, and full of somebody's Windows
+        self.assertEqual(self.why("8:0", 250059350016), "sda is neither removable nor an SD card")
+        self.assertIn("neither removable", self.why("179:8"))   # eMMC, soldered in
+
+    def test_mounted(self):
+        self.assertEqual(self.why("8:16", mountinfo=MOUNTINFO), "sdb1 is mounted at /run/media/someone/KAOS BOOT")
+        anonymous = MOUNTINFO.replace("8:17", "0:51")           # as btrfs has it
+        self.assertIn("sdb1 is mounted", self.why("8:16", mountinfo=anonymous))
+
+    def test_busy(self):
+        self.assertIn("sdb1 is swap", self.why("8:16", swaps="Filename\n/dev/sdb1 partition 1 0 1\n"))
+        self.assertIn("sdc1 is in use by dm-0", self.why("8:32"))
+        self.assertIn("sdc is read-only", self.why("8:32"))
+
+    def test_partition(self):
+        self.assertIn("sdb1 is a partition", self.why("8:17"))
+
+    def test_sizes(self):
+        self.assertEqual(self.why("8:16", NEEDED), "")
+        self.assertIn("the image needs", self.why("8:16", NEEDED - 512))
+        self.assertIn("no card in sdb", self.why("8:16", 0))
+        self.assertEqual(self.why("8:16", 256 << 30), "")
+        self.assertIn("--large", self.why("8:16", (256 << 30) + 512))
+        self.assertEqual(self.why("8:16", 2 << 40, large=True), "")
+        self.assertIn("more than 2048", self.why("8:16", (2 << 40) + 512, large=True))
+
+    def test_names(self):           # a device's name must not steer the terminal
+        self.assertEqual(sd.printable("a\x1b[2Jb\n"), "a?[2Jb\n")
+
+    def test_plain_file(self):
+        p = WORK / "plain"
+        p.write_bytes(b"x")
+        with self.assertRaisesRegex(sd.Refused, "is not a disk"):
+            sd.open_device(p)
+        self.assertEqual(p.read_bytes(), b"x")
+
+
+class Writes(unittest.TestCase):
+    BOOT = 160 * MIB
+    ROOT = 6 * MIB
+
+    @classmethod
+    def setUpClass(cls):
+        (WORK / "k").write_bytes(random.Random(7).randbytes(300_000))
+        root = bytearray(cls.ROOT)
+        root[:5000] = b"\x11" * 5000            # data, a hole, data that ends inside a sector's block
+        root[4 * MIB:4 * MIB + 700] = b"\x22" * 700
+        (WORK / "root").write_bytes(root)
+        cls.image("one", "k", "root")
+        (WORK / "k2").write_bytes(random.Random(8).randbytes(200_000))
+        cls.image("two", "k2", "root")
+
+    @classmethod
+    def image(cls, name, kernel, root):
+        (WORK / f"{name}.card").write_text(f"card t\nboot {cls.BOOT // MIB}M\nfile kaos/kernel {kernel}\nroot {root}\n")
+        subprocess.run([MKIMAGE, "card", "--recipe", WORK / f"{name}.card", "--root", WORK, "--out", WORK / name],
+                       check=True)
+
+    def card(self, size):
+        """A plain file of `size` bytes, all 0xFF, in a card's place."""
+        p = WORK / "device"
+        with open(p, "wb") as f:
+            for _, n in sd.pieces(0, size):
+                f.write(b"\xff" * n)
+        return p
+
+    def put(self, name, device, keep_root=False):
+        image, fd = os.open(WORK / name, os.O_RDONLY), os.open(device, os.O_RDWR)
+        try:
+            sd.write_card(image, sd.read_image(image), sd.Target(fd, os.fstat(fd).st_size, block=False),
+                          keep_root, lambda *_: None)
+        finally:
+            os.close(image)
+            os.close(fd)
+
+    def verify(self, device):
+        r = subprocess.run([MKIMAGE, "card", "--verify", device], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def root_of(self, device):
+        with open(device, "rb") as f:
+            f.seek(MIB + self.BOOT)
+            return f.read(self.ROOT)
+
+    def test_sizes(self):
+        whole = (WORK / "one").stat().st_size
+        self.assertEqual(whole, self.BOOT + self.ROOT + 2 * MIB)
+        for more in (0, 512, 20 * MIB + 1536):      # the image's size, one sector more, much more
+            with self.subTest(more=more):
+                d = self.card(whole + more)
+                self.put("one", d)
+                self.verify(d)
+                self.assertEqual(self.root_of(d), (WORK / "root").read_bytes())
+                self.assertEqual(d.stat().st_size, whole + more)
+                with open(d, "rb") as f:            # the MBR covers the card
+                    f.seek(446 + 12)
+                    self.assertEqual(int.from_bytes(f.read(4), "little"), (whole + more) // 512 - 1)
+
+    def test_keep_root(self):
+        d = self.card((WORK / "one").stat().st_size + 9 * MIB)
+        self.put("one", d)
+        with open(d, "r+b") as f:                   # the root volume was used since
+            f.seek(MIB + self.BOOT + 3 * MIB)
+            f.write(b"data")
+        root = self.root_of(d)
+        self.put("two", d, keep_root=True)
+        self.verify(d)
+        self.assertEqual(self.root_of(d), root)
+        with open(d, "rb") as f, open(WORK / "two", "rb") as g:
+            f.seek(MIB), g.seek(MIB)
+            self.assertEqual(f.read(4 * MIB), g.read(4 * MIB))
+
+    def test_keep_root_refuses(self):               # a card of something else is not touched
+        d = self.card((WORK / "one").stat().st_size)
+        with self.assertRaisesRegex(sd.Refused, "no partition table"):
+            self.put("one", d, keep_root=True)
+        with open(d, "rb") as f:
+            self.assertTrue(all(f.read(n) == b"\xff" * n for _, n in sd.pieces(0, d.stat().st_size)))
+
+    def test_stopped(self):                         # a card that was not finished has no table
+        d = self.card((WORK / "one").stat().st_size)
+        sd.Target.settle, settle = lambda _: (_ for _ in ()).throw(OSError("pulled out")), sd.Target.settle
+        try:
+            with self.assertRaises(OSError):
+                self.put("one", d)
+        finally:
+            sd.Target.settle = settle
+        fd = os.open(d, os.O_RDONLY)
+        with self.assertRaisesRegex(sd.Refused, "no partition table"):
+            sd.read_table(fd)
+        os.close(fd)
+
+    def test_bad_card(self):                        # it takes the data and gives back something else
+        d = self.card((WORK / "one").stat().st_size)
+        write = sd.Target.write
+
+        def bad(self, data, at):
+            write(self, data, at)
+            if at == 50 * MIB:
+                write(self, b"\x01", at + 12345)
+        sd.Target.write = bad
+        try:
+            with self.assertRaisesRegex(sd.Refused, "the card is bad"):
+                self.put("one", d)
+        finally:
+            sd.Target.write = write
+
+    def test_images(self):                          # other files, and half an image
+        half = WORK / "half"
+        with open(WORK / "one", "rb") as f:
+            half.write_bytes(f.read(3 * MIB))
+        for p, why in ((WORK / "k", "no partition table"), (half, "not all of it")):
+            fd = os.open(p, os.O_RDONLY)
+            with self.assertRaisesRegex(sd.Refused, why):
+                sd.read_image(fd)
+            os.close(fd)
+
+
+def main():
+    global MKIMAGE, WORK
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mkimage", required=True)
+    ap.add_argument("--workdir", required=True, type=Path)
+    ap.add_argument("--control", choices=("mounted", "holes"))
+    a = ap.parse_args()
+    MKIMAGE, WORK = a.mkimage, a.workdir.resolve()
+    shutil.rmtree(WORK, ignore_errors=True)
+    WORK.mkdir(parents=True)
+    names = None
+    if a.control == "mounted":                      # only the whole disk is looked for
+        refusals = sd.refusals
+        sd.refusals = lambda disk, needed, large, mounted, swapped: refusals(
+            disk, needed, large, [m for m in mounted if m[0] == disk.number], swapped)
+        names = ["Refuses.test_mounted"]
+    elif a.control == "holes":                      # the boot partition's holes are left out
+        sd.everything = lambda fd, start, end: (r for r in sd.data_runs(fd, start, end) if r[2])
+        names = ["Writes.test_sizes"]
+    suite = unittest.defaultTestLoader.loadTestsFromNames(names or ["Refuses", "Writes"], sys.modules[__name__])
+    ok = unittest.TextTestRunner(stream=sys.stdout).run(suite).wasSuccessful()
+    shutil.rmtree(WORK, ignore_errors=True)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
