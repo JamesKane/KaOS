@@ -189,7 +189,8 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | P2.llds.tools | LLDs Accepted: the Clang and LLD port (10.5), libsys-host (12.2) | M | P0.exit | Charter §6, HLD-10, HLD-12 |
-| [ ] | P2.llds.start | LLDs Accepted: the HLD-03 set (startup block, `init`, loader protocol, registrar, policy, priorities, crash report) | L | P0.exit | Charter §6, HLD-03 |
+| [x] | P2.llds.load | LLDs Accepted: the startup block (03.1), the loader service (03.3) | M | P0.exit | Charter §6, HLD-03 |
+| [ ] | P2.llds.start | LLDs Accepted: the rest of the HLD-03 set (`init`, registrar, policy, priorities, crash report) | L | P2.llds.load | Charter §6, HLD-03 |
 | [ ] | P2.llds.boards | LLDs Accepted: SD images (12.3), the board harness (12.4) | M | P0.exit | Charter §6, HLD-12 |
 | [ ] | P2.llds.drivers | LLDs Accepted: the HLD-05 set for P2 | L | P0.exit | Charter §6, HLD-05 |
 | [ ] | P2.llds.messaging | LLDs Accepted: the HLD-04 set but the transport; the C++ ABI (11.1) | L | P0.exit | Charter §6, HLD-04, HLD-11 |
@@ -197,7 +198,7 @@ ticked.
 | [ ] | P2.llds.storage | LLDs Accepted: the HLD-06 set, 12.5 | L | P0.exit | Charter §6, HLD-06 |
 | [ ] | P2.llds.libroot | LLDs Accepted: libroot (10.1 to 10.4) | L | P0.exit | Charter §6, HLD-10 |
 | [ ] | P2.m1 | Spike M-1 on the RV2: the libbe transport's measurement plan | M | P2.k1, M8.done | HLD-04 |
-| [ ] | P2.toolchain | The `riscv64-unknown-kaos` toolchain, stages 0–1: the triple, crt, the `llvm-kaos`, `sysroot` and `system` sub-builds, `runtime_loader` | XL | P2.llds.tools | HLD-10, HLD-12, LLD-10.5 |
+| [ ] | P2.toolchain | The `riscv64-unknown-kaos` toolchain, stages 0–1: the triple, crt, the `llvm-kaos`, `sysroot` and `system` sub-builds, `runtime_loader` | XL | P2.llds.tools, P2.llds.load | HLD-10, HLD-12, LLD-10.5 |
 | [ ] | P2.hw | Hardware objects' P2 half: spec, division, `Part`, `DMA_DIRECT` with `K.49` and quarantine, `Supply`, `LINE_MASK`/`MODERATE` | L | P1.exit, P2.spikes | LLD-02.6, HLD-02 §4.1 |
 | [ ] | P2.reach | `Contiguous` with reach, the contiguous pool, `WITHIN_REACH`, the attribute pool (`WC`, `Uncached`) | M | P1.exit | LLD-02.4 |
 | [ ] | P2.memops | `mem SCAN`, `DISCARD`, `SUPPLY` with `MOVE`, `sv::clear_ad` | M | P1.exit | HLD-02 §4.3, LLD-02.4 |
@@ -209,7 +210,7 @@ ticked.
 | [ ] | P2.s5 | S5 clone: host model with the two-domain and shrink additions | M | M6.done | HLD-02 §7.1; LLD-02.4 §8.2 M-1 to M-4 |
 | [ ] | P2.clone | `mem_clone_cow` | M | P2.s5, M9.streams | LLD-02.4 |
 | [ ] | P2.spikes | S6, S8, S9 host legs | M | M9.done, M10.done | HLD-02 §7.1 |
-| [ ] | P2.libsys | libsys-host: servers run on the host | L | P2.llds.tools, M8.done, M6.done, M7.done, M10.done, M11.done | LLD-12.2 |
+| [ ] | P2.libsys | libsys-host: servers run on the host | L | P2.llds.tools, P2.llds.load, M8.done, M6.done, M7.done, M10.done, M11.done | LLD-12.2 |
 | [ ] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds.start, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
 | [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.m1, P2.toolchain | HLD-04 |
 | [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
@@ -395,3 +396,5 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-100 | closed | M8.signals | A domain's `ENDED` posted to its registrations when it is reaped (LLD-02.9 §4.1); until then a watcher gets only `DEAD`, at the record's end | M11.death |
 | D-101 | open | M5.sched | Stealing: an idle core takes a thread from the longest queue (LLD-02.5 §4.7, Q-LLD-02.5.3) | P2.deadline |
 | D-102 | open | P2.llds.tools | HLD-03 §4.4.2's namespace table has no `/apps` row: may a confined application see the other installed applications? (the owner's choice) | P2.llds.start |
+| D-103 | open | P2.llds.load | What the loader needs of LLD-06.2 (Q-LLD-03.3.2): `REDEEM` by a badge's koid, `data_version`, `UNSTABLE`, the `vfs` handing the loader its sessions, `EXECUTE` | P2.llds.storage |
+| D-104 | open | P2.llds.load | Measure the launch time and BLAKE3 on the RV2 (Q-LLD-03.1.2, Q-LLD-03.3.3, Q-LLD-03.3.5) | P2.serial |

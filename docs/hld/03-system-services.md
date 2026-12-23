@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-03 — Processes, Security and System Services
 
-> **Status:** Accepted (2026-12-21); paths follow HLD-10-D7 since 2026-12-22. **Implements:** G-1, G-3, G-4, KD-1, KD-7, KD-8,
+> **Status:** Accepted (2026-12-21); paths follow HLD-10-D7, launch and
+> loading follow LLD-03.1 and LLD-03.3 since 2026-12-22. **Implements:** G-1, G-3, G-4, KD-1, KD-7, KD-8,
 > KD-12, KD-13, KD-16. **Depends on:** [00-charter](../00-charter.md),
 > [01-architecture](../01-architecture.md) §3, §4, §8, [HLD-02](02-kernel.md).
 > **Used by:** HLD-04 to HLD-11.
@@ -142,12 +143,16 @@ could write and run arbitrary code, and `W^X` would protect nothing. So (HLD-03-
 
 - One **loader** service holds `MINT_EXEC`. Given a file capability for an ELF image, it
   checks the image (ELF64, RV64, the KaOS ABI note, the floor ISA of KD-2 or a declared
-  extension the machine has), makes one `Exec` `Memory` per text segment, writes it,
+  extension the machine has), makes one `Exec` `Memory` for its text, writes it,
   attenuates the handle to `MAP_READ | MAP_EXEC`, and returns it.
-- It **caches** text by (volume, inode, change time): every team that loads `libbe.so`
+- **Only a file held with the `EXECUTE` right** ([HLD-06](06-storage.md) §4.5) is loaded. A
+  confined application gets that right nowhere it can write (§4.4.2), so it cannot run code
+  it wrote itself ([LLD-03.3](../lld/03.3-loader-service.md) §4.1).
+- It **caches** text by (volume, inode, data version) and by content: every team that loads `libbe.so`
   maps the same frames. On a 2 GiB board this is the difference between one copy of the
   kits and forty.
-- **Data segments** are not the loader's: the team's runtime_loader copies them into its
+- **Data segments**: the loader returns their contents read-only, from the same reading of the
+  file as the text. The team's runtime_loader copies them into its
   own writable memory and relocates them there. Text is position independent and never
   relocated (the RV64 psABI forbids text relocations in PIE).
 - A program whose manifest declares `jit` (a JavaScript engine, an emulator) is given
@@ -162,7 +167,7 @@ loader.
 
 The launcher installs a **startup capability table** with `cap_copy` into the new
 domain (Athanor 01 §1) and describes it in the **startup block**, a read-only `Memory`
-mapped at a fixed address and passed in `a0` to the first thread:
+whose address is passed in `a0` to the first thread ([LLD-03.1](../lld/03.1-startup-block.md)):
 
 | Slot | Capability | Present |
 |---|---|---|
@@ -172,7 +177,9 @@ mapped at a fixed address and passed in `a0` to the first thread:
 | 3 | `syslog_daemon` (a badge) | Always |
 | 4 | The team's namespace (§4.4.2), as a `vfs` session badge | Always |
 | 5 | A service-lookup badge on the registrar (§4.6) | Always |
-| 6 … | Capabilities the manifest asked for and policy granted; capabilities the parent passed explicitly (`posix_spawn` file actions, a pipe, a terminal) | As granted |
+| 6–11 | Its first `Thread` and `Sched_Context`; its executable (text, image, file); the boot image for boot services | LLD-03.1 §3.3 |
+| 12–15 | Reserved | — |
+| 16 … | Capabilities the manifest asked for and policy granted; capabilities the parent passed explicitly (`posix_spawn` file actions, a pipe, a terminal) | As granted |
 
 The startup block also carries `argv`, `envp`, the team's signature and launch flags,
 and a table naming each slot (`"registrar"`, `"namespace"`, `"fd:0"`, …). libroot reads it
@@ -190,10 +197,14 @@ owns resolution). The registrar builds a namespace per launch:
 | `/system` | Read-only | Read-only |
 | `/home/config/settings/<signature>` | Read-write, created on demand | — (covered by `/home`) |
 | `/home/config/cache/<signature>` | Read-write | — |
+| `/home/config/lib`, `/home/config/add-ons` | Read-only | — (covered by `/home`) |
 | `/home` | Absent | Read-write |
 | Files the user opened with it | Each file alone, by powerbox or by `B_REFS_RECEIVED` | — |
 | `/dev` | Absent; devices through their servers | The terminal's devices only |
 | `/tmp` | A private directory per team | The user's shared `/tmp` |
+
+**`EXECUTE`** goes with the read-only mounts, and for a trusted tool with `/home` and `/tmp` as well.
+A confined application's settings, cache and `/tmp`, and files the user opened with it, are without it.
 
 The layout is [HLD-10](10-posix-and-toolchain.md) §4.9's (HLD-10-D7), without BeOS's `/boot`
 prefix. Code that asks `find_directory()` for its settings directory works unchanged; code with a
@@ -288,18 +299,19 @@ leaves the roster even if it never said goodbye.
 BRoster::Launch(signature or ref, message or argv)
   1. kit -> registrar (launch looper):   LAUNCH { app, args, refs }
   2. registrar: resolve signature to an executable through the MIME database
-  3. registrar: read the manifest (loader reads the resources section)
+  3. registrar -> loader: LOAD the executable: its text, data, digest and resources, from one
+         reading; read the manifest in the resources
   4. registrar: single or exclusive launch? an instance already running?
          yes -> send B_ARGV_RECEIVED / B_REFS_RECEIVED to it, reply with its team
-  5. registrar: policy check; ask the user if an entry says ask
+  5. registrar: policy check on that digest; ask the user if an entry says ask
   6. registrar -> init (domain factory):  CREATE_DOMAIN { budget, authorities }
          init -> registrar:              Domain handle (MANAGE, KILL, INSPECT)
-  7. registrar -> loader:                 text Memory for the executable and its libraries
+  7. registrar -> loader, vfs:            sessions for the new team
   8. registrar: install the startup capability table (cap_copy into the domain);
                 write and map the startup block; map runtime_loader's text;
                 create the first thread at runtime_loader's entry; fault_bind to debug_server
   9. registrar: thread_start; record the team as "launching"
- 10. runtime_loader (in the new team): map the executable and libraries, copy and
+ 10. runtime_loader (in the new team): load the libraries, map all, copy and
      relocate data, run initialisers, call main()
  11. BApplication constructor -> registrar: REGISTER { signature, messenger }
      (HLD-04 §4.10); registrar marks the team "running" and delivers queued arguments
@@ -593,7 +605,7 @@ built, efficiency hints (§4.7) are how background work reaches them.
 | # | Question |
 |---|---|
 | Q-03.1 | Does the domain factory in `init` become a bottleneck at launch storms (session start)? It is one call per launch; measure on the RV2 |
-| Q-03.2 | Should text sharing by the loader be keyed by content hash rather than inode, to share across volumes and to let the policy key and the cache key be one? |
+| Q-03.2 | Should text sharing be keyed by content hash rather than inode? **Answered** ([LLD-03.3](../lld/03.3-loader-service.md) §4.3): by both; policy keeps the digest of the whole file |
 | Q-03.3 | What does a confined application see for `/home/Desktop` and drag-and-drop to the Desktop? Tracker owns the Desktop; a drop grants a capability, but saving to the Desktop needs the powerbox |
 | Q-03.4 | Multiple user profiles (NG-4 says later): which parts of the registrar's state are per profile? Keep them under `/home` so the answer is "all of it" |
 | Q-03.5 | Is a shared `Timeshare` context per level per team fair enough against a team that uses several levels? |

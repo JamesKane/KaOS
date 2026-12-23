@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-06 — Storage
 
-> **Status:** Accepted, version 2 (2026-12-21); paths follow HLD-10-D7 since 2026-12-22. Version 2 adds fragmentation, case-blind
+> **Status:** Accepted, version 2 (2026-12-21); paths follow HLD-10-D7, and
+> `EXECUTE` added, 2026-12-22. Version 2 adds fragmentation, case-blind
 > queries and copies that would lose attributes (R-06.13 to R-06.15, HLD-06-D14 to D16).
 > **Implements:** G-1, G-5, G-7; KD-7, KD-8, KD-9,
 > KD-12, KD-14, KD-16. **Depends on:** [01-architecture](../01-architecture.md),
@@ -201,8 +202,9 @@ teams, not with files, which matters because an endpoint holds a bounded number 
 badge values (256 in Athanor's build).
 
 **Rights on a fid.** `READ`, `WRITE`, `APPEND_ONLY`, `CREATE`, `DELETE`, `RENAME`,
-`READ_ATTR`, `WRITE_ATTR`, `QUERY`, `WATCH`, `EXPORT`. They only shrink, as capability
-rights do.
+`READ_ATTR`, `WRITE_ATTR`, `QUERY`, `WATCH`, `EXPORT`, `EXECUTE`. They only shrink, as capability
+rights do. `EXECUTE` lets the loader make the file's text executable
+([LLD-03.3](../lld/03.3-loader-service.md) §4.1).
 
 **The floor.** A directory fid granted to a client confines it: walking `..` above the
 directory the capability was granted for is refused, and an absolute symbolic link is
@@ -214,7 +216,8 @@ To pass one (a `BMessage` carrying an `entry_ref`, the powerbox handing a chosen
 application) the holder asks its fs server to **export** the fid: the server mints a
 `Badge` whose value names the node, the rights and the floor, and the holder sends that
 handle ([HLD-04](04-messaging.md) carries it in the message). The receiver **redeems** it
-in its own session for a fid. A badge's last close tells the server to forget the export
+in its own session for a fid. The server recognises the badge by its koid, among those it
+minted; a receiver never calls a badge it was sent. A badge's last close tells the server to forget the export
 (Athanor 03 §2).
 
 **`entry_ref` and `node_ref` become identifiers.** They keep their BeBook fields for
