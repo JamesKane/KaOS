@@ -32,3 +32,21 @@ target_compile_definitions(ipc31 PRIVATE KAOS_IPC_ONE_SHORT=1)
 target_link_libraries(ipc31 PRIVATE p1_rt)
 target_link_options(ipc31 PRIVATE -Wl,--no-undefined -Wl,-z,separate-code -Wl,-z,norelro)
 set_target_properties(ipc31 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/files)
+
+# The litmus runner (LLD-01.3 §8.2), its code made from tests/litmus/*.litmus; and its control, the
+# same without a fence.
+file(GLOB litmus CONFIGURE_DEPENDS ${KAOS_SRC}/tests/litmus/*.litmus)
+set(runner ${KAOS_SRC}/tests/litmus/runner)
+foreach(t IN ITEMS "litmus;" "litmus-nofence;--no-fences")
+  list(GET t 0 name)
+  list(GET t 1 option)
+  add_custom_command(OUTPUT ${name}.S
+    COMMAND ${Python3_EXECUTABLE} ${runner}/generate.py ${option} ${name}.S ${litmus}
+    DEPENDS ${runner}/generate.py ${litmus} ${KAOS_SRC}/tests/litmus/EXPECTED VERBATIM COMMAND_EXPAND_LISTS)
+  add_executable(${name} start.S ${runner}/litmus.cpp ${CMAKE_CURRENT_BINARY_DIR}/${name}.S)
+  target_compile_definitions(${name} PRIVATE KAOS_LITMUS_RUNS=10000000)
+  target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(${name} PRIVATE p1_rt)
+  target_link_options(${name} PRIVATE -Wl,--no-undefined -Wl,-z,separate-code -Wl,-z,norelro)
+  set_target_properties(${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/files)
+endforeach()

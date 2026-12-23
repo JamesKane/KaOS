@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The litmus runner (LLD-01.3 §8.2): every tests/litmus/*.litmus on each pair of harts, 10^7 times. An
+# outcome that EXPECTED forbids is a failure; which of the allowed ones are seen is for
+# tests/litmus/RESULTS.md. The control's programs have no fences.
+configs   virt-plic-4 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/litmus.manifest
+cmdline   kaos.test.only=init
+timeout   120
+expect    ^litmus: MP\+rel\+acq runs=[0-9]+ seen=0 forbidden$
+expect    ^litmus: tests=9 harts=${harts} cores=${harts} apart=[0-9/]+ selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   no-fences bootfs tests/qemu/manifests/litmus-nofence.manifest because ^litmus: wrong: a forbidden outcome$
