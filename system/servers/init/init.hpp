@@ -122,6 +122,7 @@ class Init
 	uint32_t loader_ = kNone, syslog_ = kNone, vfs_ = kNone, debug_ = kNone, registrar_ = kNone;
 	uint64_t boot_id_[2]{};
 	bool safe_ = false, panic_reset_ = false, reset_ = false;
+	bool off_is_reset_ = false; // kaos.off=reset (§4.8)
 	bool can_reset_ = false, can_turn_off_ = false;
 	kaos_handle_t trap_ = 0;
 

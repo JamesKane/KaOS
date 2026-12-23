@@ -201,6 +201,9 @@ void Init::read_command_line()
 			const kstd::StrView line{reinterpret_cast<const char*>(args.data), args.len - 1};
 			safe_ = word_in(line, "kaos.safe=1");
 			panic_reset_ = word_in(line, "kaos.panic.reset=1");
+#ifndef KAOS_INIT_FLAW_OFF_WORD
+			off_is_reset_ = word_in(line, "kaos.off=reset");
+#endif
 		}
 	}
 	if (at != 0) {
@@ -270,8 +273,11 @@ void Init::supervise()
 		}
 		if (const uint32_t s = __atomic_exchange_n(&shutdown_, 0, __ATOMIC_ACQ_REL);
 		    s != 0 && supervisor_.phase() != Phase::Down && supervisor_.phase() != Phase::Over) {
-			reset_ = s - 1 == KAOS_INIT_REBOOT;
-			Line() << (reset_ ? "the system restarts" : "the system turns off");
+			const bool off = s - 1 != KAOS_INIT_REBOOT;
+			reset_ = !off || off_is_reset_;
+			Line() << (!reset_ ? "the system turns off"
+			           : off   ? "the system restarts: kaos.off=reset"
+			                   : "the system restarts");
 			supervisor_.shutdown(reset_);
 		}
 		supervisor_.run();

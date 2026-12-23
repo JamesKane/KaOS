@@ -3,9 +3,25 @@
 //
 // `init` on the real kernel core (LLD-03.2 §8), with service tables of its own. The services are
 // programs/service.cpp and the servers themselves.
+#include "../host/support/fdt_builder.hpp"
 #include "init_boot.hpp"
 
 using namespace kaos::hosttest;
+
+namespace {
+
+Options command_line(const char* words)
+{
+	kaos::test::FdtBuilder b;
+	b.begin("").u32s("#address-cells", {2}).u32s("#size-cells", {2});
+	b.begin("chosen").str("bootargs", {words}).end();
+	b.end();
+	Options o;
+	o.devicetree = b.finish();
+	return o;
+}
+
+} // namespace
 
 KTEST_CASE(init, services)
 {
@@ -78,6 +94,35 @@ KTEST_CASE(init, power)
 	       program("init", "no-probe"), /*no_reset=*/true);
 	b.wait_log("safe to turn off");
 	CHECK(b.log().find("control 65") != std::string::npos); // STOP | RESET
+	CHECK(b.kernel().resets.empty());
+	CHECK(fine(b));
+}
+KTEST_CASE(init, off_is_reset)
+{
+	// kaos.off=reset: a board under test comes back (LLD-12.4 §4.4). Only the whole word counts.
+	const std::string registrar =
+	    service("registrar", "ready run=turn-off wait", "\tpolicy restart\n");
+	struct Case {
+		const char* words;
+		uint32_t done;
+	};
+	for (const Case& c : {Case{"kaos.console=uart kaos.off=reset kaos.sd.uhs=0", 1},
+	                      Case{"kaos.off=resets xkaos.off=reset kaos.off=", 0}}) {
+		Boot b(registrar, program("init", "off-word"), false, {}, command_line(c.words));
+		b.wait_log("safe to turn off");
+		CHECK_MSG(b.kernel().resets == std::vector<uint32_t>{c.done}, c.words);
+		CHECK(fine(b));
+	}
+}
+KTEST_CASE(init, off_by_driver)
+{
+	// The same on a board whose reset is a driver's, as the RV2's: STOP | RESET, not POWER_OFF.
+	Boot b(service("device_manager", "ready run=control nap=5", "\tpolicy critical\n") +
+	           service("registrar", "ready run=turn-off wait",
+	                   "\tpolicy restart\n\tneeds device_manager\n"),
+	       {}, /*no_reset=*/true, {}, command_line("kaos.off=reset"));
+	b.wait_log("safe to turn off");
+	CHECK(b.log().find("control 65") != std::string::npos);
 	CHECK(b.kernel().resets.empty());
 	CHECK(fine(b));
 }

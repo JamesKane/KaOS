@@ -104,6 +104,7 @@ foreach(c IN ITEMS
     "init|stand-in|KAOS_INIT_FLAW_NO_STAND_IN|init|stand_in"
     "init|authorities|KAOS_INIT_FLAW_AUTHORITIES|init|factory"
     "init|no-probe|KAOS_INIT_FLAW_NO_PROBE|init|power"
+    "init|off-word|KAOS_INIT_FLAW_OFF_WORD|init|off_is_reset"
     "init|stop-order|KAOS_INIT_FLAW_STOP_ORDER|init|shutdown"
     "service|grant|KAOS_LAUNCH_FLAW_GRANT|launch|rights"
     "service|record|KAOS_LAUNCH_FLAW_RECORD|launch|rights"

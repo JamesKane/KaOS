@@ -222,10 +222,11 @@ ticked.
 | [ ] | P2.defrag | KFS's online defragmenter, with the ageing test | M | P2.storage | LLD-06.4, HLD-06-D14 |
 | [ ] | P2.attrarchive | The lossy-copy check, the pax attribute archive, the warnings in `cp` and `mv` | M | P2.storage, P2.shell | LLD-06.9, HLD-06-D16 |
 | [ ] | P2.shell | A shell on QEMU | M | P2.libroot, P2.storage, P2.init, P2.registrar, P2.toolchain | Charter §9 |
-| [ ] | P2.boardkit | The board harness and the SD image's FAT boot part | M | P2.llds.boards, P2.devices | LLD-12.3, LLD-12.4 |
+| [ ] | P2.boardkit | The board harness and the SD image's FAT boot part, with the probe card's script: all that needs no board | S | P2.llds.boards, P2.devices | LLD-12.3, LLD-12.4 |
+| [ ] | P2.firstboot | The first time on the Orange Pi RV2: its console, the probe card, the harness card, the watchdog, today's kernel, the panic record. Needs the board | S | P2.boardkit | LLD-12.4 §4.10, LLD-12.3 §8.2 |
 | [ ] | P2.sdroot | The SD image's KFS root partition (`mkfs.kfs`) | S | P2.boardkit, P2.storage | LLD-12.3, HLD-12 |
-| [ ] | P2.k1 | The kernel on the Orange Pi RV2: non-coherent streams, PLIC, 8 harts | L | P1.exit, P2.boardkit, P2.k1drivers | HLD-01, HLD-02 §6 |
-| [ ] | P2.k1drivers | The RV2's drivers: clocks and supplies, pinctrl, `k1_gpio`, the UART's quirks, SDHCI, `k1_emac`, `k1_twsi`, the P1 PMIC, `k1_wdt` | XL | P2.devices, P2.hw, P2.reach, P2.boardkit | HLD-05 §6.2, LLD-05.8 |
+| [ ] | P2.k1 | The kernel on the Orange Pi RV2: non-coherent streams, PLIC, 8 harts | L | P1.exit, P2.firstboot, P2.k1drivers | HLD-01, HLD-02 §6 |
+| [ ] | P2.k1drivers | The RV2's drivers: clocks and supplies, pinctrl, `k1_gpio`, the UART's quirks, SDHCI, `k1_emac`, `k1_twsi`, the P1 PMIC, `k1_wdt` | XL | P2.devices, P2.hw, P2.reach, P2.firstboot | HLD-05 §6.2, LLD-05.8 |
 | [ ] | P2.board | S3, S4 on the RV2; S1 hardware leg on the K1; S6 board leg | M | P2.k1, P2.spikes, P2.hw, P2.reach, P2.devices, P2.k1drivers | HLD-02 §7.1 |
 | [ ] | P2.serial | A serial shell on the RV2 | M | P2.k1, P2.shell, P2.k1drivers, P2.sdroot | Charter §9 |
 | [ ] | P2.exit | **P2 exit** | gate | P2.clone, P2.board, P2.serial, P2.defrag, P2.attrarchive, P2.deadline, P2.budgets, P2.stop, P2.timelines | Charter §9 |
@@ -444,8 +445,8 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-146 | open | P2.devices | The product's `system/boot/drivers` from the manifests of the real drivers, `device_manager` in a normal boot with it, and `drivertable.tree` (LLD-05.3 §4, §8) | P2.drivers |
 | D-147 | open | P2.devices | A line thread at 176 in libdriver, for the drivers that must answer soon (LLD-05.2 §4.5) | P2.drivers |
 | D-148 | open | P2.devices | `provider.peer` for fields: one outside the mask is refused (LLD-05.8 §4.5, §8) | P2.k1drivers |
-| D-149 | open | P2.llds.boards | The probe card's answers: where `booti` puts the kernel, which commands the vendor's U-Boot has, `scriptaddr`, whether the firmware's tree has the real memory size (Q-LLD-12.3.1 to 12.3.3, 12.3.6); and whether its `booti` sets the watchdog itself (Q-LLD-12.3.4) | P2.boardkit |
-| D-150 | open | P2.llds.boards | `kaos.off=reset` in `init`, with its test (LLD-12.4 §4.4) | P2.boardkit |
+| D-149 | open | P2.llds.boards | The probe card's answers: where `booti` puts the kernel, which commands the vendor's U-Boot has, `scriptaddr`, whether the firmware's tree has the real memory size (Q-LLD-12.3.1 to 12.3.3, 12.3.6); and whether its `booti` sets the watchdog itself (Q-LLD-12.3.4) | P2.firstboot |
+| D-150 | open | P2.llds.boards | `kaos.off=reset` in `init`, with its test (LLD-12.4 §4.4). Done, closes with the row: `init.off_is_reset` (H3) | P2.boardkit |
 | D-151 | open | P2.llds.boards | `kaos.wdt.keep=` in `k1_wdt`, and `limit` in a `.qtest` (LLD-05.8 §4.11, LLD-12.4 §3.3) | P2.k1drivers |
 | D-152 | open | P2.llds.boards | `kaos.sd.uhs=0` in `sdhci`; does U-Boot read a card left at 1.8 V (Q-LLD-12.4.1)? | P2.k1drivers |
 | D-153 | open | P2.llds.boards | Does the watchdog reset the board from every state: all harts in `wfi`, a running DMA, a stalled hart (Q-LLD-12.4.2)? | P2.k1 |
