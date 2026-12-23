@@ -30,41 +30,7 @@ extern "C" [[noreturn]] void p1_main(const kaos_start_info* start, const kaos_su
 	close(give[0]); // the other side has the only one now
 	close(give[1]);
 	close(door);
-	Out out = s.out();
-	In in = s.in();
-	u64 answered = 0;
-	while (!s.peer_gone) {
-		const u64 space = out.space(), ready = in.ready();
-		u64 n = 0;
-		for (; n < ready && n < space; n++) {
-			Message a{};
-			in.get(n, &a);
-			check(a.seq == answered + n && a.value == question(a.seq), "a message");
-			a.value = ~a.value;
-			out.put(n, &a);
-		}
-		if (n != 0) {
-			answered += n;
-			const bool room = in.release(n), news = out.publish(n);
-			if (room || news) {
-				s.ring();
-			}
-			continue;
-		}
-		using kaos::ring::Wait;
-		if (ready != 0) {
-			if (out.prepare_wait(1) == Wait::sleep) {
-				s.sleep();
-			}
-			out.end_wait();
-		} else {
-			if (in.prepare_wait(1) == Wait::sleep) {
-				s.sleep();
-			}
-			in.end_wait();
-		}
-	}
-	check(answered == kMessages && !in.broken() && !out.broken(), "messages lost");
+	check(s.answer() == kMessages, "messages lost");
 	// Its signal went before its bell did.
 	check(call(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_RING, s.ringer).status == KAOS_DEAD,
 	      "a ring of a side that has gone");

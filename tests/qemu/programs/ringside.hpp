@@ -156,6 +156,81 @@ struct Side {
 			peer_gone = peer_gone || e[i].cookie == KAOS_KIND_DOORBELL;
 		}
 	}
+	// Asks `messages` questions, the first `alone` one at a time; how many answers came, each once
+	// and in order.
+	u64 ask(u64 messages, u64 alone)
+	{
+		Out to = out();
+		In from = in();
+		u64 asked = 0, answered = 0;
+		while (answered < messages && !peer_gone) {
+			const u64 window = answered < alone ? 1 : ~u64{0};
+			const u64 space = to.space(), ready = from.ready();
+			u64 n = 0;
+			for (; n < space && asked + n < messages && asked + n - answered < window; n++) {
+				const Message q{asked + n, question(asked + n)};
+				to.put(n, &q);
+			}
+			asked += n;
+			for (u64 i = 0; i < ready; i++) {
+				Message a{};
+				from.get(i, &a);
+				check(a.seq == answered + i && a.value == ~question(a.seq), "an answer");
+			}
+			answered += ready;
+			if (n + ready != 0) {
+				const bool room = ready != 0 && from.release(ready), news = n != 0 && to.publish(n);
+				if (room || news) {
+					ring();
+				}
+				continue;
+			}
+			if (from.prepare_wait(1) == kaos::ring::Wait::sleep) {
+				sleep();
+			}
+			from.end_wait();
+		}
+		check(!from.broken() && !to.broken(), "a broken ring");
+		return answered;
+	}
+	// Answers every message until the other side lets go of its bell; how many.
+	u64 answer()
+	{
+		using kaos::ring::Wait;
+		Out to = out();
+		In from = in();
+		u64 answered = 0;
+		while (!peer_gone) {
+			const u64 space = to.space(), ready = from.ready();
+			u64 n = 0;
+			for (; n < ready && n < space; n++) {
+				Message a{};
+				from.get(n, &a);
+				check(a.seq == answered + n && a.value == question(a.seq), "a message");
+				a.value = ~a.value;
+				to.put(n, &a);
+			}
+			if (n != 0) {
+				answered += n;
+				const bool room = from.release(n), news = to.publish(n);
+				if (room || news) {
+					ring();
+				}
+			} else if (ready != 0) {
+				if (to.prepare_wait(1) == Wait::sleep) {
+					sleep();
+				}
+				to.end_wait();
+			} else {
+				if (from.prepare_wait(1) == Wait::sleep) {
+					sleep();
+				}
+				from.end_wait();
+			}
+		}
+		check(!from.broken() && !to.broken(), "a broken ring");
+		return answered;
+	}
 	void end()
 	{
 		unmap(reinterpret_cast<u64>(mine), 2);

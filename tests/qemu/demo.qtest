@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# P1's demonstration (charter §9): the kernel boots, passes its self-tests and runs a first program
+# that makes calls, rings and faults across domains; then the program turns the machine off.
+configs   virt-plic-4 virt-aia-8 virt-sv48-4
+kernel    debug
+bootfs    tests/qemu/manifests/demo.manifest
+timeout   60
+expect    ^KTEST-END kernel .*fail=0
+expect    ^demo: a second domain runs$
+expect    ^demo: rings: 10000 messages there and back$
+expect    ^demo: faults: the peer's page fault was served here, and it went on$
+expect    ^demo: calls: 1020 answered, on the peer's own budget$
+expect    ^demo: faults: the peer's second one ended it$
+expect    ^demo: cores=${harts} selftest=ok$
+done      0
+forbid    ^PANIC
+forbid    selftest=FAIL

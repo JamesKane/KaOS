@@ -272,7 +272,7 @@ Nothing in the Kernel Kit needs a kernel object Athanor lacks; two need small ad
 | M9 | Leases, windows, lines (PLIC and AIA), Direct streams with per-frame loans, traps | A virtio test driver in user space |
 | M10 | Debug calls, fault endpoint, panic record, stuck report, log ring | QEMU |
 | M11 | Budgets with refill, last-reference death, reclaim context | Host + QEMU |
-| M12 | P1 exit: the charter's P1 demonstration; call-status table check; release build | QEMU, all variants |
+| M12 | P1 exit: the charter's P1 demonstration (`tests/qemu/demo.qtest`: two domains, a pair of rings, a page fault served by the other, calls on the server's own budget, a fault that ends its domain); call-status table check; release build | QEMU, all variants |
 
 ## 5. Interfaces
 

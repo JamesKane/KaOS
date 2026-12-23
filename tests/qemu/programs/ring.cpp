@@ -42,37 +42,8 @@ extern "C" [[noreturn]] void p1_main(const kaos_start_info* start, const kaos_su
 	close(give[0]);
 	close(give[1]);
 	close(door.r1);
-	Out out = s.out();
-	In in = s.in();
-	u64 asked = 0, answered = 0;
-	while (answered < kMessages && !s.peer_gone) {
-		const u64 window = answered < kAlone ? 1 : ~u64{0};
-		const u64 space = out.space(), ready = in.ready();
-		u64 n = 0;
-		for (; n < space && asked + n < kMessages && asked + n - answered < window; n++) {
-			const Message q{asked + n, question(asked + n)};
-			out.put(n, &q);
-		}
-		asked += n;
-		for (u64 i = 0; i < ready; i++) {
-			Message a{};
-			in.get(i, &a);
-			check(a.seq == answered + i && a.value == ~question(a.seq), "an answer");
-		}
-		answered += ready;
-		if (n + ready != 0) {
-			const bool room = ready != 0 && in.release(ready), news = n != 0 && out.publish(n);
-			if (room || news) {
-				s.ring();
-			}
-			continue;
-		}
-		if (in.prepare_wait(1) == kaos::ring::Wait::sleep) {
-			s.sleep();
-		}
-		in.end_wait();
-	}
-	check(answered == kMessages && !in.broken() && !out.broken() && !s.peer_gone, "answers lost");
+	const u64 answered = s.ask(kMessages, kAlone);
+	check(answered == kMessages && !s.peer_gone, "answers lost");
 	check(s.sleeps != 0 && s.rings != 0, "it never slept, or never rang");
 	// This side's end, its signal first; then the other's.
 	check(call(KAOS_SYS_CAP_CLOSE, s.signal, KAOS_CAP_CLOSE_DESTROY).status == KAOS_OK,

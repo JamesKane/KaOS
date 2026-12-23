@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# P1's demonstration: a first program, and the one it loads.
+file system/init           files/demo       exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/test/demopeer  files/demopeer   exec type=application/x-vnd.kaos-elf-executable
