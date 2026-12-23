@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// Leases, windows, lines, streams and traps (LLD-02.6 §4.1-§4.7, §4.11, §4.12).
+// Leases, windows, lines, streams and traps (LLD-02.6 §4.1-§4.8, §4.11, §4.12).
 //
 // A LEASE is the right to a part of the machine, and what is made from it (a window, a line, a
 // stream) is DERIVED: it holds a reference on the lease and is on its list. A lease ends in order.
@@ -14,15 +14,27 @@
 // each down. So while the list has something, some object's teardown is still to come, and the
 // last teardown of all makes the lease Clear.
 //
-// Locks: the lease's and a derived object's are both rank 40, never held together. Nothing is
-// destroyed, released or posted under a lock.
+// THE TREE (§4.2). A lease can be divided: a CHILD has a spec, some of what its parent covers,
+// which is not the parent's to use until the child is Clear. A lease with children leaves its end
+// to the work queue (work.hpp): they are asked, or severed, first, and what is derived from it goes
+// when the last of them is Clear. A TEMPLATE (§4.10) is a lease that nobody holds, to make a part's
+// claims from; it ends as soon as it is asked and has no claim.
+//
+// QUARANTINE (§4.8). A stream that ends without its driver having said that the device is quiet
+// leaves its frames on loan, and a record of them, until a stop of the device is proved.
+//
+// Locks: G (graph.hpp), then one object's, both a lease's and a derived object's being rank 40. The
+// tree is written under both. Nothing is destroyed, released or posted under a lock.
 #pragma once
 
 #include "../intc/intc.hpp"
 #include "../vm/vm.hpp"
 #include "../wait/wait.hpp"
+#include "graph.hpp"
 #include "slots.hpp"
+#include "spec.hpp"
 #include "stream.hpp"
+#include "work.hpp"
 
 #include <kaos/abi/calls.h>
 #include <kaos/abi/structs.h>
@@ -32,7 +44,7 @@ namespace kaos::core::hw {
 // Pa: physical bytes from `pa`.
 template <class P>
 concept HwPlatform = wait::WaitPlatform<P> && vm::VmPlatform<P> &&
-                     requires(uint64_t pa, uint32_t s, uint64_t gen, uint32_t& core,
+                     requires(uint64_t pa, uint32_t s, uint64_t& gen, uint32_t& core,
                               kaos_platform_fb& fb, Reach& reach) {
 	                     // Not a page of the kernel's own, nor RAM it manages (§4.1).
 	                     { P::window_allowed(pa, pa) } -> std::same_as<bool>;
@@ -43,6 +55,8 @@ concept HwPlatform = wait::WaitPlatform<P> && vm::VmPlatform<P> &&
 	                     { P::platform_fb(fb) } -> std::same_as<void>;
 	                     // What the device `gen` gets at; whether the caches see what it does.
 	                     { P::stream_facts(gen, reach) } -> std::same_as<bool>;
+	                     // A test has the caches not see it, whatever its spec says.
+	                     { P::stream_hidden(gen) } -> std::same_as<bool>;
 	                     // Its last attachment is over: for a test's record of the handovers.
 	                     { P::stream_over(gen, true) } -> std::same_as<void>;
 	                     // Resets the machine or turns it off; returns only if the firmware
@@ -52,7 +66,10 @@ concept HwPlatform = wait::WaitPlatform<P> && vm::VmPlatform<P> &&
 	                     { P::clock_set(gen, gen) } -> std::same_as<void>;
 	                     // The controller's side of a line (LLD-01.4 §5.2).
 	                     { P::line_bind(s, s, gen, core) } -> std::same_as<intc::Status>;
-	                     { P::line_ack(s) } -> std::same_as<void>;
+	                     { P::msi_bind(s, s, gen, core, core, gen) } -> std::same_as<intc::Status>;
+	                     { P::line_ack(s, true) } -> std::same_as<void>;
+	                     { P::line_mask(s) } -> std::same_as<void>;
+	                     { P::line_open(s) } -> std::same_as<void>;
 	                     { P::line_kill(s) } -> std::same_as<void>;
 	                     { P::line_unbind(s) } -> std::same_as<void>;
                      };
@@ -65,6 +82,9 @@ struct HwFlaws {
 	bool fire_unpinned = false; // a delivery goes to whatever line is in the slot now
 	bool sever_once = false;    // what the first step leaves is left
 	bool trap_unmasked = false; // a trap calls what its mask has not
+	bool parent_first = false;  // a lease is Clear whatever its children are
+	bool reach_widened = false; // a division does not look at its reach
+	bool unlisted = false;      // a stream is made though the list of the unconfined is full
 };
 template <class W> consteval HwFlaws hw_flaws_of()
 {
@@ -81,12 +101,23 @@ template <class W> consteval HwFlaws hw_flaws_of()
 #ifdef KAOS_HW_FLAW_TRAP_UNMASKED
 		f.trap_unmasked = true;
 #endif
+#ifdef KAOS_HW_FLAW_PARENT_FIRST
+		f.parent_first = true;
+#endif
+#ifdef KAOS_HW_FLAW_REACH_WIDENED
+		f.reach_widened = true;
+#endif
+#ifdef KAOS_HW_FLAW_UNLISTED
+		f.unlisted = true;
+#endif
 #ifdef KAOS_HW_FLAW_FIRE_UNPINNED
 		f.fire_unpinned = true;
 #endif
 		return f;
 	}
 }
+
+template <class P, class S> class Supply; // supply.hpp
 
 template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 {
@@ -112,6 +143,8 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 	static void init()
 	{
 		using K = object::Kinds<W>;
+		Graph<W>::reset();
+		Work::list = {};
 		K::ops[kLease] = {
 		    .counted_right = KAOS_RIGHT_MANAGE,
 		    .side = [](obj::ObjectHeader& o) { return &lease_of(o).side; },
@@ -158,6 +191,21 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		                  {.kind = kLease,
 		                   .node = [](obj::ObjectHeader& o) { return &lease_of(o).timer; },
 		                   .expire = deadline_passed});
+		K::ops[kPart] = {
+		    .on_kill = [](obj::ObjectHeader& o) { force(lease_slot(part_of(o).tmpl)); },
+		    .teardown_small = [](obj::ObjectHeader&) { return true; },
+		    .teardown_step =
+		        [](obj::ObjectHeader& o) {
+			        const PartSlot& x = part_of(o);
+			        k().release_ref(lease_slot(x.tmpl).header, x.tmpl_gen);
+			        return true;
+		        }};
+		Supply<P, S>::init();
+		S::register_work({.pending = Work::pending, .run_one = work});
+		S::register_timer(sched::TimerClass::Moderate,
+		                  {.kind = kLine,
+		                   .node = [](obj::ObjectHeader& o) { return &line_of(o).timer; },
+		                   .expire = moderated});
 	}
 
 	static LeaseState state(const LeaseSlot& l)
@@ -190,33 +238,41 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 	static uint32_t window(uint32_t core, uint32_t owner, const Pinned& lease, uint64_t phys,
 	                       uint64_t pages, uint64_t flags, obj::CapTable& into, uint64_t& h)
 	{
-		constexpr uint64_t kPhysEnd = uint64_t{1} << 56;
 		if ((flags & ~uint64_t{KAOS_LEASE_WINDOW_WC}) != 0 || pages == 0 ||
 		    pages > kWindowPagesMax || phys % mem::kPageSize != 0 || phys >= kPhysEnd ||
 		    pages > (kPhysEnd - phys) / mem::kPageSize) {
 			return KAOS_INVALID;
 		}
-		if (flags != 0) {
+		if (flags != 0 && !P::svpbmt()) {
 			return KAOS_UNSUPPORTED;
 		}
-		if (state(lease_of(*lease.obj)) != LeaseState::Held) {
+		const LeaseSlot& from = lease_of(*lease.obj);
+		if (state(from) != LeaseState::Held) {
 			return KAOS_REVOKED;
 		}
 		const uint64_t bytes = pages * mem::kPageSize;
+		if (!is_root(from) && !covers_mmio(from.spec, phys, pages)) {
+			return KAOS_OUT_OF_RANGE;
+		}
 		if (!P::window_allowed(phys, bytes)) {
 			return KAOS_NO_RIGHTS;
 		}
 		Pinned made;
-		if (const Status s = make<WindowSlot>(
+		if (const uint32_t s = make<WindowSlot>(
 		        core, owner, lease, kWindow, P::console_covers(phys, bytes),
 		        [&](WindowSlot& w) {
 			        w.phys = phys;
 			        w.pages = pages;
-			        w.attr = uint8_t(vm::sv::Attr::Device);
+			        w.attr =
+			            uint8_t(flags != 0 ? vm::sv::Attr::WriteCombine : vm::sv::Attr::Device);
 		        },
-		        made);
-		    s != Status::ok) {
-			return uint32_t(s);
+		        made,
+		        [&](LeaseSlot& l) {
+			        return given(
+			            l, [&](const kaos_lease_spec& s) { return meets_mmio(s, phys, pages); });
+		        });
+		    s != KAOS_OK) {
+			return s;
 		}
 		return uint32_t(give(made, kWindowRights, into, h));
 	}
@@ -227,54 +283,99 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		if (source == 0 || source > ~uint32_t{0}) {
 			return KAOS_INVALID;
 		}
+		const LeaseSlot& from = lease_of(*lease.obj);
+		const auto s32 = uint32_t(source);
+		if (!is_root(from) && !covers_wires(from.spec, s32, 1)) {
+			return KAOS_OUT_OF_RANGE;
+		}
 		Pinned made;
-		if (const Status s = make<LineObject>(
-		        core, owner, lease, kLine, false,
-		        [&](LineObject& n) { n.source = uint32_t(source); }, made);
-		    s != Status::ok) {
-			return uint32_t(s);
-		}
-		LineObject& n = line_of(*made.obj);
-		uint32_t s = KAOS_REVOKED; // the lease was severed as it was made
-		{
-			const Guard g(&n.header.lock, obj::kRankObject);
-			if ((n.st & kLineDying) == 0) {
-				uint32_t to = 0;
-				const intc::Status b = P::line_bind(n.source, k().index_of(n.header), made.gen, to);
-				s = b == intc::Status::ok      ? uint32_t{KAOS_OK}
-				    : b == intc::Status::busy  ? uint32_t{KAOS_BUSY}
-				    : b == intc::Status::limit ? uint32_t{KAOS_LIMIT}
-				                               : uint32_t{KAOS_INVALID};
-				if (s == KAOS_OK) {
-					n.core = uint16_t(to);
-					n.st |= kLineBound;
-				}
-			}
-		}
-		if (s != KAOS_OK) {
-			k().release_ref(n.header, made.gen);
+		if (const uint32_t s = make<LineObject>(
+		        core, owner, lease, kLine, false, [&](LineObject& n) { n.source = s32; }, made,
+		        [&](LeaseSlot& l) {
+			        return given(l,
+					             [&](const kaos_lease_spec& c) { return meets_wires(c, s32, 1); });
+		        });
+		    s != KAOS_OK) {
 			return s;
 		}
-		return uint32_t(give(made, kLineRights, into, h));
+		return bound(made, into, h, [&](LineObject& n) {
+			uint32_t to = 0;
+			const intc::Status b = P::line_bind(n.source, k().index_of(n.header), made.gen, to);
+			n.core = uint16_t(to);
+			return b;
+		});
+	}
+	// A line that its device fires by writing `data` to `address` (§4.5.4).
+	static uint32_t msi(uint32_t core, uint32_t owner, const Pinned& lease, uint64_t target,
+	                    obj::CapTable& into, uint64_t& h, uint64_t& address, uint64_t& data)
+	{
+		if (target != KAOS_LEASE_MSI_THIS_CORE && target >= KAOS_MAX_CORES) {
+			return KAOS_INVALID;
+		}
+		Pinned made;
+		if (const uint32_t s = make<LineObject>(
+		        core, owner, lease, kLine, false, [](LineObject& n) { n.st = kLineMsi; }, made,
+		        [](LeaseSlot& l) {
+			        if (!is_root(l) && messages(l) >= l.spec.msi) {
+				        return uint32_t{KAOS_LIMIT};
+			        }
+			        l.msi_used++;
+			        return uint32_t{KAOS_OK};
+		        });
+		    s != KAOS_OK) {
+			return s;
+		}
+		return bound(made, into, h, [&](LineObject& n) {
+			uint32_t to = target == KAOS_LEASE_MSI_THIS_CORE ? core : uint32_t(target), source = 0;
+			const intc::Status b =
+			    P::msi_bind(to, k().index_of(n.header), made.gen, to, source, address);
+			n.core = uint16_t(to);
+			n.source = source;
+			data = source & 0x7FF;
+			return b == intc::Status::limit ? intc::Status::busy : b;
+		});
 	}
 
 	static uint32_t stream(uint32_t core, uint32_t owner, const Pinned& lease, uint64_t device_id,
 	                       obj::CapTable& into, uint64_t& h)
 	{
+		const LeaseSlot& from = lease_of(*lease.obj);
 		Reach reach{};
-		const bool coherent = P::stream_facts(device_id, reach);
+		uint32_t flags = kStreamDirect;
+		if (is_root(from)) {
+			flags |= P::stream_facts(device_id, reach) ? 0u : kStreamNoncoherent;
+		} else {
+			const kaos_dma_id* const d = dma_of(from.spec, device_id);
+			if (d == nullptr) {
+				return KAOS_OUT_OF_RANGE;
+			}
+			reach = {.nwin = d->nwin, .reserved = 0, .win = {d->win[0], d->win[1]}};
+			flags |= (d->flags & KAOS_DMA_COHERENT) != 0 ? 0u : kStreamNoncoherent;
+			flags |= (d->flags & KAOS_DMA_OWN_MMU) != 0 ? uint32_t{kStreamOwnMmu} : 0u;
+		}
+		flags |= P::stream_hidden(device_id) ? uint32_t{kStreamNoncoherent} : 0u;
+		if ((lease.rights & KAOS_RIGHT_DMA_DIRECT) == 0) {
+			return KAOS_NO_RIGHTS; // K.49
+		}
+		const uint32_t slot = direct_take();
+		if (slot == kDirectMax && !kFlaws.unlisted) {
+			return KAOS_LIMIT;
+		}
 		Pinned made;
-		if (const Status s = make<StreamSlot>(
+		if (const uint32_t s = make<StreamSlot>(
 		        core, owner, lease, kStream, false,
 		        [&](StreamSlot& x) {
 			        x.device_id = device_id;
 			        x.reach = reach;
-			        x.flags = uint16_t(kStreamDirect | (coherent ? 0u : kStreamNoncoherent));
+			        x.flags = uint16_t(flags);
+			        x.direct_slot = slot;
 		        },
 		        made, [&](LeaseSlot& l) { return enlist(l, *made.obj); });
-		    s != Status::ok) {
-			return uint32_t(s);
+		    s != KAOS_OK) {
+			direct_set(slot, 0);
+			return s;
 		}
+		direct_set(slot, k().index_of(*made.obj)); // pinned, so its end is still to come
 		return uint32_t(give(made, kStreamRights, into, h));
 	}
 
@@ -282,7 +383,6 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 
 	static constexpr uint32_t kTrapRights =
 	    uint32_t{KAOS_RIGHT_GRANT} | KAOS_RIGHT_INSPECT | KAOS_RIGHT_CALL;
-	static constexpr uint64_t kTrapFns = uint64_t{2} << KAOS_TRAP_FN_FW_REG;
 
 	static uint32_t trap(uint32_t core, uint32_t owner, const Pinned& lease, uint64_t mask,
 	                     obj::CapTable& into, uint64_t& h)
@@ -293,12 +393,16 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		if ((mask >> KAOS_TRAP_FN_FW_REG & 1) != 0) {
 			return KAOS_UNSUPPORTED; // Q-01.2
 		}
+		const LeaseSlot& from = lease_of(*lease.obj);
+		if (!is_root(from) && (mask & ~uint64_t{from.spec.trap_mask}) != 0) {
+			return KAOS_NO_RIGHTS;
+		}
 		Pinned made;
-		if (const Status s = make<TrapSlot>(
+		if (const uint32_t s = make<TrapSlot>(
 		        core, owner, lease, kTrap, false, [&](TrapSlot& x) { x.mask = uint32_t(mask); },
 		        made);
-		    s != Status::ok) {
-			return uint32_t(s);
+		    s != KAOS_OK) {
+			return s;
 		}
 		return uint32_t(give(made, kTrapRights, into, h));
 	}
@@ -525,13 +629,58 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 			return KAOS_REVOKED;
 		}
 		if constexpr (kFlaws.ack_unmasks) {
-			P::line_ack(n.source);
+			P::line_ack(n.source, true);
 		}
 		const Guard g(&n.header.lock, obj::kRankObject);
 		n.st &= uint8_t(~unsigned{kLineDelivered});
 		if constexpr (!kFlaws.ack_unmasks) {
-			P::line_ack(n.source); // nothing, unless it had fired
+			if (n.moderate_ns != 0 && (n.st & (uint32_t{kLineHeld} | kLineDying)) == 0) {
+				const uint64_t due = n.last_ns + n.moderate_ns;
+				if (P::now_ns() < due) {
+					n.st |= kLineHeld;
+					S::ktimer_arm(sched::TimerClass::Moderate, n.header, due);
+				}
+			}
+			P::line_ack(n.source, (n.st & kClosed) == 0); // nothing, unless it had fired
 		}
+		return KAOS_OK;
+	}
+	// §4.5.4. A masked line's holder polls its device; one that was on its way when it was masked
+	// may still come.
+	static uint32_t line_mask(const Pinned& line, uint64_t on)
+	{
+		LineObject& n = line_of(*line.obj);
+		if (on > 1) {
+			return KAOS_INVALID;
+		}
+		if (state(lease_at(n.link)) != LeaseState::Held) {
+			return KAOS_REVOKED;
+		}
+		const Guard g(&n.header.lock, obj::kRankObject);
+		if ((n.st & kLineDying) != 0) {
+			return KAOS_REVOKED;
+		}
+		if (on != 0) {
+			n.st |= kLinePolled;
+			P::line_mask(n.source);
+		} else {
+			n.st &= uint8_t(~unsigned{kLinePolled});
+			open(n);
+		}
+		return KAOS_OK;
+	}
+	// From the next ACK on.
+	static uint32_t line_moderate(const Pinned& line, uint64_t ns)
+	{
+		LineObject& n = line_of(*line.obj);
+		if (ns > kModerateMaxNs) {
+			return KAOS_INVALID;
+		}
+		if (state(lease_at(n.link)) != LeaseState::Held) {
+			return KAOS_REVOKED;
+		}
+		const Guard g(&n.header.lock, obj::kRankObject);
+		n.moderate_ns = uint32_t(ns);
 		return KAOS_OK;
 	}
 	static void info(const Pinned& line, uint64_t& last_ns, uint64_t& count, uint64_t& source)
@@ -551,23 +700,8 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 			return KAOS_INVALID;
 		}
 		LeaseSlot& l = lease_of(*lease.obj);
-		if (flags == 0) {
-			typename Wait::Watchers to;
-			bool asked = false;
-			{
-				const Guard g(&l.header.lock, obj::kRankObject);
-				if (state(l) == LeaseState::Held) {
-					set_state(l, LeaseState::Quiescing);
-					l.deadline_ns = P::now_ns() + P::lease_quiesce_ns();
-					S::ktimer_arm(sched::TimerClass::Lease, l.header, l.deadline_ns);
-					Wait::watchers(l.header, kLease, to);
-					asked = true;
-				}
-			}
-			if (asked) {
-				Wait::post(to, KAOS_WS_QUIESCING);
-				return KAOS_BUSY;
-			}
+		if (flags == 0 && ask(l, P::now_ns() + P::lease_quiesce_ns())) {
+			return KAOS_BUSY;
 		}
 		sever(l.header, flags != 0 ? kLeaseGone : kLeaseForced);
 		return KAOS_OK;
@@ -580,19 +714,352 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 	static uint32_t destroy_derived(const Pinned& lease, const Pinned& what)
 	{
 		const DerivedLink& d = link_of(*what.obj);
-		if (d.lease != k().index_of(*lease.obj) || d.lease_gen != lease.gen) {
+		if (!is_below(d.lease, d.lease_gen, *lease.obj, lease.gen)) {
 			return KAOS_INVALID;
 		}
 		k().destroy(*what.obj, what.gen);
 		return KAOS_OK;
 	}
 
+	// ---- The tree (§4.2, §4.10) --------------------------------------------------------------
+
+	// A child of `parent`, which must be in the state `from`: pinned, with one reference, and no
+	// handle.
+	static uint32_t child(uint32_t core, uint32_t owner, const Pinned& parent, LeaseState from,
+	                      const kaos_lease_spec& spec, LeaseState as, Pinned& out)
+	{
+		LeaseSlot& p = lease_of(*parent.obj);
+		if (!is_root(p) ? !inside(spec, p.spec) : !root_covers(spec)) {
+			return KAOS_OUT_OF_RANGE;
+		}
+		if (const Status s = k().add_ref(p.header); s != Status::ok) {
+			return uint32_t(s);
+		}
+		obj::ObjectHeader* o = nullptr;
+		uint64_t gen = 0;
+		if (const Status s = k().make(
+		        kLease, owner,
+		        [&](obj::ObjectHeader& h) {
+			        zero<LeaseSlot>(h);
+			        lease_of(h).state = uint8_t(as);
+			        lease_of(h).flags = as == LeaseState::Minted ? kLeaseTemplate : uint8_t(0);
+			        lease_of(h).spec = spec;
+		        },
+		        as == LeaseState::Held ? kLeaseRights : 0, P::koids(core), 1, o, gen);
+		    s != Status::ok) {
+			k().release_ref(p.header, parent.gen);
+			return uint32_t(s);
+		}
+		KAOS_WORLD_ASSERT(W, o != nullptr);
+		(void)pin(*o, gen, out); // nobody else can name it yet
+		LeaseSlot& l = lease_of(*o);
+		uint32_t is = KAOS_OK;
+		{
+			const GraphGuard graph;
+			const Guard g(&p.header.lock, obj::kRankObject);
+			is = state(p) != from ? uint32_t{KAOS_REVOKED} : admits(p, spec);
+			if (is == KAOS_OK) {
+				l.parent = k().index_of(p.header);
+				l.parent_gen = parent.gen;
+				l.depth = uint8_t(p.depth + 1);
+				for (uint32_t i = 0; i < hwlife::kLeaseSupplies; i++) {
+					l.supply_koid[i] = p.supply_koid[i];
+				}
+				l.next_sibling = p.first_child;
+				if (l.next_sibling != 0) {
+					lease_slot(l.next_sibling).prev_sibling = k().index_of(*o);
+				}
+				p.first_child = k().index_of(*o);
+				p.children++;
+				if ((spec.flags & KAOS_LEASE_SPEC_PINNED) != 0) {
+					pin_up(l);
+				}
+			}
+		}
+		if (is != KAOS_OK) {
+			k().release_ref(p.header, parent.gen);
+			k().release_ref(*o, gen);
+		}
+		return is;
+	}
+	static uint32_t divide(uint32_t core, uint32_t owner, const Pinned& lease,
+	                       const kaos_lease_spec& spec, uint64_t flags, obj::CapTable& into,
+	                       uint64_t& h)
+	{
+		if (flags >> 2 != 0 || !spec_valid(spec)) {
+			return KAOS_INVALID;
+		}
+		Pinned made;
+		if (const uint32_t s =
+		        child(core, owner, lease, LeaseState::Held, spec, LeaseState::Held, made);
+		    s != KAOS_OK) {
+			return s;
+		}
+		return uint32_t(give(made, KAOS_RIGHTS_COMMON | passed(flags, lease.rights), into, h));
+	}
+	// DIVIDE's and PART_OFFER's flags: what the child's handle has of the parent's.
+	static uint32_t passed(uint64_t flags, uint32_t rights)
+	{
+		return rights &
+		       (((flags & KAOS_LEASE_DIVIDE_PASS_DMA_DIRECT) != 0 ? uint32_t{KAOS_RIGHT_DMA_DIRECT}
+		                                                          : 0u) |
+		        ((flags & KAOS_LEASE_DIVIDE_PASS_DIVIDE) != 0 ? uint32_t{KAOS_RIGHT_DIVIDE} : 0u));
+	}
+	// PLATFORM: whose the framebuffer is.
+	static bool covers(const Pinned& lease, uint64_t phys, uint64_t bytes)
+	{
+		const LeaseSlot& l = lease_of(*lease.obj);
+		return is_root(l) ||
+		       (bytes != 0 &&
+		        covers_mmio(l.spec, phys / mem::kPageSize * mem::kPageSize,
+		                    (phys % mem::kPageSize + bytes + mem::kPageSize - 1) / mem::kPageSize));
+	}
+
+	// Asks its holder to end it by then. False: it has been asked, or more.
+	static bool ask(LeaseSlot& l, uint64_t deadline_ns)
+	{
+		typename Wait::Watchers to;
+		{
+			const Guard g(&l.header.lock, obj::kRankObject);
+			if (state(l) > LeaseState::Held) {
+				return false;
+			}
+			set_state(l, LeaseState::Quiescing);
+			l.deadline_ns = deadline_ns;
+			S::ktimer_arm(sched::TimerClass::Lease, l.header, deadline_ns);
+			Wait::watchers(l.header, kLease, to);
+			if (l.children != 0 || (l.flags & kLeaseTemplate) != 0) {
+				Work::push(l.header);
+			}
+		}
+		Wait::post(to, KAOS_WS_QUIESCING);
+		return true;
+	}
+	static void force(LeaseSlot& l) { sever(l.header, kLeaseForced); }
+
+	// A template with its supplies, and what hands out its claims.
+	static constexpr uint32_t kPartRights =
+	    uint32_t{KAOS_RIGHT_GRANT} | KAOS_RIGHT_DESTROY | KAOS_RIGHT_INSPECT | KAOS_RIGHT_CLAIM;
+	static uint32_t part_offer(uint32_t core, uint32_t owner, const Pinned& lease,
+	                           const kaos_lease_spec& spec, const Pinned* supplies, uint32_t n,
+	                           uint64_t flags, obj::CapTable& into, uint64_t& h)
+	{
+		if (flags >> 2 != 0 || !spec_valid(spec)) {
+			return KAOS_INVALID;
+		}
+		Pinned tmpl;
+		uint32_t s = child(core, owner, lease, LeaseState::Held, spec, LeaseState::Minted, tmpl);
+		if (s != KAOS_OK) {
+			return s;
+		}
+		for (uint32_t i = 0; i < n && s == KAOS_OK; i++) {
+			s = Supply<P, S>::bind(core, owner, supplies[i], tmpl);
+		}
+		obj::ObjectHeader* o = nullptr;
+		uint64_t gen = 0;
+		if (s == KAOS_OK) {
+			s = uint32_t(k().make(
+			    kPart, owner,
+			    [&](obj::ObjectHeader& x) {
+				    zero<PartSlot>(x);
+				    part_of(x).tmpl = k().index_of(*tmpl.obj);
+				    part_of(x).tmpl_gen = tmpl.gen;
+				    part_of(x).pass = passed(flags, lease.rights);
+			    },
+			    0, P::koids(core), 1, o, gen));
+		}
+		if (s != KAOS_OK) {
+			k().release_ref(*tmpl.obj, tmpl.gen);
+			return s;
+		}
+		KAOS_WORLD_ASSERT(W, o != nullptr);
+		Pinned made;
+		(void)pin(*o, gen, made);
+		return uint32_t(give(made, kPartRights, into, h));
+	}
+	static uint32_t part_claim(uint32_t core, uint32_t owner, const Pinned& part,
+	                           obj::CapTable& into, uint64_t& h)
+	{
+		PartSlot& x = part_of(*part.obj);
+		Pinned tmpl, made;
+		if (!pin(lease_slot(x.tmpl).header, x.tmpl_gen, tmpl)) {
+			return KAOS_REVOKED;
+		}
+		if (const uint32_t s = child(core, owner, tmpl, LeaseState::Minted,
+		                             lease_of(*tmpl.obj).spec, LeaseState::Held, made);
+		    s != KAOS_OK) {
+			return s;
+		}
+		(void)W::fetch_add(&x.claims, 1, Order::relaxed);
+		return uint32_t(give(made, KAOS_RIGHTS_COMMON | x.pass, into, h));
+	}
+
+	// The work queue's next item, or frames that a stop has freed. False: there was nothing.
+	static bool work()
+	{
+		if (release_step()) {
+			return true;
+		}
+		obj::ObjectHeader* const o = Work::take();
+		if (o == nullptr) {
+			return false;
+		}
+		hwlife::Until until{.token = Work::token()};
+		const hwlife::Went went =
+		    k().kind_of(*o) == kLease ? work_step(*o) : Supply<P, S>::work_step(*o, until);
+		if (Work::done(*o, went, until.token)) {
+			k().reclaim_again(*o);
+		}
+		return true;
+	}
+
+	// The part of a lease's end that is the work queue's: its children go before it, one a step.
+	static hwlife::Went work_step(obj::ObjectHeader& o)
+	{
+		LeaseSlot& l = lease_of(o);
+		const LeaseState s = state(l);
+		if (s != LeaseState::Quiescing && s != LeaseState::Severing) {
+			return hwlife::Went::Over;
+		}
+		Pinned c;
+		bool some = false;
+		{
+			const Guard g(&l.header.lock, obj::kRankObject);
+			some = l.children != 0;
+			for (Idx i = l.first_child; i != 0 && c.obj == nullptr;
+			     i = lease_slot(i).next_sibling) {
+				obj::ObjectHeader& h = lease_slot(i).header;
+				if (state(lease_slot(i)) <
+				    (s == LeaseState::Severing ? s : LeaseState::Quiescing)) {
+					// One that is dying already severs itself.
+					(void)pin(h, obj::generation(W::load(&h.state, Order::relaxed)), c);
+				}
+			}
+		}
+		if (c.obj != nullptr) {
+			if (s == LeaseState::Severing) {
+				force(lease_of(*c.obj));
+			} else {
+				(void)ask(lease_of(*c.obj), l.deadline_ns);
+			}
+			return hwlife::Went::On;
+		}
+		if (some) {
+			return hwlife::Went::Over; // the last of them, as it leaves, has it go on
+		}
+		if (s == LeaseState::Quiescing) {
+			if ((l.flags & kLeaseTemplate) != 0) {
+				sever(o, kLeaseDone);
+			}
+			return hwlife::Went::Over;
+		}
+		sever_step(l);
+		Cleared cleared;
+		{
+			const Guard g(&l.header.lock, obj::kRankObject);
+			clear_if_over(l, cleared);
+		}
+		announce(l, cleared);
+		return hwlife::Went::Over;
+	}
+
+	// ---- The unconfined and the dead (§4.6, §4.8) --------------------------------------------
+
+	static uint32_t stop_begin(const Pinned& lease, uint64_t device_id, uint64_t& token)
+	{
+		if (const uint32_t s = may_stop(lease, device_id); s != KAOS_OK) {
+			return s;
+		}
+		token = Quarantine::begin(Graph<W>::ledger(), device(device_id));
+		return KAOS_OK;
+	}
+	static uint32_t stop_proved(const Pinned& lease, uint64_t device_id, uint64_t token,
+	                            uint64_t& pages)
+	{
+		if (const uint32_t s = may_stop(lease, device_id); s != KAOS_OK) {
+			return s;
+		}
+		pages = proved(device(device_id), token);
+		return KAOS_OK;
+	}
+	// The frames that a stop frees are the work queue's to give back.
+	static uint64_t proved(const hwlife::Stopped& what, uint64_t token)
+	{
+		uint64_t pages = 0;
+		uint32_t at = 0;
+		hwlife::QRecord r{};
+		while (Quarantine::proved(Graph<W>::ledger(), what, token, at, r)) {
+			pages += r.pages;
+			Work::prove(uint32_t(r.table), Attached::table_at(mem::Pfn(r.table)).next);
+		}
+		return pages;
+	}
+	// One step of that. False: there was nothing to do.
+	static bool release_step()
+	{
+		const uint32_t t =
+		    Work::take_proved([](uint32_t p) { return Attached::table_at(mem::Pfn(p)).next; });
+		if (t == 0) {
+			return false;
+		}
+		if (!Attached::release_step(mem::Pfn(t))) {
+			Work::prove(t, Attached::table_at(mem::Pfn(t)).next);
+		}
+		return true;
+	}
+
+	// UNCONFINED, from the `at`-th place of the list on: up to `max` entries.
+	static constexpr uint32_t kUnconfinedPlaces = kDirectMax + kQuarantineMax;
+	static uint32_t unconfined(uint32_t& at, kaos_unconfined* out, uint32_t max)
+	{
+		const GraphGuard g;
+		uint32_t n = 0;
+		for (; at < kUnconfinedPlaces && n < max; at++) {
+			if (at < kDirectMax) {
+				const Idx i = Graph<W>::state.direct[at];
+				if (i == 0 || i == kDirectTaken) {
+					continue;
+				}
+				const StreamSlot& s = stream_at(i);
+				out[n++] = {.device_id = s.device_id,
+				            .stream_koid = koid_of(s.header),
+				            .lease_koid = koid_of(lease_at(s.link).header),
+				            .domain_koid = owner_koid(lease_at(s.link).header),
+				            .pages = W::load(&s.pages_loaned, Order::relaxed),
+				            .flags = unconfined_flags(s),
+				            .reserved = 0};
+				continue;
+			}
+			const hwlife::QRecord& r = Graph<W>::state.records[at - kDirectMax];
+			if (W::load(&r.used, Order::relaxed) != 0) {
+				out[n++] = {.device_id = r.device_id,
+				            .stream_koid = 0,
+				            .lease_koid = r.lease_koid,
+				            .domain_koid = r.domain_koid,
+				            .pages = r.pages,
+				            .flags = KAOS_UNCONFINED_QUARANTINED,
+				            .reserved = 0};
+			}
+		}
+		return n;
+	}
+	static uint64_t lost_pages() { return Graph<W>::lost_pages(); }
+
+	static LeaseSlot& lease_slot(Idx i) { return lease_of(k().header(kLease, i)); }
+	static bool is_root(const LeaseSlot& l) { return (l.flags & kLeaseRoot) != 0; }
+
   private:
 	using Guard = obj::TicketGuard<W>;
+	using GraphGuard = hwlife::Graph<GraphWorld<W>>;
+	using Quarantine = hwlife::Quarantine<GraphWorld<W>>;
+	using Work = hw::Work<P>;
+	template <class, class> friend class Supply;
+	static constexpr uint8_t kClosed = kLinePolled | kLineHeld;
 	static constexpr HwFlaws kFlaws = hw_flaws_of<W>();
 	static constexpr uint8_t kLease = uint8_t(obj::Kind::lease),
 	                         kWindow = uint8_t(obj::Kind::window), kLine = uint8_t(obj::Kind::line),
-	                         kStream = uint8_t(obj::Kind::stream), kTrap = uint8_t(obj::Kind::trap);
+	                         kStream = uint8_t(obj::Kind::stream), kTrap = uint8_t(obj::Kind::trap),
+	                         kPart = uint8_t(obj::Kind::part);
 	using Attached = Attachments<P>;
 
 	static Kernel& k() { return P::objects(); }
@@ -636,16 +1103,16 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 	// A new object on the lease's list, pinned, with the one reference its handle will have, if
 	// `admit` lets it in under the lease's lock.
 	struct Welcome {
-		Status operator()(LeaseSlot&) const { return Status::ok; }
+		uint32_t operator()(LeaseSlot&) const { return KAOS_OK; }
 	};
 	template <class Slot, class Init, class Admit = Welcome>
-	static Status make(uint32_t core, uint32_t owner, const Pinned& lease, uint8_t kind,
-	                   bool console, Init&& init, Pinned& out, Admit&& admit = {})
+	static uint32_t make(uint32_t core, uint32_t owner, const Pinned& lease, uint8_t kind,
+	                     bool console, Init&& init, Pinned& out, Admit&& admit = {})
 	{
 		KAOS_WORLD_ASSERT(W, lease.obj != nullptr);
 		LeaseSlot& l = lease_of(*lease.obj);
 		if (const Status s = k().add_ref(l.header); s != Status::ok) {
-			return s;
+			return uint32_t(s);
 		}
 		obj::ObjectHeader* o = nullptr;
 		uint64_t gen = 0;
@@ -661,17 +1128,17 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		        0, P::koids(core), 1, o, gen);
 		    s != Status::ok) {
 			k().release_ref(l.header, lease.gen);
-			return s;
+			return uint32_t(s);
 		}
 		KAOS_WORLD_ASSERT(W, o != nullptr);
 		(void)pin(*o, gen, out); // nobody else can name it yet
-		Status is = Status::revoked;
+		uint32_t is = KAOS_REVOKED;
 		{
 			const Guard g(&l.header.lock, obj::kRankObject);
 			if (state(l) == LeaseState::Held) {
-				is = admit(l);
+				is = l.derived == kLeaseDerived ? uint32_t{KAOS_LIMIT} : admit(l);
 			}
-			if (is == Status::ok) {
+			if (is == KAOS_OK) {
 				DerivedLink& d = link_of(*o);
 				d.linked = d.counted = 1;
 				d.next = l.derived_head;
@@ -686,10 +1153,77 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 				}
 			}
 		}
-		if (is != Status::ok) {
+		if (is != KAOS_OK) {
 			k().release_ref(*o, gen);
 		}
 		return is;
+	}
+	// A new line's source, and its handle. `bind(line)`, under the line's lock, is the
+	// controller's.
+	template <class Bind>
+	static uint32_t bound(const Pinned& made, obj::CapTable& into, uint64_t& h, Bind&& bind)
+	{
+		LineObject& n = line_of(*made.obj);
+		uint32_t s = KAOS_REVOKED; // the lease was severed as it was made
+		{
+			const Guard g(&n.header.lock, obj::kRankObject);
+			if ((n.st & kLineDying) == 0) {
+				switch (bind(n)) {
+				case intc::Status::ok:
+					s = KAOS_OK;
+					n.st |= kLineBound;
+					break;
+				case intc::Status::busy:
+					s = (n.st & kLineMsi) != 0 ? KAOS_NO_MEMORY : KAOS_BUSY;
+					break;
+				case intc::Status::limit:
+					s = KAOS_LIMIT;
+					break;
+				case intc::Status::unsupported:
+					s = KAOS_UNSUPPORTED;
+					break;
+				default:
+					s = KAOS_INVALID;
+				}
+			}
+		}
+		if (s != KAOS_OK) {
+			k().release_ref(n.header, made.gen);
+			return s;
+		}
+		return uint32_t(give(made, kLineRights, into, h));
+	}
+	static void open(LineObject& n)
+	{
+		if ((n.st & (uint32_t{kClosed} | kLineDelivered | kLineDying)) == 0) {
+			P::line_open(n.source);
+		}
+	}
+	static void moderated(obj::ObjectHeader& o)
+	{
+		LineObject& n = line_of(o);
+		const Guard g(&n.header.lock, obj::kRankObject);
+		n.st &= uint8_t(~unsigned{kLineHeld});
+		open(n);
+	}
+	// CONFLICT: some of it is a child's. Under the lease's lock.
+	template <class Meets> static uint32_t given(LeaseSlot& l, Meets&& meets)
+	{
+		for (Idx i = l.first_child; i != 0; i = lease_slot(i).next_sibling) {
+			if (meets(lease_slot(i).spec)) {
+				return KAOS_CONFLICT;
+			}
+		}
+		return KAOS_OK;
+	}
+	// The message interrupts it has made and given away. Under its lock.
+	static uint32_t messages(const LeaseSlot& l)
+	{
+		uint32_t n = l.msi_used;
+		for (Idx i = l.first_child; i != 0; i = lease_slot(i).next_sibling) {
+			n += lease_slot(i).spec.msi;
+		}
+		return n;
 	}
 	static Status give(const Pinned& made, uint32_t rights, obj::CapTable& into, uint64_t& h)
 	{
@@ -731,9 +1265,12 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		{
 			const Guard g(&l.header.lock, obj::kRankObject);
 			l.derived--;
+			if (k().kind_of(o) == kLine && (line_of(o).st & kLineMsi) != 0) {
+				l.msi_used--;
+			}
 			clear_if_over(l, c);
 		}
-		announce(c);
+		announce(l, c);
 	}
 	// Whether a derived object's end may be made in the caller's step: not if it has to go on with
 	// a severing (see the top).
@@ -749,21 +1286,23 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 	}
 
 	// Under the lease's lock: one stream a device, and no more than can be listed.
-	static Status enlist(LeaseSlot& l, obj::ObjectHeader& o)
+	static uint32_t enlist(LeaseSlot& l, obj::ObjectHeader& o)
 	{
 		StreamSlot& s = stream_of(o);
+		if (const uint32_t r = given(
+		        l, [&](const kaos_lease_spec& c) { return dma_of(c, s.device_id) != nullptr; });
+		    r != KAOS_OK) {
+			return r;
+		}
 		for (Idx i = l.streams; i != 0; i = stream_at(i).next_stream) {
 			if (stream_at(i).device_id == s.device_id) {
-				return Status::busy;
+				return KAOS_BUSY;
 			}
-		}
-		if (l.nstreams == kDirectMax) {
-			return Status::limit;
 		}
 		l.nstreams++;
 		s.next_stream = l.streams;
 		l.streams = k().index_of(o);
-		return Status::ok;
+		return KAOS_OK;
 	}
 	static StreamSlot& stream_at(Idx i) { return stream_of(k().header(kStream, i)); }
 	static void stream_killed(obj::ObjectHeader& o)
@@ -787,10 +1326,27 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 	}
 	static bool stream_ends(obj::ObjectHeader& o)
 	{
-		if (!Attached::teardown_step(stream_of(o))) {
-			return false;
+		StreamSlot& s = stream_of(o);
+		if ((s.flags & kStreamJudged) == 0) {
+			s.flags |= kStreamJudged;
+			// With nothing attached the device has no address to write to.
+			if (Attached::holds_any(s) && Quarantine::died(s.decide)) {
+				s.flags |= kStreamLost;
+			}
 		}
-		P::stream_over(stream_of(o).device_id, Attached::coherent(stream_of(o)));
+		if ((s.flags & kStreamLost) == 0) {
+			if (!Attached::teardown_step(s)) {
+				return false;
+			}
+			direct_set(s.direct_slot, 0);
+		} else {
+			uint64_t pages = 0;
+			if (!Attached::orphan_step(s, pages)) {
+				return false;
+			}
+			quarantine(s, pages);
+		}
+		P::stream_over(s.device_id, Attached::coherent(s));
 		derived_gone(o);
 		return true;
 	}
@@ -825,6 +1381,9 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		{
 			const Guard g(&n.header.lock, obj::kRankObject);
 			n.st |= kLineDying;
+			if ((n.st & kLineHeld) != 0) {
+				S::ktimer_cancel(sched::TimerClass::Moderate, n.header);
+			}
 			if ((n.st & kLineBound) != 0) {
 				P::line_kill(n.source);
 			}
@@ -842,30 +1401,220 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 		return true;
 	}
 
+	// ---- The tree ----------------------------------------------------------------------------
+
+	// Under G: no supply can end `l`, nor what it is divided from. That lasts: a foreign processor
+	// runs on when its lease is over.
+	static void pin_up(LeaseSlot& l)
+	{
+		for (LeaseSlot* at = &l;; at = &lease_slot(at->parent)) {
+			W::store32(&at->pinned, 1, Order::relaxed);
+			if (at->parent_gen == 0) {
+				return;
+			}
+		}
+	}
+
+	static bool inside(const kaos_lease_spec& s, const kaos_lease_spec& of)
+	{
+		if (kFlaws.reach_widened) {
+			kaos_lease_spec same = s;
+			for (kaos_dma_id& d : same.dma) {
+				d.nwin = of.dma[0].nwin;
+				d.win[0] = of.dma[0].win[0];
+				d.win[1] = of.dma[0].win[1];
+			}
+			return spec_inside(same, of);
+		}
+		return spec_inside(s, of);
+	}
+	static bool root_covers(const kaos_lease_spec& s)
+	{
+		for (const kaos_range& r : s.mmio) {
+			if (r.pages != 0 && !P::window_allowed(r.base, r.pages * mem::kPageSize)) {
+				return false;
+			}
+		}
+		return true;
+	}
+	// Under G and the lease's lock: whether a child may have `spec`.
+	static uint32_t admits(LeaseSlot& l, const kaos_lease_spec& spec)
+	{
+		if ((l.flags & kLeaseTemplate) != 0) {
+			return l.children != 0 ? KAOS_BUSY : KAOS_OK; // the last claim is not Clear
+		}
+		if (l.children == kLeaseChildren || l.depth >= kLeaseDepth) {
+			return KAOS_LIMIT;
+		}
+		if (const uint32_t s =
+		        given(l, [&](const kaos_lease_spec& c) { return specs_meet(spec, c); });
+		    s != KAOS_OK) {
+			return s;
+		}
+		for (uint32_t c = l.derived_head; c != 0; c = link_of(at_code(c)).next) {
+			if (uses(at_code(c), spec)) {
+				return KAOS_CONFLICT;
+			}
+		}
+		return is_root(l) || messages(l) + spec.msi <= l.spec.msi ? KAOS_OK : KAOS_OUT_OF_RANGE;
+	}
+	static bool uses(obj::ObjectHeader& o, const kaos_lease_spec& spec)
+	{
+		switch (k().kind_of(o)) {
+		case kWindow:
+			return meets_mmio(spec, window_of(o).phys, window_of(o).pages);
+		case kLine:
+			return meets_wires(spec, line_of(o).source, 1);
+		case kStream:
+			return dma_of(spec, stream_of(o).device_id) != nullptr;
+		default:
+			return false;
+		}
+	}
+	// A lease that is over leaves its parent, and what it covered is the parent's again. With this
+	// it is Clear, so that the parent is not before it.
+	static void leave(LeaseSlot& l)
+	{
+		const GraphGuard graph;
+		LeaseSlot& p = lease_slot(l.parent);
+		const Guard g(&p.header.lock, obj::kRankObject);
+		l.parent_gen = 0;
+		set_state(l, LeaseState::Clear);
+		(l.prev_sibling != 0 ? lease_slot(l.prev_sibling).next_sibling : p.first_child) =
+		    l.next_sibling;
+		if (l.next_sibling != 0) {
+			lease_slot(l.next_sibling).prev_sibling = l.prev_sibling;
+		}
+		l.next_sibling = l.prev_sibling = 0;
+		p.children--;
+		if (p.children == 0 && state(p) >= LeaseState::Quiescing) {
+			Work::push(p.header);
+		}
+	}
+	// Whether the lease (i, gen) is `top` or below it. What is derived from it keeps its slot; but
+	// for a lease that has left the tree that is all there is to say.
+	static bool is_below(Idx i, uint64_t gen, obj::ObjectHeader& top, uint64_t top_gen)
+	{
+		const GraphGuard g;
+		while (i != k().index_of(top) || gen != top_gen) {
+			const LeaseSlot& l = lease_slot(i);
+			if (l.parent_gen == 0) {
+				return false;
+			}
+			i = l.parent;
+			gen = l.parent_gen;
+		}
+		return true;
+	}
+
+	// ---- The unconfined and the dead ---------------------------------------------------------
+
+	static hwlife::Stopped device(uint64_t id) { return {hwlife::Stopped::By::Device, id}; }
+	static uint32_t may_stop(const Pinned& lease, uint64_t device_id)
+	{
+		const LeaseSlot& l = lease_of(*lease.obj);
+		if (state(l) != LeaseState::Held) {
+			return KAOS_REVOKED;
+		}
+		return is_root(l) || dma_of(l.spec, device_id) != nullptr ? KAOS_OK : KAOS_OUT_OF_RANGE;
+	}
+	static uint32_t direct_take()
+	{
+		const GraphGuard g;
+		uint32_t i = 0;
+		while (i < kDirectMax && Graph<W>::state.direct[i] != 0) {
+			i++;
+		}
+		if (i < kDirectMax) {
+			Graph<W>::state.direct[i] = kDirectTaken;
+		}
+		return i;
+	}
+	static void direct_set(uint32_t slot, Idx stream)
+	{
+		const GraphGuard g;
+		if (slot < kDirectMax) {
+			Graph<W>::state.direct[slot] = stream;
+		}
+	}
+	static uint64_t koid_of(const obj::ObjectHeader& o) { return W::load(&o.koid, Order::relaxed); }
+	static uint64_t owner_koid(const obj::ObjectHeader& o)
+	{
+		const uint32_t d = W::load32(&o.owner, Order::relaxed);
+		return d != 0 ? koid_of(k().header(uint8_t(obj::Kind::domain), d)) : 0;
+	}
+	static uint32_t unconfined_flags(const StreamSlot& s)
+	{
+		return ((s.flags & kStreamNoncoherent) != 0 ? uint32_t{KAOS_UNCONFINED_NONCOHERENT} : 0u) |
+		       ((s.flags & kStreamOwnMmu) != 0 ? uint32_t{KAOS_UNCONFINED_OWN_MMU} : 0u);
+	}
+	// What a dead stream had on loan is the ledger's. What its lease depends on is read in the same
+	// step, so a supply bound later is one that this death did not have.
+	static void quarantine(StreamSlot& s, uint64_t pages)
+	{
+		LeaseSlot& l = lease_at(s.link);
+		hwlife::QRecord r{};
+		r.device_id = s.device_id;
+		r.lease_koid = koid_of(l.header);
+		r.domain_koid = owner_koid(l.header);
+		r.table = s.table;
+		r.pages = pages;
+		const GraphGuard g;
+		for (uint32_t i = 0; i < hwlife::kLeaseSupplies; i++) {
+			r.supply_koid[i] = l.supply_koid[i];
+		}
+		(void)Quarantine::keep_locked(Graph<W>::ledger(), r); // no record left: lost for good
+		if (s.direct_slot < kDirectMax) {
+			Graph<W>::state.direct[s.direct_slot] = 0;
+		}
+	}
+
 	// ---- Severing ----------------------------------------------------------------------------
 
 	struct Cleared {
 		bool now = false, console = false;
+		bool leaves = false; // its parent first
 		typename Wait::Watchers to;
 	};
 	// Under the lease's lock.
 	static void clear_if_over(LeaseSlot& l, Cleared& c)
 	{
 		if (state(l) == LeaseState::Severing &&
-		    (kFlaws.clear_early ? l.derived_head == 0 : l.derived == 0)) {
-			c.now = true;
-			c.console = (l.flags & kLeaseConsole) != 0;
-			Wait::watchers(l.header, kLease, c.to);
-			set_state(l, LeaseState::Clear);
+		    (kFlaws.clear_early ? l.derived_head == 0 : l.derived == 0) &&
+		    (l.children == 0 || kFlaws.parent_first)) {
+			if (l.parent == 0) {
+				clear(l, c);
+			} else if (l.leaves == LeaseLeaves::No) {
+				l.leaves = LeaseLeaves::Now;
+				c.leaves = true;
+			}
 		}
 	}
-	static void announce(const Cleared& c)
+	static void clear(LeaseSlot& l, Cleared& c)
 	{
+		c.now = true;
+		c.console = (l.flags & kLeaseConsole) != 0;
+		Wait::watchers(l.header, kLease, c.to);
+		set_state(l, LeaseState::Clear);
+	}
+	// A child gives back what it covered before it says that it is Clear, so whoever hears that can
+	// have it again. Its slot is there until it Has left.
+	static void announce(LeaseSlot& l, Cleared& c)
+	{
+		if (c.leaves) {
+			// The parent may die of this, but it waits for its children.
+			k().release_ref(lease_slot(l.parent).header, l.parent_gen);
+			leave(l);
+			const Guard g(&l.header.lock, obj::kRankObject);
+			clear(l, c);
+			l.leaves = LeaseLeaves::Has;
+		}
 		if (c.console) {
 			P::console_resume();
 		}
 		if (c.now) {
 			Wait::post(c.to, KAOS_WS_CLEAR);
+			Work::changed();
 		}
 	}
 	// Begins it, once a lease; `why` is a kLease flag. The caller keeps the slot.
@@ -885,6 +1634,15 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 				S::ktimer_cancel(sched::TimerClass::Lease, l.header);
 			}
 			set_state(l, LeaseState::Severing);
+			if (why != kLeaseForced) { // §4.8: its holder says that its devices are quiet
+				for (Idx i = l.streams; i != 0; i = stream_at(i).next_stream) {
+					Quarantine::ended(stream_at(i).decide);
+				}
+			}
+			if (l.children != 0 && !kFlaws.parent_first) {
+				Work::push(l.header); // from here on there will be no more of them
+				return;
+			}
 		}
 		sever_step(l);
 		Cleared c; // if there was nothing: else its last teardown does it
@@ -892,7 +1650,7 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 			const Guard g(&l.header.lock, obj::kRankObject);
 			clear_if_over(l, c);
 		}
-		announce(c);
+		announce(l, c);
 	}
 	// Destroys up to kStepUnits of what is left. The first that is dying already ends the step:
 	// its own teardown goes on.
@@ -903,7 +1661,8 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 			uint64_t gen = 0;
 			{
 				const Guard g(&l.header.lock, obj::kRankObject);
-				if (state(l) != LeaseState::Severing || l.derived_head == 0) {
+				if (state(l) != LeaseState::Severing || l.derived_head == 0 ||
+				    (l.children != 0 && !kFlaws.parent_first)) {
 					return;
 				}
 				o = &at_code(l.derived_head); // on the list, so in its slot
@@ -926,12 +1685,16 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 	{
 		LeaseSlot& l = lease_of(o);
 		const Guard g(&l.header.lock, obj::kRankObject);
-		return l.derived == 0;
+		return l.derived == 0 && l.children == 0 && l.bindings == 0 &&
+		       (l.parent == 0 || l.leaves == LeaseLeaves::Has);
 	}
 	// Destroyed with things still derived from it, it waits for their ends.
 	static bool lease_ends(obj::ObjectHeader& o)
 	{
-		if (!lease_quiet(o)) {
+		if (lease_of(o).bindings != 0 && state(lease_of(o)) == LeaseState::Clear) {
+			Supply<P, S>::lease_gone(o);
+		}
+		if (!lease_quiet(o) || !Work::idle(o)) {
 			return false;
 		}
 		Wait::source_ends(o);
@@ -940,3 +1703,5 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 };
 
 } // namespace kaos::core::hw
+
+#include "supply.hpp" // IWYU pragma: keep

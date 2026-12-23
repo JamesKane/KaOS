@@ -45,10 +45,14 @@ bool KernelPlatform::console_covers(u64 pa, u64 bytes)
 	return c.kind != boot::ConsoleKind::None && pa < c.base + (c.size != 0 ? c.size : 1) &&
 	       c.base < pa + bytes;
 }
-// Every device to all of RAM, at the addresses the CPU uses: the specs come in P2.
-bool KernelPlatform::stream_facts(u64 device_id, core::hw::Reach& reach)
+// For a lease without a spec: every device to all of RAM, at the addresses the CPU uses.
+bool KernelPlatform::stream_facts(u64 /*device_id*/, core::hw::Reach& reach)
 {
 	reach = {.nwin = 1, .reserved = 0, .win = {{0, ~u64{0}, 0}, {}}};
+	return cache::facts().coherent_dma;
+}
+bool KernelPlatform::stream_hidden([[maybe_unused]] u64 device_id)
+{
 #if KAOS_DEBUG
 	char v[24] = "";
 	if (test_option(*g_hw_facts, "kaos.test.noncoherent=", v, sizeof(v))) {
@@ -56,14 +60,10 @@ bool KernelPlatform::stream_facts(u64 device_id, core::hw::Reach& reach)
 		for (const char* c = v; *c >= '0' && *c <= '9'; c++) {
 			id = id * 10 + u64(*c - '0');
 		}
-		if (id == device_id) {
-			return false;
-		}
+		return id == device_id;
 	}
-#else
-	(void)device_id;
 #endif
-	return cache::facts().coherent_dma;
+	return false;
 }
 // §8.4 of LLD-01.3: what was maintained for a device the caches do not see, from its stream's start
 // to its end. A test knows how much that must be.

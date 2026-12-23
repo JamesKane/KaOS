@@ -54,7 +54,7 @@ inline constexpr KindRule kRules[] = {
     {Kind::wait_set, "wait_set", 256, 256, 256, 32'768},
     {Kind::doorbell, "doorbell", 128, 0, 0, 0},  // = signal
     {Kind::window, "window", 128, 0, 0, 65'536}, // max(256, 4·D)
-    {Kind::line, "line", 128, 0, 0, 65'536},
+    {Kind::line, "line", 256, 0, 0, 65'536},
     {Kind::stream, "stream", 256, 0, 0, 65'536},
     {Kind::trap, "trap", 128, 0, 0, 65'536},
     {Kind::lease, "lease", 1024, 0, 0, 65'536},

@@ -137,10 +137,13 @@ template <Broken F> struct HwWorld : World<Flaws{}> {
 };
 
 template <class P> struct Timed : Mini<P> {
-	static void register_timer(sched::TimerClass, sched::TimerOps ops)
+	static void register_timer(sched::TimerClass c, sched::TimerOps ops)
 	{
-		g_facts.expire = ops.expire;
+		if (c == sched::TimerClass::Lease) {
+			g_facts.expire = ops.expire;
+		}
 	}
+	static void register_work(sched::WorkOps) {}
 	// Under the lease's lock.
 	static void ktimer_arm(sched::TimerClass, obj::ObjectHeader&, uint64_t)
 	{
@@ -195,6 +198,7 @@ template <class M, bool kUserCores> struct HwPlatform : Platform<M> {
 		r = {.nwin = 1, .reserved = 0, .win = {{0, ~uint64_t{0}, 0}, {}}};
 		return true;
 	}
+	static bool stream_hidden(uint64_t) { return false; }
 	static bool system_reset_works() { return false; }
 	static void system_reset(uint32_t) {}
 	static void clock_set(uint64_t, uint64_t) {}
@@ -258,7 +262,13 @@ template <class M, bool kUserCores> struct HwPlatform : Platform<M> {
 	{
 		return lines().bind(s, owner, gen, core);
 	}
-	static void line_ack(uint32_t s) { lines().ack(s); }
+	static intc::Status msi_bind(uint32_t, uint32_t, uint64_t, uint32_t&, uint32_t&, uint64_t&)
+	{
+		return intc::Status::unsupported;
+	}
+	static void line_ack(uint32_t s, bool open) { lines().ack(s, open); }
+	static void line_mask(uint32_t s) { lines().mask(s); }
+	static void line_open(uint32_t s) { lines().open(s); }
 	static void line_kill(uint32_t s) { lines().kill(s); }
 	static void line_unbind(uint32_t s) { lines().unbind(s); }
 };
@@ -310,6 +320,8 @@ template <class W, template <class> class Plat = Quiet> struct Bench : Kit<W, Ti
 			}
 		}
 		g_locks.add(&domain(1).space_lock);
+		g_locks.add(&hw::Graph<W>::state.lock);
+		g_locks.add(&hw::Work<P>::list.lock);
 		Vm::init();
 		Hw::init();
 		P::lines().init(kSources);
@@ -326,12 +338,21 @@ template <class W, template <class> class Plat = Quiet> struct Bench : Kit<W, Ti
 		return {K(r.kind), r.index, r.gen};
 	}
 	static bool lease_pin(Pinned& p) { return T::pin({K::lease, 1, 1}, p); }
+	// The reclaim thread's part, the work queue's with it.
+	static void reap()
+	{
+		do {
+			T::reap();
+		} while (Hw::work());
+	}
 	// `make(lease, handle)`, which must work.
 	template <class Fn> static Name derive(Fn&& make)
 	{
 		Pinned l;
 		uint64_t h = 0;
-		ck::expect(lease_pin(l) && make(l, h) == KAOS_OK, "not made");
+		const bool ok = lease_pin(l);
+		l.rights = Hw::kLeaseRights;
+		ck::expect(ok && make(l, h) == KAOS_OK, "not made");
 		return name(h);
 	}
 	static uint32_t new_line(uint32_t s, uint64_t& h)
@@ -385,7 +406,7 @@ template <class W, template <class> class Plat = Quiet> struct Bench : Kit<W, Ti
 		ck::expect(lease_pin(l), "the lease went by itself");
 		(void)Hw::done(l);
 		l.reset();
-		T::reap();
+		reap();
 	}
 	// The interrupt core, until it is told that nothing more comes.
 	static void interrupts()
@@ -795,6 +816,59 @@ template <class W> Result lease_end()
 	return ck::check(m);
 }
 
+// A divided lease and its child, which end at once, the child twice.
+template <class W> Result lease_tree()
+{
+	using T = Bench<W>;
+	static typename T::Name child;
+	Model m = hardware("hw.lease-end.child", {{K::lease, 2}, {K::line, 1}});
+	m.reset = [] {
+		T::begin();
+		kaos_lease_spec s{};
+		s.wires[0] = {1, 1};
+		child = T::derive(
+		    [&](auto& l, uint64_t& h) { return T::Hw::divide(0, 0, l, s, 0, T::table(), h); });
+		typename T::Pinned c;
+		uint64_t h = 0;
+		ck::expect(T::pin(child, c) && T::Hw::line(0, 0, c, 1, T::table(), h) == KAOS_OK,
+		           "no line");
+		T::lease().flags |= hw::kLeaseConsole;
+		g_facts.early = "CLEAR before its child";
+		g_facts.over = [] {
+			return T::Hw::state(hw::lease_of(T::at(K::lease, 2))) == hw::LeaseState::Clear &&
+			       intc::line_state(g_plic.slots[1]) == intc::LineState::Free;
+		};
+	};
+	m.threads = {T::done,
+	             [] {
+		             typename T::Pinned c;
+		             ck::expect(T::pin(child, c), "the child went by itself");
+		             (void)T::Hw::done(c);
+		             c.reset();
+		             T::reap();
+	             },
+	             [] {
+		             typename T::Pinned l;
+		             ck::expect(T::lease_pin(l), "the lease went by itself");
+		             (void)T::Hw::end(l, 0);
+		             l.reset();
+		             T::reap();
+	             }};
+	m.final = [](std::span<const bool> done, std::span<const std::int64_t>) -> Why {
+		if (Why y = cleared<T>(done)) {
+			return y;
+		}
+		if (T::lease().children != 0 || T::lease().first_child != 0) {
+			return "a child that is over is still there";
+		}
+		if (T::lease().work.at != uint8_t(hw::WorkAt::Idle)) {
+			return "work is left";
+		}
+		return g_facts.resumes == 1 ? Why{} : Why{"CLEAR was not announced once"};
+	};
+	return ck::check(m);
+}
+
 using Sound = HwWorld<Broken{}>;
 using E = Case::Expect;
 
@@ -822,6 +896,9 @@ const Case kCases[] = {
     {"hw.lease-end", E::pass, lease_end<Sound>, nullptr, true},
     {"hw.lease-end.flaw.sever-twice", E::flaw,
 	 lease_end<HwWorld<Broken{.hw = {.sever_twice = true}}>>, "severed twice"},
+    {"hw.lease-end.child", E::pass, lease_tree<Sound>, nullptr, true},
+    {"hw.lease-end.child.flaw.parent-first", E::flaw,
+	 lease_tree<HwWorld<Broken{.hw = {.parent_first = true}}>>, "CLEAR before its child"},
 };
 
 } // namespace

@@ -105,12 +105,15 @@ struct Rig {
 				(void)k.kernel.cap_close(root, h, false);
 			}
 			k.reclaim_all();
+			k.stop_devices();
 			obj::table_release<HostKernel::World>(root);
 		});
 		return k.slots_out(obj::Kind::thread) == 0 && k.slots_out(obj::Kind::sched_context) == 0 &&
 		       k.slots_out(obj::Kind::domain) == 0 && k.slots_out(obj::Kind::memory) == 0 &&
 		       k.slots_out(obj::Kind::lease) == 0 && k.slots_out(obj::Kind::window) == 0 &&
-		       k.slots_out(obj::Kind::line) == 0 && k.frames_out == k.frames_at_start;
+		       k.slots_out(obj::Kind::line) == 0 && k.slots_out(obj::Kind::part) == 0 &&
+		       k.slots_out(obj::Kind::supply) == 0 && k.slots_out(obj::Kind::supply_link) == 0 &&
+		       HostKernel::Hw::lost_pages() == 0 && k.frames_out == k.frames_at_start;
 	}
 };
 

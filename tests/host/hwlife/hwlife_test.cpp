@@ -48,7 +48,9 @@ struct HostWorld : kaos::sync::NativeWorld {
 	static bool lease_held(Idx i) { return g.lease[i].state == LeaseIs::Held; }
 	static bool lease_severing(Idx i) { return g.lease[i].state == LeaseIs::Clear; }
 	static bool lease_clear(Idx i) { return g.lease[i].state == LeaseIs::Clear; }
-	static bool lease_add_supply(Idx i, uint64_t koid)
+	static bool hold_supply(Idx i) { return i != 0; }
+	static bool hold_lease(Idx i) { return i != 0; }
+	static bool lease_add_supply(Idx i, uint64_t koid, Idx)
 	{
 		if (g.lease[i].supplies.size() == kLeaseSupplies) {
 			return false;
@@ -112,9 +114,9 @@ Status bind(Idx s, Idx lease)
 }
 Status create(Idx s, std::vector<Idx> parents)
 {
-	std::vector<Idx> links;
-	for (std::size_t i = 0; i < parents.size(); i++) {
-		links.push_back(++g.links);
+	std::vector<Idx> links(parents.size());
+	for (Idx& l : links) {
+		l = ++g.links;
 	}
 	return S::create(s, 100 + s, parents, links);
 }
@@ -246,4 +248,34 @@ KTEST_CASE(supply, pinned)
 	Stopped what{};
 	uint64_t t = 0;
 	CHECK(S::done(1, what, t) == Status::invalid && S::done(2, what, t) == Status::invalid);
+}
+
+// A lease and a dependent that die while a supply lists them, and a supply without its provider.
+KTEST_CASE(supply, forget)
+{
+	begin();
+	CHECK(create(1, {}) == Status::ok && create(2, {1}) == Status::ok);
+	CHECK(bind(1, 1) == Status::ok && bind(1, 2) == Status::ok && bind(1, 3) == Status::ok);
+	const uint32_t link = S::forget(1, false, 2, false);
+	CHECK_MSG(link != 0 && g.link[link].to == 2, "a Live supply keeps the link of what is gone");
+	CHECK(S::forget(1, false, 2, false) == 0);
+	(void)S::end(1, 50);
+	CHECK_MSG(S::forget(1, false, 3, false) == 0, "a link was taken from under an end");
+	CHECK(S::forget(1, true, 2, false) == 0);
+	g.supply[2] = {}; // another's now
+	g.lease[2] = g.lease[3] = {};
+	work();
+	CHECK(g.supply[2].state == SupplyState::Live && g.lease[1].state == LeaseIs::Quiescing);
+	CHECK(g.lease[2].state == LeaseIs::Held && g.lease[3].state == LeaseIs::Held);
+	S::abandon(1, 10);
+	g.now = 10;
+	work();
+	CHECK_MSG(g.supply[1].state == SupplyState::Clear,
+	          "an abandoned supply waits for its deadline");
+	// A foreign processor does not stop with its lease.
+	CHECK(create(4, {}) == Status::ok && bind(4, 4) == Status::ok);
+	CHECK(S::forget(4, false, 4, true) != 0);
+	S::abandon(4, 0);
+	work();
+	CHECK_MSG(g.supply[4].state == SupplyState::Pinned, "a foreign processor may lose its supply");
 }

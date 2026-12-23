@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# virtio.qtest where the interrupt controller takes messages (LLD-02.6 §4.5.4): the disk writes its own
+# line's number into an interrupt file, three times for each of two lines, one of another core. The
+# program runs everything twice: 12 messages.
+configs   virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/virtio.manifest
+extra     -device virtio-rng-device
+disk      64
+cmdline   kaos.test.only=init
+cmdline   kaos.lease_quiesce_ms=50
+timeout   60
+expect    ^virtio: messages=12$
+expect    ^virtio: reads=2000 selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   slow cmdline+ kaos.lease_quiesce_ms=700 because a deadline of 50 ms

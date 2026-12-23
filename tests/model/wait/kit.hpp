@@ -103,8 +103,8 @@ inline std::array<std::int64_t, kThreads> g_seen; // a thread's own count of its
 
 // Every 32-bit lock's word in the model, by the lock's address; entered in `reset`.
 struct Locks {
-	std::array<uint64_t, 32> word;
-	std::array<const uint32_t*, 32> of;
+	std::array<uint64_t, 34> word;
+	std::array<const uint32_t*, 34> of;
 	uint32_t count;
 
 	void add(const uint32_t* p)

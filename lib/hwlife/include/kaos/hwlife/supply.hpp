@@ -14,7 +14,8 @@
 // first began. For that a lease binds whatever state it is in: a provider that was refused one that
 // is being severed would cut with nothing to wait for, under a live translation (S8's F7).
 //
-// Lists only grow while their supply is Live, under G; from its end on they are the job's.
+// The lists change under G while their supply is Live. From its end on they are the job's, and keep
+// their links: one whose lease or supply is no more is EMPTY (forget()), and as good as Clear.
 #pragma once
 
 #include "quarantine.hpp"
@@ -47,7 +48,7 @@ struct SupplyBody {
 };
 static_assert(sizeof(SupplyBody) == 64);
 
-// From a supply to a lease that is bound to it, or to a supply that depends on it.
+// From a supply to a lease that is bound to it, or to a supply that depends on it; 0: empty.
 struct SupplyLink {
 	Idx to;
 	Idx next;
@@ -55,7 +56,9 @@ struct SupplyLink {
 
 enum class SupplyEvent : std::uint8_t { Ending, Clear, Pinned };
 
-// The leases are the world's. `i` is a supply's index, a link's or a lease's.
+// The leases are the world's. `i` is a supply's index, a link's or a lease's. hold_lease() and
+// hold_supply(), under G, keep what a link leads to there for as long as what they give is; that is
+// false if it is dying, and so ends itself.
 template <class W>
 concept SupplyWorld = GraphWorld<W> && requires(Idx i, std::uint64_t n, SupplyEvent e) {
 	{ W::supply(i) } -> std::same_as<SupplyBody&>;
@@ -66,9 +69,13 @@ concept SupplyWorld = GraphWorld<W> && requires(Idx i, std::uint64_t n, SupplyEv
 	{ W::lease_held(i) } -> std::same_as<bool>;
 	{ W::lease_severing(i) } -> std::same_as<bool>; // or Clear
 	{ W::lease_clear(i) } -> std::same_as<bool>;
-	// Under G: it and all below it depend on the supply `n`. False: one has as many as it can.
-	{ W::lease_add_supply(i, n) } -> std::same_as<bool>;
-	{ W::lease_ask(i, n) } -> std::same_as<void>; // Held: to be ended by then
+	// Under G: it and all below it depend on the supply `n`, by that link. False: one has as many
+	// as it can.
+	{ W::lease_add_supply(i, n, i) } -> std::same_as<bool>;
+	static_cast<bool>(W::hold_lease(i));
+	static_cast<bool>(W::hold_supply(i));
+	// Held, and with no lock.
+	{ W::lease_ask(i, n) } -> std::same_as<void>; // to be ended by then, if nobody has asked
 	{ W::lease_sever(i) } -> std::same_as<void>;  // begins, unless it has
 	{ W::supply_work(i) } -> std::same_as<void>;  // its job is to be run
 	{ W::supply_post(i, e) } -> std::same_as<void>;
@@ -152,7 +159,7 @@ template <SupplyWorld W> class Supplies
 				return Status::ok;
 			}
 		}
-		if (!W::lease_add_supply(lease, x.koid)) {
+		if (!W::lease_add_supply(lease, x.koid, link)) {
 			return Status::limit;
 		}
 		push(x.bindings, link, lease);
@@ -169,17 +176,41 @@ template <SupplyWorld W> class Supplies
 			if (x.state != SupplyState::Live) {
 				return x.state;
 			}
-			x.state = SupplyState::Ending;
-			x.deadline_ns = deadline_ns;
-			x.phase = kFlaws.dependents_skipped ? Phase::Ask : Phase::EndDependents;
-			x.cursor = kFlaws.dependents_skipped ? x.bindings : x.dependents;
-			if (kFlaws.stop_at_end) {
-				x.stop_token = Quarantine<W>::begin_locked(W::ledger(), cut(x));
-			}
+			begin(x, deadline_ns);
 		}
-		W::supply_post(s, SupplyEvent::Ending);
-		W::supply_work(s);
+		begun(s);
 		return SupplyState::Live;
+	}
+	// Its provider is no more: its end begins, and nobody is waited for.
+	static void abandon(Idx s, std::uint64_t now_ns)
+	{
+		if (end(s, now_ns) == SupplyState::Ending) {
+			W::store(&W::supply(s).deadline_ns, now_ns, Order::relaxed);
+			W::supply_work(s);
+		}
+	}
+
+	// Under G: what `to` names, a lease or a dependent of `s`, is over and will be no more. The
+	// link that is free now, or 0: the end of `s` has it, and it is empty. A foreign processor runs
+	// on when its lease is gone, so `s` is never to be cut again.
+	static Idx forget(Idx s, bool dependent, Idx to, bool pinned)
+	{
+		SupplyBody& x = W::supply(s);
+		x.pinned = x.pinned || pinned;
+		for (Idx* at = dependent ? &x.dependents : &x.bindings; *at != 0;
+		     at = &W::supply_link(*at).next) {
+			const Idx link = *at;
+			if (W::supply_link(link).to != to) {
+				continue;
+			}
+			if (x.state == SupplyState::Live) {
+				*at = W::supply_link(link).next;
+				return link;
+			}
+			W::supply_link(link).to = 0;
+			return 0;
+		}
+		return 0;
 	}
 
 	// A part of the end. `until`: for Went::Waits. Its token is from before the conditions were
@@ -190,9 +221,21 @@ template <SupplyWorld W> class Supplies
 		switch (x.phase) {
 		case Phase::EndDependents:
 			if (x.cursor != 0) {
-				const SupplyLink& l = W::supply_link(x.cursor);
-				x.cursor = l.next;
-				(void)end(l.to, x.deadline_ns);
+				Idx child = 0;
+				const auto held = [&] {
+					const Graph<W> g;
+					const SupplyLink& l = W::supply_link(x.cursor);
+					x.cursor = l.next;
+					child = l.to != 0 && W::supply(l.to).state == SupplyState::Live ? l.to : 0;
+					auto h = W::hold_supply(child);
+					if (static_cast<bool>(h)) {
+						begin(W::supply(child), deadline(x));
+					}
+					return h;
+				}();
+				if (static_cast<bool>(held)) {
+					begun(child);
+				}
 				return Went::On;
 			}
 			enter(x, Phase::AwaitDependents, x.dependents);
@@ -205,13 +248,7 @@ template <SupplyWorld W> class Supplies
 			[[fallthrough]];
 		case Phase::Ask:
 			if (x.cursor != 0) {
-				const SupplyLink& l = W::supply_link(x.cursor);
-				x.cursor = l.next;
-				if (W::lease_pinned(l.to)) {
-					x.pinned = true;
-				} else {
-					W::lease_ask(l.to, x.deadline_ns);
-				}
+				next_lease(x, [&](Idx lease) { W::lease_ask(lease, deadline(x)); });
 				return Went::On;
 			}
 			enter(x, Phase::Await, x.bindings);
@@ -223,7 +260,7 @@ template <SupplyWorld W> class Supplies
 			if (all_clear(x, until)) {
 				return finish(s, x);
 			}
-			if (x.forced || W::now_ns() < x.deadline_ns) {
+			if (x.forced || W::now_ns() < deadline(x)) {
 				return Went::Waits;
 			}
 			x.forced = true;
@@ -231,11 +268,7 @@ template <SupplyWorld W> class Supplies
 			return Went::On;
 		case Phase::Sever:
 			if (x.cursor != 0) {
-				const SupplyLink& l = W::supply_link(x.cursor);
-				x.cursor = l.next;
-				if (!W::lease_pinned(l.to)) {
-					W::lease_sever(l.to);
-				}
+				next_lease(x, [](Idx lease) { W::lease_sever(lease); });
 				return Went::On;
 			}
 			enter(x, Phase::Await, x.bindings);
@@ -266,6 +299,45 @@ template <SupplyWorld W> class Supplies
 	{
 		W::supply_link(link) = {to, std::exchange(head, link)};
 	}
+	// Under G.
+	static void begin(SupplyBody& x, std::uint64_t deadline_ns)
+	{
+		x.state = SupplyState::Ending;
+		W::store(&x.deadline_ns, deadline_ns, Order::relaxed);
+		x.phase = kFlaws.dependents_skipped ? Phase::Ask : Phase::EndDependents;
+		x.cursor = kFlaws.dependents_skipped ? x.bindings : x.dependents;
+		if (kFlaws.stop_at_end) {
+			x.stop_token = Quarantine<W>::begin_locked(W::ledger(), cut(x));
+		}
+	}
+	static void begun(Idx s)
+	{
+		W::supply_post(s, SupplyEvent::Ending);
+		W::supply_work(s);
+	}
+	static std::uint64_t deadline(const SupplyBody& x)
+	{
+		return W::load(&x.deadline_ns, Order::relaxed);
+	}
+	// The lease of the link at the cursor, if it is there and can be ended.
+	template <class Fn> static void next_lease(SupplyBody& x, Fn&& what)
+	{
+		Idx lease = 0;
+		const auto held = [&] {
+			const Graph<W> g;
+			const SupplyLink& l = W::supply_link(x.cursor);
+			x.cursor = l.next;
+			if (l.to != 0 && W::lease_pinned(l.to)) {
+				x.pinned = true;
+			} else {
+				lease = l.to;
+			}
+			return W::hold_lease(lease);
+		}();
+		if (static_cast<bool>(held)) {
+			what(lease);
+		}
+	}
 	static void enter(SupplyBody& x, Phase p, Idx first)
 	{
 		x.phase = p;
@@ -286,7 +358,11 @@ template <SupplyWorld W> class Supplies
 			const Graph<W> g;
 			for (; over && x.cursor != 0;
 			     x.cursor = over ? W::supply_link(x.cursor).next : x.cursor) {
-				const SupplyState st = W::supply(W::supply_link(x.cursor).to).state;
+				const Idx to = W::supply_link(x.cursor).to;
+				if (to == 0) {
+					continue;
+				}
+				const SupplyState st = W::supply(to).state;
 				x.pinned = x.pinned || st == SupplyState::Pinned;
 				over = st >= SupplyState::Clear || kFlaws.dependent_unwaited;
 			}
@@ -301,17 +377,20 @@ template <SupplyWorld W> class Supplies
 		if (x.cursor == 0) {
 			return true;
 		}
-		const std::uint64_t by = x.forced ? ~std::uint64_t{0} : x.deadline_ns;
+		const std::uint64_t by = x.forced ? ~std::uint64_t{0} : deadline(x);
 		if (!kFlaws.token_late) {
 			until = {.token = W::change_token(), .ns = by};
 		}
-		while (x.cursor != 0) {
-			const SupplyLink& l = W::supply_link(x.cursor);
-			if (!W::lease_pinned(l.to) && !W::lease_clear(l.to) &&
-			    !(kFlaws.take_unwaited && W::lease_severing(l.to))) {
-				break;
+		{
+			const Graph<W> g;
+			while (x.cursor != 0) {
+				const SupplyLink& l = W::supply_link(x.cursor);
+				if (l.to != 0 && !W::lease_pinned(l.to) && !W::lease_clear(l.to) &&
+				    !(kFlaws.take_unwaited && W::lease_severing(l.to))) {
+					break;
+				}
+				x.cursor = l.next;
 			}
-			x.cursor = l.next;
 		}
 		if (kFlaws.token_late) {
 			until = {.token = W::change_token(), .ns = by};
@@ -324,9 +403,10 @@ template <SupplyWorld W> class Supplies
 	// itself brought about are among them.
 	static Went finish(Idx s, SupplyBody& x)
 	{
-		const bool pinned = x.pinned;
+		bool pinned = false;
 		{
 			const Graph<W> g;
+			pinned = x.pinned;
 			x.state = pinned ? SupplyState::Pinned : SupplyState::Clear;
 			if (!pinned && !kFlaws.stop_at_end) {
 				x.stop_token = Quarantine<W>::begin_locked(W::ledger(), cut(x));

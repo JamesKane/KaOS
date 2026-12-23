@@ -127,7 +127,7 @@ add_library(kaos_core_host_checked INTERFACE)
 target_include_directories(kaos_core_host_checked INTERFACE ${S}/kernel/core ${S}/kernel
   ${S}/kernel/include ${S}/kernel/crucible/rv64 ${S}/lib/memory/include)
 target_compile_definitions(kaos_core_host_checked INTERFACE KAOS_CRUCIBLE_DIR=crucible/host)
-target_link_libraries(kaos_core_host_checked INTERFACE kaos_check kaos_object kaos_sync)
+target_link_libraries(kaos_core_host_checked INTERFACE kaos_check kaos_hwlife kaos_object kaos_sync)
 
 # LLD-02.2 §8.2's models, LLD-02.3's O-9, LLD-02.8's obj.badge-last-close and
 # wait.deadline-vs-wake on the kernel's calls, its object kernel and its scheduler.
@@ -198,7 +198,7 @@ kaos_add_model(model_reap SOURCES ${S}/tests/model/domain/reap.cpp LIBS kaos_cor
 kaos_add_model(model_hw SOURCES ${S}/tests/model/hw/hw.cpp LIBS kaos_core_host_checked
   FLAWS hw.line.flaw.ack-unmasks hw.line.reuse.flaw.fire-unpinned hw.window.flaw.clear-early
         hw.window.map.flaw.unpinned hw.attach.flaw.loan-unheld hw.attach.sever.flaw.clear-early
-        hw.lease-end.flaw.sever-twice
+        hw.lease-end.flaw.sever-twice hw.lease-end.child.flaw.parent-first
   TIMEOUT 300)  # not yet recorded: a release candidate's
 
 # LLD-02.6 §8.2's H-1 and H-2, spikes S6 and S8, on lib/hwlife.
@@ -451,7 +451,7 @@ add_library(kaos_crucible_host STATIC
   ${S}/kernel/crucible/host/recorder.cpp ${S}/kernel/crucible/host/intc.cpp
   ${S}/kernel/crucible/host/tlb.cpp)
 target_include_directories(kaos_crucible_host PUBLIC
-  ${S}/kernel/core ${S}/kernel ${S}/kernel/include)
+  ${S}/kernel/core ${S}/kernel ${S}/kernel/include ${S}/lib/hwlife/include)
 target_compile_definitions(kaos_crucible_host PUBLIC KAOS_CRUCIBLE_DIR=crucible/host)
 target_link_libraries(kaos_crucible_host PUBLIC kaos_dma_model kaos_fdt_writer kaos_boot_facts Threads::Threads)
 
@@ -513,7 +513,8 @@ foreach(c "mask;KAOS_INTC_FLAW_NO_MASK;level_plic;claimed again before its ACK"
           "repend;KAOS_INTC_FLAW_NO_REPEND;level_aia;a level still raised at its ACK never fired again"
           "coalesce;KAOS_INTC_FLAW_NO_COALESCE;edge_coalesce;three edges gave [23] events"
           "stamp;KAOS_INTC_FLAW_LATE_STAMP;timestamp;the event's stamp is not the entry's"
-          "route;KAOS_INTC_FLAW_ROUTE;route_spread;lines are not spread")
+          "route;KAOS_INTC_FLAW_ROUTE;route_spread;lines are not spread"
+          "msi-mask;KAOS_INTC_FLAW_MSI_NO_MASK;messages;a message was taken before its ACK")
   list(POP_FRONT c name def case regex)
   add_executable(intc_test_flaw_${name} ${S}/tests/host/crucible/intc_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
   target_link_libraries(intc_test_flaw_${name} PRIVATE kaos_ktest kaos_crucible_host kaos_sync)
@@ -705,6 +706,19 @@ foreach(c "clear-early;KAOS_HW_FLAW_CLEAR_EARLY;sever_many;clear with something 
   target_compile_definitions(hw_test_flaw_${name} PRIVATE ${def}=1)
   add_test(NAME hw_test.control-${name} COMMAND $<TARGET_FILE:hw_test_flaw_${name}> --suite hw --case ${case})
   set_tests_properties(hw_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
+
+# ---- P2.hw: divided leases, parts, quarantine, supplies (LLD-02.6 §8.1). ----
+kaos_add_ktest(hw_share_test SOURCES ${S}/tests/host/core/hw_share_test.cpp LIBS kaos_core_host LABELS h1)
+foreach(c "parent-first;KAOS_HW_FLAW_PARENT_FIRST;tree_ends;a lease is Clear before its children"
+          "reach-widened;KAOS_HW_FLAW_REACH_WIDENED;divide_reach;a device reaches a frame that its bus does not"
+          "unlisted;KAOS_HW_FLAW_UNLISTED;k49;a device that nothing confines is not on the list")
+  list(POP_FRONT c name def case regex)
+  add_executable(hw_share_test_flaw_${name} ${S}/tests/host/core/hw_share_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(hw_share_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
+  target_compile_definitions(hw_share_test_flaw_${name} PRIVATE ${def}=1)
+  add_test(NAME hw_share_test.control-${name} COMMAND $<TARGET_FILE:hw_share_test_flaw_${name}> --suite hw_share --case ${case})
+  set_tests_properties(hw_share_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
 # ---- M10.panic: the system log and the panic record (LLD-02.7 §4.8, §4.10) ----

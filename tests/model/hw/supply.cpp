@@ -184,7 +184,9 @@ template <hw::SupplyFlaws F> struct World : ck::CheckedWorld {
 		gate("clear?");
 		return seen(g.lease[i].state == LeaseIs::Clear);
 	}
-	static bool lease_add_supply(Idx i, uint64_t koid)
+	static bool hold_supply(Idx i) { return i != 0; }
+	static bool hold_lease(Idx i) { return i != 0; } // none dies here
+	static bool lease_add_supply(Idx i, uint64_t koid, Idx)
 	{
 		for (uint64_t& s : g.lease[i].supply) {
 			if (s == 0) {
@@ -404,7 +406,7 @@ template <hw::SupplyFlaws F> struct Scene {
 	}
 
 	struct Plan {
-		const char* name;
+		const char* name = nullptr;
 		std::vector<std::function<void()>> threads;
 		std::vector<Idx> over;                       // by the end
 		std::vector<std::pair<Idx, Idx>> bound = {}; // when it begins, supply and lease

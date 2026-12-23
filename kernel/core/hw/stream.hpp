@@ -45,7 +45,9 @@ struct AttachTable { // a frame
 	uint32_t used;
 	uint32_t pool_used;
 	uint8_t first; // the record lowest in the pool
-	uint8_t reserved[55];
+	uint8_t reserved[3];
+	uint32_t next; // Work's, when its stream is gone and its device has stopped
+	uint8_t reserved2[48];
 	uint64_t pool[kPoolFrames]; // frames of Pfns, 0: none yet
 	AttachRec rec[kAttachMax];
 	uint8_t reserved1[64];
@@ -121,7 +123,7 @@ template <class P> class Attachments
 		at = r.done;
 		const uint32_t want = r.pages - r.done < kLoanStep ? r.pages - r.done : kLoanStep;
 		const uint32_t status = Vm::loan(
-		    m, first + at, want, [&](Pfn p) { return within(s.reach, p); },
+		    m, first + at, want, [&](Pfn p) { return in_reach(s.reach, p); },
 		    [&](uint32_t i, Pfn p) {
 			    *slot(s, r.pool_first + at + i) = p;
 			    addresses[i] = device_address(s.reach, p);
@@ -142,7 +144,7 @@ template <class P> class Attachments
 		const Guard g(&s.header.lock, obj::kRankObject);
 		r.state = AttachState::Attached;
 		s.attaches++;
-		s.pages_loaned += r.pages;
+		loaned(s, r.pages);
 	}
 	// One step of the end of a record that is the caller's. `keep`: what the device wrote is still
 	// wanted. True: it is over, and the record is free.
@@ -179,7 +181,7 @@ template <class P> class Attachments
 			t.pool_used -= r.pages;
 			if (r.state == AttachState::Ending) {
 				s.attaches--;
-				s.pages_loaned -= r.pages;
+				loaned(s, uint64_t{0} - r.pages);
 			}
 			r.state = AttachState::Free;
 		}
@@ -213,6 +215,63 @@ template <class P> class Attachments
 		}
 		Vm::frame_give(owner, Pfn(s.table));
 		s.table = 0;
+		return true;
+	}
+
+	// ---- A death (§4.8): the frames stay on loan, and the records say which they are.
+	// -------------
+
+	static bool holds_any(const StreamSlot& s) { return s.table != 0 && table(s)->used != 0; }
+	// One step of letting go of the memories, once no pin is left. True: `pages` are on loan still,
+	// for nobody, and the frames of the table are charged to nobody.
+	static bool orphan_step(StreamSlot& s, uint64_t& pages)
+	{
+		AttachTable& t = *table(s);
+		uint64_t& i = s.header.cursor;
+		for (uint32_t n = 0; i < kAttachMax; i++) {
+			AttachRec& r = t.rec[i];
+			if (r.state == AttachState::Free) {
+				continue;
+			}
+			if (n++ == kLoanStep) {
+				return false;
+			}
+			Vm::unloaned(memory_of(r), r.done);
+			Vm::let_go(memory_of(r));
+		}
+		pages = 0;
+		for (const AttachRec& r : t.rec) {
+			pages += r.state != AttachState::Free ? r.done : 0;
+		}
+		int64_t frames = 1;
+		for (const uint64_t p : t.pool) {
+			frames += p != 0;
+		}
+		P::charge_frames(owner_of(s), -frames);
+		return true;
+	}
+	static AttachTable& table_at(Pfn p) { return *static_cast<AttachTable*>(W::table_frame(p)); }
+	// One step of the end of a dead stream's loans, its device stopped. True: the table is gone.
+	static bool release_step(Pfn at)
+	{
+		AttachTable& t = table_at(at);
+		uint32_t n = 0;
+		for (AttachRec& r : t.rec) {
+			for (; r.state != AttachState::Free && r.done != 0; r.done--, n++) {
+				if (n == obj::kStepUnits) {
+					return false;
+				}
+				const uint32_t i = r.pool_first + r.done - 1u;
+				mem::unloan<F>(
+				    static_cast<Pfn*>(W::table_frame(t.pool[i / kPoolSlots]))[i % kPoolSlots]);
+			}
+		}
+		for (const uint64_t p : t.pool) {
+			if (p != 0) {
+				Vm::frame_give(0, Pfn(p));
+			}
+		}
+		Vm::frame_give(0, at);
 		return true;
 	}
 
@@ -258,6 +317,12 @@ template <class P> class Attachments
 	{
 		return W::load32(&s.header.owner, sync::Order::relaxed);
 	}
+	// Under the stream's lock; read without it.
+	static void loaned(StreamSlot& s, uint64_t n)
+	{
+		W::store(&s.pages_loaned, W::load(&s.pages_loaned, sync::Order::relaxed) + n,
+		         sync::Order::relaxed);
+	}
 	static AttachTable* table(const StreamSlot& s)
 	{
 		return static_cast<AttachTable*>(W::table_frame(s.table));
@@ -272,7 +337,7 @@ template <class P> class Attachments
 	{
 		return mem::pa_of(p) >= w.phys_lo && mem::pa_of(p) + (mem::kPageSize - 1) <= w.phys_hi;
 	}
-	static bool within(const Reach& r, Pfn p)
+	static bool in_reach(const Reach& r, Pfn p)
 	{
 		return (r.nwin > 0 && holds(r.win[0], p)) || (r.nwin > 1 && holds(r.win[1], p));
 	}

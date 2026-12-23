@@ -30,13 +30,15 @@ enum Kind : u32 {
 	Set,
 	Bell,
 	Lease,
+	Part,
+	Supply,
 	Line_,
 	Stream,
 	Trap,
 	kKinds
 };
-constexpr const char* kNames[] = {"domain", "thread",   "context",  "memory", "endpoint",
-                                  "signal", "wait set", "doorbell", "lease"};
+constexpr const char* kNames[] = {"domain",   "thread",   "context", "memory", "endpoint", "signal",
+                                  "wait set", "doorbell", "lease",   "part",   "supply"};
 struct Three {
 	kaos_handle_t good, bare, dead; // with every right, with none, and of an object that has ended
 };
@@ -102,6 +104,18 @@ constexpr Row kRows[] = {
     {"LEASE.DETACH", KAOS_SYS_LEASE, KAOS_LEASE_OP_DETACH, Stream},
     {"LEASE.STREAM_SYNC", KAOS_SYS_LEASE, KAOS_LEASE_OP_STREAM_SYNC, Stream},
     {"LEASE.TRAP_CALL", KAOS_SYS_LEASE, KAOS_LEASE_OP_TRAP_CALL, Trap},
+    {"LEASE.DIVIDE", KAOS_SYS_LEASE, KAOS_LEASE_OP_DIVIDE, Lease},
+    {"LEASE.PART_OFFER", KAOS_SYS_LEASE, KAOS_LEASE_OP_PART_OFFER, Lease},
+    {"LEASE.MSI", KAOS_SYS_LEASE, KAOS_LEASE_OP_MSI, Lease},
+    {"LEASE.UNCONFINED", KAOS_SYS_LEASE, KAOS_LEASE_OP_UNCONFINED, Lease},
+    {"LEASE.STOP_BEGIN", KAOS_SYS_LEASE, KAOS_LEASE_OP_STOP_BEGIN, Lease},
+    {"LEASE.STOP_PROVED", KAOS_SYS_LEASE, KAOS_LEASE_OP_STOP_PROVED, Lease},
+    {"LEASE.PART_CLAIM", KAOS_SYS_LEASE, KAOS_LEASE_OP_PART_CLAIM, Part},
+    {"LEASE.LINE_MASK", KAOS_SYS_LEASE, KAOS_LEASE_OP_LINE_MASK, Line_},
+    {"LEASE.LINE_MODERATE", KAOS_SYS_LEASE, KAOS_LEASE_OP_LINE_MODERATE, Line_},
+    {"SUPPLY.BIND", KAOS_SYS_SUPPLY, KAOS_SUPPLY_OP_BIND, Supply},
+    {"SUPPLY.END", KAOS_SYS_SUPPLY, KAOS_SUPPLY_OP_END, Supply},
+    {"SUPPLY.DONE", KAOS_SYS_SUPPLY, KAOS_SUPPLY_OP_DONE, Supply},
 };
 
 u32 g_cases;
@@ -152,6 +166,12 @@ kaos_handle_t make(Kind kind, u32 round)
 	}
 	case Lease:
 		return root();
+	case Part: {
+		const kaos_lease_spec none = no_spec();
+		return made(op(KAOS_LEASE_OP_PART_OFFER, g_h[Lease].good, ptr(&none)), "a part");
+	}
+	case Supply:
+		return made(call(KAOS_SYS_SUPPLY, KAOS_SUPPLY_OP_CREATE), "a supply");
 	case Line_:
 		return made(op(KAOS_LEASE_OP_LINE, g_h[Lease].good, 1 + round), "a line");
 	case Stream:
@@ -223,6 +243,7 @@ void arguments()
 {
 	const auto h = [](Kind k) { return g_h[k].good; };
 	static u64 buffer[8];
+	static const kaos_lease_spec none = no_spec();
 	const u64 buf = ptr(buffer), me = g_start->thread, dom = g_start->domain;
 	const u64 own = g_start->msg_page; // memory the kernel mapped, on the host too
 	const struct {
@@ -328,17 +349,36 @@ void arguments()
 	    {op(KAOS_LEASE_OP_DESTROY_DERIVED, h(Lease), h(Signal)), KAOS_BAD_HANDLE,
 		 "LEASE.DESTROY_DERIVED", "a signal"},
 	    {op(KAOS_LEASE_OP_END, h(Lease), 2), KAOS_INVALID, "LEASE.END", "a flag"},
+	    {op(KAOS_LEASE_OP_DIVIDE, h(Lease), kNoPage), KAOS_BAD_ADDRESS, "LEASE.DIVIDE",
+		 "from nowhere"},
+	    {op(KAOS_LEASE_OP_DIVIDE, h(Lease), ptr(&none), 4), KAOS_INVALID, "LEASE.DIVIDE", "a flag"},
+	    {op(KAOS_LEASE_OP_PART_OFFER, h(Lease), ptr(&none), 0, 5), KAOS_INVALID, "LEASE.PART_OFFER",
+		 "five supplies"},
+	    {op(KAOS_LEASE_OP_LINE_MASK, h(Line_), 2), KAOS_INVALID, "LEASE.LINE_MASK", "a mode"},
+	    {op(KAOS_LEASE_OP_LINE_MODERATE, h(Line_), 1'000'000'001), KAOS_INVALID,
+		 "LEASE.LINE_MODERATE", "over a second"},
+	    {op(KAOS_LEASE_OP_UNCONFINED, h(Lease), kNoPage, 4), KAOS_BAD_ADDRESS, "LEASE.UNCONFINED",
+		 "to nowhere"},
+	    {op(KAOS_LEASE_OP_STOP_PROVED, h(Lease), 1, 1), KAOS_OK, "LEASE.STOP_PROVED", "of nothing"},
+	    {call(KAOS_SYS_SUPPLY, KAOS_SUPPLY_OP_CREATE, 0, 5), KAOS_INVALID, "SUPPLY.CREATE",
+		 "five parents"},
+	    {call(KAOS_SYS_SUPPLY, KAOS_SUPPLY_OP_BIND, h(Supply), h(Lease)), KAOS_INVALID,
+		 "SUPPLY.BIND", "a root lease"},
+	    {call(KAOS_SYS_SUPPLY, KAOS_SUPPLY_OP_END, h(Supply), 60'000'000'001), KAOS_INVALID,
+		 "SUPPLY.END", "over a minute"},
+	    {call(KAOS_SYS_SUPPLY, KAOS_SUPPLY_OP_DONE, h(Supply)), KAOS_BUSY, "SUPPLY.DONE",
+		 "before its end"},
 	};
 	for (const auto& c : cases) {
 		due(c.r, c.want, c.name, c.what);
 	}
 	// What is not built, of every call that has operations (the table's `waits`), and no call.
-	for (const u64 n : {u64{KAOS_SYS_SUPPLY}, u64{KAOS_SYS_SIGNAL_CTL}, u64{KAOS_SYS_BADGE_REVOKE},
-	                    u64{42}, u64{64}, u64{1} << 32}) {
+	for (const u64 n :
+	     {u64{KAOS_SYS_SIGNAL_CTL}, u64{KAOS_SYS_BADGE_REVOKE}, u64{42}, u64{64}, u64{1} << 32}) {
 		due(call(n), KAOS_UNSUPPORTED, "a call", "that is not built");
 	}
 	for (const u64 n : {KAOS_SYS_LEASE, KAOS_SYS_MEM, KAOS_SYS_DEBUG, KAOS_SYS_SCHED,
-	                    KAOS_SYS_DOORBELL, KAOS_SYS_THREAD_CTL}) {
+	                    KAOS_SYS_DOORBELL, KAOS_SYS_SUPPLY, KAOS_SYS_THREAD_CTL}) {
 		due(call(n, 63), KAOS_UNSUPPORTED, "an operation", "that is not built");
 	}
 }

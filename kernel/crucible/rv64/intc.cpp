@@ -50,6 +50,11 @@ struct Aia {
 };
 constinit Aia g_aia{};
 constinit u16 g_eiid_map[layout::MAX_CORES][core::intc::EIID_COUNT]{};
+// The lines' of messages, EIID_COUNT a core; and the identities each core is to keep off.
+constinit LineSlot* g_msi_lines = nullptr;
+constexpr u32 EIE_WORDS = core::intc::EIID_COUNT / 64;
+constinit u64 g_eie_off[layout::MAX_CORES][EIE_WORDS]{};
+constinit u64 g_file_pa[layout::MAX_CORES]{};
 constinit LineSlot g_lines[PLIC_MAX_SOURCES + 1]{};
 constinit u64 g_line_table_lock = 0;
 constinit bool g_ipi_ready = false;
@@ -210,6 +215,34 @@ struct KernelIntcPlatform {
 		volatile u32* w = reg32(enable_word(intc(core).plic_ctx, s));
 		mmio::write32(w, mmio::read32(w) & ~(1u << (s % 32)));
 	}
+	// §4.9. Only its own core can turn an identity on or off: another asks it to look at the words.
+	void msi_mask(u32 core, u32 id)
+	{
+		__atomic_fetch_or(&g_eie_off[core][id / 64], u64(1) << (id % 64), __ATOMIC_ACQ_REL);
+		msi_tell(core);
+	}
+	void msi_unmask(u32 core, u32 id)
+	{
+		const u64 bit = u64(1) << (id % 64);
+		if ((__atomic_fetch_and(&g_eie_off[core][id / 64], ~bit, __ATOMIC_ACQ_REL) & bit) != 0) {
+			msi_tell(core);
+		}
+	}
+	void msi_tell(u32 core);
+	void msi_sync()
+	{
+		const u32 most = intc(self()).eiids;
+		for (u32 w = 0; w < EIE_WORDS && w * 64 <= most; w++) {
+			const u64 off = __atomic_load_n(&g_eie_off[self()][w], __ATOMIC_ACQUIRE);
+			imsic_write(ISEL_EIE + u64(w) * 2, eie_word(w, most) & ~off);
+		}
+	}
+	static u64 eie_word(u32 w, u32 most) // the identities 1 to `most`
+	{
+		const u64 upto = most >= w * 64 + 63 ? ~u64{0} : (u64(2) << (most - w * 64)) - 1;
+		return w == 0 ? upto & ~u64{1} : upto;
+	}
+	u64 msi_address(u32 core) { return g_file_pa[core]; }
 	[[noreturn]] void bad_source(u32 s) { kpanic("an unknown interrupt source was claimed", s); }
 	void line_fired(LineSlot& l, u64 stamp)
 	{
@@ -261,6 +294,15 @@ struct KernelIntcPlatform {
 constinit KernelIntcPlatform g_platform{};
 constinit core::intc::Intc<KernelIntcPlatform> g_intc{g_platform, g_lines};
 
+void KernelIntcPlatform::msi_tell(u32 core)
+{
+	if (core == self()) {
+		msi_sync();
+	} else {
+		g_intc.send_ipi(u64(1) << core, IpiKind::Msi);
+	}
+}
+
 uptr map_window(u64 pa, u64 len, u64 perm)
 {
 	const u64 page = pa & ~(PAGE_SIZE - 1);
@@ -298,6 +340,19 @@ void aplic_init(const boot::BootFacts& f, u64 perm)
 		kpanic("the APLIC sends no messages", cfg);
 	}
 	g_aia.aplic = aplic;
+	u64 pages = 1;
+	while (pages * PAGE_SIZE < sizeof(LineSlot) * core::intc::EIID_COUNT * f.hart_count) {
+		pages *= 2;
+	}
+	const u32 p = frames_alloc(pages);
+	if (p == 0) {
+		kpanic("no frames for the message lines", pages);
+	}
+	g_msi_lines = static_cast<LineSlot*>(phys_to_virt(mem::pa_of(p)));
+	for (u32 i = 0; i < core::intc::EIID_COUNT * f.hart_count; i++) {
+		g_msi_lines[i].core = core::intc::NO_CORE;
+	}
+	g_intc.init_msi(g_msi_lines);
 }
 
 // What the APLIC calls the hart whose file is at `pa` (the AIA specification §3.6).
@@ -321,12 +376,10 @@ void imsic_init_core(const boot::BootFacts& f, u32 hart, CoreIntc& c)
 	const u32 most = core::intc::EIID_COUNT - 1;
 	c.eiids = f.intc.imsic_ids < most ? f.intc.imsic_ids : most;
 	c.eiid_map = g_eiid_map[g_platform.self()];
+	g_file_pa[g_platform.self()] = f.harts[hart].imsic_s_file_pa;
 	imsic_write(ISEL_EIDELIVERY, 0);
 	for (u32 id = 0; id <= f.intc.imsic_ids; id += 64) {
-		u64 on = 0;
-		for (u32 b = 0; b < 64; b++) {
-			on |= id + b != 0 && id + b <= c.eiids ? u64(1) << b : 0;
-		}
+		const u64 on = id <= c.eiids ? KernelIntcPlatform::eie_word(id / 64, c.eiids) : 0;
 		imsic_write(ISEL_EIP + u64(id / 64) * 2, 0); // the even ones: 64 bits each
 		imsic_write(ISEL_EIE + u64(id / 64) * 2, on);
 	}
@@ -437,9 +490,26 @@ core::intc::Status KernelPlatform::line_bind(u32 source, u32 owner, u64 gen, u32
 {
 	return g_intc.bind(source, owner, gen, core);
 }
-void KernelPlatform::line_ack(u32 source)
+core::intc::Status KernelPlatform::msi_bind(u32 wanted, u32 owner, u64 gen, u32& core, u32& source,
+                                            u64& address)
 {
-	g_intc.ack(source);
+	const core::intc::Status s = g_intc.bind_msi(wanted, owner, gen, core, source);
+	if (s == core::intc::Status::ok) {
+		address = g_platform.msi_address(core);
+	}
+	return s;
+}
+void KernelPlatform::line_ack(u32 source, bool open)
+{
+	g_intc.ack(source, open);
+}
+void KernelPlatform::line_mask(u32 source)
+{
+	g_intc.mask(source);
+}
+void KernelPlatform::line_open(u32 source)
+{
+	g_intc.open(source);
 }
 void KernelPlatform::line_kill(u32 source)
 {

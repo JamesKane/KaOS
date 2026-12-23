@@ -67,4 +67,13 @@ its steps are whole critical sections, these are single accesses, and the thread
 
 - S9's M7 and M8 with F7 to F10, and F13: with the code they check, in `P2.stop` (D-137).
 - The board legs of S6 and S8, on the K1: `P2.board`.
-- `lib/hwlife` under the kernel's own leases and streams: `P2.hw`.
+
+## Since `P2.hw`
+
+The kernel's own leases, streams and supplies use this code (LLD-02.6 §5.10). `supply.hpp` gained
+`forget` and `abandon`, for a supply or a lease that goes before the other; they have host tests
+(`hwlife_test`, `hw_share_test`) and no model case. The table's counts are of the code before that. The cases
+were run again at bound 3 after it, and all passed, as did the flaws.
+
+`hw.lease-end.child` (`tests/model/hw/hw.cpp`): a lease ends as its child does. Bound 2, 476,321 states.
+Its flaw `parent-first` is caught as a parent that is `Clear` before its child.

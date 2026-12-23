@@ -351,17 +351,25 @@ class HostKernel
 			core::publish_utc<World>(*g->support, s, ns, g->m.time_now());
 		}
 		static void stream_over(uint64_t, bool) {}
-		static bool stream_facts(uint64_t device_id, core::hw::Reach& reach)
+		static bool stream_facts(uint64_t, core::hw::Reach& reach)
 		{
 			reach = g->reach;
-			return device_id != g->noncoherent;
+			return true;
 		}
+		static bool stream_hidden(uint64_t device_id) { return device_id == g->noncoherent; }
 		static core::intc::Status line_bind(uint32_t s, uint32_t owner, uint64_t gen,
 		                                    uint32_t& core)
 		{
 			return g->lines.bind(s, owner, gen, core);
 		}
-		static void line_ack(uint32_t s) { g->lines.ack(s); }
+		static core::intc::Status msi_bind(uint32_t, uint32_t, uint64_t, uint32_t&, uint32_t&,
+		                                   uint64_t&)
+		{
+			return core::intc::Status::unsupported; // its machine is a PLIC's
+		}
+		static void line_ack(uint32_t s, bool open) { g->lines.ack(s, open); }
+		static void line_mask(uint32_t s) { g->lines.mask(s); }
+		static void line_open(uint32_t s) { g->lines.open(s); }
 		static void line_kill(uint32_t s) { g->lines.kill(s); }
 		static void line_unbind(uint32_t s) { g->lines.unbind(s); }
 		static uint32_t log_write(uint64_t va, uint64_t n)
@@ -743,11 +751,25 @@ class HostKernel
 		for (bool any = true; any;) { // a step may queue more, on this core's
 			any = false;
 			for (uint32_t c = 0; c < kernel.cores; c++) {
-				while (kernel.reclaim_run_one(c) || core::sched::Reap<P>::run_one(c, Sched::kill)) {
-					any = true;
-				}
+				// One of each, as the reclaim threads do: a teardown may wait for the others.
+				bool more = kernel.reclaim_run_one(c);
+				more = core::sched::Reap<P>::run_one(c, Sched::kill) || more;
+				any = Hw::work() || more || any;
 			}
 		}
+	}
+
+	// Every device that a dead driver left running stops, and what it had comes back.
+	void stop_devices()
+	{
+		using Q = hwlife::Quarantine<core::hw::GraphWorld<World>>;
+		for (const hwlife::QRecord& r : core::hw::Graph<World>::state.records) {
+			if (r.used != 0) {
+				const hwlife::Stopped device{hwlife::Stopped::By::Device, r.device_id};
+				(void)Hw::proved(device, Q::begin(core::hw::Graph<World>::ledger(), device));
+			}
+		}
+		reclaim_all();
 	}
 
 	// The cores in parallel until `done`; outside this, one thread is all of them.

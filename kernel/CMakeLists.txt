@@ -77,7 +77,8 @@ function(kaos_kernel_flavour target stem image debug opt flaws)
   target_include_directories(${target} PRIVATE
     ${KAOS_SRC}/kernel/include ${KAOS_SRC}/kernel/core ${KAOS_SRC}/kernel ${R}
     ${KAOS_SRC}/lib/memory/include ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/fdt/include
-    ${KAOS_SRC}/lib/ktest/include ${KAOS_SRC}/lib/object/include ${KAOS_SRC}/lib/bootfs/include)
+    ${KAOS_SRC}/lib/ktest/include ${KAOS_SRC}/lib/object/include ${KAOS_SRC}/lib/hwlife/include
+    ${KAOS_SRC}/lib/bootfs/include)
   target_link_libraries(${target} PRIVATE kaos_boot_facts)
   target_compile_definitions(${target} PRIVATE KAOS_DEBUG=${debug} KAOS_CRUCIBLE_DIR=crucible/rv64
     KAOS_TRAP_FLAWS=${flaws} KAOS_VERSION_STR="${KAOS_VERSION}" ${ARGN})

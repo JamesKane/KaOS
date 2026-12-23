@@ -4,7 +4,9 @@
 // M9's test driver (LLD-02.6 §4.14): QEMU's virtio random-number source and disk, driven from user
 // space with a window, a line and a stream. What a device is to read or write is lent to it, and
 // its addresses are the ones ATTACH gave. The leases end in order, by their deadline, and with a
-// device that has yet to write to a page its memory no longer has.
+// device that has yet to write to a page its memory no longer has. What a driver that died had lent
+// is nobody's until its device has been reset, or its supply cut. Where the interrupt controller
+// takes messages, the disk sends some.
 #include "hw.hpp"
 #include "loader.hpp"
 
@@ -91,7 +93,7 @@ u64 device_id(u32 slot)
 class Virtio
 {
   public:
-	explicit Virtio(u32 slot) : slot_(slot), lease(root())
+	explicit Virtio(u32 slot, kaos_handle_t of = 0) : slot_(slot), lease(of != 0 ? of : root())
 	{
 		regs = window(lease, kFirst + slot * kPage, 1);
 		stream = made(op(KAOS_LEASE_OP_STREAM, lease, device_id(slot)), "a stream");
@@ -111,8 +113,16 @@ class Virtio
 	Virtio& operator=(const Virtio&) = delete;
 	~Virtio()
 	{
+		if (crashes) {
+			(void)call(KAOS_SYS_CAP_CLOSE, lease, KAOS_CAP_CLOSE_DESTROY);
+			lease = 0;
+		} else {
+			(void)op(KAOS_LEASE_OP_DONE, lease); // the device is quiet
+		}
 		for (const kaos_handle_t h : {set_, line, stream, mem_, lease}) {
-			close(h);
+			if (h != 0) {
+				close(h);
+			}
 		}
 		unmap(ram, 2);
 		unmap(regs, 1);
@@ -224,7 +234,27 @@ class Virtio
 	u64 regs = 0, ram = 0; // here
 	u64 at[2]{};           // the queue's page and the buffers', to the device
 	u64 id = 0;            // the attachment of both
+	bool crashes = false;  // it goes without a word
 };
+
+// What a bus manager does for a device whose driver died: the pages that its reset frees.
+u64 reset(u32 slot)
+{
+	const kaos_handle_t l = root();
+	const u64 token = op(KAOS_LEASE_OP_STOP_BEGIN, l, device_id(slot)).r1;
+	const u64 regs = window(l, kFirst + slot * kPage, 1);
+	store(regs + Status, 0);
+	check(load(regs + Status) == 0, "a reset");
+	const kaos_sysret r = op(KAOS_LEASE_OP_STOP_PROVED, l, device_id(slot), token);
+	is(r, KAOS_OK, "STOP_PROVED");
+	unmap(regs, 1);
+	close(l);
+	return r.r1;
+}
+u64 lost(kaos_handle_t lease)
+{
+	return op(KAOS_LEASE_OP_UNCONFINED, lease).r2;
+}
 
 // ---- The disk's requests, in page 1: the header, the status, and from 512 on the data -----------
 
@@ -234,7 +264,7 @@ u8* data(const Virtio& d)
 {
 	return reinterpret_cast<u8*>(d.ram + kPage + kDataAt);
 }
-void transfer(Virtio& d, u64 sector, u32 sectors, bool write)
+void transfer(Virtio& d, u64 sector, u32 sectors, bool write, u64 to = 0)
 {
 	struct Header {
 		u32 type, reserved;
@@ -246,7 +276,7 @@ void transfer(Virtio& d, u64 sector, u32 sectors, bool write)
 	*status = 0xFF;
 	const u32 bytes = u32(sectors * kSector);
 	const Seg seg[3] = {{d.at[1], sizeof(Header), false},
-	                    {d.at[1] + kDataAt, bytes, !write},
+	                    {to != 0 ? to : d.at[1] + kDataAt, bytes, !write},
 	                    {d.at[1] + kStatusAt, 1, true}};
 	d.hand(kPage, kPage, KAOS_SYNC_BEFORE_DEVICE_WRITE);
 	const u32 wrote = d.request(seg, 3);
@@ -368,6 +398,107 @@ void ends()
 		is(op(KAOS_LEASE_OP_ACK, d.line), KAOS_REVOKED, "an ACK after it");
 		is(op(KAOS_LEASE_OP_DETACH, d.stream, d.id), KAOS_REVOKED, "a DETACH after it");
 	}
+	check(reset(g_slot[1]) == 2, "the pages of a driver that did not answer");
+}
+
+// §4.8 to §4.10: the disk as a part, with the supply it needs. Its driver dies, and another has it;
+// then the supply goes from under that one.
+void shared()
+{
+	const u32 slot = g_slot[1];
+	const kaos_handle_t l = root();
+	const kaos_handle_t power = made(call(KAOS_SYS_SUPPLY, KAOS_SUPPLY_OP_CREATE), "a supply");
+	kaos_lease_spec s = no_spec();
+	s.mmio[0] = {kFirst + slot * kPage, 1};
+	s.wires[0] = {kFirstLine + slot, 1};
+	s.dma[0].flags = KAOS_DMA_COHERENT;
+	s.dma[0].first = u32(device_id(slot));
+	s.dma[0].count = 1;
+	s.dma[0].nwin = 1;
+	s.dma[0].win[0] = {0, ~u64{0}, 0};
+	const kaos_handle_t part =
+	    made(op(KAOS_LEASE_OP_PART_OFFER, l, reinterpret_cast<u64>(&s),
+		        reinterpret_cast<u64>(&power), 1, KAOS_LEASE_DIVIDE_PASS_DMA_DIRECT),
+		     "a part");
+	is(op(KAOS_LEASE_OP_WINDOW, l, kFirst + slot * kPage, 1), KAOS_CONFLICT, "what is a part's");
+	{
+		Virtio d(slot, made(op(KAOS_LEASE_OP_PART_CLAIM, part), "a claim"));
+		is(op(KAOS_LEASE_OP_PART_CLAIM, part), KAOS_BUSY, "a second claim");
+		is(op(KAOS_LEASE_OP_WINDOW, d.lease, kFirst + g_slot[0] * kPage, 1), KAOS_OUT_OF_RANGE,
+		   "another transport");
+		transfer(d, 16, 1, false);
+		check(holds(d, 16, 1), "a part's disk");
+		d.crashes = true;
+	}
+	kaos_sysret again = op(KAOS_LEASE_OP_PART_CLAIM, part);
+	for (const u64 t0 = Watch::now_ns();
+	     again.status == KAOS_BUSY && Watch::now_ns() - t0 < 1000 * kMs; yield()) {
+		again = op(KAOS_LEASE_OP_PART_CLAIM, part);
+	}
+	check(lost(l) == 2, "a dead driver's pages are not kept");
+	check(reset(slot) == 2 && lost(l) == 0, "a reset does not free them");
+	{
+		Virtio d(slot, made(again, "a claim after a death"));
+		transfer(d, 17, 1, false);
+		check(holds(d, 17, 1), "the disk's next driver");
+		const Watch over(power, KAOS_WS_CLEAR), asked(d.lease, KAOS_WS_QUIESCING);
+		const kaos_sysret e = call(KAOS_SYS_SUPPLY, KAOS_SUPPLY_OP_END, power);
+		check(e.status == KAOS_OK && e.r1 == KAOS_SUPPLY_END_BEGUN, "END of a supply");
+		check(asked.told(KAOS_WS_QUIESCING, 1000 * kMs), "a driver is not asked");
+		check(over.told(KAOS_WS_CLEAR, 1000 * kMs), "a supply's end does not end");
+		check(!survives(try_load, d.regs), "a load from a device that may be cut");
+		check(lost(l) == 2, "the pages of one whose supply went");
+	}
+	(void)reset(slot); // as the cut does; it proves them too, if it comes first
+	const kaos_sysret cut = call(KAOS_SYS_SUPPLY, KAOS_SUPPLY_OP_DONE, power);
+	check(cut.status == KAOS_OK && lost(l) == 0, "DONE of a supply");
+	is(op(KAOS_LEASE_OP_PART_CLAIM, part), KAOS_REVOKED, "a part without its supply");
+	for (const kaos_handle_t h : {part, power, l}) {
+		close(h);
+	}
+}
+
+// §4.5.4: a line that its device fires by a write. The disk writes a sector with the number in it.
+u32 messages()
+{
+	u32 sent = 0;
+	const kaos_handle_t l = root();
+	const u64 other = g_support->cores_online > 1 ? 1 : 0;
+	for (const u64 core : {u64{KAOS_LEASE_MSI_THIS_CORE}, other}) {
+		const kaos_sysret m = op(KAOS_LEASE_OP_MSI, l, core);
+		if (m.status == KAOS_UNSUPPORTED) {
+			break; // a PLIC
+		}
+		const kaos_handle_t line = made(m, "a line of messages");
+		const Watch w(line, KAOS_WS_FIRED);
+		Virtio d(g_slot[1]);
+		for (u32 i = 0; i < kSector; i++) {
+			data(d)[i] = i < 4 ? u8(m.r3 >> (8 * i)) : 0;
+		}
+		transfer(d, 8, 1, true);
+		const auto fire = [&] { transfer(d, 8, 1, false, m.r2); };
+		const auto fired = [&](u64 ms) { return w.next(ms * kMs) == KAOS_WS_FIRED; };
+		fire();
+		check(fired(1000), "a message is lost");
+		fire();
+		check(!fired(5), "a message before its ACK");
+		is(op(KAOS_LEASE_OP_ACK, line), KAOS_OK, "an ACK");
+		check(fired(1000), "a message that came before the ACK is lost");
+		is(op(KAOS_LEASE_OP_LINE_MASK, line, 1), KAOS_OK, "LINE_MASK");
+		is(op(KAOS_LEASE_OP_ACK, line), KAOS_OK, "an ACK");
+		fire();
+		check(!fired(5), "a message through a mask");
+		is(op(KAOS_LEASE_OP_LINE_MASK, line, 0), KAOS_OK, "LINE_MASK");
+		check(fired(1000), "a message that came while it was masked is lost");
+		const kaos_sysret i = op(KAOS_LEASE_OP_INFO, line);
+		check(i.r2 == 3, "the messages told of");
+		sent += u32(i.r2);
+		is(op(KAOS_LEASE_OP_DESTROY_DERIVED, l, line), KAOS_OK, "DESTROY_DERIVED");
+		close(line);
+		d.reset();
+	}
+	close(l);
+	return sent;
 }
 
 // §4.12: a line that another domain has a handle of ends for it too.
@@ -406,15 +537,19 @@ extern "C" [[noreturn]] void p1_main(const kaos_start_info* start, const kaos_su
 	find();
 	Line() << "virtio: rng " << device_id(g_slot[0]) << " disk " << device_id(g_slot[1]);
 	u64 frames = 0;
+	u32 sent = 0;
 	for (u32 round = 0; round < 2; round++) { // the first has this program's own tables grow
 		random();
 		disk();
 		ends();
 		derived(l);
+		shared();
+		sent += messages();
 		const u64 now = settled();
 		check(round == 0 || now == frames, "frames are left behind");
 		frames = now;
 	}
+	Line() << "virtio: messages=" << sent;
 	Line() << "virtio: reads=" << 2 * kReads << " selftest=" << (g_bad != 0 ? "FAIL" : "ok");
 	exit(g_bad);
 }

@@ -116,13 +116,18 @@ struct KernelPlatform {
 	static void clock_set(u64 seconds, u64 nanoseconds);
 	static void stream_over(u64 device_id, bool coherent);
 	static bool stream_facts(u64 device_id, core::hw::Reach& reach);
+	static bool stream_hidden(u64 device_id);
 	static bool console_covers(u64 pa, u64 bytes);
 	static void console_yield();
 	static void console_resume();
 	static u64 lease_quiesce_ns();
 	static void platform_fb(kaos_platform_fb& fb);
 	static core::intc::Status line_bind(u32 source, u32 owner, u64 gen, u32& core);
-	static void line_ack(u32 source);
+	static core::intc::Status msi_bind(u32 wanted, u32 owner, u64 gen, u32& core, u32& source,
+	                                   u64& address);
+	static void line_ack(u32 source, bool open);
+	static void line_mask(u32 source);
+	static void line_open(u32 source);
 	static void line_kill(u32 source);
 	static void line_unbind(u32 source);
 	// Messages (LLD-02.2).

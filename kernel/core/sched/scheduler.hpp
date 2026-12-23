@@ -71,13 +71,28 @@ concept SchedPlatform = ThreadPlatform<P> && sync::BitWorld<typename P::W> &&
 
 enum class WakeHint : uint8_t { None = 0, Sync = 1 }; // Sync: the waker is about to block
 enum class EndWhy : uint8_t { Preempted, SliceEnd, Yield };
-enum class TimerClass : uint8_t { Wait = 1, Refill = 2, Release = 3, Report = 4, Lease = 5 };
+enum class TimerClass : uint8_t {
+	Wait = 1,
+	Refill = 2,
+	Release = 3,
+	Report = 4,
+	Lease = 5,
+	Supply = 6,
+	Moderate = 7
+};
 // The classes from Lease on: whose KTimer it is, and what its expiry does, the owner pinned and no
 // lock held.
 struct TimerOps {
 	uint8_t kind = 0;
 	KTimer* (*node)(obj::ObjectHeader&) = nullptr;
 	void (*expire)(obj::ObjectHeader&) = nullptr;
+};
+
+// What else a reclaim thread does (LLD-02.6 §4.3.1): any core's. A push is followed by the pushing
+// core's way out of the kernel, which looks at pending().
+struct WorkOps {
+	bool (*pending)() = nullptr;
+	bool (*run_one)() = nullptr; // a bounded step; false: there was none
 };
 
 // Deliberate flaws, compiled in through a model's world (LLD-02.8 §4.5).
@@ -139,6 +154,8 @@ template <SchedPlatform P> class Scheduler
 	}
 	static void register_queue(uint8_t kind, QueueOps ops) { queue_ops(kind) = ops; }
 	static void register_timer(TimerClass c, TimerOps ops) { timer_ops(uint32_t(c)) = ops; }
+
+	static void register_work(WorkOps ops) { work = ops; }
 
 	// An object's own timer, on this core. It is armed and cancelled under the object's lock, and
 	// is not armed when it is armed again or its object's slot is given back.
@@ -1176,7 +1193,8 @@ template <SchedPlatform P> class Scheduler
 	// lock.
 	static void wake_reclaim(uint32_t core, SchedCore& c)
 	{
-		if (!P::objects().reclaim_pending(core) && !Reap::pending(core)) {
+		if (!P::objects().reclaim_pending(core) && !Reap::pending(core) &&
+		    (work.pending == nullptr || !work.pending())) {
 			return;
 		}
 		const Idx i = W::load32(&c.reclaim_thread, Order::acquire);
@@ -1194,6 +1212,7 @@ template <SchedPlatform P> class Scheduler
 		do {
 			more = P::objects().reclaim_run_one(core);
 			more = Reap::run_one(core, kill) || more;
+			more = (work.run_one != nullptr && work.run_one()) || more;
 			obj::step_end<W>();
 			P::poll(core); // S-mode takes no interrupts
 		} while (more && c.need_resched == 0 && P::now_ns() < c.slice_end);
@@ -1455,6 +1474,7 @@ template <SchedPlatform P> class Scheduler
 	static bool is_wait(uint32_t ref) { return ref >> 24 == uint32_t(TimerClass::Wait); }
 	static bool is_report(uint32_t ref) { return ref >> 24 == uint32_t(TimerClass::Report); }
 	static bool is_object(uint32_t ref) { return ref >> 24 >= uint32_t(TimerClass::Lease); }
+	static inline constinit WorkOps work{};
 	static TimerOps& timer_ops(uint32_t c)
 	{
 		static constinit TimerOps ops[4]{};

@@ -27,6 +27,7 @@
 #include "wait/doorbell.hpp"
 #include "wait/wait.hpp"
 
+#include <array>
 #include <kaos/abi/calls.h>
 #include <kaos/abi/rights.h>
 #include <kaos/abi/status.h>
@@ -116,6 +117,7 @@ template <CallPlatform P> class Calls
 	using Doorbell = wait::Doorbell<P>;
 	using Ipc = ipc::Ipc<P>;
 	using Hw = hw::Hw<P>;
+	using Supply = hw::Supply<P, sched::Scheduler<P>>;
 	using Debug = debug::Debug<P>;
 	using SchedContextSlot = sched::SchedContextSlot;
 	using W = typename P::W;
@@ -243,6 +245,8 @@ template <CallPlatform P> class Calls
 			return mem_ctl(core, t, a);
 		case KAOS_SYS_LEASE:
 			return lease_ctl(core, t, a);
+		case KAOS_SYS_SUPPLY:
+			return supply_ctl(core, t, a);
 		default:
 			return KAOS_UNSUPPORTED;
 		}
@@ -1098,13 +1102,24 @@ template <CallPlatform P> class Calls
 			case KAOS_LEASE_OP_TRAP:
 			case KAOS_LEASE_OP_DONE:
 			case KAOS_LEASE_OP_DESTROY_DERIVED:
+			case KAOS_LEASE_OP_MSI:
+			case KAOS_LEASE_OP_STOP_BEGIN:
+			case KAOS_LEASE_OP_STOP_PROVED:
 				return {Kind::lease, KAOS_RIGHT_MANAGE};
+			case KAOS_LEASE_OP_DIVIDE:
+			case KAOS_LEASE_OP_PART_OFFER:
+				return {Kind::lease, KAOS_RIGHT_DIVIDE};
+			case KAOS_LEASE_OP_PART_CLAIM:
+				return {Kind::part, KAOS_RIGHT_CLAIM};
 			case KAOS_LEASE_OP_PLATFORM:
 			case KAOS_LEASE_OP_STATE:
+			case KAOS_LEASE_OP_UNCONFINED:
 				return {Kind::lease, KAOS_RIGHT_INSPECT};
 			case KAOS_LEASE_OP_END:
 				return {Kind::lease, KAOS_RIGHT_DESTROY};
 			case KAOS_LEASE_OP_ACK:
+			case KAOS_LEASE_OP_LINE_MASK:
+			case KAOS_LEASE_OP_LINE_MODERATE:
 				return {Kind::line, KAOS_RIGHT_ACK};
 			case KAOS_LEASE_OP_INFO:
 				return {Kind::line, KAOS_RIGHT_INSPECT};
@@ -1177,6 +1192,9 @@ template <CallPlatform P> class Calls
 		case KAOS_LEASE_OP_PLATFORM: {
 			kaos_platform_fb fb{};
 			P::platform_fb(fb);
+			if (!Hw::covers(p, fb.phys, fb.size)) {
+				return KAOS_NO_RIGHTS;
+			}
 			return write(a.a2, fb) ? KAOS_OK : KAOS_BAD_ADDRESS;
 		}
 		case KAOS_LEASE_OP_STATE:
@@ -1185,6 +1203,53 @@ template <CallPlatform P> class Calls
 			return Hw::end(p, a.a2);
 		case KAOS_LEASE_OP_DONE:
 			return Hw::done(p);
+		case KAOS_LEASE_OP_MSI: {
+			uint64_t address = 0, data = 0;
+			const uint32_t s = Hw::msi(core, t.domain, p, a.a2, table(t), h, address, data);
+			return s == KAOS_OK ? Result{s, h, address, data} : Result{s};
+		}
+		case KAOS_LEASE_OP_DIVIDE: {
+			kaos_lease_spec spec{};
+			if (!read(a.a2, spec)) {
+				return KAOS_BAD_ADDRESS;
+			}
+			const uint32_t s = Hw::divide(core, t.domain, p, spec, a.a3, table(t), h);
+			return {s, h};
+		}
+		case KAOS_LEASE_OP_PART_OFFER: {
+			kaos_lease_spec spec{};
+			std::array<Pinned, KAOS_PART_OFFER_MAX_SUPPLIES> supplies{};
+			if (a.a4 > supplies.size()) {
+				return KAOS_INVALID;
+			}
+			if (!read(a.a2, spec)) {
+				return KAOS_BAD_ADDRESS;
+			}
+			if (const Result r = supplies_at(t, a.a3, a.a4, supplies.data()); r.status != KAOS_OK) {
+				return r;
+			}
+			const uint32_t s = Hw::part_offer(core, t.domain, p, spec, supplies.data(),
+			                                  uint32_t(a.a4), a.a5, table(t), h);
+			return {s, h};
+		}
+		case KAOS_LEASE_OP_PART_CLAIM: {
+			const uint32_t s = Hw::part_claim(core, t.domain, p, table(t), h);
+			return {s, h};
+		}
+		case KAOS_LEASE_OP_LINE_MASK:
+			return Hw::line_mask(p, a.a2);
+		case KAOS_LEASE_OP_LINE_MODERATE:
+			return Hw::line_moderate(p, a.a2);
+		case KAOS_LEASE_OP_UNCONFINED:
+			return unconfined(t, a);
+		case KAOS_LEASE_OP_STOP_BEGIN: {
+			const uint32_t s = Hw::stop_begin(p, a.a2, h);
+			return {s, h};
+		}
+		case KAOS_LEASE_OP_STOP_PROVED: {
+			const uint32_t s = Hw::stop_proved(p, a.a2, a.a3, h);
+			return {s, h};
+		}
 		default: { // DESTROY_DERIVED
 			Pinned what;
 			Status s = find(t, a.a2, Kind::window, 0, what);
@@ -1200,6 +1265,77 @@ template <CallPlatform P> class Calls
 			return s != Status::ok ? uint32_t(s) : Hw::destroy_derived(p, what);
 		}
 		}
+	}
+
+	// By steps: where the list was, and above that how many it has had.
+	static Result unconfined(ThreadSlot& t, const Args& a)
+	{
+		std::array<kaos_unconfined, 8> some{};
+		auto at = uint32_t(t.step_cursor);
+		uint64_t n = t.step_cursor >> 32;
+		const uint32_t got = Hw::unconfined(at, some.data(), some.size());
+		for (uint32_t i = 0; i < got; i++, n++) {
+			if (n < a.a3 && !write(a.a2 + n * sizeof(kaos_unconfined), some[i])) {
+				return KAOS_BAD_ADDRESS;
+			}
+		}
+		if (at < Hw::kUnconfinedPlaces) {
+			t.step_cursor = n << 32 | at;
+			return vm::kAgain;
+		}
+		return {KAOS_OK, n, Hw::lost_pages()};
+	}
+	static Result supplies_at(ThreadSlot& t, uint64_t va, uint64_t n, Pinned* out)
+	{
+		for (uint64_t i = 0; i < n; i++) {
+			uint64_t h = 0;
+			if (!read(va + i * sizeof(h), h)) {
+				return KAOS_BAD_ADDRESS;
+			}
+			if (const Status s = find(t, h, Kind::supply, KAOS_RIGHT_BIND, out[i]);
+			    s != Status::ok) {
+				return s;
+			}
+		}
+		return KAOS_OK;
+	}
+	static Result supply_ctl(uint32_t core, ThreadSlot& t, const Args& a)
+	{
+		uint64_t out = 0;
+		if (a.a0 == KAOS_SUPPLY_OP_CREATE) {
+			std::array<Pinned, KAOS_SUPPLY_MAX_PARENTS> parents{};
+			if (a.a2 > parents.size() || a.a3 != 0) {
+				return KAOS_INVALID;
+			}
+			if (a.a2 == 0 && !has(t, KAOS_AUTH_HARDWARE)) {
+				return KAOS_NO_RIGHTS;
+			}
+			if (const Result r = supplies_at(t, a.a1, a.a2, parents.data()); r.status != KAOS_OK) {
+				return r;
+			}
+			const uint32_t s =
+			    Supply::create(core, t.domain, parents.data(), uint32_t(a.a2), table(t), out);
+			return {s, out};
+		}
+		if (a.a0 > KAOS_SUPPLY_OP_DONE) {
+			return KAOS_UNSUPPORTED;
+		}
+		Pinned p;
+		const uint32_t right = a.a0 == KAOS_SUPPLY_OP_BIND ? KAOS_RIGHT_BIND : KAOS_RIGHT_END;
+		if (const Status s = find(t, a.a1, Kind::supply, right, p); s != Status::ok) {
+			return s;
+		}
+		if (a.a0 == KAOS_SUPPLY_OP_BIND) {
+			Pinned lease;
+			if (const Status s = find(t, a.a2, Kind::lease, KAOS_RIGHT_MANAGE, lease);
+			    s != Status::ok) {
+				return s;
+			}
+			return Supply::bind(core, t.domain, p, lease);
+		}
+		const uint32_t s =
+		    a.a0 == KAOS_SUPPLY_OP_END ? Supply::end(p, a.a2, out) : Supply::done(p, out);
+		return {s, out};
 	}
 
 	static Result log_write(ThreadSlot& t, const Args& a)

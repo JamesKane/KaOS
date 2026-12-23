@@ -58,7 +58,9 @@ void refusals()
 	is(op(KAOS_LEASE_OP_WINDOW, l, kPlic, 1), KAOS_NO_RIGHTS, "the PLIC's page");
 	is(op(KAOS_LEASE_OP_WINDOW, l, kRam + (2u << 20), 1), KAOS_NO_RIGHTS, "the kernel's image");
 	is(op(KAOS_LEASE_OP_WINDOW, l, kRam + (32u << 20), 1), KAOS_NO_RIGHTS, "a page of RAM");
-	is(op(KAOS_LEASE_OP_WINDOW, l, kRtc, 1, KAOS_LEASE_WINDOW_WC), KAOS_UNSUPPORTED, "WC");
+	const bool wc = (g_support->platform_flags & KAOS_PLAT_SVPBMT) != 0;
+	is(op(KAOS_LEASE_OP_WINDOW, l, kRtc, 1, KAOS_LEASE_WINDOW_WC), wc ? KAOS_OK : KAOS_UNSUPPORTED,
+	   "WC");
 	is(op(KAOS_LEASE_OP_LINE, l, 5000), KAOS_INVALID, "a source that is none");
 	kaos_platform_fb fb{};
 	fb.phys = 1;

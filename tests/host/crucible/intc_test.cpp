@@ -12,9 +12,11 @@
 //   route_spread    8 lines on 4 cores, 2 each            control: every line to core 0
 //   budget          40 lines take two entries: 32, then 8
 //   bind_unbind     one holder; out of range; no event after the end; the slot is reusable
+//   messages        a device that sends its identity: held until the ACK, from any core; its quota
 //   ipi_kinds       every pair of cores, every kind, and kinds that merge in one interrupt
 #include "../support/host_test.hpp"
 
+#include <algorithm>
 #include <intc/intc.hpp>
 #include <kaos/sync/native_world.hpp>
 #include <vector>
@@ -339,4 +341,131 @@ KAOS_HOST_TEST(intc, ipi_kinds, MachineBuilder::qemu_virt().cores(4))
 			CHECK(r.p.cores[to].ipi_kinds == 0);
 		}
 	}
+}
+
+// §4.9: a device that writes its identity itself. Which identities are on is each core's own to
+// say, so another core's word waits for its interrupt.
+struct MsiPlatform : HostIntcPlatform {
+	using HostIntcPlatform::HostIntcPlatform;
+	in::Intc<MsiPlatform>* intc_of = nullptr;
+	u64 off[8] = {}, asked[8] = {}; // by identity, of the first 64
+	std::vector<u32> held[8];       // sent while they were off
+
+	void msi_mask([[maybe_unused]] u32 core, [[maybe_unused]] u32 id)
+	{
+#if !defined(KAOS_INTC_FLAW_MSI_NO_MASK) // messages' control
+		ask(core, asked[core] | u64(1) << id);
+#endif
+	}
+	void msi_unmask(u32 core, u32 id) { ask(core, asked[core] & ~(u64(1) << id)); }
+	void ask(u32 core, u64 to)
+	{
+		asked[core] = to;
+		if (core == self()) {
+			msi_sync();
+		} else {
+			intc_of->send_ipi(u64(1) << core, in::IpiKind::Msi);
+		}
+	}
+	void msi_sync()
+	{
+		const u32 c = self();
+		off[c] = asked[c];
+		std::vector<u32> now;
+		std::swap(now, held[c]);
+		for (const u32 id : now) {
+			send(c, id);
+		}
+	}
+	// The device's write: one pending bit an identity.
+	void send(u32 core, u32 id)
+	{
+		if ((off[core] >> id & 1) == 0) {
+			m.intc().raise_msi(id, core);
+		} else if (std::ranges::find(held[core], id) == held[core].end()) {
+			held[core].push_back(id);
+		}
+	}
+};
+
+KAOS_HOST_TEST(intc, messages, MachineBuilder::k3().cores(2))
+{
+	Rig r{m, 2, 7}; // whose handler is not the one used below
+	MsiPlatform p{m};
+	std::vector<in::LineSlot> msi(size_t{2} * in::EIID_COUNT);
+	in::Intc<MsiPlatform> intc{p, r.slots.data()};
+	p.intc_of = &intc;
+	p.started_mask = 3;
+	p.aia = true;
+	p.slots = r.slots.data();
+	for (u32 c = 0; c < 2; c++) {
+		p.cores[c].eiid_map = p.maps[c];
+		p.cores[c].eiids = in::EIID_FIRST + 2; // three a core
+	}
+	m.set_upcall([&](std::uint32_t, const Delivery& d) {
+		if (d.cause == Cause::interrupt) {
+			intc.take_lines();
+		} else if (d.cause == Cause::ipi) {
+			intc.take_ipi();
+		}
+	});
+	u32 core = 0, s = 0;
+	const auto on = [&](u32 c, auto&& what) { m.on_core(c, what); };
+	on(0, [&] { CHECK(intc.bind_msi(1, 1, 1, core, s) == in::Status::unsupported); });
+	for (in::LineSlot& l : msi) {
+		l.core = in::NO_CORE;
+	}
+	intc.init_msi(msi.data());
+	on(0, [&] {
+		CHECK(intc.bind_msi(2, 1, 1, core, s) == in::Status::out_of_range);
+		REQUIRE(intc.bind_msi(1, 1, 1, core, s) == in::Status::ok);
+	});
+	CHECK(core == 1 && in::is_msi(s) && intc.slot(s).source == s);
+	const u32 id = intc.slot(s).eiid;
+	CHECK((s & 0x7FF) == id && id == in::EIID_FIRST);
+	p.send(1, id);
+	drain(m, 2);
+	REQUIRE(p.events.size() == 1);
+	CHECK(p.events[0].source == s && p.events[0].core == 1);
+	// Until the ACK it is held, however often it comes; and the ACK is another core's.
+	p.send(1, id);
+	p.send(1, id);
+	drain(m, 2);
+	CHECK_MSG(p.events.size() == 1 && p.cores[1].stray == 0, "a message was taken before its ACK");
+	on(0, [&] { intc.ack(s); });
+	drain(m, 2);
+	CHECK_MSG(p.events.size() == 2, "a message that came before the ACK is lost");
+	// Masked by its holder: an ACK does not open it.
+	on(0, [&] {
+		intc.mask(s);
+		intc.ack(s, false);
+	});
+	drain(m, 2);
+	p.send(1, id);
+	drain(m, 2);
+	CHECK(p.events.size() == 2);
+	on(0, [&] { intc.open(s); });
+	drain(m, 2);
+	CHECK(p.events.size() == 3);
+	// Every identity of a core, and then no more; a wired line shares them.
+	u32 more[3] = {};
+	on(1, [&] {
+		REQUIRE(intc.bind_msi(1, 2, 1, core, more[0]) == in::Status::ok);
+		REQUIRE(intc.bind_msi(1, 3, 1, core, more[1]) == in::Status::ok);
+		CHECK(intc.bind_msi(1, 4, 1, core, more[2]) == in::Status::limit);
+		CHECK(intc.bind_msi(in::kAnyCore, 4, 1, core, more[2]) == in::Status::ok && core == 0);
+	});
+	// Its end: what the device sends then goes nowhere, and the identity serves another.
+	on(0, [&] {
+		intc.kill(s);
+		intc.unbind(s);
+	});
+	drain(m, 2);
+	p.send(1, id);
+	drain(m, 2);
+	CHECK(p.events.size() == 3 && p.cores[1].stray == 0);
+	u32 again = 0;
+	on(0, [&] { CHECK(intc.bind_msi(1, 5, 1, core, again) == in::Status::ok); });
+	CHECK(again == s);
+	CHECK(p.wrong == nullptr);
 }

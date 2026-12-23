@@ -4,8 +4,9 @@
 # M9's test driver (LLD-02.6 §4.14): a random-number source and a disk driven from user space, whose
 # DMA goes to pages on loan. Over 2000 requests, each with one interrupt; a page written after its
 # memory let go of it; leases ended in order and by their deadline of 50 ms; a line taken from a
-# domain it was granted to. The control lets the deadline take its whole second.
-configs   virt-plic-1 virt-plic-4 virt-aia-8 virt-sv48-4 virt-noext-4
+# domain it was granted to; and the disk as a part, with a supply (§4.8 to §4.10). The control lets the
+# deadline take 700 ms.
+configs   virt-plic-1 virt-plic-4 virt-sv48-4 virt-noext-4
 kernel    debug
 bootfs    tests/qemu/manifests/virtio.manifest
 extra     -device virtio-rng-device
@@ -13,6 +14,7 @@ disk      64
 cmdline   kaos.test.only=init
 cmdline   kaos.lease_quiesce_ms=50
 timeout   60
+expect    ^virtio: messages=0$
 expect    ^virtio: reads=2000 selftest=ok$
 forbid    ^PANIC
 forbid    selftest=FAIL

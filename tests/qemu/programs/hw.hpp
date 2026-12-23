@@ -45,6 +45,14 @@ inline u64 window(kaos_handle_t lease, u64 pa, u64 pages)
 	return va;
 }
 
+// A spec of nothing, to add to.
+inline kaos_lease_spec no_spec()
+{
+	kaos_lease_spec s{};
+	s.bus_lo = 1;
+	return s;
+}
+
 // A set with one source.
 struct Watch {
 	kaos_handle_t set;
@@ -55,6 +63,18 @@ struct Watch {
 	Watch(const Watch&) = delete;
 	Watch& operator=(const Watch&) = delete;
 	~Watch() { close(set); }
+	bool told(u64 bits, u64 ns) const // of these, whatever comes before
+	{
+		u64 got = 0;
+		while ((got & bits) == 0) {
+			const u64 more = next(ns);
+			if (more == 0) {
+				return false;
+			}
+			got |= more;
+		}
+		return true;
+	}
 	// The next event's bits, 0 if there is none within `ns` (0: none now).
 	u64 next(u64 ns, u64* stamp = nullptr) const
 	{

@@ -340,6 +340,10 @@ template <ObjectWorld W, KindTable K> class Kernel
 		return W::load32(&reclaim[core].head, Order::relaxed) != 0;
 	}
 
+	// A torn object that nobody has queued since its kind's teardown_waits said that it waits: what
+	// it waited for is there.
+	void reclaim_again(ObjectHeader& o) { reclaim_push(o); }
+
 	// The requester helps (§4.7): one step of the death that moved o to generation `tag`, at its
 	// own cost. It works on an object only once it has taken it off its queue, so no step runs
 	// twice. One call a kernel entry; the caller restarts until `done`.
@@ -684,6 +688,11 @@ template <ObjectWorld W, KindTable K> class Kernel
 		if (K::teardown_step(o)) {
 			finish(o, generation(W::load(&o.state, Order::relaxed))); // the slot waits for finish
 			return true;
+		}
+		if constexpr (requires { K::teardown_waits(o); }) {
+			if (K::teardown_waits(o)) {
+				return false; // reclaim_again() is another's from here on
+			}
 		}
 		reclaim_push(o);
 		return false;

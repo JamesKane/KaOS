@@ -43,8 +43,7 @@
 04.1  No mapping is writable and executable at once.
   test vm_test.vm qemu.vm
 04.2  No frame is reused while mapped, held, loaned or quarantined.
-  test mm.m5.loan mm.m9 mm.m10 hw.attach vm_test.vm hw_test.hw qemu.virtio
-  waits P2.hw  quarantine
+  test mm.m5.loan mm.m9 mm.m10 hw.attach hw.quarantine vm_test.vm hw_test.hw hw_share_test.hw_share qemu.virtio
 04.3  No frame has two cache attributes, counting the direct map.
   test hw_test.hw
   waits P2.reach  memory with an attribute of its own; until then a window never shows RAM
@@ -59,14 +58,13 @@
 05.2  A provider is never told Clear while anything can still reach the device.
   test hw.window hw.attach.sever hw.lease-end hw_test.hw qemu.lease qemu.virtio
 05.3  Divisions of a lease never overlap or exceed it.
-  waits P2.hw  there is no division
+  test hw_share_test.hw_share hw.lease-end.child qemu.virtio
 05.4  No frame a device might still write is reused (K.3).
-  test hw.attach mm.m5.loan hw_test.hw qemu.virtio
-  waits P2.hw  a driver that dies with loans: quarantine
+  test hw.attach hw.quarantine mm.m5.loan hw_test.hw hw_share_test.hw_share qemu.virtio
 05.5  Every unconfined device is listed (K.49).
-  waits P2.hw  there is no list
+  test hw_share_test.hw_share
 05.6  The supply graph has no cycles (K.50).
-  waits P2.hw  there are no supplies
+  test hwlife_test.supply hw_share_test.hw_share
 
 # ---- Athanor 06 §8, scheduling ----
 06.1  A thread runs only on a core its class mask and ISA need allow.

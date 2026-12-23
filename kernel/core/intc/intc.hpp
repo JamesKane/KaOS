@@ -19,6 +19,11 @@
 //   void line_fired(LineSlot&, u64 stamp);   the holder's side (LLD-02.6): under its lock, fire()
 //   void raise_ipi(u64 mask);      the hardware's interrupt, after every earlier write
 //   void clear_ipi();              this core's, before every later read
+//   and with AIA, for message interrupts, which only the identity's own core can turn on and off:
+//   void msi_mask(u32 core, u32 id);    asks for it off; at once if `core` is this one
+//   void msi_unmask(u32 core, u32 id);  on, soon if it is another
+//   void msi_sync();                    this core's as they have been asked for (IpiKind::Msi)
+//   u64 msi_address(u32 core);          where a device writes an identity
 //   void answer_remote();  void note_kick();  void stop_core();
 #pragma once
 
@@ -36,7 +41,7 @@ using sync::Order;
 
 // ---- §2.5: IPIs ------------------------------------------------------------------------------
 
-enum class IpiKind : u8 { Kick = 0, Shootdown = 1, IcacheSync = 2, Stop = 3 };
+enum class IpiKind : u8 { Kick = 0, Shootdown = 1, IcacheSync = 2, Stop = 3, Msi = 4 };
 constexpr u32 ipi_bit(IpiKind k)
 {
 	return 1u << u8(k);
@@ -117,7 +122,17 @@ struct CoreIntc {
 };
 static_assert(sizeof(CoreIntc) == 64 && offsetof(CoreIntc, eiid_map) == 24);
 
-enum class Status : u8 { ok, out_of_range, busy, limit };
+enum class Status : u8 { ok, out_of_range, busy, limit, unsupported };
+
+// A line whose device writes its identity itself (§4.9). Its source number is none of the wired
+// ones': kMsiSourceBase + (core << 11) + identity. In a core's map it is kMsiMark.
+inline constexpr u32 kMsiSourceBase = 0x1'0000, kMsiCoreShift = 11;
+inline constexpr u16 kMsiMark = 0x8000;
+inline constexpr u32 kAnyCore = ~u32{0};
+constexpr bool is_msi(u32 source)
+{
+	return source >= kMsiSourceBase;
+}
 
 // ---- The slot's state (§4.5), for its holder, under the holder's lock ------------------------
 
@@ -155,6 +170,8 @@ template <class P> class Intc
 			slots_[s] = {s, NO_CORE, 0, Trigger::LevelHigh, u8(LineState::Free), 0, 0, 0};
 		}
 	}
+	// AIA: EIID_COUNT slots a core for the message interrupts, by identity.
+	void init_msi(LineSlot* slots) { msi_ = slots; }
 	void set_trigger(u32 s, Trigger t)
 	{
 		if (s != 0 && s <= max_source_) {
@@ -162,7 +179,13 @@ template <class P> class Intc
 		}
 	}
 	u32 max_source() const { return max_source_; }
-	LineSlot& slot(u32 s) { return slots_[s]; }
+	LineSlot& slot(u32 s)
+	{
+		const u32 at = s - kMsiSourceBase;
+		return is_msi(s) && msi_ != nullptr
+		           ? msi_slot(at >> kMsiCoreShift, at & ((1u << kMsiCoreShift) - 1))
+				   : slots_[s];
+	}
 
 	// ---- §4.6 ----
 	void send_ipi(u64 targets, IpiKind k)
@@ -179,6 +202,11 @@ template <class P> class Intc
 		const u32 k = ipi_collect<W>(&p_.intc(p_.self()).ipi_kinds, [&] { p_.clear_ipi(); });
 		if (k & (ipi_bit(IpiKind::Shootdown) | ipi_bit(IpiKind::IcacheSync))) {
 			p_.answer_remote();
+		}
+		if constexpr (kHasMsi) {
+			if (k & ipi_bit(IpiKind::Msi)) {
+				p_.msi_sync();
+			}
 		}
 		if (k & ipi_bit(IpiKind::Kick)) {
 			p_.note_kick();
@@ -203,10 +231,17 @@ template <class P> class Intc
 					take_ipi();
 					continue;
 				}
-				s = s <= c.eiids ? c.eiid_map[s] : 0;
+				const u32 id = s;
+				s = id <= c.eiids ? c.eiid_map[id] : 0;
 				if (s == 0) { // of a line that ended, or a device's invention
 					c.stray++;
 					continue;
+				}
+				if constexpr (kHasMsi) {
+					if (s == kMsiMark) {
+						take_msi(c, id, stamp);
+						continue;
+					}
 				}
 			}
 			if (s > max_source_) {
@@ -246,6 +281,9 @@ template <class P> class Intc
 		l.eiid = id;
 		if (id != 0) {
 			p_.intc(c).eiid_map[id] = u16(s);
+			if constexpr (kHasMsi) {
+				p_.msi_unmask(c, id); // the last line it was may have left it off
+			}
 		}
 		l.owner = owner;
 		l.owner_gen = owner_gen;
@@ -258,31 +296,86 @@ template <class P> class Intc
 		return Status::ok;
 	}
 
-	// ACK, under the holder's lock. A line that has not fired is left alone.
-	void ack(u32 s)
+	// §4.9. For a line of messages: LIMIT if no identity is left on `wanted`, or on any core.
+	Status bind_msi(u32 wanted, u32 owner, u64 owner_gen, u32& core_out, u32& source_out)
 	{
-		LineSlot& l = slots_[s];
+		if constexpr (!kHasMsi) {
+			return Status::unsupported;
+		} else {
+			if (msi_ == nullptr) {
+				return Status::unsupported;
+			}
+			if (wanted != kAnyCore && (wanted >= 64 || (p_.started() >> wanted & 1) == 0)) {
+				return Status::out_of_range;
+			}
+			p_.lock();
+			const u32 c = wanted != kAnyCore ? wanted : least_loaded();
+			const u16 id = c != NO_CORE ? free_identity(c) : u16(0);
+			if (id == 0) {
+				p_.unlock();
+				return Status::limit;
+			}
+			const u32 s = kMsiSourceBase + (c << kMsiCoreShift) + id;
+			LineSlot& l = slot(s);
+			l = {s, u16(c), id, Trigger::EdgeRise, u8(LineState::Free), 0, owner, owner_gen};
+			p_.intc(c).lines_bound++;
+			set_line_state(l, LineState::Armed);
+			__atomic_store_n(&p_.intc(c).eiid_map[id], kMsiMark, __ATOMIC_RELEASE);
+			p_.msi_unmask(c, id);
+			p_.unlock();
+			core_out = c;
+			source_out = s;
+			return Status::ok;
+		}
+	}
+
+	// ACK, under the holder's lock. A line that has not fired is left alone. `open`: its holder has
+	// no other reason to keep it masked.
+	void ack(u32 s, bool open = true)
+	{
+		LineSlot& l = slot(s);
 		if (line_state(l) == LineState::Fired) {
 			set_line_state(l, LineState::Armed); // before the unmask, as above
-			p_.line_unmask(s);
+			if (open) {
+				unmask(s);
+			}
+		}
+	}
+	// Under the holder's lock: LINE_MASK's and LINE_MODERATE's.
+	void mask(u32 s)
+	{
+		if constexpr (kHasMsi) {
+			if (is_msi(s)) {
+				p_.msi_mask(slot(s).core, slot(s).eiid);
+				return;
+			}
+		}
+		p_.line_mask(s);
+	}
+	void open(u32 s)
+	{
+		if (line_state(slot(s)) == LineState::Armed) {
+			unmask(s);
 		}
 	}
 
 	// Destroy: `kill` under the holder's lock, then `unbind` with no reader of the slot left.
 	void kill(u32 s)
 	{
-		set_line_state(slots_[s], LineState::Dying);
-		p_.line_mask(s);
+		set_line_state(slot(s), LineState::Dying);
+		mask(s);
 	}
 	void unbind(u32 s)
 	{
 		p_.lock();
-		LineSlot& l = slots_[s];
-		p_.line_mask(s);
-		p_.line_unroute(s, l.core);
+		LineSlot& l = slot(s);
+		mask(s);
+		if (!is_msi(s)) {
+			p_.line_unroute(s, l.core);
+		}
 		p_.intc(l.core).lines_bound--;
 		if (l.eiid != 0) {
-			p_.intc(l.core).eiid_map[l.eiid] = 0;
+			__atomic_store_n(&p_.intc(l.core).eiid_map[l.eiid], u16(0), __ATOMIC_RELEASE);
 			l.eiid = 0;
 		}
 		l.core = NO_CORE;
@@ -293,6 +386,32 @@ template <class P> class Intc
 	}
 
   private:
+	static constexpr bool kHasMsi = requires(P& p) { p.msi_sync(); };
+
+	LineSlot& msi_slot(u32 core, u32 id) { return msi_[core * EIID_COUNT + id]; }
+	void unmask(u32 s)
+	{
+		if constexpr (kHasMsi) {
+			if (is_msi(s)) {
+				p_.msi_unmask(slot(s).core, slot(s).eiid);
+				return;
+			}
+		}
+		p_.line_unmask(s);
+	}
+	// The claim of a message, on the core it is for. What comes before the ACK is one more, held by
+	// the interrupt file.
+	void take_msi(CoreIntc& c, u32 id, u64 stamp)
+	{
+		LineSlot& l = msi_slot(p_.self(), id);
+		p_.msi_mask(p_.self(), id);
+		c.claims++;
+		if (line_state(l) != LineState::Armed) {
+			c.stray++;
+			return;
+		}
+		p_.line_fired(l, stamp);
+	}
 	// The lowest one free; 0 on a PLIC, which has none.
 	u16 free_identity(u32 core)
 	{
@@ -324,6 +443,7 @@ template <class P> class Intc
 
 	P& p_;
 	LineSlot* slots_;
+	LineSlot* msi_ = nullptr;
 	u32 max_source_ = 0;
 };
 

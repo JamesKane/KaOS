@@ -200,7 +200,7 @@ ticked.
 | [ ] | P2.m1 | Spike M-1 on the RV2: the libbe transport's measurement plan | M | P2.k1, M8.done | HLD-04 |
 | [x] | P2.llvm | Clang and LLD for `riscv64-unknown-kaos`: the patch series but LLVM libc's part, `tools/llvm-kaos` and its cache | M | P2.llds.tools | HLD-10, LLD-10.5 §4.1, §4.2 |
 | [x] | P2.toolchain | The sysroot, stages 0–1: crt, LLVM libc's patch, the `sysroot` and `system` sub-builds, `lib/elf`, `runtime_loader` | L | P2.llvm, P2.llds.load, P2.llds.libroot | HLD-10, HLD-12, LLD-10.5 |
-| [ ] | P2.hw | Hardware objects' P2 half: spec, division, `Part`, `DMA_DIRECT` with `K.49` and quarantine, `Supply`, `LINE_MASK`/`MODERATE` | L | P1.exit, P2.spikes | LLD-02.6, HLD-02 §4.1 |
+| [x] | P2.hw | Hardware objects' P2 half: spec, division, `Part`, `DMA_DIRECT` with `K.49` and quarantine, `Supply`, `LINE_MASK`/`MODERATE` | L | P1.exit, P2.spikes | LLD-02.6, HLD-02 §4.1 |
 | [ ] | P2.reach | `Contiguous` with reach, the contiguous pool, `WITHIN_REACH`, the attribute pool (`WC`, `Uncached`) | M | P1.exit | LLD-02.4 |
 | [ ] | P2.memops | `mem SCAN`, `DISCARD`, `SUPPLY` with `MOVE`, `sv::clear_ad` | M | P1.exit | HLD-02 §4.3, LLD-02.4 |
 | [ ] | P2.revoke | `badge_revoke` (call 40), with the endpoint's list of its badges | S | P1.exit | LLD-02.1, HLD-04 |
@@ -432,3 +432,4 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-135 | open | P2.init | What the system's servers need a volume for: crash reports and `/var/log` as files, with rotation, and the tests `crash.vfs`, `log.block`, `log.rotate`, `log.restart`, `log.early` (LLD-03.7 §4.5, §4.9, §8); the loader's volumes, its two keys, shares and eviction, with their tests, and `launch.swap` (LLD-03.3 §4, §8, LLD-03.1 §8) | P2.storage |
 | D-136 | open | P2.init | `debug_server`'s part with the registrar: `CRASHED` and `ANSWER`, parked teams, `ATTACH`, `DETACH`, `crash.attach`, and a team's processor time in `TEAM` (LLD-03.7 §3.1, §4.6) | P2.registrar |
 | D-137 | open | P2.spikes | S9's models M7 and M8 with F7–F10 (the interposer), and F13 (`ON_CORE` ignored by an FP read): they check code that `P2.stop` builds (LLD-02.7 §8) | P2.stop |
+| D-138 | open | P2.hw | `FW_REG`, a register that only the firmware may touch (LLD-02.6 §4.11.1), if Q-01.2 is answered with a need for it | P4.k3 |

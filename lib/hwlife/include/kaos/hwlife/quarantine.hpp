@@ -43,8 +43,8 @@ static_assert(sizeof(QRecord) == 88);
 // All of it under G, but that a report may read `lost_pages` without.
 struct Ledger {
 	std::span<QRecord> records;
-	std::uint64_t stop_seq;   // the last token
-	std::uint64_t lost_pages; // in quarantine now, with a record or without
+	std::uint64_t stop_seq = 0;   // the last token
+	std::uint64_t lost_pages = 0; // in quarantine now, with a record or without
 };
 
 // What a stop stops.
@@ -91,6 +91,10 @@ template <GraphWorld W> class Quarantine
 	static bool keep(Ledger& q, const QRecord& r)
 	{
 		const Graph<W> g;
+		return keep_locked(q, r);
+	}
+	static bool keep_locked(Ledger& q, const QRecord& r)
+	{
 		add(q.lost_pages, r.pages);
 		for (QRecord& at : q.records) {
 			if (get(at.used) != 0) {

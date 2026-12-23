@@ -33,9 +33,9 @@ constexpr uint64_t kDevice = 7, kDeviceWrote = 999, kNextOwner = 222;
 enum Counter { kFreed, kDead, kAcked, kRequest, kEnding, kCounters };
 
 struct alignas(8) Shared {
-	uint64_t frame, decide, ctl, graph;
+	uint64_t frame = 0, decide = 0, ctl = 0, graph = 0;
 	hw::Ledger ledger;
-	std::array<hw::QRecord, 1> records;
+	std::array<hw::QRecord, 1> records{};
 };
 Shared g;
 

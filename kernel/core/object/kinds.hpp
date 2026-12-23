@@ -27,6 +27,9 @@ struct KindOps {
 	void (*on_kill)(ObjectHeader&) = nullptr;
 	bool (*teardown_small)(ObjectHeader&) = nullptr; // with teardown_step
 	bool (*teardown_step)(ObjectHeader&) = nullptr;
+	// After a step that did not end it: true if it is not to be queued until whoever it waits for
+	// calls reclaim_again(). Decided together with that one.
+	bool (*teardown_waits)(ObjectHeader&) = nullptr;
 	// A kind with one handle and no references or pins (ReplyToken): the handle for `gen` closed.
 	void (*on_close)(ObjectHeader&, uint64_t gen) = nullptr;
 };
@@ -84,6 +87,11 @@ template <class W> struct Kinds {
 	{
 		auto* f = of(o).teardown_step;
 		return f == nullptr || f(o);
+	}
+	static bool teardown_waits(ObjectHeader& o)
+	{
+		auto* f = of(o).teardown_waits;
+		return f != nullptr && f(o);
 	}
 	static uint32_t body_words(uint8_t kind)
 	{
