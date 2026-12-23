@@ -9,6 +9,7 @@
 #   - QEMU (KAOS_QEMU, else qemu-system-riscv64 on PATH) prints `QEMU emulator version <pin>.`;
 #   - the OpenSBI firmware QEMU ships hashes to its pin;
 #   - herd7 (KAOS_HERD7, else ~/.opam/default/bin/herd7, else PATH) prints `<pin>,`.
+#   - genmc (KAOS_GENMC_DIR, else build/genmc/bin, which tools/get-genmc makes) is `v<pin>`;
 #   - KAOS_LLVM_SRC, when set, is the pinned LLVM release.
 #
 #   check-versions [--llvm-root <dir>] [--llvm-src <dir>] [--control]
@@ -110,6 +111,14 @@ def main(argv):
     line, err = first_line([herd, "-version"]) if herd else (None, "herd7 not found (opam install herdtools7, or set KAOS_HERD7)")
     if line is None or not line.startswith(f"{pins['herd7-version']},"):
         fail("herd7-version", f"herd7 is '{line or err or "silent"}', not {pins['herd7-version']}")
+
+    genmc = Path(os.environ.get("KAOS_GENMC_DIR", ROOT / "build/genmc/bin")) / "genmc"
+    try:
+        said = subprocess.run([str(genmc), "--version"], capture_output=True, text=True, timeout=60).stdout
+    except OSError:
+        said = "not found (run tools/get-genmc)"
+    if f"GenMC v{pins['genmc-version']} (commit #{pins['genmc-commit'][:7]})" not in said:
+        fail("genmc-version", f"{genmc} is '{said.strip()}', not {pins['genmc-version']}")
 
     if llvm_src:
         ver = Path(llvm_src) / "cmake" / "Modules" / "LLVMVersion.cmake"

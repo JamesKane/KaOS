@@ -510,6 +510,16 @@ kaos_add_check(check-litmus
   CONTROL ${Python3_EXECUTABLE} ${S}/tools/check/check-litmus --herd7 ${KAOS_HERD7} --control
   CONTROL_REASON "FAIL MP\\+rel\\+acq: herd7 says Never, EXPECTED says Sometimes")
 
+# lib/ring and lib/object under GenMC (LLD-02.8 §4.9): pinned in tools/versions.txt.
+find_program(KAOS_GENMC genmc HINTS $ENV{KAOS_GENMC_DIR} ${S}/build/genmc/bin NO_DEFAULT_PATH)
+if(NOT KAOS_GENMC)
+  message(FATAL_ERROR "genmc not found: run tools/get-genmc (LLD-02.8 §4.9, tools/versions.txt)")
+endif()
+kaos_add_check(check-genmc
+  COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-genmc --genmc ${KAOS_GENMC}
+  CONTROL ${Python3_EXECUTABLE} ${S}/tools/check/check-genmc --genmc ${KAOS_GENMC} --control
+  CONTROL_REASON "FAIL ring SLOTS=1 ENTRIES=2 FLAW=5 under imm: stuck, not pass")
+
 # ---- M1.frames: the frame table and the frame allocator (LLD-02.4 §8.1) ----
 add_library(kaos_memory INTERFACE)
 target_include_directories(kaos_memory INTERFACE ${S}/lib/memory/include)

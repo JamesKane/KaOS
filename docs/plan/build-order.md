@@ -51,7 +51,7 @@ ticked.
 | [x] | B.checks | Text checks: `check-spdx`, regime rules, format, tidy | S | B.super | LLD-12.6, LLD-01.3 |
 | [x] | B.ci | `tools/ci`: check, then H1, H2, QEMU | S | B.qemu, B.checks | HLD-12 §4 |
 | [x] | B.model | `kaos_add_model` as LLD-02.8 §5.4 specifies: `.smoke` runs at bound 2, `FLAWS`, `TIMEOUT` | S | P0.exit | LLD-02.8 §5.4, §8.4 |
-| [ ] | B.genmc | GenMC cross-check harness for the libraries | M | B.model | HLD-02-D9, LLD-02.8 §4.9 |
+| [x] | B.genmc | GenMC cross-check harness for the libraries | M | B.model | HLD-02-D9, LLD-02.8 §4.9 |
 
 ### M1: Boot on QEMU, one hart
 
@@ -182,7 +182,7 @@ ticked.
 | [x] | M12.variants | Release build; every QEMU variant (PLIC and AIA, Sv39 and Sv48, 1, 4 and 8 harts) | M | M9.done, M3.done, M6.done, M7.done, M8.done, M10.done, M11.done | HLD-01 §7 |
 | [x] | M12.demo | The P1 demonstration: calls, rings and faults across domains | M | M8.done, M10.done, M6.done | Charter §9 |
 | [x] | M12.litmus | The litmus runner as a test domain on QEMU, 4 and 8 harts; `tests/litmus/RESULTS.md` | S | M5.done | LLD-01.3 §8.2 |
-| [ ] | P1.exit | **P1 exit** | gate | M12.status, M12.invariants, M12.variants, M12.demo, M12.litmus | Charter §9 |
+| [ ] | P1.exit | **P1 exit** | gate | M12.status, M12.invariants, M12.variants, M12.demo, M12.litmus, B.genmc | Charter §9 |
 
 ## P2: Base system
 
@@ -386,3 +386,4 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-98 | closed | M7.call | `READABLE` posted to an endpoint's wait-set registrations when a call or notice is queued (LLD-02.2 §4.10). Done: `wait_test` `readable`, `qemu.waits` | M8.signals |
 | D-99 | closed | M7.call | The QEMU test "Entries and switches": exactly 2 entries and 2 switches per round trip, with the control that wakes without `Sync`; and "Echo"'s control, a server that replies 31 words (LLD-02.2 §8.3) | M7.timing |
 | D-100 | closed | M8.signals | A domain's `ENDED` posted to its registrations when it is reaped (LLD-02.9 §4.1); until then a watcher gets only `DEAD`, at the record's end | M11.death |
+| D-101 | open | M5.sched | Stealing: an idle core takes a thread from the longest queue (LLD-02.5 §4.7, Q-LLD-02.5.3) | P2.deadline |

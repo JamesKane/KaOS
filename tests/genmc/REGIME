@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# GenMC harnesses (LLD-02.8 §4.9): compiled and run by GenMC, not by a sub-build.
+regime H

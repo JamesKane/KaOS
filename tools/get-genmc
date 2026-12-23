@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# get-genmc: GenMC (LLD-02.8 §4.9; Apache-2.0 or MIT, a host tool), built from the commit that
+# tools/versions.txt pins and installed in build/genmc, where the build looks for it. It takes
+# tools/genmc-llvm23.patch: 0.20.0 knows LLVM up to 22, and this tree is built with 23. Needs git,
+# cmake, ninja, a C++20 compiler, LLVM's development files and libffi's.
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+URL = "https://github.com/MPI-SWS/genmc"
+
+
+def main():
+    pins = dict(line.split(None, 1) for line in (ROOT / "tools/versions.txt").read_text().splitlines()
+                if line.strip() and not line.startswith("#"))
+    work, to = ROOT / "build/genmc-build", ROOT / "build/genmc"
+    shutil.rmtree(work, ignore_errors=True)
+    src = work / "src"
+    src.mkdir(parents=True)
+    llvm = subprocess.run(["llvm-config", "--cmakedir"], capture_output=True, text=True).stdout.strip()
+    for cmd in (["git", "init", "-q"],
+                ["git", "fetch", "-q", "--depth", "1", URL, pins["genmc-commit"].strip()],
+                ["git", "checkout", "-q", "FETCH_HEAD"],
+                ["git", "apply", str(ROOT / "tools/genmc-llvm23.patch")],
+                ["cmake", "-S", ".", "-B", str(work / "b"), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                 "-DCMAKE_C_COMPILER=gcc", "-DCMAKE_CXX_COMPILER=g++",
+                 f"-DCMAKE_PREFIX_PATH={llvm}", f"-DCMAKE_INSTALL_PREFIX={to}"],
+                ["cmake", "--build", str(work / "b")],
+                ["cmake", "--install", str(work / "b")]):
+        if subprocess.run(cmd, cwd=src).returncode != 0:
+            print(f"get-genmc: failed: {' '.join(cmd)}", file=sys.stderr)
+            return 1
+    shutil.rmtree(work)
+    return subprocess.run([str(to / "bin/genmc"), "--version"]).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

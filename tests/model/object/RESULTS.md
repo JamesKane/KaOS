@@ -73,7 +73,7 @@ does: the table there predates a later change to its `lib/object`. Not a diverge
 ## Not covered
 
 Athanor's list stands unchanged: the main models are sequentially consistent and `unpin`'s
-release is not showable (load buffering); one slot, no table or slot generation, at most two
+release is not showable (load buffering; GenMC shows it, `tests/genmc`, `pins FLAW=1`); one slot, no table or slot generation, at most two
 deaths and three threads; rules 4 and 5 are not enforced by a debug check; the locked version
 holds its lock across no step; pruning by state hash is sound up to collision.
 

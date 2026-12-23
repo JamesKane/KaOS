@@ -16,8 +16,8 @@
 // that made the object live); unpin and destroy: acq_rel (the last unpin sees every reader's
 // work before part 2 scrubs); create: release (it publishes the new contents). Under an object
 // lock (the spike's LockedSlot) the lock orders everything and the words are relaxed. The
-// checker shows the first and last and CANNOT show unpin's release is needed (load buffering,
-// LLD-02.8 §4.3). Keep it.
+// checker shows the first and last; that unpin's release is needed takes load buffering, which it
+// does not have, and GenMC shows it (LLD-02.8 §4.9).
 //
 // [KaOS] This is the spike's slot (contents stand for the object's memory); LLD-02.3's
 // ObjectHeader carries the same state word and these functions at M4.

@@ -326,7 +326,7 @@ model of Ath-02 §9, exhaustive search with state hashing. Porting it keeps the 
 deliberate flaws, which are the valuable part (Ath-09 risk 5). The litmus controls (message
 passing, store buffering, coherence, release with a relaxed read) are run first, as Athanor did.
 **Cross-check:** where a library compiles as plain C++ with `std::atomic`, the same scenarios run
-under **GenMC** (stateless model checking for C/C++ under RC11), which checks the real code and
+under **GenMC** (stateless model checking for C/C++ under RC11 and IMM), which checks the real code and
 covers load buffering that the view model cannot. Hardware ordering is checked with **herd7**
 litmus tests against the RISC-V memory model and run on the boards.
 

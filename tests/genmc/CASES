@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# What check-genmc runs (LLD-02.8 §4.9): a harness, its macros, and the verdict under RC11 and IMM.
+#   pass     every execution is right
+#   race     a data race; `wrong` an assertion; `stuck` a thread that waits for ever
+ring  SLOTS=1 ENTRIES=2           pass   pass
+ring  SLOTS=2 ENTRIES=3           pass   pass
+ring  SLOTS=1 ENTRIES=2 FLAW=1    race   race    # head published relaxed: s1.gap.relaxed-head-release
+ring  SLOTS=1 ENTRIES=2 FLAW=2    race   race    # head read relaxed: s1.gap.relaxed-head-acquire
+ring  SLOTS=1 ENTRIES=2 FLAW=3    race   race    # tail published relaxed
+ring  SLOTS=1 ENTRIES=2 FLAW=4    race   race    # tail read relaxed
+ring  SLOTS=1 ENTRIES=2 FLAW=5    stuck  stuck   # no fences
+ring  SLOTS=1 ENTRIES=2 FLAW=6    stuck  stuck   # no re-check before a sleep
+pins  SCENARIO=1                  pass   pass
+pins  SCENARIO=2                  pass   pass
+pins  SCENARIO=3                  pass   pass
+pins  SCENARIO=4                  pass   pass
+pins  SCENARIO=1 FLAW=1           stuck  stuck   # unpin without its release: a waiter is missed
+pins  SCENARIO=2 FLAW=1           pass   wrong   # the same: a load after the pin has gone, which only load buffering shows
+pins  SCENARIO=2 FLAW=2           wrong  wrong   # try_pin without its acquire
+pins  SCENARIO=3 FLAW=3           wrong  wrong   # create without its release
+pins  SCENARIO=2 FLAW=4           wrong  wrong   # freed under its pins
+pins  SCENARIO=2 FLAW=5           wrong  wrong   # check, then count
+pins  SCENARIO=3 FLAW=6           race   race    # part 2 claimed by equality runs twice
+pins  SCENARIO=2 FLAW=7           stuck  stuck   # part 2 skipped on the last unpin
+pins  SCENARIO=1 FLAW=8           stuck  stuck   # the queue drained in part 1
+pins  SCENARIO=4 FLAW=9           wrong  wrong   # no guard on the pin field

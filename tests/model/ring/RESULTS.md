@@ -85,7 +85,8 @@ first failure, as Athanor reports them:
 
 1. **Load buffering**, as in Athanor: `s1.gap.relaxed-head-release` (7,897 states) and
    `s1.gap.relaxed-head-acquire` (9,122) still pass with `head`'s release or acquire relaxed.
-   They flip if the model grows load buffering. Keep both orders.
+   They flip if the model grows load buffering. GenMC shows that both are needed (`tests/genmc`,
+   `ring FLAW=1` and `FLAW=2`; LLD-02.8 §4.9).
 2. **The hardware leg** of Athanor 02 §9 (threshold line against a shared one): not rerun.
 3. Small rings only (1 to 4 slots, 2 or 3 entries, one producer, one consumer); fences dropped
    per thread, not per call site.
