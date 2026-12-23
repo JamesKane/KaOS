@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-invariants (HLD-02 §7, R-02.2): tests/invariants.txt names a test for each of Athanor's
+# invariants, or the row of docs/plan/build-order.md that it waits for. Every test must exist: a
+# host test or a model's scenario in the host tree's CTest list, `qemu.<name>` as
+# tests/qemu/<name>.qtest, `check-<name>` in tools/check. Every row must exist and not be done.
+#
+#   check-invariants --ctest <ctest> --tree <host tree> [--control]
+# --control names a test that is not there, which must fail. Exit 0 pass, 1 fail, 2 error.
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+# How many each of Athanor's lists has: design/01 §7, 03 §7, 04 §10, 05 §9, 06 §8, 07 §10, 10 §7.
+SECTIONS = {"01": 6, "03": 6, "04": 5, "05": 6, "06": 5, "07": 4, "10": 9}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ctest", required=True)
+    ap.add_argument("--tree", required=True)
+    ap.add_argument("--control", action="store_true")
+    a = ap.parse_args()
+    r = subprocess.run([a.ctest, "--test-dir", a.tree, "-N"], capture_output=True, text=True)
+    tests = set(re.findall(r"^\s*Test\s+#\d+: (\S+)", r.stdout, re.M))
+    if r.returncode != 0 or not tests:
+        print(f"ERROR no tests in {a.tree}: {r.stderr.strip()[:300]}", file=sys.stderr)
+        return 2
+    tests |= {f"qemu.{q.stem}" for q in (ROOT / "tests/qemu").glob("*.qtest")}
+    tests |= {c.name for c in (ROOT / "tools/check").glob("check-*")}
+    plan = (ROOT / "docs/plan/build-order.md").read_text()
+    rows = {name: done == "x" for done, name in re.findall(r"^\| \[([ x])\] \| ([\w.]+) \|", plan, re.M)}
+    text = (ROOT / "tests/invariants.txt").read_text()
+    if a.control:
+        text = text.replace("obj.o7 ", "obj.o77 ", 1)
+    errors, answers, now = [], {}, None
+    for n, line in enumerate(text.splitlines(), 1):
+        where, words = f"invariants.txt:{n}", line.split()
+        if not words or line.startswith("#"):
+            continue
+        if not line.startswith(" "):
+            now = words[0]
+            if now in answers or not re.fullmatch(r"\d\d\.\d+", now):
+                errors.append(f"{where}: {now} is no new invariant")
+            answers.setdefault(now, 0)
+        elif words[0] == "test" and len(words) > 1:
+            errors += [f"{where}: {now}: there is no test {t}" for t in words[1:] if t not in tests]
+            answers[now] += len(words) - 1
+        elif words[0] == "waits" and len(words) > 2:
+            if words[1] not in rows:
+                errors.append(f"{where}: {now}: the build order has no {words[1]}")
+            elif rows[words[1]]:
+                errors.append(f"{where}: {now} waits for {words[1]}, which is done")
+            answers[now] += 1
+        else:
+            errors.append(f"{where}: neither test nor waits: {line.strip()}")
+    want = {f"{s}.{i}" for s, count in SECTIONS.items() for i in range(1, count + 1)}
+    errors += [f"{i} is not in the map" for i in sorted(want - set(answers))]
+    errors += [f"{i} is not one of Athanor's" for i in sorted(set(answers) - want)]
+    errors += [f"{i} names nothing" for i, count in answers.items() if count == 0]
+    for e in errors:
+        print(f"FAIL {e}")
+    if errors:
+        return 1
+    print(f"check-invariants: pass ({len(answers)} invariants)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

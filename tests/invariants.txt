@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Athanor's invariants and what holds KaOS to each (HLD-02 R-02.2, §7). check-invariants fails if
+# one of a section is missing, if a test named here does not exist, or if a row of the build order
+# that one waits for is done.
+#
+#   <file>.<n>  <text>
+#     test <CTest name>...      a host test, a model's scenario (tests/model), or qemu.<name>
+#     waits <build-order row>   the part named after it is not kept, or cannot be broken, until then
+
+# ---- Athanor 01 §7, objects ----
+01.1  A stale handle never resolves, whether its slot or its object was reused.
+  test obj.o7 obj.handle-table obj.o4.weak.reader-of-reused objects_test.objects pins_test.pins
+01.2  A derived capability never has a right its source lacked.
+  test objects_test.objects pins_test.pins calls_test.calls qemu.spawn qemu.statuses
+01.3  A refused charge changes nothing, and no limit is ever exceeded.
+  test pins_test.pins vm_test.vm ipc.limit-bypass qemu.tree
+  waits P2.budgets  limits on each kind of object
+01.4  No object's slot is reused while a pin on it exists, and part 2 of a death runs once.
+  test obj.o1 obj.o2 obj.o10 s2.counted s2.two-deaths pins_test.pins qemu.objects
+01.5  After a domain dies, no right it held survives and every watcher has been told.
+  test obj.o6 obj.o11 obj.o13 ws.source-death ipc.token-unanswered reap_test.reap qemu.deaths qemu.tree
+01.6  A generation never wraps, and a pin count never carries into the dead bit.
+  test obj.o3.retire obj.o3.overflow s2.d8-retire.counted s2.d8-overflow pins_test.pins objects_test.objects
+
+# ---- Athanor 03 §7, calls and signals ----
+03.1  No wakeup is lost, and no notification is dropped for lack of space.
+  test ws.post-vs-wait ws.watch-vs-raise ws.copy-fail-requeue sig.raise-vs-wait aw.wait-vs-wake
+  test s1.full-1slot ipc.readable-lost ipc.wake-before-block qemu.waits qemu.addr qemu.ring
+03.2  Calls on an endpoint are received in order.
+  test ipc.fifo ipc_test.ipc
+03.3  A call that fails or times out leaves no capability behind.
+  test ipc.take-vs-expire ipc.take-vs-kill ipc.reply-vs-kill ipc_test.ipc qemu.ipc
+03.4  A server never runs on its caller's budget (K.48).
+  test qemu.demo sched_test.sched
+03.5  A badge's last close is reported exactly once, whatever ended it.
+  test ipc.badge-notice obj.badge-last-close obj.o9 ipc_test.ipc
+03.6  A timeline never decreases, and a poisoned one never blocks a waiter.
+  waits P2.timelines  there are no timelines
+
+# ---- Athanor 04 §10, memory ----
+04.1  No mapping is writable and executable at once.
+  test vm_test.vm qemu.vm
+04.2  No frame is reused while mapped, held, loaned or quarantined.
+  test mm.m5.loan mm.m9 mm.m10 hw.attach vm_test.vm hw_test.hw qemu.virtio
+  waits P2.hw  quarantine
+04.3  No frame has two cache attributes, counting the direct map.
+  test hw_test.hw
+  waits P2.reach  memory with an attribute of its own; until then a window never shows RAM
+04.4  Sealed memory never faults for want of a page.
+  test vm_test.vm qemu.ring qemu.deaths
+04.5  A domain never sees another's old data.
+  test frames_test.frames vm_test.vm qemu.spawn
+
+# ---- Athanor 05 §9, hardware ----
+05.1  No window, line or stream exists without a lease (K.2).
+  test hw_test.hw hw.lease-end hw.window.map qemu.lease
+05.2  A provider is never told Clear while anything can still reach the device.
+  test hw.window hw.attach.sever hw.lease-end hw_test.hw qemu.lease qemu.virtio
+05.3  Divisions of a lease never overlap or exceed it.
+  waits P2.hw  there is no division
+05.4  No frame a device might still write is reused (K.3).
+  test hw.attach mm.m5.loan hw_test.hw qemu.virtio
+  waits P2.hw  a driver that dies with loans: quarantine
+05.5  Every unconfined device is listed (K.49).
+  waits P2.hw  there is no list
+05.6  The supply graph has no cycles (K.50).
+  waits P2.hw  there are no supplies
+
+# ---- Athanor 06 §8, scheduling ----
+06.1  A thread runs only on a core its class mask and ISA need allow.
+  test qemu.smp-class-vlenb qemu.smp-class-asid
+  waits P4.k3  more than one class: until then a core of another class does not start
+06.2  Slices outstanding plus budget spent never exceed the budget.
+  test sched.slice-budget sched_test.sched qemu.budgets
+06.3  Time is charged to the context of the thread that ran, never to another's.
+  test sched_test.sched qemu.demo
+06.4  No core's admitted deadline load exceeds its cap.
+  waits P2.deadline  there are no Deadline contexts
+06.5  No throttled thread is stranded.
+  test sched.refill-vs-throttle sched_test.sched qemu.budgets
+
+# ---- Athanor 07 §10, platform ----
+07.1  The core does no I/O and names no architecture.
+  test check-regimes sched_test.sched
+07.2  No structure grows faster than linearly in RAM or cores.
+  test frames_test.frames objects_test.objects layout_test.layout qemu.arena-profile
+07.3  No lock is held across a step or a block.
+  test object_boot_test.object_boot qemu.objects
+07.4  A missing hardware feature is reported, never silently assumed.
+  test boot_test.report_format qemu.probe-none qemu.probe-nocbom qemu.probe-nocboz qemu.probe-nopbmt
+
+# ---- Athanor 10 §7, debugging ----
+10.1  Nothing can debug a domain without DEBUG on a handle that names it.
+  test dbg_test.dbg qemu.statuses
+10.2  A holder's death releases every Stop it held and passes on every interposed call.
+  waits P2.stop  there is no Stop capability and no interposer
+10.3  A parked thread holds no pin and no lock, and a kill ends its park.
+  test dbg.kill-parked dbg.mutual-stop dbg_test.dbg
+10.4  A call whose effects another party can see is never re-issued.
+  test dbg.rewind-once dbg.stop-late-reply qemu.debug
+10.5  No mapping is ever writable and executable at once, whatever a debugger writes.
+  test vm_test.vm dbg_test.dbg
+10.6  A debugger cannot make a domain's exit wait for it.
+  test dbg.kill-parked dbg_test.dbg
+10.7  A debug operation is bounded by K units a step and re-resolves its target at each.
+  test dbg_test.dbg
+10.8  A debug write never changes another domain's view of its memory except through the clone it made.
+  test dbg_test.dbg
+  waits P2.clone  the clone; until then only what the domain itself can write is written
+10.9  A register access of a blocked or parked thread is one step, never torn, never of one that has run since.
+  test ipc.k59-read dbg.frame-read dbg.set-fault-wait dbg_test.dbg

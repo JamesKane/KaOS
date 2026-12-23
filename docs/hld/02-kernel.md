@@ -300,7 +300,8 @@ Nothing in the Kernel Kit needs a kernel object Athanor lacks; two need small ad
 - **QEMU** integration tests per milestone, every hardware variant of HLD-01 §7.
 - **The call-status table** (Ath-D14): the debug build records each call's statuses and a check
   holds them against `kaos/abi/` and a table in the tests.
-- **Invariant map**: each Athanor invariant names its test (R-02.2).
+- **Invariant map**: each Athanor invariant names its test (R-02.2): `tests/invariants.txt`, which
+  also says what is not kept yet and the build-order row that brings it.
 - **Board**: S3- and S4-style measurements on the RV2 in P2 (§7.1).
 
 ### 7.1 Spikes re-run in C++

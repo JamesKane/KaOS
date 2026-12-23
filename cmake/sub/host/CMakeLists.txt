@@ -374,6 +374,10 @@ kaos_add_check(check-call-statuses
   COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-call-statuses
   CONTROL ${Python3_EXECUTABLE} ${S}/tools/check/check-call-statuses --control
   CONTROL_REASON "VM_MAP has no line")
+kaos_add_check(check-invariants
+  COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-invariants --ctest ${CMAKE_CTEST_COMMAND} --tree ${CMAKE_BINARY_DIR}
+  CONTROL ${Python3_EXECUTABLE} ${S}/tools/check/check-invariants --ctest ${CMAKE_CTEST_COMMAND} --tree ${CMAKE_BINARY_DIR} --control
+  CONTROL_REASON "there is no test obj.o77")
 
 kaos_add_ktest(abi_test SOURCES ${S}/tests/host/abi/abi_test.cpp LIBS kaos_abi LABELS h1)
 

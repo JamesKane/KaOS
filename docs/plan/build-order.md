@@ -178,7 +178,7 @@ ticked.
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
 | [x] | M12.status | The call-status table check (Ath-D14) | S | M6.done, M8.done, M9.done, M10.done, M11.done | HLD-02 §7 |
-| [ ] | M12.invariants | The invariant map: each Athanor invariant names its test | M | M6.done, M8.done, M9.done, M10.done, M11.done | HLD-02 §7 |
+| [x] | M12.invariants | The invariant map: each Athanor invariant names its test | M | M6.done, M8.done, M9.done, M10.done, M11.done | HLD-02 §7 |
 | [ ] | M12.variants | Release build; every QEMU variant (PLIC and AIA, Sv39 and Sv48, 1, 4 and 8 harts) | M | M9.done, M3.done, M6.done, M7.done, M8.done, M10.done, M11.done | HLD-01 §7 |
 | [x] | M12.demo | The P1 demonstration: calls, rings and faults across domains | M | M8.done, M10.done, M6.done | Charter §9 |
 | [x] | M12.litmus | The litmus runner as a test domain on QEMU, 4 and 8 harts; `tests/litmus/RESULTS.md` | S | M5.done | LLD-01.3 §8.2 |
