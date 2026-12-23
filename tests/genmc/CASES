@@ -24,3 +24,6 @@ pins  SCENARIO=3 FLAW=6           race   race    # part 2 claimed by equality ru
 pins  SCENARIO=2 FLAW=7           stuck  stuck   # part 2 skipped on the last unpin
 pins  SCENARIO=1 FLAW=8           stuck  stuck   # the queue drained in part 1
 pins  SCENARIO=4 FLAW=9           wrong  wrong   # no guard on the pin field
+threads  SCENARIO=1               pass   pass
+threads  SCENARIO=2               pass   pass
+threads  SCENARIO=1 FLAW=1        wrong  wrong   # another thread's record for this koid

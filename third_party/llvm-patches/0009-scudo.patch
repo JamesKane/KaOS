@@ -1,0 +1,590 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The KaOS Authors <authors@kaos.invalid>
+Date: Wed, 23 Dec 2026 05:50:47 -0600
+Subject: [PATCH] [scudo] Support KaOS
+
+Memory comes from mmap and mprotect, waits from the system's futex-like
+call. The page size is constant. The configuration has a primary region per
+size class small enough for a 256 GiB address space, a shared thread
+registry, and no release of single pages, which the system does not offer
+yet.
+---
+ .../lib/scudo/standalone/CMakeLists.txt       |   4 +
+ .../lib/scudo/standalone/allocator_config.h   |  36 +++++
+ compiler-rt/lib/scudo/standalone/common.h     |   1 +
+ compiler-rt/lib/scudo/standalone/kaos.cpp     | 135 ++++++++++++++++++
+ compiler-rt/lib/scudo/standalone/kaos.h       |  22 +++
+ compiler-rt/lib/scudo/standalone/mem_map.h    |   5 +
+ .../lib/scudo/standalone/mem_map_kaos.cpp     | 101 +++++++++++++
+ .../lib/scudo/standalone/mem_map_kaos.h       |  67 +++++++++
+ compiler-rt/lib/scudo/standalone/mutex.h      |   2 +-
+ compiler-rt/lib/scudo/standalone/platform.h   |   8 ++
+ .../lib/scudo/standalone/report_linux.cpp     |   4 +-
+ .../lib/scudo/standalone/report_linux.h       |   4 +-
+ .../lib/scudo/standalone/wrappers_c.cpp       |   2 +
+ 13 files changed, 386 insertions(+), 5 deletions(-)
+ create mode 100644 compiler-rt/lib/scudo/standalone/kaos.cpp
+ create mode 100644 compiler-rt/lib/scudo/standalone/kaos.h
+ create mode 100644 compiler-rt/lib/scudo/standalone/mem_map_kaos.cpp
+ create mode 100644 compiler-rt/lib/scudo/standalone/mem_map_kaos.h
+
+diff --git a/compiler-rt/lib/scudo/standalone/CMakeLists.txt b/compiler-rt/lib/scudo/standalone/CMakeLists.txt
+index 20c59b46..ccb78c97 100644
+--- a/compiler-rt/lib/scudo/standalone/CMakeLists.txt
++++ b/compiler-rt/lib/scudo/standalone/CMakeLists.txt
+@@ -72,12 +72,14 @@ set(SCUDO_HEADERS
+   flags.h
+   fuchsia.h
+   internal_defs.h
++  kaos.h
+   linux.h
+   list.h
+   memtag.h
+   mem_map.h
+   mem_map_base.h
+   mem_map_fuchsia.h
++  mem_map_kaos.h
+   mem_map_linux.h
+   mutex.h
+   options.h
+@@ -114,9 +116,11 @@ set(SCUDO_SOURCES
+   flags_parser.cpp
+   flags.cpp
+   fuchsia.cpp
++  kaos.cpp
+   linux.cpp
+   mem_map.cpp
+   mem_map_fuchsia.cpp
++  mem_map_kaos.cpp
+   mem_map_linux.cpp
+   release.cpp
+   report.cpp
+diff --git a/compiler-rt/lib/scudo/standalone/allocator_config.h b/compiler-rt/lib/scudo/standalone/allocator_config.h
+index 60f59bdd..36bc7fa3 100644
+--- a/compiler-rt/lib/scudo/standalone/allocator_config.h
++++ b/compiler-rt/lib/scudo/standalone/allocator_config.h
+@@ -166,6 +166,40 @@ struct FuchsiaConfig {
+   template <typename Config> using SecondaryT = MapAllocator<Config>;
+ };
+ 
++struct KaOSConfig {
++  static const bool MaySupportMemoryTagging = false;
++  // Shared: a thread needs no storage of its own, and nothing runs at its end.
++  template <class A> using TSDRegistryT = TSDRegistrySharedT<A, 8U, 4U>;
++
++  struct Primary {
++    using SizeClassMap = DefaultSizeClassMap;
++    // The address space can be Sv39's, whose user half is 256 GiB.
++    static const uptr RegionSizeLog = 28U;
++    static const uptr GroupSizeLog = 20U;
++    typedef u32 CompactPtrT;
++    static const uptr CompactPtrScale = SCUDO_MIN_ALIGNMENT_LOG;
++    static const bool EnableRandomOffset = true;
++    static const uptr MapSizeIncrement = 1UL << 18;
++    // The system cannot take single pages back yet.
++    static const s32 MinReleaseToOsIntervalMs = -1;
++    static const s32 MaxReleaseToOsIntervalMs = -1;
++  };
++  template <typename Config> using PrimaryT = SizeClassAllocator64<Config>;
++
++  struct Secondary {
++    struct Cache {
++      static const u32 EntriesArraySize = 32U;
++      static const u32 QuarantineSize = 0U;
++      static const u32 DefaultMaxEntriesCount = 32U;
++      static const uptr DefaultMaxEntrySize = 1UL << 19;
++      static const s32 MinReleaseToOsIntervalMs = -1;
++      static const s32 MaxReleaseToOsIntervalMs = -1;
++    };
++    template <typename Config> using CacheT = MapAllocatorCache<Config>;
++  };
++  template <typename Config> using SecondaryT = MapAllocator<Config>;
++};
++
+ struct TrustyConfig {
+   static const bool MaySupportMemoryTagging = true;
+   template <class A>
+@@ -198,6 +232,8 @@ struct TrustyConfig {
+ typedef AndroidConfig Config;
+ #elif SCUDO_FUCHSIA
+ typedef FuchsiaConfig Config;
++#elif SCUDO_KAOS
++typedef KaOSConfig Config;
+ #elif SCUDO_TRUSTY
+ typedef TrustyConfig Config;
+ #else
+diff --git a/compiler-rt/lib/scudo/standalone/common.h b/compiler-rt/lib/scudo/standalone/common.h
+index b271689a..bf4584de 100644
+--- a/compiler-rt/lib/scudo/standalone/common.h
++++ b/compiler-rt/lib/scudo/standalone/common.h
+@@ -12,6 +12,7 @@
+ #include "internal_defs.h"
+ 
+ #include "fuchsia.h"
++#include "kaos.h"
+ #include "linux.h"
+ #include "trusty.h"
+ 
+diff --git a/compiler-rt/lib/scudo/standalone/kaos.cpp b/compiler-rt/lib/scudo/standalone/kaos.cpp
+new file mode 100644
+index 00000000..29285060
+--- /dev/null
++++ b/compiler-rt/lib/scudo/standalone/kaos.cpp
+@@ -0,0 +1,135 @@
++//===-- kaos.cpp ------------------------------------------------*- C++ -*-===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#include "platform.h"
++
++#if SCUDO_KAOS
++
++#include "atomic_helpers.h"
++#include "common.h"
++#include "kaos.h"
++#include "mutex.h"
++#include "report_linux.h"
++#include "string_utils.h"
++
++#include <errno.h>
++#include <kaos/abi/calls.h>
++#include <kaos/abi/syscall.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <sys/random.h>
++#include <time.h>
++#include <unistd.h>
++
++namespace scudo {
++
++void NORETURN die() { abort(); }
++
++void *map(void *Addr, uptr Size, UNUSED const char *Name, uptr Flags,
++          UNUSED MapPlatformData *Data) {
++  const int Prot = (Flags & MAP_NOACCESS) ? PROT_NONE : PROT_READ | PROT_WRITE;
++  const int MmapFlags = MAP_PRIVATE | MAP_ANONYMOUS | (Addr ? MAP_FIXED : 0);
++  void *P = mmap(Addr, Size, Prot, MmapFlags, -1, 0);
++  if (P == MAP_FAILED) {
++    if (!(Flags & MAP_ALLOWNOMEM) || errno != ENOMEM)
++      reportMapError(errno == ENOMEM ? Size : 0);
++    return nullptr;
++  }
++  return P;
++}
++
++void unmap(void *Addr, uptr Size, UNUSED uptr Flags,
++           UNUSED MapPlatformData *Data) {
++  if (munmap(Addr, Size) != 0)
++    reportUnmapError(reinterpret_cast<uptr>(Addr), Size);
++}
++
++void setMemoryPermission(uptr Addr, uptr Size, uptr Flags,
++                         UNUSED MapPlatformData *Data) {
++  const int Prot = (Flags & MAP_NOACCESS) ? PROT_NONE : PROT_READ | PROT_WRITE;
++  if (mprotect(reinterpret_cast<void *>(Addr), Size, Prot) != 0)
++    reportProtectError(Addr, Size, Prot);
++}
++
++void releasePagesToOS(uptr BaseAddress, uptr Offset, uptr Size,
++                      UNUSED MapPlatformData *Data) {
++  madvise(reinterpret_cast<void *>(BaseAddress + Offset), Size, MADV_DONTNEED);
++}
++
++const char *getEnv(const char *Name) { return getenv(Name); }
++
++namespace {
++enum State : u32 { Unlocked = 0, Locked = 1, Sleeping = 2 };
++} // namespace
++
++bool HybridMutex::tryLock() {
++  return atomic_compare_exchange_strong(&M, Unlocked, Locked,
++                                        memory_order_acquire) == Unlocked;
++}
++
++void HybridMutex::lockSlow() {
++  u32 V = atomic_compare_exchange_strong(&M, Unlocked, Locked,
++                                         memory_order_acquire);
++  if (V == Unlocked)
++    return;
++  if (V != Sleeping)
++    V = atomic_exchange(&M, Sleeping, memory_order_acquire);
++  while (V != Unlocked) {
++    kaos_syscall(KAOS_SYS_ADDR_WAIT, reinterpret_cast<uptr>(&M), Sleeping,
++                 KAOS_DEADLINE_NEVER, 0, 0, 0);
++    V = atomic_exchange(&M, Sleeping, memory_order_acquire);
++  }
++}
++
++void HybridMutex::unlock() {
++  if (atomic_exchange(&M, Unlocked, memory_order_release) == Sleeping)
++    kaos_syscall(KAOS_SYS_ADDR_WAKE, reinterpret_cast<uptr>(&M), 1, 0, 0, 0, 0);
++}
++
++void HybridMutex::assertHeldImpl() {
++  CHECK(atomic_load(&M, memory_order_acquire) != Unlocked);
++}
++
++u64 getMonotonicTime() {
++  timespec TS;
++  clock_gettime(CLOCK_MONOTONIC, &TS);
++  return static_cast<u64>(TS.tv_sec) * (1000ULL * 1000 * 1000) +
++         static_cast<u64>(TS.tv_nsec);
++}
++
++// Reading the clock is no system call.
++u64 getMonotonicTimeFast() { return getMonotonicTime(); }
++
++u32 getNumberOfCPUs() {
++  return static_cast<u32>(sysconf(_SC_NPROCESSORS_ONLN));
++}
++
++u32 getThreadID() { return static_cast<u32>(gettid()); }
++
++bool getRandom(void *Buffer, uptr Length, UNUSED bool Blocking) {
++  return Buffer && Length && Length <= MaxRandomLength &&
++         getentropy(Buffer, Length) == 0;
++}
++
++void outputRaw(const char *Buffer) {
++  uptr Left = strlen(Buffer);
++  while (Left) {
++    const ssize_t N = write(2, Buffer, Left);
++    if (N <= 0)
++      return;
++    Buffer += N;
++    Left -= static_cast<uptr>(N);
++  }
++}
++
++void setAbortMessage(UNUSED const char *Message) {}
++
++} // namespace scudo
++
++#endif // SCUDO_KAOS
+diff --git a/compiler-rt/lib/scudo/standalone/kaos.h b/compiler-rt/lib/scudo/standalone/kaos.h
+new file mode 100644
+index 00000000..301c2403
+--- /dev/null
++++ b/compiler-rt/lib/scudo/standalone/kaos.h
+@@ -0,0 +1,22 @@
++//===-- kaos.h --------------------------------------------------*- C++ -*-===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef SCUDO_KAOS_H_
++#define SCUDO_KAOS_H_
++
++#include "platform.h"
++
++#if SCUDO_KAOS
++
++namespace scudo {
++struct MapPlatformData {};
++} // namespace scudo
++
++#endif // SCUDO_KAOS
++
++#endif // SCUDO_KAOS_H_
+diff --git a/compiler-rt/lib/scudo/standalone/mem_map.h b/compiler-rt/lib/scudo/standalone/mem_map.h
+index 876c2a46..18289fbe 100644
+--- a/compiler-rt/lib/scudo/standalone/mem_map.h
++++ b/compiler-rt/lib/scudo/standalone/mem_map.h
+@@ -18,10 +18,12 @@
+ // have all three platform specific `MemMap` and `ReservedMemory`
+ // implementations.
+ #include "fuchsia.h"
++#include "kaos.h"
+ #include "linux.h"
+ #include "trusty.h"
+ 
+ #include "mem_map_fuchsia.h"
++#include "mem_map_kaos.h"
+ #include "mem_map_linux.h"
+ 
+ namespace scudo {
+@@ -80,6 +82,9 @@ using MemMapT = ReservedMemoryT::MemMapT;
+ #elif SCUDO_FUCHSIA
+ using ReservedMemoryT = ReservedMemoryFuchsia;
+ using MemMapT = ReservedMemoryT::MemMapT;
++#elif SCUDO_KAOS
++using ReservedMemoryT = ReservedMemoryKaOS;
++using MemMapT = ReservedMemoryT::MemMapT;
+ #elif SCUDO_TRUSTY
+ using ReservedMemoryT = ReservedMemoryDefault;
+ using MemMapT = ReservedMemoryT::MemMapT;
+diff --git a/compiler-rt/lib/scudo/standalone/mem_map_kaos.cpp b/compiler-rt/lib/scudo/standalone/mem_map_kaos.cpp
+new file mode 100644
+index 00000000..b9d48516
+--- /dev/null
++++ b/compiler-rt/lib/scudo/standalone/mem_map_kaos.cpp
+@@ -0,0 +1,101 @@
++//===-- mem_map_kaos.cpp ----------------------------------------*- C++ -*-===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#include "platform.h"
++
++#if SCUDO_KAOS
++
++#include "mem_map_kaos.h"
++
++#include "common.h"
++#include "internal_defs.h"
++#include "report_linux.h"
++
++#include <errno.h>
++#include <string.h>
++#include <sys/mman.h>
++
++namespace scudo {
++
++bool MemMapKaOS::mapImpl(uptr Addr, uptr Size, const char *Name, uptr Flags) {
++  void *P = scudo::map(reinterpret_cast<void *>(Addr), Size, Name, Flags);
++  if (P == nullptr)
++    return false;
++  MapBase = reinterpret_cast<uptr>(P);
++  MapCapacity = Size;
++  Writable = false;
++  return true;
++}
++
++void MemMapKaOS::unmapImpl(uptr Addr, uptr Size) {
++  if (Size == MapCapacity) {
++    MapBase = MapCapacity = 0;
++  } else {
++    // A part goes only from the beginning or the end.
++    if (MapBase == Addr)
++      MapBase = Addr + Size;
++    MapCapacity -= Size;
++  }
++  scudo::unmap(reinterpret_cast<void *>(Addr), Size);
++}
++
++bool MemMapKaOS::remapImpl(uptr Addr, uptr Size, UNUSED const char *Name,
++                           uptr Flags) {
++  if (Writable)
++    return true;
++  const int Prot = (Flags & MAP_NOACCESS) ? PROT_NONE : PROT_READ | PROT_WRITE;
++  if (mprotect(reinterpret_cast<void *>(Addr), Size, Prot) == 0)
++    return true;
++  if (!(Flags & MAP_ALLOWNOMEM) || errno != ENOMEM)
++    reportProtectError(Addr, Size, Prot);
++  return false;
++}
++
++void MemMapKaOS::setMemoryPermissionImpl(uptr Addr, uptr Size, uptr Flags) {
++  scudo::setMemoryPermission(Addr, Size, Flags);
++}
++
++void MemMapKaOS::releasePagesToOSImpl(uptr From, uptr Size) {
++  scudo::releasePagesToOS(From, 0, Size);
++}
++
++void MemMapKaOS::releaseAndZeroPagesToOSImpl(uptr From, uptr Size) {
++  // madvise() is only advice, and the pages may keep their contents.
++  memset(reinterpret_cast<void *>(From), 0, Size);
++  scudo::releasePagesToOS(From, 0, Size);
++}
++
++// The system does not say which pages have a frame.
++s64 MemMapKaOS::getResidentPagesImpl(UNUSED uptr From, UNUSED uptr Size) {
++  return -1;
++}
++
++bool ReservedMemoryKaOS::createImpl(uptr Addr, uptr Size, const char *Name,
++                                    uptr Flags) {
++  void *P = scudo::map(reinterpret_cast<void *>(Addr), Size, Name,
++                Flags & ~static_cast<uptr>(MAP_NOACCESS));
++  if (P == nullptr)
++    return false;
++  MapBase = reinterpret_cast<uptr>(P);
++  MapCapacity = Size;
++  return true;
++}
++
++void ReservedMemoryKaOS::releaseImpl() {
++  scudo::unmap(reinterpret_cast<void *>(MapBase), MapCapacity);
++  MapBase = MapCapacity = 0;
++}
++
++ReservedMemoryKaOS::MemMapT ReservedMemoryKaOS::dispatchImpl(uptr Addr,
++                                                             uptr Size) {
++  return MemMapT(Addr, Size);
++}
++
++} // namespace scudo
++
++#endif // SCUDO_KAOS
+diff --git a/compiler-rt/lib/scudo/standalone/mem_map_kaos.h b/compiler-rt/lib/scudo/standalone/mem_map_kaos.h
+new file mode 100644
+index 00000000..767082d4
+--- /dev/null
++++ b/compiler-rt/lib/scudo/standalone/mem_map_kaos.h
+@@ -0,0 +1,67 @@
++//===-- mem_map_kaos.h ------------------------------------------*- C++ -*-===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef SCUDO_MEM_MAP_KAOS_H_
++#define SCUDO_MEM_MAP_KAOS_H_
++
++#include "platform.h"
++
++#if SCUDO_KAOS
++
++#include "common.h"
++#include "mem_map_base.h"
++
++namespace scudo {
++
++// Memory takes a page frame only when it is first touched, so a reserved range
++// is ordinary writable memory: handing out a part of it needs no system call,
++// and all of it stays one mapping.
++class MemMapKaOS final : public MemMapBase<MemMapKaOS> {
++public:
++  constexpr MemMapKaOS() = default;
++  // A part of a reserved range.
++  MemMapKaOS(uptr Base, uptr Capacity)
++      : MapBase(Base), MapCapacity(Capacity), Writable(true) {}
++
++  // Impls for base functions.
++  bool mapImpl(uptr Addr, uptr Size, const char *Name, uptr Flags);
++  void unmapImpl(uptr Addr, uptr Size);
++  bool remapImpl(uptr Addr, uptr Size, const char *Name, uptr Flags);
++  void setMemoryPermissionImpl(uptr Addr, uptr Size, uptr Flags);
++  void releasePagesToOSImpl(uptr From, uptr Size);
++  void releaseAndZeroPagesToOSImpl(uptr From, uptr Size);
++  uptr getBaseImpl() { return MapBase; }
++  uptr getCapacityImpl() { return MapCapacity; }
++  s64 getResidentPagesImpl(uptr From, uptr Size);
++
++private:
++  uptr MapBase = 0;
++  uptr MapCapacity = 0;
++  bool Writable = false;
++};
++
++class ReservedMemoryKaOS final
++    : public ReservedMemory<ReservedMemoryKaOS, MemMapKaOS> {
++public:
++  uptr getBaseImpl() { return MapBase; }
++  uptr getCapacityImpl() { return MapCapacity; }
++
++  bool createImpl(uptr Addr, uptr Size, const char *Name, uptr Flags);
++  void releaseImpl();
++  MemMapT dispatchImpl(uptr Addr, uptr Size);
++
++private:
++  uptr MapBase = 0;
++  uptr MapCapacity = 0;
++};
++
++} // namespace scudo
++
++#endif // SCUDO_KAOS
++
++#endif // SCUDO_MEM_MAP_KAOS_H_
+diff --git a/compiler-rt/lib/scudo/standalone/mutex.h b/compiler-rt/lib/scudo/standalone/mutex.h
+index 4caa9452..2338f0fa 100644
+--- a/compiler-rt/lib/scudo/standalone/mutex.h
++++ b/compiler-rt/lib/scudo/standalone/mutex.h
+@@ -71,7 +71,7 @@ private:
+   // secondary allocator have different allocation times.
+   static constexpr u8 NumberOfTries = 32U;
+ 
+-#if SCUDO_LINUX
++#if SCUDO_LINUX || SCUDO_KAOS
+   atomic_u32 M = {};
+ #elif SCUDO_FUCHSIA
+   sync_mutex_t M = {};
+diff --git a/compiler-rt/lib/scudo/standalone/platform.h b/compiler-rt/lib/scudo/standalone/platform.h
+index 3f017faa..758dd328 100644
+--- a/compiler-rt/lib/scudo/standalone/platform.h
++++ b/compiler-rt/lib/scudo/standalone/platform.h
+@@ -42,6 +42,14 @@
+ #define SCUDO_TRUSTY 0
+ #endif
+ 
++#if defined(__KAOS__)
++#define SCUDO_KAOS 1
++// The only page size of the system.
++#define SCUDO_PAGE_SIZE 4096U
++#else
++#define SCUDO_KAOS 0
++#endif
++
+ #if defined(__riscv) && (__riscv_xlen == 64)
+ #define SCUDO_RISCV64 1
+ #else
+diff --git a/compiler-rt/lib/scudo/standalone/report_linux.cpp b/compiler-rt/lib/scudo/standalone/report_linux.cpp
+index b790b994..8941a731 100644
+--- a/compiler-rt/lib/scudo/standalone/report_linux.cpp
++++ b/compiler-rt/lib/scudo/standalone/report_linux.cpp
+@@ -8,7 +8,7 @@
+ 
+ #include "platform.h"
+ 
+-#if SCUDO_LINUX || SCUDO_TRUSTY
++#if SCUDO_LINUX || SCUDO_TRUSTY || SCUDO_KAOS
+ 
+ #include "common.h"
+ #include "internal_defs.h"
+@@ -60,4 +60,4 @@ void NORETURN reportProtectError(uptr Addr, uptr Size, int Prot) {
+ 
+ } // namespace scudo
+ 
+-#endif // SCUDO_LINUX || SCUDO_TRUSTY
++#endif // SCUDO_LINUX || SCUDO_TRUSTY || SCUDO_KAOS
+diff --git a/compiler-rt/lib/scudo/standalone/report_linux.h b/compiler-rt/lib/scudo/standalone/report_linux.h
+index ffbd50f4..ead69141 100644
+--- a/compiler-rt/lib/scudo/standalone/report_linux.h
++++ b/compiler-rt/lib/scudo/standalone/report_linux.h
+@@ -11,7 +11,7 @@
+ 
+ #include "platform.h"
+ 
+-#if SCUDO_LINUX || SCUDO_TRUSTY
++#if SCUDO_LINUX || SCUDO_TRUSTY || SCUDO_KAOS
+ 
+ #include "internal_defs.h"
+ 
+@@ -33,6 +33,6 @@ void NORETURN reportProtectError(uptr Addr, uptr Size, int Prot);
+ 
+ } // namespace scudo
+ 
+-#endif // SCUDO_LINUX || SCUDO_TRUSTY
++#endif // SCUDO_LINUX || SCUDO_TRUSTY || SCUDO_KAOS
+ 
+ #endif // SCUDO_REPORT_LINUX_H_
+diff --git a/compiler-rt/lib/scudo/standalone/wrappers_c.cpp b/compiler-rt/lib/scudo/standalone/wrappers_c.cpp
+index d445a209..c3e75fdc 100644
+--- a/compiler-rt/lib/scudo/standalone/wrappers_c.cpp
++++ b/compiler-rt/lib/scudo/standalone/wrappers_c.cpp
+@@ -290,8 +290,10 @@ INTERFACE WEAK void SCUDO_PREFIX(malloc_disable)() { Allocator.disable(); }
+ 
+ void SCUDO_PREFIX(malloc_postinit)() {
+   Allocator.initGwpAsan();
++#if !SCUDO_KAOS // There is no fork().
+   pthread_atfork(SCUDO_PREFIX(malloc_disable), SCUDO_PREFIX(malloc_enable),
+                  SCUDO_PREFIX(malloc_enable));
++#endif
+ }
+ 
+ INTERFACE WEAK int SCUDO_PREFIX(mallopt)(int param, int value) {

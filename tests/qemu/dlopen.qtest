@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Add-ons (LLD-10.5 §8): one with constructors and thread_local data, loaded, used, closed and
+# loaded again by one thread and by four; one whose data lives in the threads' static blocks. The
+# control: a loader that keeps no room there.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/dlopen.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^dlopen: loads=enough selftest=ok$
+expect    ^launcher: dlopen ended 0$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   surplus bootfs tests/qemu/manifests/dlopen-surplus.manifest because ^dlopen: wrong: libaddon-static\.so: 

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What <wchar.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in.
+functions:
+  - {name: fwprintf, standards: [stdc], return_type: int, arguments: [{type: 'FILE *__restrict'}, {type: 'const wchar_t *__restrict'}, {type: '...'}]}
+  - {name: fwscanf, standards: [stdc], return_type: int, arguments: [{type: 'FILE *__restrict'}, {type: 'const wchar_t *__restrict'}, {type: '...'}]}
+  - {name: swscanf, standards: [stdc], return_type: int, arguments: [{type: 'const wchar_t *__restrict'}, {type: 'const wchar_t *__restrict'}, {type: '...'}]}
+  - {name: vfwprintf, standards: [stdc], return_type: int, arguments: [{type: 'FILE *__restrict'}, {type: 'const wchar_t *__restrict'}, {type: va_list}]}
+  - {name: vfwscanf, standards: [stdc], return_type: int, arguments: [{type: 'FILE *__restrict'}, {type: 'const wchar_t *__restrict'}, {type: va_list}]}
+  - {name: vswprintf, standards: [stdc], return_type: int, arguments: [{type: 'wchar_t *__restrict'}, {type: size_t}, {type: 'const wchar_t *__restrict'}, {type: va_list}]}
+  - {name: vswscanf, standards: [stdc], return_type: int, arguments: [{type: 'const wchar_t *__restrict'}, {type: 'const wchar_t *__restrict'}, {type: va_list}]}
+  - {name: vwprintf, standards: [stdc], return_type: int, arguments: [{type: 'const wchar_t *__restrict'}, {type: va_list}]}
+  - {name: vwscanf, standards: [stdc], return_type: int, arguments: [{type: 'const wchar_t *__restrict'}, {type: va_list}]}
+  - {name: wprintf, standards: [stdc], return_type: int, arguments: [{type: 'const wchar_t *__restrict'}, {type: '...'}]}
+  - {name: wscanf, standards: [stdc], return_type: int, arguments: [{type: 'const wchar_t *__restrict'}, {type: '...'}]}
+  - {name: wcsftime, standards: [stdc], return_type: size_t, arguments: [{type: 'wchar_t *__restrict'}, {type: size_t}, {type: 'const wchar_t *__restrict'}, {type: 'const struct tm *__restrict'}]}
+  - {name: wcwidth, standards: [posix], return_type: int, arguments: [{type: wchar_t}]}
+  - {name: wcswidth, standards: [posix], return_type: int, arguments: [{type: 'const wchar_t *'}, {type: size_t}]}
+  - {name: wcscasecmp, standards: [posix], return_type: int, arguments: [{type: 'const wchar_t *'}, {type: 'const wchar_t *'}]}
+  - {name: wcsncasecmp, standards: [posix], return_type: int, arguments: [{type: 'const wchar_t *'}, {type: 'const wchar_t *'}, {type: size_t}]}
+  # In C these give back a pointer that may be written through; LLVM libc declares it const.
+  - {name: wcschr, standards: [stdc], return_type: 'wchar_t *', arguments: [{type: 'const wchar_t *'}, {type: wchar_t}]}
+  - {name: wcspbrk, standards: [stdc], return_type: 'wchar_t *', arguments: [{type: 'const wchar_t *'}, {type: 'const wchar_t *'}]}
+  - {name: wcsrchr, standards: [stdc], return_type: 'wchar_t *', arguments: [{type: 'const wchar_t *'}, {type: wchar_t}]}
+  - {name: wcsstr, standards: [stdc], return_type: 'wchar_t *', arguments: [{type: 'const wchar_t *'}, {type: 'const wchar_t *'}]}
+  - {name: wmemchr, standards: [stdc], return_type: 'wchar_t *', arguments: [{type: 'const wchar_t *'}, {type: wchar_t}, {type: size_t}]}

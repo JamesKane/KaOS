@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What <uchar.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in.
+functions:
+  - {name: c8rtomb, standards: [stdc], return_type: size_t, arguments: [{type: 'char *__restrict'}, {type: char8_t}, {type: 'mbstate_t *__restrict'}]}
+  - {name: c16rtomb, standards: [stdc], return_type: size_t, arguments: [{type: 'char *__restrict'}, {type: char16_t}, {type: 'mbstate_t *__restrict'}]}
+  - {name: c32rtomb, standards: [stdc], return_type: size_t, arguments: [{type: 'char *__restrict'}, {type: char32_t}, {type: 'mbstate_t *__restrict'}]}
+  - {name: mbrtoc8, standards: [stdc], return_type: size_t, arguments: [{type: 'char8_t *__restrict'}, {type: 'const char *__restrict'}, {type: size_t}, {type: 'mbstate_t *__restrict'}]}
+  - {name: mbrtoc16, standards: [stdc], return_type: size_t, arguments: [{type: 'char16_t *__restrict'}, {type: 'const char *__restrict'}, {type: size_t}, {type: 'mbstate_t *__restrict'}]}
+  - {name: mbrtoc32, standards: [stdc], return_type: size_t, arguments: [{type: 'char32_t *__restrict'}, {type: 'const char *__restrict'}, {type: size_t}, {type: 'mbstate_t *__restrict'}]}

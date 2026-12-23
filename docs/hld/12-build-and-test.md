@@ -51,8 +51,8 @@ A **CMake superbuild** at the top drives one sub-build per target configuration,
 | `host` | `cmake/toolchain-host.cmake` (host Clang, libc++) | Host tools (image builder, resource compiler, ABI dumper), kernel core + Crucible-Host, `lib/`, libsys-host, kits and servers for host tests, the model checker, fuzzers |
 | `kernel-rv64` | `cmake/toolchain-rv64-kernel.cmake` (`riscv64-unknown-none-elf`, `-ffreestanding -fno-exceptions -fno-rtti -nostdlib -mcmodel=medany -march=rv64imac_zicsr_zifencei_zba_zbb -mabi=lp64`: no F, D or V in compiled kernel code; the FP and vector save code enables them locally with `.option arch`, [LLD-12.6](../lld/12.6-build-and-qemu-runner.md)) | The kernel, debug and release (§4.9) |
 | `llvm-kaos` | `cmake/toolchain-host.cmake` | The patched Clang/LLD (HLD-10 §4.11), built once per pin and cached outside the tree |
-| `sysroot` | `cmake/toolchain-kaos.cmake` (`riscv64-unknown-kaos`, the patched Clang, `-march=rv64gc_zba_zbb -mabi=lp64d`) | libroot, libsys, libc++, libc++abi, libunwind, compiler-rt into a staging sysroot |
-| `system` | `cmake/toolchain-kaos.cmake` | runtime_loader, kits, servers, drivers, file systems, apps |
+| `sysroot` | `cmake/toolchain-rv64-kaos.cmake` (`riscv64-unknown-kaos`, the patched Clang, `-march=rv64gc_zba_zbb -mabi=lp64d`) | libroot, libsys, libc++, libc++abi, libunwind, compiler-rt into a staging sysroot |
+| `system` | `cmake/toolchain-rv64-kaos.cmake` | runtime_loader, kits, servers, drivers, file systems, apps |
 | `images` | host tools | Boot images, disk images, SD card images (§4.3) |
 
 `cmake --build build --target <image>` builds what an image needs and nothing else. Presets

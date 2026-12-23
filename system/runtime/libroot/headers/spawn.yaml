@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What <spawn.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in.
+functions:
+  - {name: posix_spawnp, standards: [posix], return_type: int, arguments: [{type: 'pid_t *__restrict'}, {type: 'const char *__restrict'}, {type: 'const posix_spawn_file_actions_t *'}, {type: 'const posix_spawnattr_t *__restrict'}, {type: 'char * const * __restrict'}, {type: 'char * const * __restrict'}]}
+  - {name: posix_spawn_file_actions_addchdir, standards: [posix], return_type: int, arguments: [{type: 'posix_spawn_file_actions_t *__restrict'}, {type: 'const char *__restrict'}]}
+  - {name: posix_spawn_file_actions_addfchdir, standards: [posix], return_type: int, arguments: [{type: 'posix_spawn_file_actions_t *'}, {type: int}]}
+  - {name: posix_spawnattr_destroy, standards: [posix], return_type: int, arguments: [{type: 'posix_spawnattr_t *'}]}
+  - {name: posix_spawnattr_init, standards: [posix], return_type: int, arguments: [{type: 'posix_spawnattr_t *'}]}
+  - {name: posix_spawnattr_getflags, standards: [posix], return_type: int, arguments: [{type: 'const posix_spawnattr_t *__restrict'}, {type: 'short *__restrict'}]}
+  - {name: posix_spawnattr_getpgroup, standards: [posix], return_type: int, arguments: [{type: 'const posix_spawnattr_t *__restrict'}, {type: 'pid_t *__restrict'}]}
+  - {name: posix_spawnattr_getsigdefault, standards: [posix], return_type: int, arguments: [{type: 'const posix_spawnattr_t *__restrict'}, {type: 'sigset_t *__restrict'}]}
+  - {name: posix_spawnattr_getsigmask, standards: [posix], return_type: int, arguments: [{type: 'const posix_spawnattr_t *__restrict'}, {type: 'sigset_t *__restrict'}]}
+  - {name: posix_spawnattr_setflags, standards: [posix], return_type: int, arguments: [{type: 'posix_spawnattr_t *'}, {type: short}]}
+  - {name: posix_spawnattr_setpgroup, standards: [posix], return_type: int, arguments: [{type: 'posix_spawnattr_t *'}, {type: pid_t}]}
+  - {name: posix_spawnattr_setsigdefault, standards: [posix], return_type: int, arguments: [{type: 'posix_spawnattr_t *__restrict'}, {type: 'const sigset_t *__restrict'}]}
+  - {name: posix_spawnattr_setsigmask, standards: [posix], return_type: int, arguments: [{type: 'posix_spawnattr_t *__restrict'}, {type: 'const sigset_t *__restrict'}]}
+  # As POSIX has it; LLVM's lacks two const.
+  - {name: posix_spawn, standards: [posix], return_type: int, arguments: [{type: 'pid_t *__restrict'}, {type: 'const char *__restrict'}, {type: 'const posix_spawn_file_actions_t *'}, {type: 'const posix_spawnattr_t *__restrict'}, {type: 'char *const *__restrict'}, {type: 'char *const *__restrict'}]}

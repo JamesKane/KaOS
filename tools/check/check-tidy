@@ -51,8 +51,20 @@ def changed():
     return {(ROOT / p).resolve() for p in git("diff", "--name-only", "HEAD") + git("ls-files", "--others", "--exclude-standard")}
 
 
+def for_kaos(cdb_dir):
+    """What the KaOS compiler knows by itself and the pinned clang-tidy does not (LLD-10.5 §2)."""
+    if cdb_dir.name not in ("sysroot", "system"):
+        return []
+    headers = cdb_dir.parent / "sysroot/root/headers"
+    args = ["-D__KAOS__"]
+    if cdb_dir.name == "system":
+        args += [f"-isystem{headers / d}" for d in ("c++/v1", "posix", "")]
+    return [f"--extra-arg={a}" for a in args]
+
+
 def run(tidy, cdb_dir, unit, kernel):
-    cmd = [tidy, "--quiet", "--experimental-custom-checks", "-p", str(cdb_dir)]
+    cmd = [tidy, "--quiet", "--experimental-custom-checks", "-p", str(cdb_dir),
+           *for_kaos(cdb_dir)]
     if not kernel:
         cmd.append("--checks=-custom-kaos-atomic-explicit-order")
         # The analyzer's budget for one function, a tenth of its default: a host test inlines the

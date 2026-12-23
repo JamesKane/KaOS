@@ -199,7 +199,7 @@ ticked.
 | [x] | P2.llds.libroot | LLDs Accepted: libroot (10.1 to 10.4) | L | P0.exit | Charter §6, HLD-10 |
 | [ ] | P2.m1 | Spike M-1 on the RV2: the libbe transport's measurement plan | M | P2.k1, M8.done | HLD-04 |
 | [x] | P2.llvm | Clang and LLD for `riscv64-unknown-kaos`: the patch series but LLVM libc's part, `tools/llvm-kaos` and its cache | M | P2.llds.tools | HLD-10, LLD-10.5 §4.1, §4.2 |
-| [ ] | P2.toolchain | The sysroot, stages 0–1: crt, LLVM libc's patch, the `sysroot` and `system` sub-builds, `lib/elf`, `runtime_loader` | L | P2.llvm, P2.llds.load, P2.llds.libroot | HLD-10, HLD-12, LLD-10.5 |
+| [x] | P2.toolchain | The sysroot, stages 0–1: crt, LLVM libc's patch, the `sysroot` and `system` sub-builds, `lib/elf`, `runtime_loader` | L | P2.llvm, P2.llds.load, P2.llds.libroot | HLD-10, HLD-12, LLD-10.5 |
 | [ ] | P2.hw | Hardware objects' P2 half: spec, division, `Part`, `DMA_DIRECT` with `K.49` and quarantine, `Supply`, `LINE_MASK`/`MODERATE` | L | P1.exit, P2.spikes | LLD-02.6, HLD-02 §4.1 |
 | [ ] | P2.reach | `Contiguous` with reach, the contiguous pool, `WITHIN_REACH`, the attribute pool (`WC`, `Uncached`) | M | P1.exit | LLD-02.4 |
 | [ ] | P2.memops | `mem SCAN`, `DISCARD`, `SUPPLY` with `MOVE`, `sv::clear_ad` | M | P1.exit | HLD-02 §4.3, LLD-02.4 |
@@ -399,14 +399,20 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-102 | open | P2.llds.tools | HLD-03 §4.4.2's namespace table has no `/apps` row: may a confined application see the other installed applications? (the owner's choice) | P2.llds.start |
 | D-103 | open | P2.llds.load | What the loader needs of LLD-06.2 (Q-LLD-03.3.2): `REDEEM` by a badge's koid, `data_version`, `UNSTABLE`, the `vfs` handing the loader its sessions, `EXECUTE` | P2.llds.storage |
 | D-104 | open | P2.llds.load | Measure the launch time and BLAKE3 on the RV2 (Q-LLD-03.1.2, Q-LLD-03.3.3, Q-LLD-03.3.5) | P2.serial |
-| D-105 | open | P2.llvm | Patches 0006 and 0007 (compiler-rt, libc++) are compiled for KaOS and tested with the sysroot; 0007 has only been preprocessed, 0006 not run | P2.toolchain |
+| D-105 | closed | P2.llvm | Patches 0006 and 0007 (compiler-rt, libc++) are compiled for KaOS and tested with the sysroot; 0007 has only been preprocessed, 0006 not run | P2.toolchain |
 | D-106 | open | P2.llvm | Patch 0005 (LLVM Support without `fork`) is compiled for KaOS; no build of it exists yet | P5.port |
 | D-107 | open | P2.llds.libroot | What libroot needs of LLD-06.2 (LLD-10.1 §5.3): `walk`'s four results, node info, `APPEND`'s offset, exports that may be redeemed many times | P2.llds.storage |
 | D-108 | open | P2.llds.libroot | The crash report's LLD: no fault forwarding, slot 12 `debug`, exit code `KAOS_EXIT_SIGNALED + n` (LLD-10.2) | P2.llds.start |
 | D-109 | closed | P2.llds.libroot | `doorbell CREATE`'s manager handle with `GRANT`: ABI, kernel, golden file, a test that passes a pipe's read end on (LLD-10.4 §3.3) | P2.libsys |
 | D-110 | open | P2.llds.libroot | Stop and continue, `SIGTTIN` and `SIGTTOU`; FreeBSD `sh` without `longjmp` from its handler and with `SETPGROUP` (LLD-10.2 §4.4, §4.8, LLD-10.3) | P2.shell |
 | D-111 | open | P2.llds.libroot | Writable private file mappings by `CLONE_COW` in place of a copy (LLD-10.1 §4.6) | P2.clone |
-| D-112 | open | P2.llds.libroot | Patch 0009, Scudo for KaOS; libc++'s localization on LLVM libc (LLD-10.1 §4.1, Q-LLD-10.1.2) | P2.toolchain |
+| D-112 | closed | P2.llds.libroot | Patch 0009, Scudo for KaOS; libc++'s localization on LLVM libc (LLD-10.1 §4.1, Q-LLD-10.1.2) | P2.toolchain |
 | D-113 | open | P2.libsys | The fake programs `fake_block`, `fake_console` and `fake_display`, and `kaos_host_io.h` with the hold on the clock (LLD-12.2 §4.9): their protocols have no LLD yet | P2.drivers |
 | D-114 | open | P2.libsys | `@startup` stubs: the program named in the startup block (LLD-12.2 §4.2); `tools/host-run` starts `init`, with arguments and a console (§5.3) | P2.init |
 | D-115 | open | P2.libsys | libroot's POSIX functions under other names on the host, by one forced header, and `check-host-symbols` over libroot (LLD-12.2 §4.6) | P2.libroot |
+| D-116 | open | P2.toolchain | libroot's tests of LLD-10.1 §8 that are not there yet: `fd.*`, `path.walk`, `thread.life`, `clock` over 4 harts, FreeBSD's and LLVM libc's own tests, `strerror` over every code (Q-LLD-10.1.1) | P2.libroot |
+| D-117 | open | P2.toolchain | The launch library's full `Request`, `Approve`, mounts and descriptors, and the `launch.*` and `spawn.fds` tests (LLD-03.1 §5.1, §8); the QEMU tests' `launcher` program gives way to `init` | P2.init |
+| D-118 | open | P2.toolchain | `runtime_loader` finds libraries through directories held with `EXECUTE`, not only among the boot files; `KAOS_LIBRARY_PATH` (LLD-10.5 §4.6) | P2.storage |
+| D-119 | open | P2.toolchain | A scheduling context per priority in use; Scudo, `munmap` and `madvise` give single pages back with `mem DISCARD` (LLD-10.1 §4.6, §4.7) | P2.libroot |
+| D-120 | open | P2.toolchain | Nightly: two builds in different directories give identical sysroots (LLD-10.5 §8); `check-licences` over `third_party/MANIFEST` (HLD-12 §4.4) | P2.exit |
+| D-121 | open | P2.toolchain | Link test: the unmodified objects of HLD-10's listed programs find every symbol in libroot (LLD-10.1 §8) | P5.port |

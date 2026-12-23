@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What <stdlib.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in.
+types:
+  - {type_name: uint32_t}
+functions:
+  - {name: putenv, standards: [posix], return_type: int, arguments: [{type: 'char *'}]}
+  - {name: clearenv, standards: [bsd], return_type: int, arguments: [{type: void}]}
+  - {name: mkdtemp, standards: [posix], return_type: 'char *', arguments: [{type: 'char *'}]}
+  - {name: mkostemp, standards: [posix], return_type: int, arguments: [{type: 'char *'}, {type: int}]}
+  - {name: arc4random, standards: [bsd], return_type: uint32_t, arguments: [{type: void}]}
+  - {name: arc4random_buf, standards: [bsd], return_type: void, arguments: [{type: 'void *'}, {type: size_t}]}
+  - {name: arc4random_uniform, standards: [bsd], return_type: uint32_t, arguments: [{type: uint32_t}]}

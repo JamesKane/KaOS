@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What <math.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in.
+objects:
+  - {object_name: signgam, object_type: int}
+functions:
+  - {name: acosh, standards: [stdc], return_type: double, arguments: [{type: double}]}
+  - {name: asinh, standards: [stdc], return_type: double, arguments: [{type: double}]}
+  - {name: atanh, standards: [stdc], return_type: double, arguments: [{type: double}]}
+  - {name: cosh, standards: [stdc], return_type: double, arguments: [{type: double}]}
+  - {name: sinh, standards: [stdc], return_type: double, arguments: [{type: double}]}
+  - {name: tanh, standards: [stdc], return_type: double, arguments: [{type: double}]}
+  - {name: erf, standards: [stdc], return_type: double, arguments: [{type: double}]}
+  - {name: erfc, standards: [stdc], return_type: double, arguments: [{type: double}]}
+  - {name: lgamma, standards: [stdc], return_type: double, arguments: [{type: double}]}
+  - {name: tgamma, standards: [stdc], return_type: double, arguments: [{type: double}]}
+  - {name: erfcf, standards: [stdc], return_type: float, arguments: [{type: float}]}
+  - {name: lgammaf, standards: [stdc], return_type: float, arguments: [{type: float}]}
+  - {name: tgammaf, standards: [stdc], return_type: float, arguments: [{type: float}]}
+  - {name: acosl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: asinl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: atanl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: cosl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: sinl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: tanl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: acoshl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: asinhl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: atanhl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: coshl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: sinhl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: tanhl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: expl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: exp2l, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: expm1l, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: logl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: log10l, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: log1pl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: log2l, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: cbrtl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: erfl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: erfcl, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: lgammal, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: tgammal, standards: [stdc], return_type: long double, arguments: [{type: long double}]}
+  - {name: hypotl, standards: [stdc], return_type: long double, arguments: [{type: long double}, {type: long double}]}
+  - {name: powl, standards: [stdc], return_type: long double, arguments: [{type: long double}, {type: long double}]}
+  - {name: fmal, standards: [stdc], return_type: long double, arguments: [{type: long double}, {type: long double}, {type: long double}]}
+  - {name: lgamma_r, standards: [bsd], return_type: double, arguments: [{type: double}, {type: 'int *'}]}
+  - {name: lgammaf_r, standards: [bsd], return_type: float, arguments: [{type: float}, {type: 'int *'}]}
+  - {name: lgammal_r, standards: [bsd], return_type: long double, arguments: [{type: long double}, {type: 'int *'}]}

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# A C and a C++ program with the system's libraries, and the launcher that starts them.
+file system/init                 files/launcher                         exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/runtime_loader       ../sysroot/root/lib/runtime_loader     exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libroot.so.1     ../sysroot/root/lib/libroot.so.1       exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libc++.so.1      ../sysroot/root/lib/libc++.so.1        exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libc++abi.so.1   ../sysroot/root/lib/libc++abi.so.1     exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libunwind.so.1   ../sysroot/root/lib/libunwind.so.1     exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libhello1.so     ../system/files/libhello1.so           exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libhello2.so     ../system/files/libhello2.so           exec type=application/x-vnd.kaos-elf-executable
+file system/test/run/hello-c     ../system/files/hello-c                exec type=application/x-vnd.kaos-elf-executable
+file system/test/run/hello-cxx   ../system/files/hello-cxx              exec type=application/x-vnd.kaos-elf-executable

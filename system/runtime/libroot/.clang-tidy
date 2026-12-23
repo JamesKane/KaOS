@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Off in the C library, and why:
+#   bugprone-signed-bitwise  POSIX's flags are ints
+#   bugprone-reserved-identifier  the C library is who those names are reserved for
+#   concurrency-mt-unsafe  names functions that are unsafe elsewhere; here they are ours, with locks
+#   bugprone-multi-level-implicit-pointer-conversion  tables of pointers are allocated and copied
+#   bugprone-branch-clone  tables written as a switch
+#   bugprone-signed-char-misuse  takes wchar_t for a signed char
+#   bugprone-not-null-terminated-result  strings are put together piece by piece
+InheritParentConfig: true
+Checks: >-
+  -bugprone-signed-bitwise,
+  -bugprone-reserved-identifier,
+  -concurrency-mt-unsafe,
+  -bugprone-multi-level-implicit-pointer-conversion,
+  -bugprone-branch-clone,
+  -bugprone-signed-char-misuse,
+  -bugprone-not-null-terminated-result

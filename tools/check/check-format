@@ -7,14 +7,18 @@
 #   check-format --clang-format <path> [--all] [--root <dir>]
 # By default only the files changed against HEAD (tracked or new); --all or KAOS_CHECK_ALL=1
 # checks every file. With --root (the control: tools/fixtures/check-format) every C or C++ file
-# under that tree, against the source tree's .clang-format. tools/fixtures/ and third_party/ are
-# not checked otherwise. Exit 0 pass, 1 fail, 2 error.
+# under that tree, against the source tree's .clang-format. tools/fixtures/, third_party/ and
+# the files that third_party/MANIFEST lists are not checked otherwise. Exit 0 pass, 1 fail, 2 error.
 
 import argparse
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import manifest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 EXTS = {".cpp", ".hpp", ".h", ".c"}
@@ -32,9 +36,10 @@ def files(all_files):
     else:
         names = git("diff", "--name-only", "HEAD") + git("ls-files", "--others", "--exclude-standard")
     out = []
+    others = manifest.files(ROOT)
     for n in sorted(set(names)):
         p = ROOT / n
-        if p.suffix in EXTS and not n.startswith(EXCLUDED) and p.is_file():
+        if n not in others and p.suffix in EXTS and not n.startswith(EXCLUDED) and p.is_file():
             out.append(p)
     return out
 

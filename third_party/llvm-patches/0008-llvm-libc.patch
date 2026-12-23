@@ -1,0 +1,3158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The KaOS Authors <authors@kaos.invalid>
+Date: Wed, 23 Dec 2026 05:50:47 -0600
+Subject: [PATCH] [libc] Support KaOS
+
+KaOS links LLVM libc's objects into its own C library, together with a layer
+that it keeps in its own tree. LIBC_KAOS_LAYER_DIR names that layer; each
+target that differs by system takes its KaOS source from there.
+LIBC_EXTRA_HEADER_YAML_DIR names files that hdrgen merges into the generated
+headers, for functions the system adds or declares in another way.
+
+errno values, open flags and the like are the system's own, and so are the
+types whose size it chose.
+
+hdrgen: --merge, and types named inside a function pointer's parameters.
+The tables of float conversion are inline, so that a library with several
+users of them holds them once.
+---
+ libc/CMakeLists.txt                           |  18 ++-
+ .../cmake/modules/LLVMLibCArchitectures.cmake |   5 +
+ .../modules/LLVMLibCCompileOptionRules.cmake  |  18 ++-
+ libc/cmake/modules/LLVMLibCHeaderRules.cmake  |  12 +-
+ libc/cmake/modules/LLVMLibCLibraryRules.cmake |  20 +++
+ libc/hdr/errno_macros.h                       |   2 +
+ libc/include/CMakeLists.txt                   |   9 ++
+ libc/include/errno.h.def                      |   4 +
+ .../llvm-libc-macros/error-number-macros.h    |   2 +
+ libc/include/llvm-libc-macros/fcntl-macros.h  |   2 +
+ .../llvm-libc-macros/kaos/CMakeLists.txt      |  89 +++++++++++++
+ .../kaos/error-number-macros.h                | 108 ++++++++++++++++
+ .../llvm-libc-macros/kaos/fcntl-macros.h      |  54 ++++++++
+ .../llvm-libc-macros/kaos/poll-macros.h       |  24 ++++
+ .../llvm-libc-macros/kaos/sched-macros.h      |  16 +++
+ .../llvm-libc-macros/kaos/signal-macros.h     | 110 ++++++++++++++++
+ .../llvm-libc-macros/kaos/sys-ioctl-macros.h  |  30 +++++
+ .../llvm-libc-macros/kaos/sys-mman-macros.h   |  44 +++++++
+ .../llvm-libc-macros/kaos/sys-random-macros.h |  16 +++
+ .../kaos/sys-resource-macros.h                |  39 ++++++
+ .../llvm-libc-macros/kaos/sys-stat-macros.h   |  49 +++++++
+ .../llvm-libc-macros/kaos/sys-time-macros.h   |  36 ++++++
+ .../llvm-libc-macros/kaos/sys-wait-macros.h   |  33 +++++
+ .../llvm-libc-macros/kaos/termios-macros.h    | 120 ++++++++++++++++++
+ .../llvm-libc-macros/kaos/time-macros.h       |  21 +++
+ .../llvm-libc-macros/kaos/unistd-macros.h     |  93 ++++++++++++++
+ libc/include/llvm-libc-macros/limits-macros.h |  43 ++++++-
+ libc/include/llvm-libc-macros/poll-macros.h   |   2 +
+ .../include/llvm-libc-macros/pthread-macros.h |   9 ++
+ libc/include/llvm-libc-macros/sched-macros.h  |   2 +
+ libc/include/llvm-libc-macros/signal-macros.h |   2 +
+ libc/include/llvm-libc-macros/stdio-macros.h  |   4 +
+ libc/include/llvm-libc-macros/stdlib-macros.h |   4 +
+ .../llvm-libc-macros/sys-ioctl-macros.h       |   2 +
+ .../llvm-libc-macros/sys-mman-macros.h        |   4 +-
+ .../llvm-libc-macros/sys-random-macros.h      |   2 +
+ .../llvm-libc-macros/sys-resource-macros.h    |   2 +
+ .../llvm-libc-macros/sys-stat-macros.h        |   2 +
+ .../llvm-libc-macros/sys-time-macros.h        |   2 +
+ .../llvm-libc-macros/sys-wait-macros.h        |   2 +
+ .../include/llvm-libc-macros/termios-macros.h |   2 +
+ libc/include/llvm-libc-macros/time-macros.h   |   2 +
+ libc/include/llvm-libc-macros/unistd-macros.h |   2 +
+ libc/include/llvm-libc-types/CMakeLists.txt   |  18 ++-
+ libc/include/llvm-libc-types/__jmp_buf.h      |   2 +-
+ libc/include/llvm-libc-types/__mutex_type.h   |   2 +-
+ libc/include/llvm-libc-types/__thread_type.h  |   4 +
+ libc/include/llvm-libc-types/dev_t.h          |   4 +
+ libc/include/llvm-libc-types/fpos_t.h         |  20 +++
+ .../llvm-libc-types/kaos/CMakeLists.txt       |   1 +
+ .../include/llvm-libc-types/kaos/mcontext_t.h |  27 ++++
+ .../include/llvm-libc-types/kaos/ucontext_t.h |  25 ++++
+ libc/include/llvm-libc-types/mcontext_t.h     |   2 +
+ libc/include/llvm-libc-types/once_flag.h      |   2 +-
+ libc/include/llvm-libc-types/pid_t.h          |   4 +
+ .../llvm-libc-types/posix_spawnattr_t.h       |  13 ++
+ libc/include/llvm-libc-types/pthread_once_t.h |   2 +-
+ libc/include/llvm-libc-types/pthread_t.h      |   4 +
+ libc/include/llvm-libc-types/sighandler_t.h   |   2 +-
+ libc/include/llvm-libc-types/siginfo_t.h      |  24 ++++
+ libc/include/llvm-libc-types/stack_t.h        |   5 +
+ libc/include/llvm-libc-types/struct_dirent.h  |   2 +-
+ libc/include/llvm-libc-types/struct_rusage.h  |   2 +-
+ libc/include/llvm-libc-types/struct_termios.h |   2 +-
+ libc/include/llvm-libc-types/struct_tm.h      |   2 +-
+ libc/include/llvm-libc-types/struct_utsname.h |   2 +-
+ libc/include/llvm-libc-types/ucontext_t.h     |   2 +
+ libc/include/llvm-libc-types/useconds_t.h     |  14 ++
+ libc/include/llvm-libc-types/wctrans_t.h      |  14 ++
+ libc/lib/CMakeLists.txt                       |   3 +-
+ libc/src/CMakeLists.txt                       |   4 +
+ libc/src/__support/File/kaos/CMakeLists.txt   |  18 +++
+ libc/src/__support/HashTable/randomness.h     |   8 +-
+ libc/src/__support/OSUtil/io.h                |   2 +
+ libc/src/__support/OSUtil/kaos/CMakeLists.txt |  11 ++
+ libc/src/__support/StringUtil/CMakeLists.txt  |  12 +-
+ libc/src/__support/common.h                   |   7 +
+ libc/src/__support/ryu_constants.h            |  11 +-
+ libc/src/__support/threads/callonce.h         |   2 +
+ libc/src/__support/threads/futex_utils.h      |   2 +
+ libc/src/__support/threads/identifier.h       |   6 +
+ .../src/__support/threads/kaos/CMakeLists.txt |  34 +++++
+ libc/src/__support/threads/mutex.h            |   2 +-
+ libc/src/__support/time/kaos/CMakeLists.txt   |  14 ++
+ libc/src/errno/libc_errno.cpp                 |   5 +-
+ libc/src/pthread/CMakeLists.txt               |   6 +-
+ libc/src/pthread/pthread_barrier_destroy.cpp  |   4 +
+ libc/src/pthread/pthread_barrier_init.cpp     |   4 +
+ libc/src/pthread/pthread_barrier_wait.cpp     |   4 +
+ libc/src/setjmp/kaos/CMakeLists.txt           |  11 ++
+ libc/src/stdio/kaos/CMakeLists.txt            |  51 ++++++++
+ libc/src/stdio/printf_core/error_mapper.h     |   2 +
+ .../src/stdio/printf_core/kaos/CMakeLists.txt |   8 ++
+ .../src/stdio/printf_core/kaos/error_mapper.h |  57 +++++++++
+ .../src/stdio/printf_core/vfprintf_internal.h |  10 +-
+ libc/src/stdlib/abort_utils.h                 |   2 +
+ libc/src/stdlib/kaos/CMakeLists.txt           |  37 ++++++
+ libc/src/threads/kaos/CMakeLists.txt          |  70 ++++++++++
+ libc/src/time/time_utils.h                    |   8 +-
+ libc/utils/hdrgen/hdrgen/function.py          |   8 +-
+ libc/utils/hdrgen/hdrgen/main.py              |  17 +++
+ .../hdrgen/tests/expected_output/merge.h      |  26 ++++
+ libc/utils/hdrgen/tests/input/merge_base.yaml |  15 +++
+ .../hdrgen/tests/input/merge_system.yaml      |  12 ++
+ libc/utils/hdrgen/tests/test_integration.py   |  10 ++
+ 105 files changed, 1726 insertions(+), 40 deletions(-)
+ create mode 100644 libc/include/llvm-libc-macros/kaos/CMakeLists.txt
+ create mode 100644 libc/include/llvm-libc-macros/kaos/error-number-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/fcntl-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/poll-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/sched-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/signal-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/sys-ioctl-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/sys-mman-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/sys-random-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/sys-resource-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/sys-stat-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/sys-time-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/sys-wait-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/termios-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/time-macros.h
+ create mode 100644 libc/include/llvm-libc-macros/kaos/unistd-macros.h
+ create mode 100644 libc/include/llvm-libc-types/fpos_t.h
+ create mode 100644 libc/include/llvm-libc-types/kaos/CMakeLists.txt
+ create mode 100644 libc/include/llvm-libc-types/kaos/mcontext_t.h
+ create mode 100644 libc/include/llvm-libc-types/kaos/ucontext_t.h
+ create mode 100644 libc/include/llvm-libc-types/useconds_t.h
+ create mode 100644 libc/include/llvm-libc-types/wctrans_t.h
+ create mode 100644 libc/src/__support/File/kaos/CMakeLists.txt
+ create mode 100644 libc/src/__support/OSUtil/kaos/CMakeLists.txt
+ create mode 100644 libc/src/__support/threads/kaos/CMakeLists.txt
+ create mode 100644 libc/src/__support/time/kaos/CMakeLists.txt
+ create mode 100644 libc/src/setjmp/kaos/CMakeLists.txt
+ create mode 100644 libc/src/stdio/kaos/CMakeLists.txt
+ create mode 100644 libc/src/stdio/printf_core/kaos/CMakeLists.txt
+ create mode 100644 libc/src/stdio/printf_core/kaos/error_mapper.h
+ create mode 100644 libc/src/stdlib/kaos/CMakeLists.txt
+ create mode 100644 libc/src/threads/kaos/CMakeLists.txt
+ create mode 100644 libc/utils/hdrgen/tests/expected_output/merge.h
+ create mode 100644 libc/utils/hdrgen/tests/input/merge_base.yaml
+ create mode 100644 libc/utils/hdrgen/tests/input/merge_system.yaml
+
+diff --git a/libc/CMakeLists.txt b/libc/CMakeLists.txt
+index 6ddd75a0..9529ce0b 100644
+--- a/libc/CMakeLists.txt
++++ b/libc/CMakeLists.txt
+@@ -153,6 +153,21 @@ option(LLVM_LIBC_ENABLE_EXPERIMENTAL_ENTRYPOINTS
+ 
+ option(LIBC_CONFIG_PATH "The path to user provided folder that configures the build for the target system." OFF)
+ 
++# KaOS keeps its part of the library in its own tree: this directory holds the
++# sources, and its kaos_layer/ the headers, that the kaos/ directories here name.
++set(LIBC_KAOS_LAYER_DIR "" CACHE PATH "The KaOS layer (libroot/os/llvm)")
++if(LIBC_TARGET_OS_IS_KAOS)
++  if(NOT EXISTS "${LIBC_KAOS_LAYER_DIR}/kaos_layer")
++    message(FATAL_ERROR "LIBC_KAOS_LAYER_DIR is not set to the KaOS layer.")
++  endif()
++endif()
++
++# A system whose functions are only partly in this library can still have all of
++# its headers generated here: the configuration's entrypoints.txt may set
++# LIBC_EXTERNAL_ENTRYPOINT_NAMES to names that are defined elsewhere, and
++# <this directory>/<header>.yaml adds to a header of the same name.
++set(LIBC_EXTRA_HEADER_YAML_DIR "" CACHE PATH "YAML files to merge into headers")
++
+ if(LIBC_TARGET_OS_IS_LINUX)
+   set(kernel_headers "/usr/include")
+ endif()
+@@ -422,7 +437,8 @@ add_subdirectory(hdr)
+ add_subdirectory(src)
+ add_subdirectory(utils)
+ 
+-if(LLVM_LIBC_FULL_BUILD AND NOT LIBC_TARGET_ARCHITECTURE_IS_SPIRV)
++if(LLVM_LIBC_FULL_BUILD AND NOT LIBC_TARGET_ARCHITECTURE_IS_SPIRV
++   AND NOT LIBC_TARGET_OS_IS_KAOS)
+   # The startup system can potentially depend on the library components so add
+   # it after the library implementation directories.
+   add_subdirectory(startup)
+diff --git a/libc/cmake/modules/LLVMLibCArchitectures.cmake b/libc/cmake/modules/LLVMLibCArchitectures.cmake
+index e5e75d9b..8060b4d1 100644
+--- a/libc/cmake/modules/LLVMLibCArchitectures.cmake
++++ b/libc/cmake/modules/LLVMLibCArchitectures.cmake
+@@ -68,6 +68,9 @@ function(get_arch_and_system_from_triple triple arch_var sys_var)
+   if(target_os MATCHES "^freebsd")
+     set(target_sys ${target_os})
+   endif()
++  if(target_os MATCHES "^kaos")
++    set(target_sys "kaos")
++  endif()
+   # Strip version from `darwin###`
+   if(target_sys MATCHES "^darwin")
+     set(target_sys "darwin")
+@@ -220,6 +223,8 @@ elseif(LIBC_TARGET_OS STREQUAL "gpu")
+   set(LIBC_TARGET_OS_IS_GPU TRUE)
+ elseif(LIBC_TARGET_OS STREQUAL "uefi")
+   set(LIBC_TARGET_OS_IS_UEFI TRUE)
++elseif(LIBC_TARGET_OS STREQUAL "kaos")
++  set(LIBC_TARGET_OS_IS_KAOS TRUE)
+ else()
+   message(FATAL_ERROR
+           "Unsupported libc target operating system ${LIBC_TARGET_OS}")
+diff --git a/libc/cmake/modules/LLVMLibCCompileOptionRules.cmake b/libc/cmake/modules/LLVMLibCCompileOptionRules.cmake
+index b013152e..1cd1ca21 100644
+--- a/libc/cmake/modules/LLVMLibCCompileOptionRules.cmake
++++ b/libc/cmake/modules/LLVMLibCCompileOptionRules.cmake
+@@ -208,6 +208,10 @@ function(_get_compile_options_from_arch output_var)
+   if (LIBC_TARGET_OS_IS_GPU)
+     libc_add_definition(config_options "LIBC_TARGET_OS_IS_GPU")
+   endif()
++  if (LIBC_TARGET_OS_IS_KAOS)
++    list(APPEND config_options "-I${LIBC_KAOS_LAYER_DIR}")
++  endif()
++
+   if (LIBC_TARGET_OS_IS_UEFI)
+     libc_add_definition(config_options "LIBC_TARGET_OS_IS_UEFI")
+   endif()
+@@ -223,7 +227,12 @@ function(_get_common_compile_options output_var flags)
+   set(compile_options ${LIBC_COMPILE_OPTIONS_DEFAULT} ${compile_flags} ${config_flags} ${arch_flags})
+ 
+   if(LLVM_LIBC_COMPILER_IS_GCC_COMPATIBLE)
+-    list(APPEND compile_options "-fpie")
++    if(LIBC_TARGET_OS_IS_KAOS)
++      # The archive goes into a shared library, which programs start with.
++      list(APPEND compile_options "-fPIC" "-ftls-model=initial-exec")
++    else()
++      list(APPEND compile_options "-fpie")
++    endif()
+ 
+     if(LLVM_LIBC_FULL_BUILD)
+       # Only add -ffreestanding flag in non-GPU full build mode.
+@@ -263,8 +272,11 @@ function(_get_common_compile_options output_var flags)
+ 
+     list(APPEND compile_options "-fno-exceptions")
+     list(APPEND compile_options "-fno-lax-vector-conversions")
+-    list(APPEND compile_options "-fno-unwind-tables")
+-    list(APPEND compile_options "-fno-asynchronous-unwind-tables")
++    if(NOT LIBC_TARGET_OS_IS_KAOS)
++      # A comparison that qsort calls may throw.
++      list(APPEND compile_options "-fno-unwind-tables")
++      list(APPEND compile_options "-fno-asynchronous-unwind-tables")
++    endif()
+     list(APPEND compile_options "-fno-rtti")
+     if (LIBC_CC_SUPPORTS_PATTERN_INIT)
+       list(APPEND compile_options "-ftrivial-auto-var-init=pattern")
+diff --git a/libc/cmake/modules/LLVMLibCHeaderRules.cmake b/libc/cmake/modules/LLVMLibCHeaderRules.cmake
+index d7e996be..0ade9807 100644
+--- a/libc/cmake/modules/LLVMLibCHeaderRules.cmake
++++ b/libc/cmake/modules/LLVMLibCHeaderRules.cmake
+@@ -102,11 +102,20 @@ function(add_gen_header target_name)
+   endif()
+   set(dep_file "${out_file}.d")
+   set(yaml_file ${CMAKE_SOURCE_DIR}/${ADD_GEN_HDR_YAML_FILE})
++  set(merge_arg "")
++  if(LIBC_EXTRA_HEADER_YAML_DIR)
++    string(REGEX REPLACE "\\.h$" ".yaml" extra_yaml ${ADD_GEN_HDR_GEN_HDR})
++    set(extra_yaml ${LIBC_EXTRA_HEADER_YAML_DIR}/${extra_yaml})
++    if(EXISTS ${extra_yaml})
++      set(merge_arg "--merge=${extra_yaml}")
++    endif()
++  endif()
+   
+   if(LLVM_LIBC_ALL_HEADERS)
+     set(entry_points "")
+   else()
+-    set(entry_points "${TARGET_ENTRYPOINT_NAME_LIST}")
++    set(entry_points "${TARGET_ENTRYPOINT_NAME_LIST}"
++                     "${LIBC_EXTERNAL_ENTRYPOINT_NAMES}")
+   endif()
+ 
+   # TODO: Use $<LIST:PREPEND,list,item,...> after we bump CMake to 3.27.
+@@ -122,6 +131,7 @@ function(add_gen_header target_name)
+             --depfile ${dep_file}
+             --write-if-changed
+             ${proxy_arg}
++            ${merge_arg}
+             ${yaml_file}
+             "@${rsp_file}"
+     DEPENDS ${yaml_file} ${rsp_file}
+diff --git a/libc/cmake/modules/LLVMLibCLibraryRules.cmake b/libc/cmake/modules/LLVMLibCLibraryRules.cmake
+index 2df8f491..09619309 100644
+--- a/libc/cmake/modules/LLVMLibCLibraryRules.cmake
++++ b/libc/cmake/modules/LLVMLibCLibraryRules.cmake
+@@ -40,6 +40,26 @@ function(collect_object_file_deps target result)
+     return()
+   endif()
+ 
++  if(${target_type} STREQUAL ${HDR_LIBRARY_TARGET_TYPE})
++    # A header can need an object library, as wctype_utils.h does. Many targets
++    # share their headers, so each header's answer is kept.
++    get_property(known GLOBAL PROPERTY "libc_object_deps_of_${target}" SET)
++    if(NOT known)
++      get_target_property(deps ${target} "DEPS")
++      foreach(dep IN LISTS deps)
++        if(TARGET ${dep})
++          collect_object_file_deps(${dep} dep_targets)
++          list(APPEND all_deps ${dep_targets})
++        endif()
++      endforeach(dep)
++      list(REMOVE_DUPLICATES all_deps)
++      set_property(GLOBAL PROPERTY "libc_object_deps_of_${target}" "${all_deps}")
++    endif()
++    get_property(all_deps GLOBAL PROPERTY "libc_object_deps_of_${target}")
++    set(${result} ${all_deps} PARENT_SCOPE)
++    return()
++  endif()
++
+   if(${target_type} STREQUAL ${ENTRYPOINT_EXT_TARGET_TYPE})
+     # It is not possible to recursively extract deps of external dependencies.
+     # So, we just accumulate the direct dep and return.
+diff --git a/libc/hdr/errno_macros.h b/libc/hdr/errno_macros.h
+index e101239f..0f0321ce 100644
+--- a/libc/hdr/errno_macros.h
++++ b/libc/hdr/errno_macros.h
+@@ -15,6 +15,8 @@
+ #include <linux/errno.h>
+ 
+ #include "include/llvm-libc-macros/error-number-macros.h"
++#elif defined(__KAOS__)
++#include "include/llvm-libc-macros/kaos/error-number-macros.h"
+ #elif defined(__APPLE__)
+ #include <sys/errno.h>
+ #else // __APPLE__
+diff --git a/libc/include/CMakeLists.txt b/libc/include/CMakeLists.txt
+index b856097c..ec0e749c 100644
+--- a/libc/include/CMakeLists.txt
++++ b/libc/include/CMakeLists.txt
+@@ -372,6 +372,7 @@ add_header_macro(
+     .llvm-libc-types.stack_t
+     .llvm-libc-types.struct_sigaction
+     .llvm-libc-types.union_sigval
++    .llvm-libc-types.struct_timespec
+ )
+ 
+ add_header_macro(
+@@ -409,6 +410,7 @@ add_header_macro(
+     .llvm-libc-types.size_t
+     .llvm-libc-types.ssize_t
+     .llvm_libc_common_h
++    .llvm-libc-types.fpos_t
+ )
+ 
+ add_header_macro(
+@@ -449,6 +451,7 @@ add_header_macro(
+     .llvm-libc-types.ssize_t
+     .llvm-libc-types.uid_t
+     .llvm-libc-types.__getoptargv_t
++    .llvm-libc-types.useconds_t
+ )
+ 
+ add_header_macro(
+@@ -720,6 +723,7 @@ add_header_macro(
+     .llvm-libc-macros.sys_resource_macros
+     .llvm-libc-types.rlim_t
+     .llvm-libc-types.struct_rlimit
++    .llvm-libc-types.struct_rusage
+ )
+ 
+ add_header_macro(
+@@ -1016,6 +1020,7 @@ add_header_macro(
+     .llvm-libc-types.size_t
+     .llvm-libc-types.wint_t
+     .llvm-libc-types.wchar_t
++    .llvm-libc-types.struct_tm
+ )
+ 
+ add_header_macro(
+@@ -1026,6 +1031,8 @@ add_header_macro(
+     .llvm_libc_common_h
+     .llvm-libc-types.wint_t
+     .llvm-libc-types.wctype_t
++    .llvm-libc-types.wctrans_t
++    .llvm-libc-types.locale_t
+ )
+ 
+ add_header_macro(
+@@ -1069,6 +1076,8 @@ add_header_macro(
+     .llvm-libc-types.EFI_GUID
+     .llvm-libc-types.EFI_STATUS
+     .llvm-libc-types.EFI_SYSTEM_TABLE
++    .llvm-libc-types.struct_timespec
++    .llvm-libc-types.sigset_t
+ )
+ 
+ if(NOT LLVM_LIBC_FULL_BUILD)
+diff --git a/libc/include/errno.h.def b/libc/include/errno.h.def
+index f731accc..428c092e 100644
+--- a/libc/include/errno.h.def
++++ b/libc/include/errno.h.def
+@@ -21,6 +21,10 @@
+ 
+ #include "llvm-libc-macros/linux/error-number-macros.h"
+ 
++#elif defined(__KAOS__)
++
++#include "llvm-libc-macros/kaos/error-number-macros.h"
++
+ #elif defined(__APPLE__)
+ 
+ #include <sys/errno.h>
+diff --git a/libc/include/llvm-libc-macros/error-number-macros.h b/libc/include/llvm-libc-macros/error-number-macros.h
+index 29bd54d0..b02d82ad 100644
+--- a/libc/include/llvm-libc-macros/error-number-macros.h
++++ b/libc/include/llvm-libc-macros/error-number-macros.h
+@@ -3,6 +3,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/error-number-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/error-number-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_ERROR_NUMBER_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/fcntl-macros.h b/libc/include/llvm-libc-macros/fcntl-macros.h
+index 4bd03a7e..0aefb8b8 100644
+--- a/libc/include/llvm-libc-macros/fcntl-macros.h
++++ b/libc/include/llvm-libc-macros/fcntl-macros.h
+@@ -3,6 +3,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/fcntl-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/fcntl-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_FCNTL_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/CMakeLists.txt b/libc/include/llvm-libc-macros/kaos/CMakeLists.txt
+new file mode 100644
+index 00000000..14329e5d
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/CMakeLists.txt
+@@ -0,0 +1,89 @@
++add_header(
++  error_number_macros
++  HDR
++    error-number-macros.h
++)
++
++add_header(
++  fcntl_macros
++  HDR
++    fcntl-macros.h
++)
++
++add_header(
++  poll-macros
++  HDR
++    poll-macros.h
++)
++
++add_header(
++  sched_macros
++  HDR
++    sched-macros.h
++)
++
++add_header(
++  signal_macros
++  HDR
++    signal-macros.h
++)
++
++add_header(
++  sys_ioctl_macros
++  HDR
++    sys-ioctl-macros.h
++)
++
++add_header(
++  sys_mman_macros
++  HDR
++    sys-mman-macros.h
++)
++
++add_header(
++  sys_random_macros
++  HDR
++    sys-random-macros.h
++)
++
++add_header(
++  sys_resource_macros
++  HDR
++    sys-resource-macros.h
++)
++
++add_header(
++  sys_stat_macros
++  HDR
++    sys-stat-macros.h
++)
++
++add_header(
++  sys_time_macros
++  HDR
++    sys-time-macros.h
++)
++
++add_header(
++  sys_wait_macros
++  HDR
++    sys-wait-macros.h
++)
++
++add_header(
++  termios_macros
++  HDR
++    termios-macros.h
++)
++
++add_header(
++  time_macros
++  HDR
++    time-macros.h
++)
++
++add_header(
++  unistd_macros
++  HDR
++    unistd-macros.h
++)
+diff --git a/libc/include/llvm-libc-macros/kaos/error-number-macros.h b/libc/include/llvm-libc-macros/kaos/error-number-macros.h
+new file mode 100644
+index 00000000..9dec9700
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/error-number-macros.h
+@@ -0,0 +1,108 @@
++//===-- Definition of macros from kaos/error-number-macros.h --------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_ERROR_NUMBER_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_ERROR_NUMBER_MACROS_H
++
++// Error numbers are the system's native status codes, and so are negative.
++#define __KAOS_GENERAL_ERROR_BASE (-0x7fffffff - 1)
++#define __KAOS_OS_ERROR_BASE (__KAOS_GENERAL_ERROR_BASE + 0x1000)
++#define __KAOS_STORAGE_ERROR_BASE (__KAOS_GENERAL_ERROR_BASE + 0x6000)
++#define __KAOS_POSIX_ERROR_BASE (__KAOS_GENERAL_ERROR_BASE + 0x7000)
++
++#define ENOMEM (__KAOS_GENERAL_ERROR_BASE + 0)
++#define EIO (__KAOS_GENERAL_ERROR_BASE + 1)
++#define EACCES (__KAOS_GENERAL_ERROR_BASE + 2)
++#define EINVAL (__KAOS_GENERAL_ERROR_BASE + 5)
++#define ETIMEDOUT (__KAOS_GENERAL_ERROR_BASE + 9)
++#define EINTR (__KAOS_GENERAL_ERROR_BASE + 10)
++#define EAGAIN (__KAOS_GENERAL_ERROR_BASE + 11)
++#define EBUSY (__KAOS_GENERAL_ERROR_BASE + 14)
++#define EPERM (__KAOS_GENERAL_ERROR_BASE + 15)
++#define EWOULDBLOCK EAGAIN
++#define EDEADLOCK EDEADLK
++
++#define EFAULT (__KAOS_OS_ERROR_BASE + 0x301)
++#define ENOEXEC (__KAOS_OS_ERROR_BASE + 0x302)
++
++#define EBADF (__KAOS_STORAGE_ERROR_BASE + 0)
++#define EEXIST (__KAOS_STORAGE_ERROR_BASE + 2)
++#define ENOENT (__KAOS_STORAGE_ERROR_BASE + 3)
++#define ENAMETOOLONG (__KAOS_STORAGE_ERROR_BASE + 4)
++#define ENOTDIR (__KAOS_STORAGE_ERROR_BASE + 5)
++#define ENOTEMPTY (__KAOS_STORAGE_ERROR_BASE + 6)
++#define ENOSPC (__KAOS_STORAGE_ERROR_BASE + 7)
++#define EROFS (__KAOS_STORAGE_ERROR_BASE + 8)
++#define EISDIR (__KAOS_STORAGE_ERROR_BASE + 9)
++#define EMFILE (__KAOS_STORAGE_ERROR_BASE + 10)
++#define EXDEV (__KAOS_STORAGE_ERROR_BASE + 11)
++#define ELOOP (__KAOS_STORAGE_ERROR_BASE + 12)
++#define EPIPE (__KAOS_STORAGE_ERROR_BASE + 13)
++
++#define E2BIG (__KAOS_POSIX_ERROR_BASE + 1)
++#define ECHILD (__KAOS_POSIX_ERROR_BASE + 2)
++#define EDEADLK (__KAOS_POSIX_ERROR_BASE + 3)
++#define EFBIG (__KAOS_POSIX_ERROR_BASE + 4)
++#define EMLINK (__KAOS_POSIX_ERROR_BASE + 5)
++#define ENFILE (__KAOS_POSIX_ERROR_BASE + 6)
++#define ENODEV (__KAOS_POSIX_ERROR_BASE + 7)
++#define ENOLCK (__KAOS_POSIX_ERROR_BASE + 8)
++#define ENOSYS (__KAOS_POSIX_ERROR_BASE + 9)
++#define ENOTTY (__KAOS_POSIX_ERROR_BASE + 10)
++#define ENXIO (__KAOS_POSIX_ERROR_BASE + 11)
++#define ESPIPE (__KAOS_POSIX_ERROR_BASE + 12)
++#define ESRCH (__KAOS_POSIX_ERROR_BASE + 13)
++#define EDOM (__KAOS_POSIX_ERROR_BASE + 16)
++#define ERANGE (__KAOS_POSIX_ERROR_BASE + 17)
++#define EPROTOTYPE (__KAOS_POSIX_ERROR_BASE + 18)
++#define EPROTONOSUPPORT (__KAOS_POSIX_ERROR_BASE + 19)
++#define EPFNOSUPPORT (__KAOS_POSIX_ERROR_BASE + 20)
++#define EAFNOSUPPORT (__KAOS_POSIX_ERROR_BASE + 21)
++#define EADDRINUSE (__KAOS_POSIX_ERROR_BASE + 22)
++#define EADDRNOTAVAIL (__KAOS_POSIX_ERROR_BASE + 23)
++#define ENETDOWN (__KAOS_POSIX_ERROR_BASE + 24)
++#define ENETUNREACH (__KAOS_POSIX_ERROR_BASE + 25)
++#define ENETRESET (__KAOS_POSIX_ERROR_BASE + 26)
++#define ECONNABORTED (__KAOS_POSIX_ERROR_BASE + 27)
++#define ECONNRESET (__KAOS_POSIX_ERROR_BASE + 28)
++#define EISCONN (__KAOS_POSIX_ERROR_BASE + 29)
++#define ENOTCONN (__KAOS_POSIX_ERROR_BASE + 30)
++#define ESHUTDOWN (__KAOS_POSIX_ERROR_BASE + 31)
++#define ECONNREFUSED (__KAOS_POSIX_ERROR_BASE + 32)
++#define EHOSTUNREACH (__KAOS_POSIX_ERROR_BASE + 33)
++#define ENOPROTOOPT (__KAOS_POSIX_ERROR_BASE + 34)
++#define ENOBUFS (__KAOS_POSIX_ERROR_BASE + 35)
++#define EINPROGRESS (__KAOS_POSIX_ERROR_BASE + 36)
++#define EALREADY (__KAOS_POSIX_ERROR_BASE + 37)
++#define EILSEQ (__KAOS_POSIX_ERROR_BASE + 38)
++#define ENOMSG (__KAOS_POSIX_ERROR_BASE + 39)
++#define ESTALE (__KAOS_POSIX_ERROR_BASE + 40)
++#define EOVERFLOW (__KAOS_POSIX_ERROR_BASE + 41)
++#define EMSGSIZE (__KAOS_POSIX_ERROR_BASE + 42)
++#define EOPNOTSUPP (__KAOS_POSIX_ERROR_BASE + 43)
++#define ENOTSOCK (__KAOS_POSIX_ERROR_BASE + 44)
++#define EHOSTDOWN (__KAOS_POSIX_ERROR_BASE + 45)
++#define EBADMSG (__KAOS_POSIX_ERROR_BASE + 46)
++#define ECANCELED (__KAOS_POSIX_ERROR_BASE + 47)
++#define EDESTADDRREQ (__KAOS_POSIX_ERROR_BASE + 48)
++#define EDQUOT (__KAOS_POSIX_ERROR_BASE + 49)
++#define EIDRM (__KAOS_POSIX_ERROR_BASE + 50)
++#define EMULTIHOP (__KAOS_POSIX_ERROR_BASE + 51)
++#define ENODATA (__KAOS_POSIX_ERROR_BASE + 52)
++#define ENOLINK (__KAOS_POSIX_ERROR_BASE + 53)
++#define ENOSR (__KAOS_POSIX_ERROR_BASE + 54)
++#define ENOSTR (__KAOS_POSIX_ERROR_BASE + 55)
++#define ENOTSUP (__KAOS_POSIX_ERROR_BASE + 56)
++#define EPROTO (__KAOS_POSIX_ERROR_BASE + 57)
++#define ETIME (__KAOS_POSIX_ERROR_BASE + 58)
++#define ETXTBSY (__KAOS_POSIX_ERROR_BASE + 59)
++#define ENOATTR (__KAOS_POSIX_ERROR_BASE + 60)
++#define ENOTRECOVERABLE (__KAOS_POSIX_ERROR_BASE + 61)
++#define EOWNERDEAD (__KAOS_POSIX_ERROR_BASE + 62)
++
++#endif // LLVM_LIBC_MACROS_KAOS_ERROR_NUMBER_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/fcntl-macros.h b/libc/include/llvm-libc-macros/kaos/fcntl-macros.h
+new file mode 100644
+index 00000000..d7de4b75
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/fcntl-macros.h
+@@ -0,0 +1,54 @@
++//===-- Definition of macros from kaos/fcntl.h ----------------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_FCNTL_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_FCNTL_MACROS_H
++
++#define O_RDONLY 0x0000
++#define O_WRONLY 0x0001
++#define O_RDWR 0x0002
++#define O_ACCMODE 0x0003
++
++#define O_NONBLOCK 0x0004
++#define O_APPEND 0x0008
++#define O_SYNC 0x0080
++#define O_NOFOLLOW 0x0100
++#define O_CREAT 0x0200
++#define O_TRUNC 0x0400
++#define O_EXCL 0x0800
++#define O_NOCTTY 0x8000
++#define O_DIRECTORY 0x00020000
++#define O_EXEC 0x00040000
++#define O_SEARCH O_EXEC
++#define O_CLOEXEC 0x00100000
++#define O_DSYNC 0x01000000
++#define O_NDELAY O_NONBLOCK
++
++#define AT_FDCWD -100
++#define AT_EACCESS 0x0100
++#define AT_SYMLINK_NOFOLLOW 0x0200
++#define AT_SYMLINK_FOLLOW 0x0400
++#define AT_REMOVEDIR 0x0800
++
++#define F_DUPFD 0
++#define F_GETFD 1
++#define F_SETFD 2
++#define F_GETFL 3
++#define F_SETFL 4
++#define F_GETLK 11
++#define F_SETLK 12
++#define F_SETLKW 13
++#define F_DUPFD_CLOEXEC 17
++
++#define FD_CLOEXEC 1
++
++#define F_RDLCK 1
++#define F_UNLCK 2
++#define F_WRLCK 3
++
++#endif // LLVM_LIBC_MACROS_KAOS_FCNTL_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/poll-macros.h b/libc/include/llvm-libc-macros/kaos/poll-macros.h
+new file mode 100644
+index 00000000..c9e6d915
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/poll-macros.h
+@@ -0,0 +1,24 @@
++//===-- Definition of macros from kaos/poll-macros.h ----------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_POLL_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_POLL_MACROS_H
++
++#define POLLIN 0x0001
++#define POLLPRI 0x0002
++#define POLLOUT 0x0004
++#define POLLERR 0x0008
++#define POLLHUP 0x0010
++#define POLLNVAL 0x0020
++#define POLLRDNORM 0x0040
++#define POLLWRNORM POLLOUT
++#define POLLRDBAND 0x0080
++#define POLLWRBAND 0x0100
++#define POLLRDHUP 0x4000
++
++#endif // LLVM_LIBC_MACROS_KAOS_POLL_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/sched-macros.h b/libc/include/llvm-libc-macros/kaos/sched-macros.h
+new file mode 100644
+index 00000000..5979bdee
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/sched-macros.h
+@@ -0,0 +1,16 @@
++//===-- Definition of macros from kaos/sched-macros.h ---------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_SCHED_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_SCHED_MACROS_H
++
++#define SCHED_FIFO 1
++#define SCHED_OTHER 2
++#define SCHED_RR 3
++
++#endif // LLVM_LIBC_MACROS_KAOS_SCHED_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/signal-macros.h b/libc/include/llvm-libc-macros/kaos/signal-macros.h
+new file mode 100644
+index 00000000..3afb6f01
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/signal-macros.h
+@@ -0,0 +1,110 @@
++//===-- Definition of macros from kaos/signal-macros.h --------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_SIGNAL_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_SIGNAL_MACROS_H
++
++#include "../../__llvm-libc-common.h"
++
++#define SIGHUP 1
++#define SIGINT 2
++#define SIGQUIT 3
++#define SIGILL 4
++#define SIGTRAP 5
++#define SIGABRT 6
++#define SIGIOT SIGABRT
++#define SIGEMT 7
++#define SIGFPE 8
++#define SIGKILL 9
++#define SIGBUS 10
++#define SIGSEGV 11
++#define SIGSYS 12
++#define SIGPIPE 13
++#define SIGALRM 14
++#define SIGTERM 15
++#define SIGURG 16
++#define SIGSTOP 17
++#define SIGTSTP 18
++#define SIGCONT 19
++#define SIGCHLD 20
++#define SIGTTIN 21
++#define SIGTTOU 22
++#define SIGIO 23
++#define SIGXCPU 24
++#define SIGXFSZ 25
++#define SIGVTALRM 26
++#define SIGPROF 27
++#define SIGWINCH 28
++#define SIGINFO 29
++#define SIGUSR1 30
++#define SIGUSR2 31
++
++#define NSIG 32
++// Bit n of the set is signal n.
++#define __NSIGSET_WORDS 1
++
++#define SIG_BLOCK 1
++#define SIG_UNBLOCK 2
++#define SIG_SETMASK 3
++
++#define SA_ONSTACK 0x0001
++#define SA_RESTART 0x0002
++#define SA_RESETHAND 0x0004
++#define SA_NOCLDSTOP 0x0008
++#define SA_NODEFER 0x0010
++#define SA_NOCLDWAIT 0x0020
++#define SA_SIGINFO 0x0040
++
++#define SS_ONSTACK 0x0001
++#define SS_DISABLE 0x0004
++#define MINSIGSTKSZ 8192
++#define SIGSTKSZ 65536
++
++#define SIG_ERR __LLVM_LIBC_CAST(reinterpret_cast, void (*)(int), -1)
++#define SIG_DFL __LLVM_LIBC_CAST(reinterpret_cast, void (*)(int), 0)
++#define SIG_IGN __LLVM_LIBC_CAST(reinterpret_cast, void (*)(int), 1)
++
++#define SI_USER 0x10001
++#define SI_UNDEFINED 0
++
++#define ILL_ILLOPC 1
++#define ILL_ILLOPN 2
++#define ILL_ILLADR 3
++#define ILL_ILLTRP 4
++#define ILL_PRVOPC 5
++#define ILL_PRVREG 6
++#define ILL_COPROC 7
++#define ILL_BADSTK 8
++
++#define FPE_INTOVF 1
++#define FPE_INTDIV 2
++#define FPE_FLTDIV 3
++#define FPE_FLTOVF 4
++#define FPE_FLTUND 5
++#define FPE_FLTRES 6
++#define FPE_FLTINV 7
++#define FPE_FLTSUB 8
++
++#define SEGV_MAPERR 1
++#define SEGV_ACCERR 2
++
++#define BUS_ADRALN 1
++#define BUS_ADRERR 2
++#define BUS_OBJERR 3
++
++#define TRAP_BRKPT 1
++#define TRAP_TRACE 2
++
++#define CLD_EXITED 1
++#define CLD_KILLED 2
++#define CLD_DUMPED 3
++#define CLD_TRAPPED 4
++#define CLD_STOPPED 5
++#define CLD_CONTINUED 6
++
++#endif // LLVM_LIBC_MACROS_KAOS_SIGNAL_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/sys-ioctl-macros.h b/libc/include/llvm-libc-macros/kaos/sys-ioctl-macros.h
+new file mode 100644
+index 00000000..0896f712
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/sys-ioctl-macros.h
+@@ -0,0 +1,30 @@
++//===-- Definition of macros from kaos/sys/ioctl.h ------------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_SYS_IOCTL_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_SYS_IOCTL_MACROS_H
++
++// BSD's encoding: direction in the top bits, size of the argument, group, number.
++#define _IOC_VOID 0x20000000
++#define _IOC_OUT 0x40000000
++#define _IOC_IN 0x80000000
++#define _IOC(direction, group, number, size)                                   \
++  ((unsigned long)((direction) | (((size) & 0x1fff) << 16) | ((group) << 8) |  \
++                   (number)))
++#define _IO(group, number) _IOC(_IOC_VOID, group, number, 0)
++#define _IOR(group, number, type) _IOC(_IOC_OUT, group, number, sizeof(type))
++#define _IOW(group, number, type) _IOC(_IOC_IN, group, number, sizeof(type))
++#define _IOWR(group, number, type)                                             \
++  _IOC(_IOC_IN | _IOC_OUT, group, number, sizeof(type))
++
++#define TIOCGWINSZ _IOR('t', 104, struct winsize)
++#define TIOCSWINSZ _IOW('t', 103, struct winsize)
++#define FIONREAD _IOR('f', 127, int)
++#define FIONBIO _IOW('f', 126, int)
++
++#endif // LLVM_LIBC_MACROS_KAOS_SYS_IOCTL_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/sys-mman-macros.h b/libc/include/llvm-libc-macros/kaos/sys-mman-macros.h
+new file mode 100644
+index 00000000..f4999ee6
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/sys-mman-macros.h
+@@ -0,0 +1,44 @@
++//===-- Definition of macros from kaos/sys/mman.h -------------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_SYS_MMAN_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_SYS_MMAN_MACROS_H
++
++#define PROT_NONE 0x00
++#define PROT_READ 0x01
++#define PROT_WRITE 0x02
++#define PROT_EXEC 0x04
++
++#define MAP_SHARED 0x0001
++#define MAP_PRIVATE 0x0002
++#define MAP_FIXED 0x0010
++#define MAP_STACK 0x0400
++#define MAP_FILE 0x0000
++#define MAP_ANON 0x1000
++#define MAP_ANONYMOUS MAP_ANON
++#define MAP_NORESERVE 0 // Memory takes a frame when it is touched.
++#define MAP_FAILED ((void *)-1)
++
++#define MS_SYNC 0x0000
++#define MS_ASYNC 0x0001
++#define MS_INVALIDATE 0x0002
++
++#define MADV_NORMAL 0
++#define MADV_RANDOM 1
++#define MADV_SEQUENTIAL 2
++#define MADV_WILLNEED 3
++#define MADV_DONTNEED 4
++#define MADV_FREE 5
++
++#define POSIX_MADV_NORMAL 0
++#define POSIX_MADV_RANDOM 1
++#define POSIX_MADV_SEQUENTIAL 2
++#define POSIX_MADV_WILLNEED 3
++#define POSIX_MADV_DONTNEED 4
++
++#endif // LLVM_LIBC_MACROS_KAOS_SYS_MMAN_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/sys-random-macros.h b/libc/include/llvm-libc-macros/kaos/sys-random-macros.h
+new file mode 100644
+index 00000000..5b8206e1
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/sys-random-macros.h
+@@ -0,0 +1,16 @@
++//===-- Definition of macros from kaos/sys/random.h -----------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_SYS_RANDOM_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_SYS_RANDOM_MACROS_H
++
++#define GRND_NONBLOCK 0x1
++#define GRND_RANDOM 0x2
++#define GRND_INSECURE 0x4
++
++#endif // LLVM_LIBC_MACROS_KAOS_SYS_RANDOM_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/sys-resource-macros.h b/libc/include/llvm-libc-macros/kaos/sys-resource-macros.h
+new file mode 100644
+index 00000000..f328fb79
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/sys-resource-macros.h
+@@ -0,0 +1,39 @@
++//===-- Definition of macros from kaos/sys/resource.h ---------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_SYS_RESOURCE_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_SYS_RESOURCE_MACROS_H
++
++#include "../../llvm-libc-types/rlim_t.h"
++
++#define RUSAGE_SELF 0
++#define RUSAGE_CHILDREN -1
++#define RUSAGE_THREAD 1
++
++#define PRIO_MIN -20
++#define PRIO_MAX 20
++#define PRIO_PROCESS 0
++#define PRIO_PGRP 1
++#define PRIO_USER 2
++
++#define RLIMIT_CPU 0
++#define RLIMIT_FSIZE 1
++#define RLIMIT_DATA 2
++#define RLIMIT_STACK 3
++#define RLIMIT_CORE 4
++#define RLIMIT_RSS 5
++#define RLIMIT_MEMLOCK 6
++#define RLIMIT_NPROC 7
++#define RLIMIT_NOFILE 8
++#define RLIMIT_AS 10
++#define RLIM_NLIMITS 17
++#define RLIM_INFINITY ((rlim_t)0x7fffffffffffffff)
++#define RLIM_SAVED_MAX RLIM_INFINITY
++#define RLIM_SAVED_CUR RLIM_INFINITY
++
++#endif // LLVM_LIBC_MACROS_KAOS_SYS_RESOURCE_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/sys-stat-macros.h b/libc/include/llvm-libc-macros/kaos/sys-stat-macros.h
+new file mode 100644
+index 00000000..e5e37467
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/sys-stat-macros.h
+@@ -0,0 +1,49 @@
++//===-- Definition of macros from kaos/sys/stat.h -------------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_SYS_STAT_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_SYS_STAT_MACROS_H
++
++#define S_IFMT 0170000
++#define S_IFIFO 0010000
++#define S_IFCHR 0020000
++#define S_IFDIR 0040000
++#define S_IFBLK 0060000
++#define S_IFREG 0100000
++#define S_IFLNK 0120000
++#define S_IFSOCK 0140000
++
++#define S_ISUID 0004000
++#define S_ISGID 0002000
++#define S_ISVTX 0001000
++
++#define S_IRWXU 0000700
++#define S_IRUSR 0000400
++#define S_IWUSR 0000200
++#define S_IXUSR 0000100
++#define S_IRWXG 0000070
++#define S_IRGRP 0000040
++#define S_IWGRP 0000020
++#define S_IXGRP 0000010
++#define S_IRWXO 0000007
++#define S_IROTH 0000004
++#define S_IWOTH 0000002
++#define S_IXOTH 0000001
++
++#define S_ISLNK(m) (((m) & S_IFMT) == S_IFLNK)
++#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
++#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
++#define S_ISCHR(m) (((m) & S_IFMT) == S_IFCHR)
++#define S_ISBLK(m) (((m) & S_IFMT) == S_IFBLK)
++#define S_ISFIFO(m) (((m) & S_IFMT) == S_IFIFO)
++#define S_ISSOCK(m) (((m) & S_IFMT) == S_IFSOCK)
++
++#define UTIME_NOW (-1L)
++#define UTIME_OMIT (-2L)
++
++#endif // LLVM_LIBC_MACROS_KAOS_SYS_STAT_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/sys-time-macros.h b/libc/include/llvm-libc-macros/kaos/sys-time-macros.h
+new file mode 100644
+index 00000000..0fb44a92
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/sys-time-macros.h
+@@ -0,0 +1,36 @@
++//===-- Definition of macros from kaos/sys/time.h -------------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_SYS_TIME_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_SYS_TIME_MACROS_H
++
++#define timerclear(tvp) ((void)((tvp)->tv_sec = 0, (tvp)->tv_usec = 0))
++#define timerisset(tvp) ((tvp)->tv_sec != 0 || (tvp)->tv_usec != 0)
++#define timercmp(tvp, uvp, cmp)                                                \
++  (((tvp)->tv_sec == (uvp)->tv_sec) ? ((tvp)->tv_usec cmp(uvp)->tv_usec)       \
++                                    : ((tvp)->tv_sec cmp(uvp)->tv_sec))
++#define timeradd(tvp, uvp, vvp)                                                \
++  do {                                                                         \
++    (vvp)->tv_sec = (tvp)->tv_sec + (uvp)->tv_sec;                             \
++    (vvp)->tv_usec = (tvp)->tv_usec + (uvp)->tv_usec;                          \
++    if ((vvp)->tv_usec >= 1000000) {                                           \
++      (vvp)->tv_sec++;                                                         \
++      (vvp)->tv_usec -= 1000000;                                               \
++    }                                                                          \
++  } while (0)
++#define timersub(tvp, uvp, vvp)                                                \
++  do {                                                                         \
++    (vvp)->tv_sec = (tvp)->tv_sec - (uvp)->tv_sec;                             \
++    (vvp)->tv_usec = (tvp)->tv_usec - (uvp)->tv_usec;                          \
++    if ((vvp)->tv_usec < 0) {                                                  \
++      (vvp)->tv_sec--;                                                         \
++      (vvp)->tv_usec += 1000000;                                               \
++    }                                                                          \
++  } while (0)
++
++#endif // LLVM_LIBC_MACROS_KAOS_SYS_TIME_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/sys-wait-macros.h b/libc/include/llvm-libc-macros/kaos/sys-wait-macros.h
+new file mode 100644
+index 00000000..3f528ed6
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/sys-wait-macros.h
+@@ -0,0 +1,33 @@
++//===-- Definition of macros from kaos/sys/wait.h -------------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_SYS_WAIT_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_SYS_WAIT_MACROS_H
++
++#define WNOHANG 1
++#define WUNTRACED 2
++#define WCONTINUED 4
++#define WNOWAIT 8
++#define WEXITED 16
++#define WSTOPPED WUNTRACED
++#define WCOREFLAG 0200
++
++#define WTERMSIG(status) ((status) & 0177)
++#define WEXITSTATUS(status) (((status) >> 8) & 0xff)
++#define WSTOPSIG(status) WEXITSTATUS(status)
++#define WIFEXITED(status) (WTERMSIG(status) == 0)
++#define WIFSTOPPED(status) (WTERMSIG(status) == 0177)
++#define WIFCONTINUED(status) ((status) == 0x13)
++#define WIFSIGNALED(status)                                                    \
++  (WTERMSIG(status) != 0 && WTERMSIG(status) != 0177 && (status) != 0x13)
++#define WCOREDUMP(status) ((status) & WCOREFLAG)
++
++#define W_EXITCODE(ret, sig) ((ret) << 8 | (sig))
++#define W_STOPCODE(sig) ((sig) << 8 | 0177)
++
++#endif // LLVM_LIBC_MACROS_KAOS_SYS_WAIT_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/termios-macros.h b/libc/include/llvm-libc-macros/kaos/termios-macros.h
+new file mode 100644
+index 00000000..f8c2fd31
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/termios-macros.h
+@@ -0,0 +1,120 @@
++//===-- Definition of macros from kaos/termios-macros.h -------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_TERMIOS_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_TERMIOS_MACROS_H
++
++#define NCCS 20
++
++#define VEOF 0
++#define VEOL 1
++#define VEOL2 2
++#define VERASE 3
++#define VWERASE 4
++#define VKILL 5
++#define VREPRINT 6
++#define VINTR 8
++#define VQUIT 9
++#define VSUSP 10
++#define VSTART 12
++#define VSTOP 13
++#define VLNEXT 14
++#define VDISCARD 15
++#define VMIN 16
++#define VTIME 17
++#define VSTATUS 18
++
++#define IGNBRK 0x00000001
++#define BRKINT 0x00000002
++#define IGNPAR 0x00000004
++#define PARMRK 0x00000008
++#define INPCK 0x00000010
++#define ISTRIP 0x00000020
++#define INLCR 0x00000040
++#define IGNCR 0x00000080
++#define ICRNL 0x00000100
++#define IXON 0x00000200
++#define IXOFF 0x00000400
++#define IXANY 0x00000800
++#define IMAXBEL 0x00002000
++#define IUTF8 0x00004000
++
++#define OPOST 0x00000001
++#define ONLCR 0x00000002
++#define TABDLY 0x00000004
++#define TAB0 0x00000000
++#define TAB3 0x00000004
++#define ONOEOT 0x00000008
++#define OCRNL 0x00000010
++#define ONOCR 0x00000020
++#define ONLRET 0x00000040
++
++#define CSIZE 0x00000300
++#define CS5 0x00000000
++#define CS6 0x00000100
++#define CS7 0x00000200
++#define CS8 0x00000300
++#define CSTOPB 0x00000400
++#define CREAD 0x00000800
++#define PARENB 0x00001000
++#define PARODD 0x00002000
++#define HUPCL 0x00004000
++#define CLOCAL 0x00008000
++
++#define ECHOKE 0x00000001
++#define ECHOE 0x00000002
++#define ECHOK 0x00000004
++#define ECHO 0x00000008
++#define ECHONL 0x00000010
++#define ECHOPRT 0x00000020
++#define ECHOCTL 0x00000040
++#define ISIG 0x00000080
++#define ICANON 0x00000100
++#define ALTWERASE 0x00000200
++#define IEXTEN 0x00000400
++#define TOSTOP 0x00400000
++#define FLUSHO 0x00800000
++#define NOKERNINFO 0x02000000
++#define PENDIN 0x20000000
++#define NOFLSH 0x80000000
++
++#define B0 0
++#define B50 50
++#define B75 75
++#define B110 110
++#define B134 134
++#define B150 150
++#define B200 200
++#define B300 300
++#define B600 600
++#define B1200 1200
++#define B1800 1800
++#define B2400 2400
++#define B4800 4800
++#define B9600 9600
++#define B19200 19200
++#define B38400 38400
++#define B57600 57600
++#define B115200 115200
++#define B230400 230400
++#define B460800 460800
++#define B921600 921600
++
++#define TCSANOW 0
++#define TCSADRAIN 1
++#define TCSAFLUSH 2
++
++#define TCIFLUSH 1
++#define TCOFLUSH 2
++#define TCIOFLUSH 3
++#define TCOOFF 1
++#define TCOON 2
++#define TCIOFF 3
++#define TCION 4
++
++#endif // LLVM_LIBC_MACROS_KAOS_TERMIOS_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/time-macros.h b/libc/include/llvm-libc-macros/kaos/time-macros.h
+new file mode 100644
+index 00000000..200e2ac2
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/time-macros.h
+@@ -0,0 +1,21 @@
++//===-- Definition of macros from kaos/time-macros.h ----------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_TIME_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_TIME_MACROS_H
++
++#define CLOCK_REALTIME 0
++#define CLOCK_MONOTONIC 4
++#define CLOCK_THREAD_CPUTIME_ID 14
++#define CLOCK_PROCESS_CPUTIME_ID 15
++
++#define TIMER_ABSTIME 0x1
++
++#define CLOCKS_PER_SEC 1000000
++
++#endif // LLVM_LIBC_MACROS_KAOS_TIME_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/kaos/unistd-macros.h b/libc/include/llvm-libc-macros/kaos/unistd-macros.h
+new file mode 100644
+index 00000000..972ba935
+--- /dev/null
++++ b/libc/include/llvm-libc-macros/kaos/unistd-macros.h
+@@ -0,0 +1,93 @@
++//===-- Definition of macros from kaos/unistd-macros.h --------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_MACROS_KAOS_UNISTD_MACROS_H
++#define LLVM_LIBC_MACROS_KAOS_UNISTD_MACROS_H
++
++#define F_OK 0
++#define X_OK 0x01
++#define W_OK 0x02
++#define R_OK 0x04
++
++#define F_ULOCK 0
++#define F_LOCK 1
++#define F_TLOCK 2
++#define F_TEST 3
++
++#define _SC_ARG_MAX 1
++#define _SC_CHILD_MAX 2
++#define _SC_CLK_TCK 3
++#define _SC_NGROUPS_MAX 4
++#define _SC_OPEN_MAX 5
++#define _SC_JOB_CONTROL 6
++#define _SC_VERSION 8
++#define _SC_LINE_MAX 15
++#define _SC_RE_DUP_MAX 16
++#define _SC_STREAM_MAX 26
++#define _SC_TZNAME_MAX 27
++#define _SC_PAGESIZE 47
++#define _SC_IOV_MAX 56
++#define _SC_NPROCESSORS_CONF 57
++#define _SC_NPROCESSORS_ONLN 58
++#define _SC_GETGR_R_SIZE_MAX 70
++#define _SC_GETPW_R_SIZE_MAX 71
++#define _SC_HOST_NAME_MAX 72
++#define _SC_LOGIN_NAME_MAX 73
++#define _SC_MONOTONIC_CLOCK 74
++#define _SC_THREAD_DESTRUCTOR_ITERATIONS 85
++#define _SC_THREAD_KEYS_MAX 86
++#define _SC_THREAD_STACK_MIN 93
++#define _SC_THREADS 96
++#define _SC_TTY_NAME_MAX 101
++#define _SC_SYMLOOP_MAX 120
++#define _SC_PHYS_PAGES 121
++#define _SC_PAGE_SIZE _SC_PAGESIZE
++
++#define _PC_LINK_MAX 1
++#define _PC_MAX_CANON 2
++#define _PC_MAX_INPUT 3
++#define _PC_NAME_MAX 4
++#define _PC_PATH_MAX 5
++#define _PC_PIPE_BUF 6
++#define _PC_CHOWN_RESTRICTED 7
++#define _PC_NO_TRUNC 8
++#define _PC_VDISABLE 9
++#define _PC_ASYNC_IO 53
++#define _PC_PRIO_IO 54
++#define _PC_SYNC_IO 55
++#define _PC_ALLOC_SIZE_MIN 10
++#define _PC_FILESIZEBITS 12
++#define _PC_REC_INCR_XFER_SIZE 14
++#define _PC_REC_MAX_XFER_SIZE 15
++#define _PC_REC_MIN_XFER_SIZE 16
++#define _PC_REC_XFER_ALIGN 17
++#define _PC_SYMLINK_MAX 18
++
++#define _POSIX_VERSION 202405L
++#define _POSIX_THREADS 202405L
++#define _POSIX_THREAD_SAFE_FUNCTIONS 202405L
++#define _POSIX_THREAD_ATTR_STACKADDR 202405L
++#define _POSIX_THREAD_ATTR_STACKSIZE 202405L
++#define _POSIX_BARRIERS 202405L
++#define _POSIX_READER_WRITER_LOCKS 202405L
++#define _POSIX_SPIN_LOCKS 202405L
++#define _POSIX_TIMEOUTS 202405L
++#define _POSIX_TIMERS 202405L
++#define _POSIX_CLOCK_SELECTION 202405L
++#define _POSIX_MONOTONIC_CLOCK 202405L
++#define _POSIX_SPAWN 202405L
++#define _POSIX_FSYNC 202405L
++#define _POSIX_MAPPED_FILES 202405L
++#define _POSIX_REGEXP 1
++#define _POSIX_SHELL 1
++#define _POSIX_JOB_CONTROL 1
++#define _POSIX_CHOWN_RESTRICTED 1
++#define _POSIX_NO_TRUNC 1
++#define _POSIX_VDISABLE 0xff
++
++#endif // LLVM_LIBC_MACROS_KAOS_UNISTD_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/limits-macros.h b/libc/include/llvm-libc-macros/limits-macros.h
+index 927880c7..ad465412 100644
+--- a/libc/include/llvm-libc-macros/limits-macros.h
++++ b/libc/include/llvm-libc-macros/limits-macros.h
+@@ -247,7 +247,7 @@
+ #define PTHREAD_DESTRUCTOR_ITERATIONS _POSIX_THREAD_DESTRUCTOR_ITERATIONS
+ #endif
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__KAOS__)
+ 
+ #ifndef PATH_MAX
+ #define PATH_MAX 4096
+@@ -257,7 +257,7 @@
+ #define NAME_MAX 255
+ #endif // NAME_MAX
+ 
+-#endif // __linux__
++#endif // __linux__ || __KAOS__
+ 
+ #ifndef _POSIX_ARG_MAX
+ #define _POSIX_ARG_MAX 4096
+@@ -267,6 +267,45 @@
+ #define IOV_MAX 1024
+ #endif // IOV_MAX
+ 
++#ifdef __KAOS__
++#ifndef OPEN_MAX
++#define OPEN_MAX 4096
++#endif // OPEN_MAX
++#ifndef SYMLOOP_MAX
++#define SYMLOOP_MAX 32
++#endif // SYMLOOP_MAX
++#ifndef PIPE_BUF
++#define PIPE_BUF 4096
++#endif // PIPE_BUF
++#ifndef NGROUPS_MAX
++#define NGROUPS_MAX 16
++#endif // NGROUPS_MAX
++#ifndef HOST_NAME_MAX
++#define HOST_NAME_MAX 255
++#endif // HOST_NAME_MAX
++#ifndef LOGIN_NAME_MAX
++#define LOGIN_NAME_MAX 33
++#endif // LOGIN_NAME_MAX
++#ifndef TTY_NAME_MAX
++#define TTY_NAME_MAX 32
++#endif // TTY_NAME_MAX
++#ifndef LINE_MAX
++#define LINE_MAX 2048
++#endif // LINE_MAX
++#ifndef RE_DUP_MAX
++#define RE_DUP_MAX 255
++#endif // RE_DUP_MAX
++#ifndef PTHREAD_KEYS_MAX
++#define PTHREAD_KEYS_MAX 256
++#endif // PTHREAD_KEYS_MAX
++#ifndef PTHREAD_STACK_MIN
++#define PTHREAD_STACK_MIN 16384
++#endif // PTHREAD_STACK_MIN
++#ifndef PTHREAD_DESTRUCTOR_ITERATIONS
++#define PTHREAD_DESTRUCTOR_ITERATIONS 4
++#endif // PTHREAD_DESTRUCTOR_ITERATIONS
++#endif // __KAOS__
++
+ #ifndef SSIZE_MAX
+ #ifdef __PTRDIFF_MAX__
+ /// The maximum value that can be stored in an object of type ssize_t.
+diff --git a/libc/include/llvm-libc-macros/poll-macros.h b/libc/include/llvm-libc-macros/poll-macros.h
+index 52b59a97..400fb973 100644
+--- a/libc/include/llvm-libc-macros/poll-macros.h
++++ b/libc/include/llvm-libc-macros/poll-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/poll-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/poll-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_POLL_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/pthread-macros.h b/libc/include/llvm-libc-macros/pthread-macros.h
+index d6518189..5f19187e 100644
+--- a/libc/include/llvm-libc-macros/pthread-macros.h
++++ b/libc/include/llvm-libc-macros/pthread-macros.h
+@@ -9,7 +9,11 @@
+ #ifndef LLVM_LIBC_MACROS_PTHREAD_MACRO_H
+ #define LLVM_LIBC_MACROS_PTHREAD_MACRO_H
+ 
++#ifdef __KAOS__
++#define PTHREAD_NULL ((pthread_t)0)
++#else
+ #define PTHREAD_NULL {0}
++#endif
+ 
+ #define PTHREAD_CREATE_JOINABLE 0
+ #define PTHREAD_CREATE_DETACHED 1
+@@ -72,7 +76,12 @@
+   }
+ 
+ // glibc extensions
++#undef PTHREAD_STACK_MIN
+ #define PTHREAD_STACK_MIN (1 << 14) // 16KB
++#ifdef __KAOS__
++// Threads are not cancelled: this is the result of one that was killed.
++#define PTHREAD_CANCELED ((void *)1)
++#endif
+ #define PTHREAD_RWLOCK_PREFER_READER_NP 0
+ #define PTHREAD_RWLOCK_PREFER_WRITER_NP 1
+ #define PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP 2
+diff --git a/libc/include/llvm-libc-macros/sched-macros.h b/libc/include/llvm-libc-macros/sched-macros.h
+index 0f643029..bb9321f5 100644
+--- a/libc/include/llvm-libc-macros/sched-macros.h
++++ b/libc/include/llvm-libc-macros/sched-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sched-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/sched-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SCHED_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/signal-macros.h b/libc/include/llvm-libc-macros/signal-macros.h
+index 163c8742..9e7b08ab 100644
+--- a/libc/include/llvm-libc-macros/signal-macros.h
++++ b/libc/include/llvm-libc-macros/signal-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #if defined(__linux__)
+ #include "linux/signal-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/signal-macros.h"
+ #elif defined(__NVPTX__) || defined(__AMDGPU__) || defined(__SPIRV__)
+ #include "gpu/signal-macros.h"
+ #endif
+diff --git a/libc/include/llvm-libc-macros/stdio-macros.h b/libc/include/llvm-libc-macros/stdio-macros.h
+index 96f0e693..2eec2e64 100644
+--- a/libc/include/llvm-libc-macros/stdio-macros.h
++++ b/libc/include/llvm-libc-macros/stdio-macros.h
+@@ -37,7 +37,11 @@ extern FILE *stderr;
+ #define EOF (-1)
+ #endif
+ 
++#ifdef __KAOS__
++#define BUFSIZ 16384
++#else
+ #define BUFSIZ 1024
++#endif
+ 
+ #define _IONBF 2
+ #define _IOLBF 1
+diff --git a/libc/include/llvm-libc-macros/stdlib-macros.h b/libc/include/llvm-libc-macros/stdlib-macros.h
+index 2565c76b..d8b36ece 100644
+--- a/libc/include/llvm-libc-macros/stdlib-macros.h
++++ b/libc/include/llvm-libc-macros/stdlib-macros.h
+@@ -19,7 +19,11 @@
+ 
+ #ifndef MB_CUR_MAX
+ // We only support the "C" locale right now, so this is a constant byte.
++#ifdef __KAOS__
++#define MB_CUR_MAX 4
++#else
+ #define MB_CUR_MAX 1
++#endif
+ #endif // MB_CUR_MAX
+ 
+ #define RAND_MAX 2147483647
+diff --git a/libc/include/llvm-libc-macros/sys-ioctl-macros.h b/libc/include/llvm-libc-macros/sys-ioctl-macros.h
+index 4a5f9651..59badae7 100644
+--- a/libc/include/llvm-libc-macros/sys-ioctl-macros.h
++++ b/libc/include/llvm-libc-macros/sys-ioctl-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sys-ioctl-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/sys-ioctl-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SYS_IOCTL_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/sys-mman-macros.h b/libc/include/llvm-libc-macros/sys-mman-macros.h
+index bc9f783d..34e83954 100644
+--- a/libc/include/llvm-libc-macros/sys-mman-macros.h
++++ b/libc/include/llvm-libc-macros/sys-mman-macros.h
+@@ -12,7 +12,9 @@
+ // Use definitions from <linux/mman.h> to dispatch arch-specific flag values.
+ // For example, MCL_CURRENT/MCL_FUTURE/MCL_ONFAULT are different on different
+ // architectures.
+-#if __has_include(<linux/mman.h>)
++#if defined(__KAOS__)
++#include "kaos/sys-mman-macros.h"
++#elif __has_include(<linux/mman.h>)
+ #include <linux/mman.h>
+ #else
+ #error "cannot use <sys/mman.h> without proper system headers."
+diff --git a/libc/include/llvm-libc-macros/sys-random-macros.h b/libc/include/llvm-libc-macros/sys-random-macros.h
+index 9b1a8edb..47e5262b 100644
+--- a/libc/include/llvm-libc-macros/sys-random-macros.h
++++ b/libc/include/llvm-libc-macros/sys-random-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sys-random-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/sys-random-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SYS_RANDOM_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/sys-resource-macros.h b/libc/include/llvm-libc-macros/sys-resource-macros.h
+index 1ce01cdd..1cef690d 100644
+--- a/libc/include/llvm-libc-macros/sys-resource-macros.h
++++ b/libc/include/llvm-libc-macros/sys-resource-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sys-resource-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/sys-resource-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SYS_RESOURCE_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/sys-stat-macros.h b/libc/include/llvm-libc-macros/sys-stat-macros.h
+index c47c9612..a69d9bb2 100644
+--- a/libc/include/llvm-libc-macros/sys-stat-macros.h
++++ b/libc/include/llvm-libc-macros/sys-stat-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sys-stat-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/sys-stat-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SYS_STAT_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/sys-time-macros.h b/libc/include/llvm-libc-macros/sys-time-macros.h
+index 36d7d5ad..ba667a13 100644
+--- a/libc/include/llvm-libc-macros/sys-time-macros.h
++++ b/libc/include/llvm-libc-macros/sys-time-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sys-time-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/sys-time-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SYS_TIME_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/sys-wait-macros.h b/libc/include/llvm-libc-macros/sys-wait-macros.h
+index c418a793..654647f5 100644
+--- a/libc/include/llvm-libc-macros/sys-wait-macros.h
++++ b/libc/include/llvm-libc-macros/sys-wait-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sys-wait-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/sys-wait-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SYS_WAIT_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/termios-macros.h b/libc/include/llvm-libc-macros/termios-macros.h
+index 1067e8a5..1d4d7aab 100644
+--- a/libc/include/llvm-libc-macros/termios-macros.h
++++ b/libc/include/llvm-libc-macros/termios-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/termios-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/termios-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_TERMIOS_MACROS_H
+diff --git a/libc/include/llvm-libc-macros/time-macros.h b/libc/include/llvm-libc-macros/time-macros.h
+index d00d5e05..82c4a1ea 100644
+--- a/libc/include/llvm-libc-macros/time-macros.h
++++ b/libc/include/llvm-libc-macros/time-macros.h
+@@ -5,6 +5,8 @@
+ #include "gpu/time-macros.h"
+ #elif defined(__linux__)
+ #include "linux/time-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/time-macros.h"
+ #elif defined(__ELF__)
+ #include "baremetal/time-macros.h"
+ #elif defined(__APPLE__)
+diff --git a/libc/include/llvm-libc-macros/unistd-macros.h b/libc/include/llvm-libc-macros/unistd-macros.h
+index e09dada0..c65cb0be 100644
+--- a/libc/include/llvm-libc-macros/unistd-macros.h
++++ b/libc/include/llvm-libc-macros/unistd-macros.h
+@@ -3,6 +3,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/unistd-macros.h"
++#elif defined(__KAOS__)
++#include "kaos/unistd-macros.h"
+ #endif
+ 
+ #define STDIN_FILENO 0
+diff --git a/libc/include/llvm-libc-types/CMakeLists.txt b/libc/include/llvm-libc-types/CMakeLists.txt
+index 5ea8ca06..09e9cd51 100644
+--- a/libc/include/llvm-libc-types/CMakeLists.txt
++++ b/libc/include/llvm-libc-types/CMakeLists.txt
+@@ -85,7 +85,6 @@ add_header(nlink_t HDR nlink_t.h)
+ add_header(off_t HDR off_t.h)
+ add_header(once_flag HDR once_flag.h DEPENDS .__futex_word)
+ add_header(posix_spawn_file_actions_t HDR posix_spawn_file_actions_t.h)
+-add_header(posix_spawnattr_t HDR posix_spawnattr_t.h)
+ add_header(posix_tnode HDR posix_tnode.h)
+ add_header(pthread_attr_t HDR pthread_attr_t.h DEPENDS .size_t)
+ add_header(pthread_cond_t HDR pthread_cond_t.h DEPENDS .__futex_word .size_t)
+@@ -140,6 +139,7 @@ add_header(union_sigval HDR union_sigval.h)
+ add_header(siginfo_t HDR siginfo_t.h DEPENDS .union_sigval .pid_t .uid_t .clock_t)
+ add_header(sig_atomic_t HDR sig_atomic_t.h)
+ add_header(sigset_t HDR sigset_t.h DEPENDS libc.include.llvm-libc-macros.signal_macros)
++add_header(posix_spawnattr_t HDR posix_spawnattr_t.h DEPENDS .pid_t .sigset_t)
+ set(mcontext_deps)
+ set(ucontext_deps .sigset_t .stack_t)
+ 
+@@ -160,6 +160,19 @@ if(LIBC_TARGET_ARCHITECTURE STREQUAL "x86_64")
+   )
+   list(APPEND mcontext_deps .mcontext_t_arch)
+   list(APPEND ucontext_deps .ucontext_t_arch)
++elseif(LIBC_TARGET_OS_IS_KAOS)
++  add_header(mcontext_t_kaos HDR kaos/mcontext_t.h)
++  add_header(
++    ucontext_t_kaos
++    HDR
++      kaos/ucontext_t.h
++    DEPENDS
++      .mcontext_t_kaos
++      .sigset_t
++      .stack_t
++  )
++  list(APPEND mcontext_deps .mcontext_t_kaos)
++  list(APPEND ucontext_deps .ucontext_t_kaos)
+ endif()
+ 
+ add_header(mcontext_t HDR mcontext_t.h DEPENDS ${mcontext_deps})
+@@ -670,3 +683,6 @@ add_header(__action_fn_t
+     .VISIT
+ )
+ add_header(__free_fn_t HDR __free_fn_t.h)
++add_header(fpos_t HDR fpos_t.h DEPENDS .mbstate_t .off_t)
++add_header(wctrans_t HDR wctrans_t.h)
++add_header(useconds_t HDR useconds_t.h)
+diff --git a/libc/include/llvm-libc-types/__jmp_buf.h b/libc/include/llvm-libc-types/__jmp_buf.h
+index a80afa2e..a29519ab 100644
+--- a/libc/include/llvm-libc-types/__jmp_buf.h
++++ b/libc/include/llvm-libc-types/__jmp_buf.h
+@@ -11,7 +11,7 @@
+ 
+ // TODO: implement sigjmp_buf related functions for other architectures
+ // Issue: https://github.com/llvm/llvm-project/issues/136358
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__KAOS__)
+ #if defined(__i386__) || defined(__x86_64__) || defined(__aarch64__) ||        \
+     defined(__arm__) || defined(__riscv)
+ #define __LIBC_HAS_SIGJMP_BUF
+diff --git a/libc/include/llvm-libc-types/__mutex_type.h b/libc/include/llvm-libc-types/__mutex_type.h
+index 40f37c52..3d163d29 100644
+--- a/libc/include/llvm-libc-types/__mutex_type.h
++++ b/libc/include/llvm-libc-types/__mutex_type.h
+@@ -14,7 +14,7 @@
+ #include "size_t.h"
+ 
+ typedef struct {
+-#ifdef __linux__
++#if defined(__linux__) || defined(__KAOS__)
+   __futex_word __ftxw;
+ #else
+ #error "Mutex type not defined for the target platform."
+diff --git a/libc/include/llvm-libc-types/__thread_type.h b/libc/include/llvm-libc-types/__thread_type.h
+index 645573f5..5f446e23 100644
+--- a/libc/include/llvm-libc-types/__thread_type.h
++++ b/libc/include/llvm-libc-types/__thread_type.h
+@@ -9,8 +9,12 @@
+ #ifndef LLVM_LIBC_TYPES___THREAD_TYPE_H
+ #define LLVM_LIBC_TYPES___THREAD_TYPE_H
+ 
++#ifdef __KAOS__
++typedef struct __kaos_thread *__thread_type;
++#else
+ typedef struct {
+   void *__attrib;
+ } __thread_type;
++#endif
+ 
+ #endif // LLVM_LIBC_TYPES___THREAD_TYPE_H
+diff --git a/libc/include/llvm-libc-types/dev_t.h b/libc/include/llvm-libc-types/dev_t.h
+index 3181e341..d8c54835 100644
+--- a/libc/include/llvm-libc-types/dev_t.h
++++ b/libc/include/llvm-libc-types/dev_t.h
+@@ -9,6 +9,10 @@
+ #ifndef LLVM_LIBC_TYPES_DEV_T_H
+ #define LLVM_LIBC_TYPES_DEV_T_H
+ 
++#ifdef __KAOS__
++typedef __INT32_TYPE__ dev_t;
++#else
+ typedef __UINT64_TYPE__ dev_t;
++#endif
+ 
+ #endif // LLVM_LIBC_TYPES_DEV_T_H
+diff --git a/libc/include/llvm-libc-types/fpos_t.h b/libc/include/llvm-libc-types/fpos_t.h
+new file mode 100644
+index 00000000..13bdf3d7
+--- /dev/null
++++ b/libc/include/llvm-libc-types/fpos_t.h
+@@ -0,0 +1,20 @@
++//===-- Definition of type fpos_t ------------------------------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_TYPES_FPOS_T_H
++#define LLVM_LIBC_TYPES_FPOS_T_H
++
++#include "mbstate_t.h"
++#include "off_t.h"
++
++typedef struct {
++  off_t __offset;
++  mbstate_t __state;
++} fpos_t;
++
++#endif // LLVM_LIBC_TYPES_FPOS_T_H
+diff --git a/libc/include/llvm-libc-types/kaos/CMakeLists.txt b/libc/include/llvm-libc-types/kaos/CMakeLists.txt
+new file mode 100644
+index 00000000..1869fb9e
+--- /dev/null
++++ b/libc/include/llvm-libc-types/kaos/CMakeLists.txt
+@@ -0,0 +1 @@
++# These headers need types of the directory above, which adds them itself.
+diff --git a/libc/include/llvm-libc-types/kaos/mcontext_t.h b/libc/include/llvm-libc-types/kaos/mcontext_t.h
+new file mode 100644
+index 00000000..7fad3e1e
+--- /dev/null
++++ b/libc/include/llvm-libc-types/kaos/mcontext_t.h
+@@ -0,0 +1,27 @@
++//===-- Definition of type mcontext_t for KaOS ----------------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_TYPES_KAOS_MCONTEXT_T_H
++#define LLVM_LIBC_TYPES_KAOS_MCONTEXT_T_H
++
++typedef unsigned long __kaos_greg_t;
++
++typedef struct {
++  __kaos_greg_t __gregs[32]; // [0] is the pc, [n] is xn.
++  union {
++    struct {
++      unsigned long long __f[32];
++      unsigned int __fcsr;
++    } __d;
++    unsigned char __reserved[528];
++  } __fpregs;
++  unsigned int __vec_present; // 1 if a vector record follows the ucontext.
++  unsigned int __pad;
++} mcontext_t;
++
++#endif // LLVM_LIBC_TYPES_KAOS_MCONTEXT_T_H
+diff --git a/libc/include/llvm-libc-types/kaos/ucontext_t.h b/libc/include/llvm-libc-types/kaos/ucontext_t.h
+new file mode 100644
+index 00000000..d7f2e981
+--- /dev/null
++++ b/libc/include/llvm-libc-types/kaos/ucontext_t.h
+@@ -0,0 +1,25 @@
++//===-- Definition of type ucontext_t for KaOS ----------------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_TYPES_KAOS_UCONTEXT_T_H
++#define LLVM_LIBC_TYPES_KAOS_UCONTEXT_T_H
++
++#include "../sigset_t.h"
++#include "../stack_t.h"
++#include "mcontext_t.h"
++
++typedef struct __attribute__((aligned(16))) ucontext {
++  unsigned long uc_flags; // Bit 0: a vector record follows.
++  struct ucontext *uc_link;
++  stack_t uc_stack;
++  sigset_t uc_sigmask;
++  mcontext_t uc_mcontext;
++  unsigned long __reserved;
++} ucontext_t;
++
++#endif // LLVM_LIBC_TYPES_KAOS_UCONTEXT_T_H
+diff --git a/libc/include/llvm-libc-types/mcontext_t.h b/libc/include/llvm-libc-types/mcontext_t.h
+index f2226555..8a8ffd28 100644
+--- a/libc/include/llvm-libc-types/mcontext_t.h
++++ b/libc/include/llvm-libc-types/mcontext_t.h
+@@ -11,6 +11,8 @@
+ 
+ #if defined(__x86_64__)
+ #include "x86_64/mcontext_t.h"
++#elif defined(__KAOS__)
++#include "kaos/mcontext_t.h"
+ #else
+ #error "mcontext_t not available for your target architecture."
+ #endif
+diff --git a/libc/include/llvm-libc-types/once_flag.h b/libc/include/llvm-libc-types/once_flag.h
+index b3b7e0de..9d620b85 100644
+--- a/libc/include/llvm-libc-types/once_flag.h
++++ b/libc/include/llvm-libc-types/once_flag.h
+@@ -11,7 +11,7 @@
+ 
+ #include "__futex_word.h"
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__KAOS__)
+ typedef __futex_word once_flag;
+ #else
+ #error "Once flag type not defined for the target platform."
+diff --git a/libc/include/llvm-libc-types/pid_t.h b/libc/include/llvm-libc-types/pid_t.h
+index 0397bd24..8b4e474e 100644
+--- a/libc/include/llvm-libc-types/pid_t.h
++++ b/libc/include/llvm-libc-types/pid_t.h
+@@ -9,6 +9,10 @@
+ #ifndef LLVM_LIBC_TYPES_PID_T_H
+ #define LLVM_LIBC_TYPES_PID_T_H
+ 
++#ifdef __KAOS__
++typedef __INT64_TYPE__ pid_t;
++#else
+ typedef __INT32_TYPE__ pid_t;
++#endif
+ 
+ #endif // LLVM_LIBC_TYPES_PID_T_H
+diff --git a/libc/include/llvm-libc-types/posix_spawnattr_t.h b/libc/include/llvm-libc-types/posix_spawnattr_t.h
+index 47cadc7c..d48ddb97 100644
+--- a/libc/include/llvm-libc-types/posix_spawnattr_t.h
++++ b/libc/include/llvm-libc-types/posix_spawnattr_t.h
+@@ -9,7 +9,20 @@
+ #ifndef LLVM_LIBC_TYPES_POSIX_SPAWNATTR_T_H
+ #define LLVM_LIBC_TYPES_POSIX_SPAWNATTR_T_H
+ 
++#ifdef __KAOS__
++#include "pid_t.h"
++#include "sigset_t.h"
++#endif
++
+ typedef struct {
++#ifdef __KAOS__
++  int __flags;
++  int __priority;
++  pid_t __group;
++  sigset_t __mask;
++  sigset_t __defaults;
++  unsigned long __reserved[4];
++#endif
+   // This data structure will be populated as required.
+ } posix_spawnattr_t;
+ 
+diff --git a/libc/include/llvm-libc-types/pthread_once_t.h b/libc/include/llvm-libc-types/pthread_once_t.h
+index 12a81502..7f2ee17c 100644
+--- a/libc/include/llvm-libc-types/pthread_once_t.h
++++ b/libc/include/llvm-libc-types/pthread_once_t.h
+@@ -11,7 +11,7 @@
+ 
+ #include "__futex_word.h"
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__KAOS__)
+ typedef __futex_word pthread_once_t;
+ #else
+ #error "Once flag type not defined for the target platform."
+diff --git a/libc/include/llvm-libc-types/pthread_t.h b/libc/include/llvm-libc-types/pthread_t.h
+index f64887b2..8c1aaadc 100644
+--- a/libc/include/llvm-libc-types/pthread_t.h
++++ b/libc/include/llvm-libc-types/pthread_t.h
+@@ -11,6 +11,10 @@
+ 
+ #include "__thread_type.h"
+ 
++#ifdef __KAOS__
++typedef struct __kaos_thread *pthread_t;
++#else
+ typedef __thread_type pthread_t;
++#endif
+ 
+ #endif // LLVM_LIBC_TYPES_PTHREAD_T_H
+diff --git a/libc/include/llvm-libc-types/sighandler_t.h b/libc/include/llvm-libc-types/sighandler_t.h
+index f39ab046..23708f3d 100644
+--- a/libc/include/llvm-libc-types/sighandler_t.h
++++ b/libc/include/llvm-libc-types/sighandler_t.h
+@@ -9,7 +9,7 @@
+ #ifndef LLVM_LIBC_TYPES_SIGHANDLER_T_H
+ #define LLVM_LIBC_TYPES_SIGHANDLER_T_H
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__KAOS__)
+ // For compatibility with glibc.
+ typedef void (*sighandler_t)(int);
+ #endif
+diff --git a/libc/include/llvm-libc-types/siginfo_t.h b/libc/include/llvm-libc-types/siginfo_t.h
+index 20fdd461..18e940db 100644
+--- a/libc/include/llvm-libc-types/siginfo_t.h
++++ b/libc/include/llvm-libc-types/siginfo_t.h
+@@ -9,6 +9,28 @@
+ #ifndef LLVM_LIBC_TYPES_SIGINFO_T_H
+ #define LLVM_LIBC_TYPES_SIGINFO_T_H
+ 
++#ifdef __KAOS__
++
++#include "pid_t.h"
++#include "uid_t.h"
++#include "union_sigval.h"
++
++typedef struct {
++  int si_signo;
++  int si_errno;
++  int si_code;
++  int si_status;
++  pid_t si_pid;
++  uid_t si_uid;
++  int __reserved0;
++  void *si_addr;
++  union sigval si_value;
++  unsigned long si_syndrome; // The hardware's cause word.
++  unsigned long __reserved1;
++} siginfo_t;
++
++#else // __KAOS__
++
+ #include "clock_t.h"
+ #include "pid_t.h"
+ #include "uid_t.h"
+@@ -106,4 +128,6 @@ typedef struct {
+ #define si_syscall _sifields._sigsys._syscall
+ #define si_arch _sifields._sigsys._arch
+ 
++#endif // __KAOS__
++
+ #endif // LLVM_LIBC_TYPES_SIGINFO_T_H
+diff --git a/libc/include/llvm-libc-types/stack_t.h b/libc/include/llvm-libc-types/stack_t.h
+index 92d03058..4012cade 100644
+--- a/libc/include/llvm-libc-types/stack_t.h
++++ b/libc/include/llvm-libc-types/stack_t.h
+@@ -15,8 +15,13 @@ typedef struct {
+   // The order of the fields declared here should match the kernel definition
+   // of stack_t in order for the SYS_sigaltstack syscall to work correctly.
+   void *ss_sp;
++#ifdef __KAOS__
++  size_t ss_size;
++  int ss_flags;
++#else
+   int ss_flags;
+   size_t ss_size;
++#endif
+ } stack_t;
+ 
+ #endif // LLVM_LIBC_TYPES_STACK_T_H
+diff --git a/libc/include/llvm-libc-types/struct_dirent.h b/libc/include/llvm-libc-types/struct_dirent.h
+index f950869f..2e0816cd 100644
+--- a/libc/include/llvm-libc-types/struct_dirent.h
++++ b/libc/include/llvm-libc-types/struct_dirent.h
+@@ -14,7 +14,7 @@
+ 
+ struct dirent {
+   ino_t d_ino;
+-#ifdef __linux__
++#if defined(__linux__) || defined(__KAOS__)
+   off_t d_off;
+   unsigned short d_reclen;
+ #endif
+diff --git a/libc/include/llvm-libc-types/struct_rusage.h b/libc/include/llvm-libc-types/struct_rusage.h
+index 59fe9f7c..27eef1fc 100644
+--- a/libc/include/llvm-libc-types/struct_rusage.h
++++ b/libc/include/llvm-libc-types/struct_rusage.h
+@@ -14,7 +14,7 @@
+ struct rusage {
+   struct timeval ru_utime;
+   struct timeval ru_stime;
+-#ifdef __linux__
++#if defined(__linux__) || defined(__KAOS__)
+   // Following fields are linux extensions as expected by the
+   // linux syscalls.
+   long ru_maxrss;   // Maximum resident set size
+diff --git a/libc/include/llvm-libc-types/struct_termios.h b/libc/include/llvm-libc-types/struct_termios.h
+index e3c5f280..61c00b57 100644
+--- a/libc/include/llvm-libc-types/struct_termios.h
++++ b/libc/include/llvm-libc-types/struct_termios.h
+@@ -23,7 +23,7 @@ struct termios {
+ #endif         // __linux__
+   // NCCS is defined in llvm-libc-macros/termios-macros.h.
+   cc_t c_cc[NCCS]; // Control characters
+-#ifdef __linux__
++#if defined(__linux__) || defined(__KAOS__)
+   speed_t c_ispeed; // Input speed
+   speed_t c_ospeed; // output speed
+ #endif              // __linux__
+diff --git a/libc/include/llvm-libc-types/struct_tm.h b/libc/include/llvm-libc-types/struct_tm.h
+index 4fadbf08..33aeaf49 100644
+--- a/libc/include/llvm-libc-types/struct_tm.h
++++ b/libc/include/llvm-libc-types/struct_tm.h
+@@ -25,7 +25,7 @@ struct tm {
+   int tm_wday;  // days since Sunday
+   int tm_yday;  // days since January
+   int tm_isdst; // Daylight Saving Time flag
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__KAOS__)
+   long tm_gmtoff;
+   const char *tm_zone;
+ #endif
+diff --git a/libc/include/llvm-libc-types/struct_utsname.h b/libc/include/llvm-libc-types/struct_utsname.h
+index e474171c..4524bbfd 100644
+--- a/libc/include/llvm-libc-types/struct_utsname.h
++++ b/libc/include/llvm-libc-types/struct_utsname.h
+@@ -11,7 +11,7 @@
+ 
+ #if defined(__linux__)
+ #define __UTS_NAME_LENGTH 65
+-#elif defined(__APPLE__)
++#elif defined(__APPLE__) || defined(__KAOS__)
+ #define __UTS_NAME_LENGTH 256
+ #else
+ // Arbitray default. Should be specialized for each platform.
+diff --git a/libc/include/llvm-libc-types/ucontext_t.h b/libc/include/llvm-libc-types/ucontext_t.h
+index 1c5319bf..309c14a7 100644
+--- a/libc/include/llvm-libc-types/ucontext_t.h
++++ b/libc/include/llvm-libc-types/ucontext_t.h
+@@ -11,6 +11,8 @@
+ 
+ #if defined(__x86_64__)
+ #include "x86_64/ucontext_t.h"
++#elif defined(__KAOS__)
++#include "kaos/ucontext_t.h"
+ #else
+ #error "ucontext_t not available for your target architecture."
+ #endif
+diff --git a/libc/include/llvm-libc-types/useconds_t.h b/libc/include/llvm-libc-types/useconds_t.h
+new file mode 100644
+index 00000000..dba2a1b6
+--- /dev/null
++++ b/libc/include/llvm-libc-types/useconds_t.h
+@@ -0,0 +1,14 @@
++//===-- Definition of type useconds_t --------------------------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_TYPES_USECONDS_T_H
++#define LLVM_LIBC_TYPES_USECONDS_T_H
++
++typedef unsigned int useconds_t;
++
++#endif // LLVM_LIBC_TYPES_USECONDS_T_H
+diff --git a/libc/include/llvm-libc-types/wctrans_t.h b/libc/include/llvm-libc-types/wctrans_t.h
+new file mode 100644
+index 00000000..22d9c74d
+--- /dev/null
++++ b/libc/include/llvm-libc-types/wctrans_t.h
+@@ -0,0 +1,14 @@
++//===-- Definition of type wctrans_t ---------------------------------------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_TYPES_WCTRANS_T_H
++#define LLVM_LIBC_TYPES_WCTRANS_T_H
++
++typedef unsigned int wctrans_t;
++
++#endif // LLVM_LIBC_TYPES_WCTRANS_T_H
+diff --git a/libc/lib/CMakeLists.txt b/libc/lib/CMakeLists.txt
+index 8ef03294..fe730443 100644
+--- a/libc/lib/CMakeLists.txt
++++ b/libc/lib/CMakeLists.txt
+@@ -94,7 +94,8 @@ if(LLVM_LIBC_FULL_BUILD AND ${LIBC_TARGET_OS} STREQUAL "linux")
+ endif()
+ 
+ set(startup_target "")
+-if(LLVM_LIBC_FULL_BUILD AND NOT LIBC_TARGET_OS_IS_BAREMETAL)
++if(LLVM_LIBC_FULL_BUILD AND NOT LIBC_TARGET_OS_IS_BAREMETAL
++   AND NOT LIBC_TARGET_OS_IS_KAOS)
+   # For now we will disable libc-startup installation for baremetal. The
+   # correct way to do it would be to make a hookable startup for baremetal
+   # and install it as part of the libc installation.
+diff --git a/libc/src/CMakeLists.txt b/libc/src/CMakeLists.txt
+index 2c7c4d00..62590013 100644
+--- a/libc/src/CMakeLists.txt
++++ b/libc/src/CMakeLists.txt
+@@ -25,6 +25,10 @@ add_subdirectory(time)
+ add_subdirectory(wchar)
+ add_subdirectory(wctype)
+ 
++if(LIBC_TARGET_OS_IS_KAOS)
++  add_subdirectory(pthread)
++endif()
++
+ if(${LIBC_TARGET_OS} STREQUAL "linux")
+   add_subdirectory(dirent)
+   add_subdirectory(err)
+diff --git a/libc/src/__support/File/kaos/CMakeLists.txt b/libc/src/__support/File/kaos/CMakeLists.txt
+new file mode 100644
+index 00000000..d7b420f1
+--- /dev/null
++++ b/libc/src/__support/File/kaos/CMakeLists.txt
+@@ -0,0 +1,18 @@
++add_object_library(
++  file
++  SRCS
++    ${LIBC_KAOS_LAYER_DIR}/file.cpp
++  HDRS
++    ${LIBC_KAOS_LAYER_DIR}/kaos_layer/file.h
++  DEPENDS
++    libc.hdr.errno_macros
++    libc.hdr.fcntl_macros
++    libc.hdr.stdio_macros
++    libc.hdr.sys_stat_macros
++    libc.hdr.types.off_t
++    libc.hdr.types.FILE
++    libc.src.__support.CPP.new
++    libc.src.__support.alloc_checker
++    libc.src.__support.error_or
++    libc.src.__support.File.file
++)
+diff --git a/libc/src/__support/HashTable/randomness.h b/libc/src/__support/HashTable/randomness.h
+index 38dc703a..78cb0989 100644
+--- a/libc/src/__support/HashTable/randomness.h
++++ b/libc/src/__support/HashTable/randomness.h
+@@ -13,7 +13,9 @@
+ #include "src/__support/hash.h"
+ #include "src/__support/macros/attributes.h"
+ #include "src/__support/macros/config.h"
+-#if defined(LIBC_HASHTABLE_USE_GETRANDOM)
++#if defined(__KAOS__)
++#include <kaos_layer/randomness.h>
++#elif defined(LIBC_HASHTABLE_USE_GETRANDOM)
+ #include "hdr/errno_macros.h"
+ #include "src/__support/OSUtil/linux/syscall_wrappers/getrandom.h"
+ #endif
+@@ -34,7 +36,9 @@ LIBC_INLINE uint64_t next_random_seed() {
+     uint64_t entropy[2];
+     entropy[0] = reinterpret_cast<uint64_t>(&entropy);
+     entropy[1] = reinterpret_cast<uint64_t>(&state);
+-#if defined(LIBC_HASHTABLE_USE_GETRANDOM)
++#if defined(__KAOS__)
++    kaos_layer::fill_random(entropy, sizeof(entropy));
++#elif defined(LIBC_HASHTABLE_USE_GETRANDOM)
+     size_t count = sizeof(entropy);
+     uint8_t *buffer = reinterpret_cast<uint8_t *>(entropy);
+     while (count > 0) {
+diff --git a/libc/src/__support/OSUtil/io.h b/libc/src/__support/OSUtil/io.h
+index fc49a367..04ff1675 100644
+--- a/libc/src/__support/OSUtil/io.h
++++ b/libc/src/__support/OSUtil/io.h
+@@ -22,6 +22,8 @@
+ #include "darwin/io.h"
+ #elif defined(__linux__)
+ #include "linux/io.h"
++#elif defined(__KAOS__)
++#include <kaos_layer/io.h>
+ #elif defined(__Fuchsia__)
+ #include "fuchsia/io.h"
+ #elif defined(_WIN32)
+diff --git a/libc/src/__support/OSUtil/kaos/CMakeLists.txt b/libc/src/__support/OSUtil/kaos/CMakeLists.txt
+new file mode 100644
+index 00000000..bb06649d
+--- /dev/null
++++ b/libc/src/__support/OSUtil/kaos/CMakeLists.txt
+@@ -0,0 +1,11 @@
++add_object_library(
++  kaos_util
++  SRCS
++    ${LIBC_KAOS_LAYER_DIR}/exit.cpp
++    ${LIBC_KAOS_LAYER_DIR}/io.cpp
++  HDRS
++    ${LIBC_KAOS_LAYER_DIR}/kaos_layer/io.h
++  DEPENDS
++    libc.src.__support.common
++    libc.src.__support.CPP.string_view
++)
+diff --git a/libc/src/__support/StringUtil/CMakeLists.txt b/libc/src/__support/StringUtil/CMakeLists.txt
+index 41b20dc2..e2dc3ba6 100644
+--- a/libc/src/__support/StringUtil/CMakeLists.txt
++++ b/libc/src/__support/StringUtil/CMakeLists.txt
+@@ -11,6 +11,14 @@ add_header_library(
+ # The table maps depend on message_mapper.
+ add_subdirectory(tables)
+ 
++set(error_to_string_src error_to_string.cpp)
++set(signal_to_string_src signal_to_string.cpp)
++if(LIBC_TARGET_OS_IS_KAOS)
++  # Error numbers are negative and sparse, so no array can be indexed by them.
++  set(error_to_string_src ${LIBC_KAOS_LAYER_DIR}/error_to_string.cpp)
++  set(signal_to_string_src ${LIBC_KAOS_LAYER_DIR}/signal_to_string.cpp)
++endif()
++
+ add_header_library(
+   platform_errors
+   HDRS
+@@ -40,7 +48,7 @@ add_object_library(
+   HDRS
+     error_to_string.h
+   SRCS
+-    error_to_string.cpp
++    ${error_to_string_src}
+   DEPENDS
+     .message_mapper
+     .platform_errors
+@@ -57,7 +65,7 @@ if(TARGET libc.include.signal)
+     HDRS
+       signal_to_string.h
+     SRCS
+-      signal_to_string.cpp
++      ${signal_to_string_src}
+     DEPENDS
+       .message_mapper
+       .platform_signals
+diff --git a/libc/src/__support/common.h b/libc/src/__support/common.h
+index d90fe7b8..dd512791 100644
+--- a/libc/src/__support/common.h
++++ b/libc/src/__support/common.h
+@@ -18,6 +18,13 @@
+ #include "src/__support/macros/properties/architectures.h"
+ #include "src/__support/macros/properties/compiler.h"
+ 
++#ifdef __KAOS__
++// The archive goes into a shared library, whose version script chooses the
++// names it exports; only those of default visibility can be chosen.
++#define LLVM_LIBC_FUNCTION_ATTR __attribute__((visibility("default")))
++#define LLVM_LIBC_VARIABLE_ATTR __attribute__((visibility("default")))
++#endif
++
+ #ifndef LLVM_LIBC_FUNCTION_ATTR
+ #define LLVM_LIBC_FUNCTION_ATTR
+ #endif
+diff --git a/libc/src/__support/ryu_constants.h b/libc/src/__support/ryu_constants.h
+index 09bc2355..7425a22b 100644
+--- a/libc/src/__support/ryu_constants.h
++++ b/libc/src/__support/ryu_constants.h
+@@ -10,6 +10,7 @@
+ #define LLVM_LIBC_SRC___SUPPORT_RYU_CONSTANTS_H
+ 
+ #include "hdr/stdint_proxy.h"
++#include "src/__support/macros/attributes.h" // LIBC_INLINE_VAR
+ #include <stddef.h>
+ 
+ constexpr size_t TABLE_SHIFT_CONST = 120;
+@@ -17,14 +18,14 @@ constexpr size_t IDX_SIZE = 16;
+ 
+ constexpr size_t MID_INT_SIZE = 192;
+ 
+-constexpr uint16_t POW10_OFFSET[64] = {
++LIBC_INLINE_VAR constexpr uint16_t POW10_OFFSET[64] = {
+     0,   2,   5,   8,   12,  16,  21,   26,   32,   39,   46,   54,  62,
+     71,  80,  90,  100, 111, 122, 134,  146,  159,  173,  187,  202, 217,
+     233, 249, 266, 283, 301, 319, 338,  357,  377,  397,  418,  440, 462,
+     485, 508, 532, 556, 581, 606, 632,  658,  685,  712,  740,  769, 798,
+     828, 858, 889, 920, 952, 984, 1017, 1050, 1084, 1118, 1153, 1188};
+ 
+-constexpr uint64_t POW10_SPLIT[1224][3] = {
++LIBC_INLINE_VAR constexpr uint64_t POW10_SPLIT[1224][3] = {
+     {1u, 72057594037927936u, 0u},
+     {699646928636035157u, 72057594u, 0u},
+     {1u, 0u, 256u},
+@@ -1251,7 +1252,7 @@ constexpr uint64_t POW10_SPLIT[1224][3] = {
+     {8310173728816391804u, 197658u, 0u},
+ };
+ 
+-constexpr uint16_t POW10_OFFSET_2[69] = {
++LIBC_INLINE_VAR constexpr uint16_t POW10_OFFSET_2[69] = {
+     0,    2,    6,    12,   20,   29,   40,   52,   66,   80,   95,   112,
+     130,  150,  170,  192,  215,  240,  265,  292,  320,  350,  381,  413,
+     446,  480,  516,  552,  590,  629,  670,  712,  755,  799,  845,  892,
+@@ -1259,13 +1260,13 @@ constexpr uint16_t POW10_OFFSET_2[69] = {
+     1613, 1678, 1743, 1810, 1878, 1947, 2017, 2088, 2161, 2235, 2311, 2387,
+     2465, 2544, 2625, 2706, 2789, 2873, 2959, 3046, 3133};
+ 
+-constexpr uint8_t MIN_BLOCK_2[69] = {
++LIBC_INLINE_VAR constexpr uint8_t MIN_BLOCK_2[69] = {
+     0,  0,  0,  0,  0,  0,  1,  1,  2,  3,  3,  4,  4,  5,  5,  6,  6,  7,
+     7,  8,  8,  9,  9,  10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 16,
+     17, 17, 18, 19, 19, 20, 20, 21, 21, 22, 22, 23, 23, 24, 24, 25, 26, 26,
+     27, 27, 28, 28, 29, 29, 30, 30, 31, 31, 32, 32, 33, 34, 0};
+ 
+-constexpr uint64_t POW10_SPLIT_2[3133][3] = {
++LIBC_INLINE_VAR constexpr uint64_t POW10_SPLIT_2[3133][3] = {
+     {0u, 0u, 3906250u},
+     {0u, 0u, 202000000000u},
+     {0u, 11153727427136454656u, 59u},
+diff --git a/libc/src/__support/threads/callonce.h b/libc/src/__support/threads/callonce.h
+index 0ccbcf96..73624369 100644
+--- a/libc/src/__support/threads/callonce.h
++++ b/libc/src/__support/threads/callonce.h
+@@ -18,6 +18,8 @@
+ // - callonce_impl::callonce_slowpath for slow path execution
+ #ifdef __linux__
+ #include "src/__support/threads/linux/callonce.h"
++#elif defined(__KAOS__)
++#include <kaos_layer/callonce.h>
+ #else
+ #error "callonce is not supported on this platform"
+ #endif
+diff --git a/libc/src/__support/threads/futex_utils.h b/libc/src/__support/threads/futex_utils.h
+index c4393114..956df3da 100644
+--- a/libc/src/__support/threads/futex_utils.h
++++ b/libc/src/__support/threads/futex_utils.h
+@@ -11,6 +11,8 @@
+ 
+ #if defined(__linux__)
+ #include "src/__support/threads/linux/futex_utils.h"
++#elif defined(__KAOS__)
++#include <kaos_layer/futex_utils.h>
+ #elif defined(__APPLE__)
+ #include "src/__support/threads/darwin/futex_utils.h"
+ #else
+diff --git a/libc/src/__support/threads/identifier.h b/libc/src/__support/threads/identifier.h
+index a570abfd..1d95c12b 100644
+--- a/libc/src/__support/threads/identifier.h
++++ b/libc/src/__support/threads/identifier.h
+@@ -9,6 +9,10 @@
+ #ifndef LLVM_LIBC_SRC___SUPPORT_THREADS_IDENTIFIER_H
+ #define LLVM_LIBC_SRC___SUPPORT_THREADS_IDENTIFIER_H
+ 
++#ifdef __KAOS__
++#include <kaos_layer/identifier.h>
++#else // __KAOS__
++
+ #ifdef LIBC_FULL_BUILD
+ #include "src/__support/threads/thread.h"
+ #endif // LIBC_FULL_BUILD
+@@ -47,4 +51,6 @@ LIBC_INLINE void force_set_tid(pid_t tid) {
+ } // namespace internal
+ } // namespace LIBC_NAMESPACE_DECL
+ 
++#endif // __KAOS__
++
+ #endif // LLVM_LIBC_SRC___SUPPORT_THREADS_IDENTIFIER_H
+diff --git a/libc/src/__support/threads/kaos/CMakeLists.txt b/libc/src/__support/threads/kaos/CMakeLists.txt
+new file mode 100644
+index 00000000..86faf29a
+--- /dev/null
++++ b/libc/src/__support/threads/kaos/CMakeLists.txt
+@@ -0,0 +1,34 @@
++add_header_library(
++  futex_utils
++  HDRS
++    ${LIBC_KAOS_LAYER_DIR}/kaos_layer/futex_utils.h
++  DEPENDS
++    libc.hdr.errno_macros
++    libc.hdr.stdint_proxy
++    libc.src.__support.CPP.atomic
++    libc.src.__support.CPP.optional
++    libc.src.__support.error_or
++    libc.src.__support.time.abs_timeout
++)
++
++add_header_library(
++  callonce
++  HDRS
++    ../callonce.h
++    ${LIBC_KAOS_LAYER_DIR}/kaos_layer/callonce.h
++  DEPENDS
++    .futex_utils
++    libc.src.__support.macros.optimization
++)
++
++add_object_library(
++  barrier
++  HDRS
++    ${LIBC_KAOS_LAYER_DIR}/kaos_layer/barrier.h
++  SRCS
++    ${LIBC_KAOS_LAYER_DIR}/barrier.cpp
++  DEPENDS
++    libc.hdr.errno_macros
++    libc.src.__support.threads.CndVar
++    libc.src.__support.threads.mutex
++)
+diff --git a/libc/src/__support/threads/mutex.h b/libc/src/__support/threads/mutex.h
+index 1ddf63d6..5647c8cc 100644
+--- a/libc/src/__support/threads/mutex.h
++++ b/libc/src/__support/threads/mutex.h
+@@ -40,7 +40,7 @@
+ // few global locks. So, to avoid static initialization order fiasco, we
+ // want the constructors of the Mutex classes to be constexprs.
+ 
+-#if defined(__linux__) || defined(__APPLE__)
++#if defined(__linux__) || defined(__APPLE__) || defined(__KAOS__)
+ #include "src/__support/threads/unix_mutex.h"
+ #endif
+ 
+diff --git a/libc/src/__support/time/kaos/CMakeLists.txt b/libc/src/__support/time/kaos/CMakeLists.txt
+new file mode 100644
+index 00000000..5ddb2a41
+--- /dev/null
++++ b/libc/src/__support/time/kaos/CMakeLists.txt
+@@ -0,0 +1,14 @@
++add_object_library(
++  clock_gettime
++  HDRS
++    ../clock_gettime.h
++  SRCS
++    ${LIBC_KAOS_LAYER_DIR}/clock_gettime.cpp
++  DEPENDS
++    libc.hdr.errno_macros
++    libc.hdr.time_macros
++    libc.hdr.types.clockid_t
++    libc.hdr.types.struct_timespec
++    libc.src.__support.common
++    libc.src.__support.error_or
++)
+diff --git a/libc/src/errno/libc_errno.cpp b/libc/src/errno/libc_errno.cpp
+index e8960fcd..4f607b38 100644
+--- a/libc/src/errno/libc_errno.cpp
++++ b/libc/src/errno/libc_errno.cpp
+@@ -7,6 +7,7 @@
+ //===----------------------------------------------------------------------===//
+ 
+ #include "src/__support/libc_errno.h"
++#include "src/__support/common.h" // LLVM_LIBC_FUNCTION_ATTR
+ #include "src/__support/macros/attributes.h"
+ #include "src/__support/macros/config.h"
+ 
+@@ -25,7 +26,9 @@ namespace {
+ LIBC_THREAD_LOCAL int thread_errno;
+ }
+ 
+-extern "C" int *__llvm_libc_errno() noexcept { return &thread_errno; }
++extern "C" LLVM_LIBC_FUNCTION_ATTR int *__llvm_libc_errno() noexcept {
++  return &thread_errno;
++}
+ 
+ void Errno::operator=(int a) { thread_errno = a; }
+ Errno::operator int() { return thread_errno; }
+diff --git a/libc/src/pthread/CMakeLists.txt b/libc/src/pthread/CMakeLists.txt
+index 7901d5ce..afbb9c52 100644
+--- a/libc/src/pthread/CMakeLists.txt
++++ b/libc/src/pthread/CMakeLists.txt
+@@ -408,7 +408,7 @@ add_entrypoint_object(
+   DEPENDS
+     libc.src.errno.errno
+     libc.include.pthread
+-    libc.src.__support.threads.linux.barrier
++    libc.src.__support.threads.${LIBC_TARGET_OS}.barrier
+ )
+ 
+ add_entrypoint_object(
+@@ -419,7 +419,7 @@ add_entrypoint_object(
+     pthread_barrier_destroy.h
+   DEPENDS
+     libc.include.pthread
+-    libc.src.__support.threads.linux.barrier
++    libc.src.__support.threads.${LIBC_TARGET_OS}.barrier
+ )
+ 
+ add_entrypoint_object(
+@@ -430,7 +430,7 @@ add_entrypoint_object(
+     pthread_barrier_wait.h
+   DEPENDS
+     libc.include.pthread
+-    libc.src.__support.threads.linux.barrier
++    libc.src.__support.threads.${LIBC_TARGET_OS}.barrier
+ )
+ 
+ add_entrypoint_object(
+diff --git a/libc/src/pthread/pthread_barrier_destroy.cpp b/libc/src/pthread/pthread_barrier_destroy.cpp
+index 82de8f27..43bc6af1 100644
+--- a/libc/src/pthread/pthread_barrier_destroy.cpp
++++ b/libc/src/pthread/pthread_barrier_destroy.cpp
+@@ -11,7 +11,11 @@
+ #include "hdr/types/pthread_barrier_t.h"
+ #include "src/__support/common.h"
+ #include "src/__support/macros/config.h"
++#ifdef __KAOS__
++#include <kaos_layer/barrier.h>
++#else
+ #include "src/__support/threads/linux/barrier.h"
++#endif
+ 
+ namespace LIBC_NAMESPACE_DECL {
+ 
+diff --git a/libc/src/pthread/pthread_barrier_init.cpp b/libc/src/pthread/pthread_barrier_init.cpp
+index 2e92238a..fa0c8fd1 100644
+--- a/libc/src/pthread/pthread_barrier_init.cpp
++++ b/libc/src/pthread/pthread_barrier_init.cpp
+@@ -12,7 +12,11 @@
+ #include "hdr/types/pthread_barrierattr_t.h"
+ #include "src/__support/common.h"
+ #include "src/__support/macros/config.h"
++#ifdef __KAOS__
++#include <kaos_layer/barrier.h>
++#else
+ #include "src/__support/threads/linux/barrier.h"
++#endif
+ 
+ namespace LIBC_NAMESPACE_DECL {
+ 
+diff --git a/libc/src/pthread/pthread_barrier_wait.cpp b/libc/src/pthread/pthread_barrier_wait.cpp
+index dbd1333a..1dccbccf 100644
+--- a/libc/src/pthread/pthread_barrier_wait.cpp
++++ b/libc/src/pthread/pthread_barrier_wait.cpp
+@@ -11,7 +11,11 @@
+ #include "hdr/types/pthread_barrier_t.h"
+ #include "src/__support/common.h"
+ #include "src/__support/macros/config.h"
++#ifdef __KAOS__
++#include <kaos_layer/barrier.h>
++#else
+ #include "src/__support/threads/linux/barrier.h"
++#endif
+ 
+ namespace LIBC_NAMESPACE_DECL {
+ 
+diff --git a/libc/src/setjmp/kaos/CMakeLists.txt b/libc/src/setjmp/kaos/CMakeLists.txt
+new file mode 100644
+index 00000000..10e5f7c6
+--- /dev/null
++++ b/libc/src/setjmp/kaos/CMakeLists.txt
+@@ -0,0 +1,11 @@
++add_object_library(
++  sigsetjmp_epilogue
++  HDRS
++    ../sigsetjmp_epilogue.h
++  SRCS
++    ${LIBC_KAOS_LAYER_DIR}/sigsetjmp_epilogue.cpp
++  DEPENDS
++    libc.hdr.signal_macros
++    libc.hdr.types.sigset_t
++    libc.src.__support.common
++)
+diff --git a/libc/src/stdio/kaos/CMakeLists.txt b/libc/src/stdio/kaos/CMakeLists.txt
+new file mode 100644
+index 00000000..0f92712a
+--- /dev/null
++++ b/libc/src/stdio/kaos/CMakeLists.txt
+@@ -0,0 +1,51 @@
++add_entrypoint_object(
++  fdopen
++  SRCS
++    ${LIBC_KAOS_LAYER_DIR}/fdopen.cpp
++  HDRS
++    ../fdopen.h
++  DEPENDS
++    libc.hdr.types.FILE
++    libc.src.__support.File.file
++    libc.src.__support.File.platform_file
++    libc.src.errno.errno
++)
++
++add_entrypoint_object(
++  stdin
++  SRCS
++    ${LIBC_KAOS_LAYER_DIR}/stdin.cpp
++  HDRS
++    ../stdin.h
++  DEPENDS
++    libc.hdr.types.FILE
++    libc.src.__support.File.file
++    libc.src.__support.File.platform_file
++    libc.src.errno.errno
++)
++
++add_entrypoint_object(
++  stdout
++  SRCS
++    ${LIBC_KAOS_LAYER_DIR}/stdout.cpp
++  HDRS
++    ../stdout.h
++  DEPENDS
++    libc.hdr.types.FILE
++    libc.src.__support.File.file
++    libc.src.__support.File.platform_file
++    libc.src.errno.errno
++)
++
++add_entrypoint_object(
++  stderr
++  SRCS
++    ${LIBC_KAOS_LAYER_DIR}/stderr.cpp
++  HDRS
++    ../stderr.h
++  DEPENDS
++    libc.hdr.types.FILE
++    libc.src.__support.File.file
++    libc.src.__support.File.platform_file
++    libc.src.errno.errno
++)
+diff --git a/libc/src/stdio/printf_core/error_mapper.h b/libc/src/stdio/printf_core/error_mapper.h
+index 23030930..03772ce6 100644
+--- a/libc/src/stdio/printf_core/error_mapper.h
++++ b/libc/src/stdio/printf_core/error_mapper.h
+@@ -14,6 +14,8 @@
+ // Maps internal errors to the available errnos on the platform.
+ #if defined(__linux__)
+ #include "linux/error_mapper.h"
++#elif defined(__KAOS__)
++#include "kaos/error_mapper.h"
+ #else
+ #include "generic/error_mapper.h"
+ #endif
+diff --git a/libc/src/stdio/printf_core/kaos/CMakeLists.txt b/libc/src/stdio/printf_core/kaos/CMakeLists.txt
+new file mode 100644
+index 00000000..2f0143d9
+--- /dev/null
++++ b/libc/src/stdio/printf_core/kaos/CMakeLists.txt
+@@ -0,0 +1,8 @@
++add_header_library(
++  error_mapper
++  HDRS
++    error_mapper.h
++  DEPENDS
++    libc.src.stdio.printf_core.core_structs
++    libc.hdr.errno_macros
++)
+diff --git a/libc/src/stdio/printf_core/kaos/error_mapper.h b/libc/src/stdio/printf_core/kaos/error_mapper.h
+new file mode 100644
+index 00000000..236ab3be
+--- /dev/null
++++ b/libc/src/stdio/printf_core/kaos/error_mapper.h
+@@ -0,0 +1,57 @@
++//===-- KaOS implementation of error mapper ---------------------*- C++ -*-===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_LIBC_SRC_STDIO_PRINTF_CORE_KAOS_ERROR_MAPPER_H
++#define LLVM_LIBC_SRC_STDIO_PRINTF_CORE_KAOS_ERROR_MAPPER_H
++
++#include "hdr/errno_macros.h"
++#include "src/stdio/printf_core/core_structs.h"
++#include "src/stdio/printf_core/error_mapper.h"
++
++namespace LIBC_NAMESPACE_DECL {
++namespace printf_core {
++
++LIBC_INLINE static int internal_error_to_errno(int internal_error) {
++  // The engine's own errors are 1001 and up. A system error is a negated error
++  // number, and those lie at the other end of the integers.
++  if (internal_error > 2000)
++    return -internal_error;
++
++  // Map internal error to POSIX errnos.
++  switch (-internal_error) {
++  case WRITE_OK:
++    return 0;
++  case FILE_WRITE_ERROR:
++    return EIO;
++  case FILE_STATUS_ERROR:
++    return EIO;
++  case NULLPTR_WRITE_ERROR:
++    return EINVAL;
++  case INT_CONVERSION_ERROR:
++    return ERANGE;
++  case FIXED_POINT_CONVERSION_ERROR:
++    return EINVAL;
++  case ALLOCATION_ERROR:
++    return ENOMEM;
++  case OVERFLOW_ERROR:
++    return EOVERFLOW;
++  case ILLEGAL_WIDE_CHAR:
++  case MB_CONVERSION_ERROR:
++    return EILSEQ;
++  default:
++    LIBC_ASSERT(
++        false &&
++        "Invalid internal printf error code passed to internal_error_to_errno");
++    return EINVAL;
++  }
++}
++
++} // namespace printf_core
++} // namespace LIBC_NAMESPACE_DECL
++
++#endif // LLVM_LIBC_SRC_STDIO_PRINTF_CORE_KAOS_ERROR_MAPPER_H
+diff --git a/libc/src/stdio/printf_core/vfprintf_internal.h b/libc/src/stdio/printf_core/vfprintf_internal.h
+index 321b0693..28473669 100644
+--- a/libc/src/stdio/printf_core/vfprintf_internal.h
++++ b/libc/src/stdio/printf_core/vfprintf_internal.h
+@@ -11,6 +11,7 @@
+ 
+ #include "src/__support/File/file.h"
+ #include "src/__support/arg_list.h"
++#include "hdr/errno_macros.h"
+ #include "src/__support/error_or.h"
+ #include "src/__support/macros/attributes.h" // For LIBC_INLINE
+ #include "src/__support/macros/config.h"
+@@ -69,8 +70,15 @@ LIBC_INLINE int file_write_hook(cpp::string_view new_str, void *fp) {
+   auto write_result = internal::fwrite_unlocked(new_str.data(), sizeof(char),
+                                                 new_str.size(), target_file);
+   // Propagate actual system error in FileIOResult.
+-  if (write_result.has_error())
++  if (write_result.has_error()) {
++#ifdef __KAOS__
++    // Error numbers are negative already, and ENOMEM, the lowest int, cannot be
++    // negated by the caller.
++    return write_result.error == ENOMEM ? ALLOCATION_ERROR : write_result.error;
++#else
+     return -write_result.error;
++#endif
++  }
+ 
+   // In case short write occured or error was not set on FileIOResult for some
+   // reason.
+diff --git a/libc/src/stdlib/abort_utils.h b/libc/src/stdlib/abort_utils.h
+index 2c2e983c..3ab4268f 100644
+--- a/libc/src/stdlib/abort_utils.h
++++ b/libc/src/stdlib/abort_utils.h
+@@ -15,6 +15,8 @@
+ #include "src/stdlib/gpu/abort_utils.h"
+ #elif defined(__linux__)
+ #include "src/stdlib/linux/abort_utils.h"
++#elif defined(__KAOS__)
++#include <kaos_layer/abort_utils.h>
+ #elif defined(__ELF__)
+ // TODO:ELF detection logic is borrowed from io.h (as we are still missing
+ // LIBC_TARGET_OS_IS_BAREMETAL).
+diff --git a/libc/src/stdlib/kaos/CMakeLists.txt b/libc/src/stdlib/kaos/CMakeLists.txt
+new file mode 100644
+index 00000000..1f17c0c0
+--- /dev/null
++++ b/libc/src/stdlib/kaos/CMakeLists.txt
+@@ -0,0 +1,37 @@
++add_header_library(
++  abort_utils
++  HDRS
++    ${LIBC_KAOS_LAYER_DIR}/kaos_layer/abort_utils.h
++  DEPENDS
++    libc.src.__support.common
++)
++
++add_entrypoint_object(
++  setenv
++  SRCS
++    ../linux/setenv.cpp
++  HDRS
++    ../setenv.h
++  DEPENDS
++    libc.src.__support.CPP.string_view
++    libc.src.__support.common
++    libc.src.__support.libc_errno
++    libc.src.__support.macros.config
++    libc.src.__support.macros.null_check
++    libc.src.stdlib.environ_internal
++)
++
++add_entrypoint_object(
++  unsetenv
++  SRCS
++    ../linux/unsetenv.cpp
++  HDRS
++    ../unsetenv.h
++  DEPENDS
++    libc.src.__support.CPP.string_view
++    libc.src.__support.common
++    libc.src.__support.libc_errno
++    libc.src.__support.macros.config
++    libc.src.__support.macros.null_check
++    libc.src.stdlib.environ_internal
++)
+diff --git a/libc/src/threads/kaos/CMakeLists.txt b/libc/src/threads/kaos/CMakeLists.txt
+new file mode 100644
+index 00000000..6effc115
+--- /dev/null
++++ b/libc/src/threads/kaos/CMakeLists.txt
+@@ -0,0 +1,70 @@
++add_entrypoint_object(
++  cnd_init
++  SRCS
++    ../linux/cnd_init.cpp
++  HDRS
++    ../cnd_init.h
++  DEPENDS
++    libc.include.threads
++    libc.src.__support.CPP.new
++    libc.src.__support.threads.CndVar
++)
++
++add_entrypoint_object(
++  cnd_destroy
++  SRCS
++    ../linux/cnd_destroy.cpp
++  HDRS
++    ../cnd_destroy.h
++  DEPENDS
++    libc.include.threads
++    libc.src.__support.threads.CndVar
++)
++
++add_entrypoint_object(
++  cnd_wait
++  SRCS
++    ../linux/cnd_wait.cpp
++  HDRS
++    ../cnd_wait.h
++  DEPENDS
++    libc.include.threads
++    libc.src.__support.threads.mutex
++    libc.src.__support.threads.CndVar
++)
++
++add_entrypoint_object(
++  cnd_timedwait
++  SRCS
++    ../linux/cnd_timedwait.cpp
++  HDRS
++    ../cnd_timedwait.h
++  DEPENDS
++    libc.include.threads
++    libc.src.__support.threads.mutex
++    libc.src.__support.threads.CndVar
++    libc.src.__support.time.abs_timeout
++    libc.src.__support.macros.null_check
++)
++
++add_entrypoint_object(
++  cnd_signal
++  SRCS
++    ../linux/cnd_signal.cpp
++  HDRS
++    ../cnd_signal.h
++  DEPENDS
++    libc.include.threads
++    libc.src.__support.threads.CndVar
++)
++
++add_entrypoint_object(
++  cnd_broadcast
++  SRCS
++    ../linux/cnd_broadcast.cpp
++  HDRS
++    ../cnd_broadcast.h
++  DEPENDS
++    libc.include.threads
++    libc.src.__support.threads.CndVar
++)
+diff --git a/libc/src/time/time_utils.h b/libc/src/time/time_utils.h
+index b6b61f1b..7344dcf4 100644
+--- a/libc/src/time/time_utils.h
++++ b/libc/src/time/time_utils.h
+@@ -91,7 +91,7 @@ LIBC_INLINE ErrorOr<tm *> gmtime_internal(const time_t *timer, tm *result) {
+     return cpp::unexpected(status.error());
+   }
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__KAOS__)
+   result->tm_gmtoff = 0;
+   result->tm_zone = "GMT";
+ #endif
+@@ -107,7 +107,7 @@ LIBC_INLINE ErrorOr<tm *> localtime_internal(const time_t *timer, tm *result) {
+   }
+ 
+   // TODO(zimirza): implement timezone database
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__KAOS__)
+   result->tm_gmtoff = 0;
+   result->tm_zone = "UTC";
+ #endif
+@@ -192,7 +192,7 @@ public:
+   ///
+   /// \return Timezone name string, or empty string if not set.
+   LIBC_INLINE constexpr cpp::string_view get_timezone_name() const {
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__KAOS__)
+     return timeptr->tm_zone ? timeptr->tm_zone : "";
+ #else
+     return "UTC";
+@@ -377,7 +377,7 @@ public:
+   ///
+   /// \return Timezone offset in microwave time.
+   LIBC_INLINE constexpr int get_timezone_offset() const {
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__KAOS__)
+     // TODO: This relies on tm_gmtoff which is currently initialized to 0
+     // by localtime/gmtime until timezone database is implemented.
+     int64_t seconds = timeptr->tm_gmtoff;
+diff --git a/libc/utils/hdrgen/hdrgen/function.py b/libc/utils/hdrgen/hdrgen/function.py
+index 4de3406c..084043cf 100644
+--- a/libc/utils/hdrgen/hdrgen/function.py
++++ b/libc/utils/hdrgen/hdrgen/function.py
+@@ -63,7 +63,13 @@ class Function(Symbol):
+                 if word and not word.isdecimal() and word not in KEYWORDS
+             )
+ 
+-        all_types = [self.return_type] + self.arguments
++        # A function pointer names a type in each of its parameters.
++        all_types = [
++            part
++            for type_string in [self.return_type] + self.arguments
++            for part in re.split("[(),]", type_string)
++            if NONIDENTIFIER.sub("", part)
++        ]
+         return {
+             Type(string) for string in filter(None, (collapse(t) for t in all_types))
+         }
+diff --git a/libc/utils/hdrgen/hdrgen/main.py b/libc/utils/hdrgen/hdrgen/main.py
+index de5d9534..89a29bf7 100755
+--- a/libc/utils/hdrgen/hdrgen/main.py
++++ b/libc/utils/hdrgen/hdrgen/main.py
+@@ -64,6 +64,14 @@ def main():
+         metavar="SYMBOL",
+         action="append",
+     )
++    parser.add_argument(
++        "--merge",
++        help="YAML file to merge into the main one, as merge_yaml_files does",
++        metavar="FILE",
++        type=Path,
++        action="append",
++        default=[],
++    )
+     args = parser.parse_args()
+ 
+     if not args.json and len(args.yaml_file) != 1:
+@@ -102,6 +110,15 @@ def main():
+ 
+         # Now load all the merge_yaml_files, and transitive merge_yaml_files.
+         merge_from(yaml_file.parent / f for f in header.merge_yaml_files)
++        merge_from(args.merge)
++
++        # A function that a --merge file declares takes the place of the main
++        # file's: a system may differ in a prototype.
++        for path in args.merge:
++            replaced = {f.name for f in merge_from_files[path].functions}
++            header.functions = [
++                f for f in header.functions if f.name not in replaced
++            ]
+ 
+         # Merge in all those files' contents.
+         for merge_from_path, merge_from_header in merge_from_files.items():
+diff --git a/libc/utils/hdrgen/tests/expected_output/merge.h b/libc/utils/hdrgen/tests/expected_output/merge.h
+new file mode 100644
+index 00000000..72cdcd46
+--- /dev/null
++++ b/libc/utils/hdrgen/tests/expected_output/merge.h
+@@ -0,0 +1,26 @@
++//===-- Standard C header <merge.h> --===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===---------------------------------------------------------------------===//
++
++#ifndef _LLVM_LIBC_MERGE_H
++#define _LLVM_LIBC_MERGE_H
++
++#include "__llvm-libc-common.h"
++#include "llvm-libc-types/type_a.h"
++#include "llvm-libc-types/type_b.h"
++
++__BEGIN_C_DECLS
++
++long func_a(void) __NOEXCEPT;
++
++void func_b(int) __NOEXCEPT;
++
++void func_c(int (*)(const type_a *, type_b)) __NOEXCEPT;
++
++__END_C_DECLS
++
++#endif // _LLVM_LIBC_MERGE_H
+diff --git a/libc/utils/hdrgen/tests/input/merge_base.yaml b/libc/utils/hdrgen/tests/input/merge_base.yaml
+new file mode 100644
+index 00000000..77c9e07c
+--- /dev/null
++++ b/libc/utils/hdrgen/tests/input/merge_base.yaml
+@@ -0,0 +1,15 @@
++header: merge.h
++standards:
++  - stdc
++functions:
++  - name: func_a
++    return_type: int
++    arguments: []
++    standards:
++      - stdc
++  - name: func_b
++    return_type: void
++    arguments:
++      - type: int
++    standards:
++      - stdc
+diff --git a/libc/utils/hdrgen/tests/input/merge_system.yaml b/libc/utils/hdrgen/tests/input/merge_system.yaml
+new file mode 100644
+index 00000000..959ae917
+--- /dev/null
++++ b/libc/utils/hdrgen/tests/input/merge_system.yaml
+@@ -0,0 +1,12 @@
++functions:
++  - name: func_a
++    return_type: long
++    arguments: []
++    standards:
++      - posix
++  - name: func_c
++    return_type: void
++    arguments:
++      - type: int (*)(const type_a *, type_b)
++    standards:
++      - posix
+diff --git a/libc/utils/hdrgen/tests/test_integration.py b/libc/utils/hdrgen/tests/test_integration.py
+index 31a79e51..c6a7b732 100644
+--- a/libc/utils/hdrgen/tests/test_integration.py
++++ b/libc/utils/hdrgen/tests/test_integration.py
+@@ -110,6 +110,16 @@ class TestHeaderGenIntegration(unittest.TestCase):
+         self.run_script(yaml_file, output_file)
+         self.compare_files(output_file, expected_output_file)
+ 
++    def test_merge(self):
++        yaml_file = self.source_dir / "input/merge_base.yaml"
++        merge_file = self.source_dir / "input/merge_system.yaml"
++        expected_output_file = self.source_dir / "expected_output/merge.h"
++        output_file = self.output_dir / "merge.h"
++        self.run_script(
++            yaml_file, output_file, switches=["--merge", str(merge_file)]
++        )
++        self.compare_files(output_file, expected_output_file)
++
+ 
+ def main():
+     parser = argparse.ArgumentParser(description="TestHeaderGenIntegration arguments")

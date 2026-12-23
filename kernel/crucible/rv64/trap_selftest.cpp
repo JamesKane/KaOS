@@ -59,6 +59,7 @@ object::CapTable g_table;
 u64 g_frames_before;
 u32 g_step;
 u32 g_timer_phase; // D-41's steps, between g_step 8 and 9
+u32 g_timer_early; // times it came before the loop
 u64 g_timer_saved[31];
 u32 g_c_runs;
 u64 g_saves_before;
@@ -304,8 +305,9 @@ void end_threads()
 
 // D-41: the timer among the round trip's trap kinds. 1: at ua_timer1, arm the compare 5 ms
 // ahead. 2: the interrupt arrives in the spin with every register as the program set it; take
-// it and resume past the loop. 3: the dump after that full exit matches; restore the registers
-// the program had before, for the steps that follow.
+// it and resume past the loop. An emulator that stood still for 5 ms takes it before the loop: arm
+// it again. 3: the dump after that full exit matches; restore the registers the program had before,
+// for the steps that follow.
 [[noreturn]] void timer_step(Core& c, const Cause& cause, Frame& f)
 {
 	switch (g_timer_phase) {
@@ -319,6 +321,12 @@ void end_threads()
 		run(c, A);
 	case 2:
 		expect(cause.kind == TrapKind::Timer, "timer", f.scause);
+		if (f.pc > uva(ua_timer1) && f.pc < uva(ua_spin) && g_timer_early < 10) {
+			g_timer_early++;
+			expect(core_clock().take(), "timer-due", core_clock().now());
+			core_clock().arm(core_clock().now() + 5'000'000);
+			run(c, A);
+		}
 		expect(f.pc == uva(ua_spin) && f.flags == 0, "timer-pc", f.pc);
 		for (u64 n = 1; n < 32; n++) {
 			expect(f.x[n - 1] == P(n), "timer-frame-x", n);

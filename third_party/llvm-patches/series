@@ -1,5 +1,4 @@
-# The patches to the pinned LLVM (LLD-10.5 §4.2), in the order they apply. 0008, LLVM libc,
-# comes with the sysroot.
+# The patches to the pinned LLVM (LLD-10.5 §4.2), in the order they apply.
 0001-triple.patch
 0002-clang-target.patch
 0003-clang-driver.patch
@@ -7,3 +6,5 @@
 0005-support-no-fork.patch
 0006-compiler-rt-crt.patch
 0007-libcxx.patch
+0008-llvm-libc.patch
+0009-scudo.patch

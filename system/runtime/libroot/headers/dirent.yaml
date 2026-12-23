@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What <dirent.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in.
+macros:
+  - {macro_name: DT_UNKNOWN, standards: [posix], macro_value: '0'}
+  - {macro_name: DT_FIFO, standards: [posix], macro_value: '1'}
+  - {macro_name: DT_CHR, standards: [posix], macro_value: '2'}
+  - {macro_name: DT_DIR, standards: [posix], macro_value: '4'}
+  - {macro_name: DT_BLK, standards: [posix], macro_value: '6'}
+  - {macro_name: DT_REG, standards: [posix], macro_value: '8'}
+  - {macro_name: DT_LNK, standards: [posix], macro_value: '10'}
+  - {macro_name: DT_SOCK, standards: [posix], macro_value: '12'}
+functions:
+  - {name: rewinddir, standards: [posix], return_type: void, arguments: [{type: 'DIR *'}]}
+  - {name: scandir, standards: [posix], return_type: int, arguments: [{type: 'const char *'}, {type: 'struct dirent ***'}, {type: 'int (*)(const struct dirent *)'}, {type: 'int (*)(const struct dirent **, const struct dirent **)'}]}
+  - {name: seekdir, standards: [posix], return_type: void, arguments: [{type: 'DIR *'}, {type: long}]}
+  - {name: telldir, standards: [posix], return_type: long, arguments: [{type: 'DIR *'}]}

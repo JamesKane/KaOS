@@ -4,7 +4,8 @@
 #
 # check-spdx (LLD-12.6 §4.6): every text file of the kinds below, and every executable script,
 # says `SPDX-License-Identifier: BSD-2-Clause` in its first five lines; every binary file is
-# listed in tools/spdx-binary.txt with a licence, and every listed file exists.
+# listed in tools/spdx-binary.txt with a licence, and every listed file exists. The files that
+# third_party/MANIFEST lists are others' and keep their own lines.
 #
 #   check-spdx [--root <dir>]
 # Without --root: `git ls-files` of the source tree minus third_party/, ports/ and
@@ -16,6 +17,10 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import manifest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 TAG = "SPDX-License-Identifier: BSD-2-Clause"
@@ -81,6 +86,7 @@ def main():
         print(f"check-spdx: cannot list {root}: {e}", file=sys.stderr)
         return 2
     listed = {} if fixture else read_binary_list(root)
+    others = {} if fixture else manifest.files(root)
     bad = []
     for rel in files:
         path = root / rel
@@ -94,7 +100,7 @@ def main():
                 bad.append(f"{rel}:1: binary file not listed in {BINARY_LIST}")
             continue
         executable = os.access(path, os.X_OK) and data.startswith(b"#!")
-        if kind(rel) is None and not executable:
+        if rel in others or (kind(rel) is None and not executable):
             continue
         head = data.decode("utf-8").splitlines()[:5]
         if any(TAG in line for line in head):
@@ -109,6 +115,11 @@ def main():
             bad.append(f"{BINARY_LIST}:{n}: {rel} is listed but not in the tree")
         elif not licence:
             bad.append(f"{BINARY_LIST}:{n}: {rel} has no licence")
+    for rel, (n, licence) in sorted(others.items()):
+        if rel not in files:
+            bad.append(f"{manifest.NAME}:{n}: {rel} is listed but not in the tree")
+        elif not licence:
+            bad.append(f"{manifest.NAME}:{n}: {rel} has no licence")
     for line in bad:
         print(line)
     if bad:

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What <threads.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in.
+functions:
+  - {name: thrd_sleep, standards: [stdc], return_type: int, arguments: [{type: 'const struct timespec *'}, {type: 'struct timespec *'}]}
+  - {name: thrd_yield, standards: [stdc], return_type: void, arguments: [{type: void}]}

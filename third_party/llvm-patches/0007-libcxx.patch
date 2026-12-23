@@ -1,15 +1,21 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: The KaOS Authors <authors@kaos.invalid>
-Date: Tue, 22 Dec 2026 20:38:34 -0600
+Date: Wed, 23 Dec 2026 05:54:47 -0600
 Subject: [PATCH] [libc++] Support KaOS
 
-Threads are POSIX threads and randomness comes from getentropy.
+Threads are POSIX threads and randomness comes from getentropy. The C
+library is LLVM's with a few parts of its own, so the locale support is
+LLVM libc's: there is one locale, C.UTF-8, and no function takes another.
 ---
- libcxx/include/__config | 5 +++--
- 1 file changed, 3 insertions(+), 2 deletions(-)
+ libcxx/include/__config                         | 7 ++++---
+ libcxx/include/__locale_dir/locale_base_api.h   | 2 +-
+ libcxx/include/__locale_dir/support/llvm_libc.h | 8 +++++++-
+ libcxx/src/include/config_elast.h               | 2 ++
+ libcxxabi/src/cxa_thread_atexit.cpp             | 4 ++--
+ 5 files changed, 16 insertions(+), 7 deletions(-)
 
 diff --git a/libcxx/include/__config b/libcxx/include/__config
-index 60ba09deb..485364daa 100644
+index 60ba09d..5e2c9be 100644
 --- a/libcxx/include/__config
 +++ b/libcxx/include/__config
 @@ -96,7 +96,7 @@
@@ -31,3 +37,77 @@ index 60ba09deb..485364daa 100644
  // clang-format on
  #      undef _LIBCPP_HAS_THREAD_API_PTHREAD
  #      define _LIBCPP_HAS_THREAD_API_PTHREAD 1
+@@ -298,7 +299,7 @@ typedef __char32_t char32_t;
+ #  endif
+ 
+ #  if defined(__BIONIC__) || defined(__NuttX__) || defined(__Fuchsia__) || defined(__wasi__) ||                        \
+-      _LIBCPP_HAS_MUSL_LIBC || defined(__OpenBSD__) || _LIBCPP_LIBC_LLVM_LIBC
++      _LIBCPP_HAS_MUSL_LIBC || defined(__OpenBSD__) || _LIBCPP_LIBC_LLVM_LIBC || defined(__KAOS__)
+ #    define _LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE
+ #  endif
+ 
+diff --git a/libcxx/include/__locale_dir/locale_base_api.h b/libcxx/include/__locale_dir/locale_base_api.h
+index f973d95..266a6be 100644
+--- a/libcxx/include/__locale_dir/locale_base_api.h
++++ b/libcxx/include/__locale_dir/locale_base_api.h
+@@ -120,7 +120,7 @@
+ #    include <__locale_dir/support/windows.h>
+ #  elif defined(__Fuchsia__)
+ #    include <__locale_dir/support/fuchsia.h>
+-#  elif _LIBCPP_LIBC_LLVM_LIBC
++#  elif _LIBCPP_LIBC_LLVM_LIBC || defined(__KAOS__)
+ #    include <__locale_dir/support/llvm_libc.h>
+ #  elif defined(__linux__)
+ #    include <__locale_dir/support/linux.h>
+diff --git a/libcxx/include/__locale_dir/support/llvm_libc.h b/libcxx/include/__locale_dir/support/llvm_libc.h
+index c494f07..24d9077 100644
+--- a/libcxx/include/__locale_dir/support/llvm_libc.h
++++ b/libcxx/include/__locale_dir/support/llvm_libc.h
+@@ -48,7 +48,13 @@ inline _LIBCPP_HIDE_FROM_ABI char* __setlocale(int __category, char const* __loc
+ 
+ inline _LIBCPP_HIDE_FROM_ABI __lconv_t* __localeconv(__locale_t&) { return std::localeconv(); }
+ 
+-inline _LIBCPP_HIDE_FROM_ABI const char* __get_locale_encoding(__locale_t) { return nullptr; }
++inline _LIBCPP_HIDE_FROM_ABI const char* __get_locale_encoding(__locale_t) {
++#  if defined(__KAOS__)
++  return "UTF-8"; // The system has one locale, C.UTF-8.
++#  else
++  return nullptr;
++#  endif
++}
+ #endif // _LIBCPP_BUILDING_LIBRARY
+ 
+ } // namespace __locale
+diff --git a/libcxx/src/include/config_elast.h b/libcxx/src/include/config_elast.h
+index daec242..dc56035 100644
+--- a/libcxx/src/include/config_elast.h
++++ b/libcxx/src/include/config_elast.h
+@@ -29,6 +29,8 @@
+ // No _LIBCPP_ELAST needed on NuttX
+ #elif defined(__Fuchsia__)
+ // No _LIBCPP_ELAST needed on Fuchsia
++#elif defined(__KAOS__)
++// No _LIBCPP_ELAST needed on KaOS
+ #elif defined(__wasi__)
+ // No _LIBCPP_ELAST needed on WASI
+ #elif defined(__EMSCRIPTEN__)
+diff --git a/libcxxabi/src/cxa_thread_atexit.cpp b/libcxxabi/src/cxa_thread_atexit.cpp
+index 402a52c..e078d54 100644
+--- a/libcxxabi/src/cxa_thread_atexit.cpp
++++ b/libcxxabi/src/cxa_thread_atexit.cpp
+@@ -106,7 +106,7 @@ namespace {
+ 
+ #endif // HAVE___CXA_THREAD_ATEXIT_IMPL
+ 
+-#if defined(__linux__) || defined(__Fuchsia__)
++#if defined(__linux__) || defined(__Fuchsia__) || defined(__KAOS__)
+ extern "C" {
+ 
+   _LIBCXXABI_FUNC_VIS int __cxa_thread_atexit(Dtor dtor, void* obj, void* dso_symbol) throw() {
+@@ -142,5 +142,5 @@ extern "C" {
+ #endif // HAVE___CXA_THREAD_ATEXIT_IMPL
+   }
+ } // extern "C"
+-#endif // defined(__linux__) || defined(__Fuchsia__)
++#endif // defined(__linux__) || defined(__Fuchsia__) || defined(__KAOS__)
+ } // namespace __cxxabiv1

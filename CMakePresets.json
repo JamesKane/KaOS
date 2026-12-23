@@ -30,14 +30,20 @@
     {
       "name": "qemu",
       "inherits": "base",
-      "displayName": "Everything: host, kernel (debug and release), P1 programs, images",
-      "cacheVariables": {"KAOS_SUBBUILDS": "host;kernel-rv64;user-p1;images"}
+      "displayName": "Everything: host, kernel (debug and release), sysroot, programs, images",
+      "cacheVariables": {"KAOS_SUBBUILDS": "host;kernel-rv64;user-p1;llvm-kaos;sysroot;system;images"}
     },
     {
       "name": "llvm-kaos",
       "inherits": "base",
       "displayName": "Clang and LLD for KaOS programs, into the toolchain cache",
       "cacheVariables": {"KAOS_SUBBUILDS": "llvm-kaos"}
+    },
+    {
+      "name": "sysroot",
+      "inherits": "base",
+      "displayName": "What KaOS programs are built with, and the programs",
+      "cacheVariables": {"KAOS_SUBBUILDS": "llvm-kaos;sysroot;system"}
     },
     {
       "name": "qemu-plic",
@@ -63,6 +69,7 @@
     {"name": "host-tsan", "configurePreset": "host-tsan"},
     {"name": "qemu", "configurePreset": "qemu"},
     {"name": "llvm-kaos", "configurePreset": "llvm-kaos"},
+    {"name": "sysroot", "configurePreset": "sysroot"},
     {"name": "qemu-plic", "configurePreset": "qemu-plic"},
     {"name": "qemu-aia", "configurePreset": "qemu-aia"},
     {"name": "release", "configurePreset": "release"}

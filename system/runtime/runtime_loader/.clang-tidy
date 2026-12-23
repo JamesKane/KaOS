@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Off in the loader, and why:
+#   bugprone-signed-bitwise  dlopen's flags are ints
+#   bugprone-multi-level-implicit-pointer-conversion  tables of modules are allocated and copied
+InheritParentConfig: true
+Checks: >-
+  -bugprone-signed-bitwise,
+  -bugprone-multi-level-implicit-pointer-conversion

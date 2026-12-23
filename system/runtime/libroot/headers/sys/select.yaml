@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What <sys/select.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in.
+functions:
+  - {name: pselect, standards: [posix], return_type: int, arguments: [{type: int}, {type: 'fd_set *__restrict'}, {type: 'fd_set *__restrict'}, {type: 'fd_set *__restrict'}, {type: 'const struct timespec *__restrict'}, {type: 'const sigset_t *__restrict'}]}

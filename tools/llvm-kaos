@@ -8,7 +8,9 @@
 #   llvm-kaos build           build it unless the cache has it; print where it is
 #   llvm-kaos path            print where it is; exit 1 if it is not built
 #   llvm-kaos check           the whole series applies to KAOS_LLVM_SRC, which is only read
-#   llvm-kaos source <dir>    a patched copy of the source in a new directory, for the runtimes
+#   llvm-kaos where           the same without asking whether it is built
+#   llvm-kaos source <dir>    a patched copy of the runtimes' source, for the sysroot; it is made
+#                             again when a patch to them has changed
 #
 # KAOS_LLVM_SRC (or --src) is a checkout of `llvm-tag`. It is never changed: a build works on a
 # copy. KAOS_LLVM_ROOT (default /usr) has the compiler that builds it. KAOS_TOOLCHAIN_CACHE is the
@@ -36,6 +38,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PATCHES = ROOT / "third_party" / "llvm-patches"
 COMPILER_DIRS = ("cmake", "llvm", "clang", "lld", "third-party")
+# What a build of the runtimes reads.
+RUNTIME_DIRS = ("cmake", "runtimes", "libc", "libcxx", "libcxxabi", "libunwind", "compiler-rt",
+                "llvm/cmake", "llvm/utils/lit", "llvm/utils/llvm-lit")
+SOURCE_STAMP = ".kaos-source"
 
 TOOLS = ["clang", "clang-resource-headers", "lld", "llvm-ar", "llvm-ranlib", "llvm-nm",
          "llvm-objcopy", "llvm-strip", "llvm-objdump", "llvm-readobj",
@@ -170,6 +176,35 @@ def patched_copy(src, to):
         raise Failed(f"the series passed its check and then did not apply to {to}: {why}")
 
 
+def runtimes_copy(src, to):
+    """The runtimes with their patches. Files keep the pinned tree's times, so that a new copy costs
+    a build only what the patches touch."""
+    patches = [p for p in series(PATCHES) if not touches_compiler(p)]
+    h = hashlib.sha256(pins()["llvm-tag"].strip().encode())
+    for p in patches:
+        h.update(hashlib.sha256(p.read_bytes()).digest())
+    stamp = f"{h.hexdigest()}\n"
+    if to.exists():
+        if not (to / SOURCE_STAMP).exists():
+            raise Failed(f"{to} exists and is not a copy of mine")
+        if (to / SOURCE_STAMP).read_text() == stamp:
+            return
+    check_series(src, series(PATCHES))
+    new = to.with_name(to.name + ".new")
+    if new.exists():
+        shutil.rmtree(new)
+    for d in RUNTIME_DIRS:
+        (new / d).parent.mkdir(parents=True, exist_ok=True)
+        run(["cp", "-a", "--reflink=auto", src / d, new / d])
+    ok, why = git_apply(new, patches)
+    if not ok:
+        raise Failed(f"the series passed its check and then did not apply to {new}: {why}")
+    (new / SOURCE_STAMP).write_text(stamp)
+    if to.exists():
+        shutil.rmtree(to)
+    new.rename(to)
+
+
 def cache_dir():
     return Path(os.environ.get("KAOS_TOOLCHAIN_CACHE") or Path.home() / ".cache/kaos/toolchain")
 
@@ -216,7 +251,7 @@ def build(a):
 
 def main():
     ap = argparse.ArgumentParser(prog="llvm-kaos")
-    ap.add_argument("command", choices=("build", "path", "check", "source"))
+    ap.add_argument("command", choices=("build", "path", "where", "check", "source"))
     ap.add_argument("dir", nargs="?", type=Path)
     ap.add_argument("--src", help="the LLVM checkout; default KAOS_LLVM_SRC")
     ap.add_argument("--patches", type=Path, default=PATCHES,
@@ -230,14 +265,16 @@ def main():
             if not (to / "ok").exists():
                 raise Failed("not built; run `tools/llvm-kaos build`")
             print(to)
+        elif a.command == "where":
+            print(cache_dir() / key())
         elif a.command == "check":
             patches = series(a.patches.resolve())
             check_series(source_dir(a), patches)
             print(f"llvm-kaos: {len(patches)} patches apply to {pins()['llvm-tag'].strip()}")
         else:
-            if a.dir is None or a.dir.exists():
-                raise Failed("source needs a directory that does not exist yet")
-            patched_copy(source_dir(a), a.dir.resolve())
+            if a.dir is None:
+                raise Failed("source needs a directory")
+            runtimes_copy(source_dir(a), a.dir.resolve())
     except Failed as e:
         print(f"llvm-kaos: {e}", file=sys.stderr)
         return 1

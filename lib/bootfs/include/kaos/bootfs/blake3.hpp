@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// BLAKE3-256, the plain hash (LLD-01.7 §4.6, §4.8), written from the BLAKE3 paper's §2: chunks of
-// 1024 bytes, a stack of subtree values, one word at a time. The kernel never computes it.
+// BLAKE3-256, the plain hash (LLD-01.7 §4.6, §4.8) and the keyed one (LLD-03.1 §4.4), written from
+// the BLAKE3 paper's §2: chunks of 1024 bytes, a stack of subtree values, one word at a time. The
+// kernel never computes it.
 #pragma once
 
 #include "xxh64.hpp"
@@ -13,6 +14,18 @@ class Blake3
 {
   public:
 	static constexpr u32 kOut = 32;
+
+	constexpr Blake3() = default;
+	// The keyed hash (the paper's §2.3): another function for each key.
+	constexpr explicit Blake3(const u8 (&key)[kOut]) : mode_(kKeyed)
+	{
+		for (u32 i = 0; i < 8; i++) {
+			key_[i] = u32{key[std::size_t{4} * i]} | u32{key[std::size_t{4} * i + 1]} << 8 |
+			          u32{key[std::size_t{4} * i + 2]} << 16 |
+			          u32{key[std::size_t{4} * i + 3]} << 24;
+		}
+		copy(cv_, key_);
+	}
 
 	constexpr void update(std::span<const u8> d)
 	{
@@ -46,10 +59,10 @@ class Blake3
 			u32 out[16]{};
 			compress_words(cv, block, counter, len, flags, out);
 			parent(stack_[i], out, block);
-			copy(cv, kIv);
+			copy(cv, key_);
 			counter = 0;
 			len = kBlock;
-			flags = kParent;
+			flags = kParent | mode_;
 		}
 		u32 out[16]{};
 		compress_words(cv, block, 0, len, flags | kRoot, out);
@@ -65,6 +78,7 @@ class Blake3
 	static constexpr u32 kChunkEnd = 2;
 	static constexpr u32 kParent = 4;
 	static constexpr u32 kRoot = 8;
+	static constexpr u32 kKeyed = 16;
 	static constexpr u32 kIv[8] = {0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
 	                               0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19};
 
@@ -143,7 +157,7 @@ class Blake3
 		compress_words(cv, w, counter, len, flags, out);
 	}
 
-	constexpr u32 start() const { return blocks_ == 0 ? kChunkStart : 0; }
+	constexpr u32 start() const { return mode_ | (blocks_ == 0 ? kChunkStart : 0); }
 	constexpr void clear_block()
 	{
 		for (u8& b : block_) {
@@ -162,14 +176,16 @@ class Blake3
 		for (u64 n = chunk_; (n & 1) == 0; n >>= 1) {
 			u32 block[16]{};
 			parent(stack_[--depth_], out, block);
-			compress_words(kIv, block, 0, kBlock, kParent, out);
+			compress_words(key_, block, 0, kBlock, kParent | mode_, out);
 		}
 		copy(stack_[depth_++], out);
-		copy(cv_, kIv);
+		copy(cv_, key_);
 		blocks_ = 0;
 		clear_block();
 	}
 
+	u32 mode_ = 0;
+	u32 key_[8] = {kIv[0], kIv[1], kIv[2], kIv[3], kIv[4], kIv[5], kIv[6], kIv[7]};
 	u32 cv_[8] = {kIv[0], kIv[1], kIv[2], kIv[3], kIv[4], kIv[5], kIv[6], kIv[7]};
 	u8 block_[kBlock]{};
 	u32 block_len_ = 0;

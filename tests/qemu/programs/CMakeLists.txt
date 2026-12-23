@@ -33,6 +33,20 @@ target_link_libraries(ipc31 PRIVATE p1_rt)
 target_link_options(ipc31 PRIVATE -Wl,--no-undefined -Wl,-z,separate-code -Wl,-z,norelro)
 set_target_properties(ipc31 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/files)
 
+# The launcher of programs that have a libroot (LLD-03.1 §4.1), with the libraries `init` will use.
+add_executable(launcher start.S launcher.cpp
+  ${KAOS_SRC}/lib/elf/src/elf.cpp
+  ${KAOS_SRC}/system/libs/imageload/src/boot.cpp
+  ${KAOS_SRC}/system/libs/imageload/src/error_text.cpp
+  ${KAOS_SRC}/system/libs/launch/src/launch.cpp
+  ${KAOS_SRC}/system/runtime/startup/src/startup.cpp)
+target_include_directories(launcher PRIVATE ${KAOS_SRC}/lib/elf/include
+  ${KAOS_SRC}/system/libs/imageload/include ${KAOS_SRC}/system/libs/launch/include
+  ${KAOS_SRC}/system/runtime/startup/include)
+target_link_libraries(launcher PRIVATE p1_rt)
+target_link_options(launcher PRIVATE -Wl,--no-undefined -Wl,-z,separate-code -Wl,-z,norelro)
+set_target_properties(launcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/files)
+
 # The litmus runner (LLD-01.3 §8.2), its code made from tests/litmus/*.litmus; and its control, the
 # same without a fence.
 file(GLOB litmus CONFIGURE_DEPENDS ${KAOS_SRC}/tests/litmus/*.litmus)

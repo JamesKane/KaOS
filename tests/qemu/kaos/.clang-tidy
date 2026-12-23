@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Off in the programs that try the C library, and why:
+#   bugprone-signed-bitwise  POSIX's flags are ints
+#   concurrency-mt-unsafe  the functions it names are what these programs call on purpose
+#   bugprone-exception-escape, bugprone-throwing-static-initialization  an exception that gets out
+#       ends the program, and the test fails
+#   performance-inefficient-vector-operation  a few threads
+InheritParentConfig: true
+Checks: >-
+  -bugprone-signed-bitwise,
+  -concurrency-mt-unsafe,
+  -bugprone-exception-escape,
+  -bugprone-throwing-static-initialization,
+  -performance-inefficient-vector-operation

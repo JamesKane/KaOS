@@ -13,7 +13,7 @@
 #   4. each object of a cross sub-build is compiled under its regime's toolchain: the kernel's
 #      (kernel-rv64) K or K-core with -ffreestanding -fno-exceptions -fno-rtti, the P1 user
 #      programs' (user-p1) S, or the K code of lib/ and kernel/core/libc they share with the
-#      kernel, with -ffreestanding.
+#      kernel, with -ffreestanding; the sysroot's and KaOS's programs' (system) the same two.
 # Rule 5, the header probe, is check-header-probe.
 #
 #   check-regimes [--root <dir>] [--compile-commands <sub-build>=<compile_commands.json>]...
@@ -210,7 +210,8 @@ def main():
 
     # Rule 4: the cross sub-builds' compile commands.
     want = {"kernel-rv64": (KERNEL_REGIMES, ["-ffreestanding", "-fno-exceptions", "-fno-rtti"]),
-            "user-p1": ({"S"}, ["-ffreestanding"])}
+            "user-p1": ({"S"}, ["-ffreestanding"]),
+            "sysroot": ({"S"}, []), "system": ({"S"}, [])}
     for spec in args.compile_commands:
         build, _, path = spec.partition("=")
         if build not in want:
@@ -228,11 +229,11 @@ def main():
                 srel = src.relative_to(root).as_posix()
             except ValueError:
                 continue
-            if srel.startswith(EXCLUDED):
-                continue   # the checks' own fixtures, built under the kernel's flags on purpose
+            if srel.startswith(EXCLUDED) or srel.startswith("build/"):
+                continue   # LLVM's sources, patched; and the checks' own fixtures, built under the kernel's flags on purpose
             r, _, _ = t.regime(src.parent)
             argv = e.get("arguments") or shlex.split(e["command"])
-            shared = build == "user-p1" and r in KERNEL_REGIMES and srel.startswith(("lib/", "kernel/core/libc/"))
+            shared = build != "kernel-rv64" and r in KERNEL_REGIMES and srel.startswith(("lib/", "kernel/core/libc/"))
             if r not in regimes and not shared:
                 t.bad.append(f"{srel}:1: rule 4: regime {r} compiled in {build}, which builds {sorted(regimes)}")
             # -fno-exceptions and -fno-rtti are C++'s; assembly takes none of these

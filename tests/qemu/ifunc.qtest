@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# A function chosen by its resolver (LLD-10.5 §8), on machines with vector instructions.
+# The control: a loader that runs resolvers before the image's other relocations.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/ifunc.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^ifunc: vector=yes selftest=ok$
+expect    ^launcher: ifunc ended 0$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   early bootfs tests/qemu/manifests/ifunc-early.manifest because ^launcher: ifunc ended [1-9]

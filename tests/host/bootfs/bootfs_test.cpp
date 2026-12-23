@@ -203,6 +203,20 @@ KTEST_CASE(hash, blake3_vectors)
 	}
 }
 
+KTEST_CASE(hash, blake3_keyed)
+{
+	const std::vector<u8> all = pattern(102400);
+	u8 key[Blake3::kOut];
+	std::memcpy(key, kaos::test::kBlake3Key, sizeof key);
+	for (const auto& v : kaos::test::kBlake3Keyed) {
+		Blake3 b(key);
+		b.update(Bytes(all).first(v.size));
+		u8 out[Blake3::kOut];
+		b.finish(out);
+		CHECK(hex(out) == v.hex);
+	}
+}
+
 KTEST_CASE(image, read_back)
 {
 	const std::vector<u8> image = good_image();

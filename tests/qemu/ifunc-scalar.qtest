@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# A function chosen by its resolver (LLD-10.5 §8), on machines without vector instructions.
+configs   virt-noext-4
+kernel    debug
+bootfs    tests/qemu/manifests/ifunc.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^ifunc: vector=no selftest=ok$
+expect    ^launcher: ifunc ended 0$
+forbid    ^PANIC
+forbid    selftest=FAIL

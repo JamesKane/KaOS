@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Code of others in this tree, and its licences (KD-17, HLD-12 §4.4). A line with `from` begins a
+# source: name, version, URL. Each line after it is a file: its path here, its path there, its SPDX
+# licence. Files under third_party/ are named by their directory. check-spdx reads this list.
+#
+# Every licence here is permissive. SunPro is Sun's notice in fdlibm; the files in the public domain
+# are the time zone code's; `BSD-4-Clause` is one file of the University of California, which took
+# the clause on advertising back for all its files on 22 July 1999.
+
+from LLVM 23.1.8 https://github.com/llvm/llvm-project
+third_party/llvm-patches/ | - | Apache-2.0 WITH LLVM-exception
+
+from FreeBSD 70cd2e11da59b76fa00b300de584508a35f671d7 https://github.com/freebsd/freebsd-src
+system/runtime/libroot/freebsd/gen/fnmatch.c | lib/libc/gen/fnmatch.c | BSD-3-Clause
+system/runtime/libroot/freebsd/gen/fts.c | lib/libc/gen/fts.c | BSD-3-Clause
+system/runtime/libroot/freebsd/gen/ftw.c | lib/libc/gen/ftw.c | ISC
+system/runtime/libroot/freebsd/gen/glob.c | lib/libc/gen/glob.c | BSD-3-Clause
+system/runtime/libroot/freebsd/gen/nftw.c | lib/libc/gen/nftw.c | ISC
+system/runtime/libroot/freebsd/gen/setmode.c | lib/libc/gen/setmode.c | BSD-3-Clause
+system/runtime/libroot/freebsd/gen/strmode.c | lib/libc/string/strmode.c | BSD-3-Clause
+system/runtime/libroot/freebsd/msun/bsdsrc/b_exp.c | lib/msun/bsdsrc/b_exp.c | BSD-3-Clause
+system/runtime/libroot/freebsd/msun/bsdsrc/b_log.c | lib/msun/bsdsrc/b_log.c | BSD-3-Clause
+system/runtime/libroot/freebsd/msun/bsdsrc/b_tgamma.c | lib/msun/bsdsrc/b_tgamma.c | BSD-3-Clause
+system/runtime/libroot/freebsd/msun/bsdsrc/mathimpl.h | lib/msun/bsdsrc/mathimpl.h | BSD-4-Clause
+system/runtime/libroot/freebsd/msun/ld128/b_tgammal.c | lib/msun/ld128/b_tgammal.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/ld128/e_lgammal_r.c | lib/msun/ld128/e_lgammal_r.c | SunPro
+system/runtime/libroot/freebsd/msun/ld128/e_powl.c | lib/msun/ld128/e_powl.c | SunPro AND ISC
+system/runtime/libroot/freebsd/msun/ld128/e_rem_pio2l.h | lib/msun/ld128/e_rem_pio2l.h | SunPro
+system/runtime/libroot/freebsd/msun/ld128/invtrig.c | lib/msun/ld128/invtrig.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/ld128/invtrig.h | lib/msun/ld128/invtrig.h | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/ld128/k_cosl.c | lib/msun/ld128/k_cosl.c | SunPro
+system/runtime/libroot/freebsd/msun/ld128/k_expl.h | lib/msun/ld128/k_expl.h | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/ld128/k_sinl.c | lib/msun/ld128/k_sinl.c | SunPro
+system/runtime/libroot/freebsd/msun/ld128/k_tanl.c | lib/msun/ld128/k_tanl.c | SunPro
+system/runtime/libroot/freebsd/msun/ld128/s_erfl.c | lib/msun/ld128/s_erfl.c | SunPro
+system/runtime/libroot/freebsd/msun/ld128/s_exp2l.c | lib/msun/ld128/s_exp2l.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/ld128/s_expl.c | lib/msun/ld128/s_expl.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/ld128/s_logl.c | lib/msun/ld128/s_logl.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/ld128/tgamma128.c | contrib/arm-optimized-routines/math/tgamma128.c | MIT OR Apache-2.0 WITH LLVM-exception
+system/runtime/libroot/freebsd/msun/ld128/tgamma128.h | contrib/arm-optimized-routines/math/tgamma128.h | MIT OR Apache-2.0 WITH LLVM-exception
+system/runtime/libroot/freebsd/msun/src/_fpmath.h | lib/libc/riscv/_fpmath.h | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/src/e_acosh.c | lib/msun/src/e_acosh.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_acoshl.c | lib/msun/src/e_acoshl.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_acosl.c | lib/msun/src/e_acosl.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_asinl.c | lib/msun/src/e_asinl.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_atanh.c | lib/msun/src/e_atanh.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_atanhl.c | lib/msun/src/e_atanhl.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_cosh.c | lib/msun/src/e_cosh.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_coshl.c | lib/msun/src/e_coshl.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_hypotl.c | lib/msun/src/e_hypotl.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_lgamma.c | lib/msun/src/e_lgamma.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_lgamma_r.c | lib/msun/src/e_lgamma_r.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_lgammaf.c | lib/msun/src/e_lgammaf.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_lgammaf_r.c | lib/msun/src/e_lgammaf_r.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_lgammal.c | lib/msun/src/e_lgammal.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_sinh.c | lib/msun/src/e_sinh.c | SunPro
+system/runtime/libroot/freebsd/msun/src/e_sinhl.c | lib/msun/src/e_sinhl.c | SunPro
+system/runtime/libroot/freebsd/msun/src/fpmath.h | lib/libc/include/fpmath.h | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/src/k_cos.c | lib/msun/src/k_cos.c | SunPro
+system/runtime/libroot/freebsd/msun/src/k_cosf.c | lib/msun/src/k_cosf.c | SunPro
+system/runtime/libroot/freebsd/msun/src/k_cospi.h | lib/msun/src/k_cospi.h | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/src/k_exp.c | lib/msun/src/k_exp.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/src/k_rem_pio2.c | lib/msun/src/k_rem_pio2.c | SunPro
+system/runtime/libroot/freebsd/msun/src/k_sin.c | lib/msun/src/k_sin.c | SunPro
+system/runtime/libroot/freebsd/msun/src/k_sinf.c | lib/msun/src/k_sinf.c | SunPro
+system/runtime/libroot/freebsd/msun/src/k_sinpi.h | lib/msun/src/k_sinpi.h | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/src/math_private.h | lib/msun/src/math_private.h | SunPro
+system/runtime/libroot/freebsd/msun/src/s_asinh.c | lib/msun/src/s_asinh.c | SunPro
+system/runtime/libroot/freebsd/msun/src/s_asinhl.c | lib/msun/src/s_asinhl.c | SunPro
+system/runtime/libroot/freebsd/msun/src/s_atanl.c | lib/msun/src/s_atanl.c | SunPro
+system/runtime/libroot/freebsd/msun/src/s_cbrtl.c | lib/msun/src/s_cbrtl.c | SunPro
+system/runtime/libroot/freebsd/msun/src/s_cosl.c | lib/msun/src/s_cosl.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/src/s_cospi.c | lib/msun/src/s_cospi.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/src/s_erf.c | lib/msun/src/s_erf.c | SunPro
+system/runtime/libroot/freebsd/msun/src/s_erff.c | lib/msun/src/s_erff.c | SunPro
+system/runtime/libroot/freebsd/msun/src/s_fmal.c | lib/msun/src/s_fmal.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/src/s_signgam.c | lib/msun/src/s_signgam.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/src/s_sinl.c | lib/msun/src/s_sinl.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/src/s_sinpi.c | lib/msun/src/s_sinpi.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/src/s_tanh.c | lib/msun/src/s_tanh.c | SunPro
+system/runtime/libroot/freebsd/msun/src/s_tanhl.c | lib/msun/src/s_tanhl.c | SunPro
+system/runtime/libroot/freebsd/msun/src/s_tanl.c | lib/msun/src/s_tanl.c | BSD-2-Clause
+system/runtime/libroot/freebsd/msun/src/s_tgammaf.c | lib/msun/src/s_tgammaf.c | BSD-2-Clause
+system/runtime/libroot/freebsd/regex/cname.h | lib/libc/regex/cname.h | BSD-3-Clause
+system/runtime/libroot/freebsd/regex/engine.c | lib/libc/regex/engine.c | BSD-3-Clause
+system/runtime/libroot/freebsd/regex/regcomp.c | lib/libc/regex/regcomp.c | BSD-3-Clause
+system/runtime/libroot/freebsd/regex/regerror.c | lib/libc/regex/regerror.c | BSD-3-Clause
+system/runtime/libroot/freebsd/regex/regex2.h | lib/libc/regex/regex2.h | BSD-3-Clause
+system/runtime/libroot/freebsd/regex/regexec.c | lib/libc/regex/regexec.c | BSD-3-Clause
+system/runtime/libroot/freebsd/regex/regfree.c | lib/libc/regex/regfree.c | BSD-3-Clause
+system/runtime/libroot/freebsd/regex/utils.h | lib/libc/regex/utils.h | BSD-3-Clause
+system/runtime/libroot/freebsd/stdlib/getopt_long.c | lib/libc/stdlib/getopt_long.c | ISC AND BSD-2-Clause
+system/runtime/libroot/freebsd/stdtime/strptime.c | lib/libc/stdtime/strptime.c | BSD-2-Clause
+system/runtime/libroot/freebsd/stdtime/timelocal.h | lib/libc/stdtime/timelocal.h | BSD-2-Clause
+system/runtime/libroot/freebsd/tzcode/asctime.c | contrib/tzcode/asctime.c | LicenseRef-Public-Domain
+system/runtime/libroot/freebsd/tzcode/localtime.c | contrib/tzcode/localtime.c | LicenseRef-Public-Domain
+system/runtime/libroot/freebsd/tzcode/private.h | contrib/tzcode/private.h | LicenseRef-Public-Domain
+system/runtime/libroot/freebsd/tzcode/tzconfig.h | contrib/tzcode/tzconfig.h | BSD-2-Clause
+system/runtime/libroot/freebsd/tzcode/tzdir.h | contrib/tzcode/tzdir.h | LicenseRef-Public-Domain
+system/runtime/libroot/freebsd/tzcode/tzfile.h | contrib/tzcode/tzfile.h | LicenseRef-Public-Domain
+system/runtime/libroot/include/fnmatch.h | include/fnmatch.h | BSD-3-Clause
+system/runtime/libroot/include/fts.h | include/fts.h | BSD-3-Clause
+system/runtime/libroot/include/ftw.h | include/ftw.h | ISC
+system/runtime/libroot/include/getopt.h | include/getopt.h | BSD-2-Clause
+system/runtime/libroot/include/glob.h | include/glob.h | BSD-3-Clause
+system/runtime/libroot/include/regex.h | include/regex.h | BSD-3-Clause

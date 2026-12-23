@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What <signal.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in.
+functions:
+  - {name: killpg, standards: [posix], return_type: int, arguments: [{type: pid_t}, {type: int}]}
+  - {name: pthread_kill, standards: [posix], return_type: int, arguments: [{type: pthread_t}, {type: int}]}
+  - {name: sigismember, standards: [posix], return_type: int, arguments: [{type: 'const sigset_t *'}, {type: int}]}
+  - {name: sigpending, standards: [posix], return_type: int, arguments: [{type: 'sigset_t *'}]}
+  - {name: sigsuspend, standards: [posix], return_type: int, arguments: [{type: 'const sigset_t *'}]}
+  - {name: sigtimedwait, standards: [posix], return_type: int, arguments: [{type: 'const sigset_t *__restrict'}, {type: 'siginfo_t *__restrict'}, {type: 'const struct timespec *__restrict'}]}
+  - {name: sigwait, standards: [posix], return_type: int, arguments: [{type: 'const sigset_t *__restrict'}, {type: 'int *__restrict'}]}
+  - {name: sigwaitinfo, standards: [posix], return_type: int, arguments: [{type: 'const sigset_t *__restrict'}, {type: 'siginfo_t *__restrict'}]}

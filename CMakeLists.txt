@@ -7,6 +7,9 @@
 #   kernel-cxx-headers  the kernel's freestanding libc++ headers (§4.3)
 #   kernel-rv64         the kernel images, debug and release (toolchain-rv64-kernel)
 #   user-p1             P1's test programs (toolchain-rv64-p1user)
+#   llvm-kaos           Clang and LLD for KaOS programs, in a cache outside the tree (LLD-10.5 §4.1)
+#   sysroot             what KaOS programs link with: libroot, the loader, libc++ (toolchain-rv64-kaos)
+#   system              programs for KaOS itself (toolchain-rv64-kaos)
 #   images              bootfs images for the QEMU tests
 # KAOS_SUBBUILDS (set by each preset) names the sub-builds to drive. One `ctest` at the top runs
 # every sub-build's tests.
@@ -16,7 +19,7 @@ project(KaOS LANGUAGES NONE)
 set(KAOS_LLVM_ROOT "/usr" CACHE PATH "Root of the pinned LLVM install (tools/versions.txt)")
 set(KAOS_LLVM_SRC "$ENV{KAOS_LLVM_SRC}" CACHE PATH "LLVM source at the pinned tag, for the kernel's C++ headers")
 set(KAOS_HOST_SANITIZE "" CACHE STRING "Sanitizers for the host sub-build: address;undefined, or thread")
-set(KAOS_SUBBUILDS "host;kernel-rv64;user-p1;images" CACHE STRING "The sub-builds this tree drives")
+set(KAOS_SUBBUILDS "host;kernel-rv64;user-p1;llvm-kaos;sysroot;system;images" CACHE STRING "The sub-builds this tree drives")
 
 include(cmake/KaosCommon.cmake)
 kaos_check_versions()
@@ -76,6 +79,12 @@ if("user-p1" IN_LIST KAOS_SUBBUILDS)
   list(APPEND regime_cc --compile-commands user-p1=${CMAKE_BINARY_DIR}/user-p1/compile_commands.json)
   list(APPEND tidy_cc ${CMAKE_BINARY_DIR}/user-p1)
 endif()
+foreach(sub sysroot system)
+  if("${sub}" IN_LIST KAOS_SUBBUILDS)
+    list(APPEND regime_cc --compile-commands ${sub}=${CMAKE_BINARY_DIR}/${sub}/compile_commands.json)
+    list(APPEND tidy_cc ${CMAKE_BINARY_DIR}/${sub})
+  endif()
+endforeach()
 kaos_add_check(check-regimes
   COMMAND ${Python3_EXECUTABLE} ${check_dir}/check-regimes ${regime_cc}
   CONTROL ${Python3_EXECUTABLE} ${check_dir}/check-regimes --root ${CMAKE_SOURCE_DIR}/tools/fixtures/check-regimes
@@ -147,7 +156,7 @@ if("host" IN_LIST KAOS_SUBBUILDS)
   kaos_subbuild(host TOOLCHAIN toolchain-host.cmake ARGS -DKAOS_HOST_SANITIZE=${sanitize})
   set(host_dep host)
 endif()
-if("kernel-rv64" IN_LIST KAOS_SUBBUILDS OR "user-p1" IN_LIST KAOS_SUBBUILDS)
+if("kernel-rv64" IN_LIST KAOS_SUBBUILDS OR "user-p1" IN_LIST KAOS_SUBBUILDS OR "sysroot" IN_LIST KAOS_SUBBUILDS)
   include(cmake/kernel-cxx-headers.cmake)
 endif()
 if("kernel-rv64" IN_LIST KAOS_SUBBUILDS)
@@ -160,12 +169,36 @@ if("user-p1" IN_LIST KAOS_SUBBUILDS)
     DEPENDS kernel-cxx-headers ARGS -DKERNEL_CXX_HEADERS=${KERNEL_CXX_HEADERS})
   set(user_dep user-p1)
 endif()
+if("sysroot" IN_LIST KAOS_SUBBUILDS)
+  # Where llvm-kaos puts the compiler of the present patches. Another one than last time makes
+  # everything built with the old one void.
+  set(KAOS_SYSROOT ${CMAKE_BINARY_DIR}/sysroot/root)
+  file(GLOB llvm_patches CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/third_party/llvm-patches/*)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${llvm_patches} ${CMAKE_SOURCE_DIR}/tools/llvm-kaos)
+  execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/llvm-kaos where
+    OUTPUT_VARIABLE KAOS_TOOLCHAIN OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+  if(NOT "${KAOS_TOOLCHAIN_USED}" STREQUAL "${KAOS_TOOLCHAIN}")
+    file(REMOVE_RECURSE ${CMAKE_BINARY_DIR}/sysroot ${CMAKE_BINARY_DIR}/system
+      ${CMAKE_BINARY_DIR}/sysroot-prefix ${CMAKE_BINARY_DIR}/system-prefix)
+    set(KAOS_TOOLCHAIN_USED ${KAOS_TOOLCHAIN} CACHE INTERNAL "the toolchain that sysroot and system were built with")
+  endif()
+  if("llvm-kaos" IN_LIST KAOS_SUBBUILDS)
+    set(llvm_dep llvm-kaos)
+  endif()
+  set(kaos_args -DKAOS_TOOLCHAIN=${KAOS_TOOLCHAIN} -DKAOS_SYSROOT=${KAOS_SYSROOT}
+    -DKAOS_LLVM_SRC=${KAOS_LLVM_SRC} -DKERNEL_CXX_HEADERS=${KERNEL_CXX_HEADERS})
+  kaos_subbuild(sysroot TOOLCHAIN toolchain-rv64-kaos.cmake DEPENDS kernel-cxx-headers ${llvm_dep} ARGS ${kaos_args})
+  if("system" IN_LIST KAOS_SUBBUILDS)
+    kaos_subbuild(system TOOLCHAIN toolchain-rv64-kaos.cmake DEPENDS sysroot ARGS ${kaos_args})
+    set(system_dep system)
+  endif()
+endif()
 if("images" IN_LIST KAOS_SUBBUILDS)
   ExternalProject_Add(images
     SOURCE_DIR ${CMAKE_SOURCE_DIR}/cmake/sub/images
     BINARY_DIR ${CMAKE_BINARY_DIR}/images
     CMAKE_ARGS ${KAOS_SUB_ARGS} -DKAOS_BUILD_ROOT=${CMAKE_BINARY_DIR}
-    DEPENDS ${host_dep} ${kernel_dep} ${user_dep}
+    DEPENDS ${host_dep} ${kernel_dep} ${user_dep} ${system_dep}
     BUILD_ALWAYS ON
     INSTALL_COMMAND "")
   string(APPEND subtests

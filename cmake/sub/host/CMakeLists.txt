@@ -755,5 +755,138 @@ foreach(c "recolour;KAOS_RB_FLAW_NO_RECOLOUR;rbtree;reference;reference FAIL .*d
   set_tests_properties(sched_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
+# ---- P2.toolchain: images and their loader (LLD-10.5 §4.5, §8) ----
+# The image under test is made by the pinned Clang and LLD, as KaOS programs are.
+set(elf_dir ${CMAKE_BINARY_DIR}/elf)
+file(MAKE_DIRECTORY ${elf_dir})
+set(elf_src ${S}/tests/host/elf)
+set(elf_link ${KAOS_LLVM_ROOT}/bin/ld.lld -shared --hash-style=gnu --pack-dyn-relocs=relr -z relro -z now
+  -z separate-code -z max-page-size=4096)
+foreach(name IN ITEMS other sample)
+  set(needs $<$<STREQUAL:${name},sample>:${elf_dir}/libother.so>)
+  add_custom_command(OUTPUT ${elf_dir}/lib${name}.so
+    COMMAND ${CMAKE_C_COMPILER} --target=riscv64-unknown-elf -march=rv64gc_zba_zbb -mabi=lp64d -fPIC
+            -c ${elf_src}/${name}.S -o ${elf_dir}/${name}.o
+    COMMAND ${elf_link} --version-script=${elf_src}/${name}.map -soname lib${name}.so.1 ${elf_dir}/${name}.o
+            ${needs} -o ${elf_dir}/lib${name}.so
+    DEPENDS ${elf_src}/${name}.S ${elf_src}/${name}.map ${needs} VERBATIM COMMAND_EXPAND_LISTS)
+endforeach()
+add_custom_target(elf_sample ALL DEPENDS ${elf_dir}/libsample.so)
+add_library(kaos_elf STATIC ${S}/lib/elf/src/elf.cpp)
+target_include_directories(kaos_elf PUBLIC ${S}/lib/elf/include)
+kaos_add_ktest(elf_test SOURCES ${elf_src}/elf_test.cpp LIBS kaos_elf LABELS h1)
+target_compile_definitions(elf_test PRIVATE KAOS_ELF_SAMPLE="${elf_dir}/libsample.so")
+add_dependencies(elf_test elf_sample)
+
+if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
+  foreach(variant elf_fuzz elf_fuzz_flaw)
+    add_executable(${variant} ${elf_src}/elf_fuzz.cpp ${S}/lib/elf/src/elf.cpp)
+    target_include_directories(${variant} PRIVATE ${S}/lib/elf/include)
+    target_compile_options(${variant} PRIVATE ${fuzz_flags})
+    target_link_options(${variant} PRIVATE ${fuzz_flags})
+  endforeach()
+  target_compile_definitions(elf_fuzz_flaw PRIVATE KAOS_ELF_FLAW_NO_SYMTAB_BOUND=1)
+  set(elf_seed ${CMAKE_BINARY_DIR}/fuzz/elf-seed)
+  file(MAKE_DIRECTORY ${elf_seed})
+  add_custom_command(OUTPUT ${elf_seed}/libsample.so ${elf_seed}/libother.so
+    COMMAND ${KAOS_LLVM_ROOT}/bin/llvm-objcopy --strip-sections ${elf_dir}/libsample.so ${elf_seed}/libsample.so
+    COMMAND ${KAOS_LLVM_ROOT}/bin/llvm-objcopy --strip-sections ${elf_dir}/libother.so ${elf_seed}/libother.so
+    DEPENDS elf_sample ${elf_dir}/libsample.so)
+  add_custom_target(elf_seed ALL DEPENDS ${elf_seed}/libsample.so)
+  foreach(t smoke full control)
+    set(corpus ${CMAKE_BINARY_DIR}/fuzz/elf-${t})
+    file(MAKE_DIRECTORY ${corpus})
+    set(exe elf_fuzz)
+    set(runs 200000)
+    set(cap "")
+    if(t STREQUAL "full")
+      set(runs 10000000)
+      set(cap -max_total_time=120)
+    elseif(t STREQUAL "control")
+      set(exe elf_fuzz_flaw)
+      set(runs 10000000)  # it stops at the fault
+      set(cap -max_total_time=60)
+    endif()
+    add_test(NAME elf_fuzz.${t}
+      COMMAND ${fuzz_launch} $<TARGET_FILE:${exe}> ${fuzz_args} ${cap} -runs=${runs} -seed=1
+              -artifact_prefix=${corpus}/ ${corpus} ${elf_seed})
+  endforeach()
+  set_tests_properties(elf_fuzz.smoke PROPERTIES LABELS "fuzz;h1")
+  set_tests_properties(elf_fuzz.full PROPERTIES LABELS "fuzz-full" RESOURCE_LOCK kaos_model_full)
+  set_tests_properties(elf_fuzz.control PROPERTIES LABELS "fuzz;h1"
+    PASS_REGULAR_EXPRESSION "ERROR: AddressSanitizer")
+endif()
+
+# The startup block (LLD-03.1 §8).
+add_library(kaos_startup STATIC ${S}/system/runtime/startup/src/startup.cpp)
+target_include_directories(kaos_startup PUBLIC ${S}/system/runtime/startup/include ${S}/lib/bootfs/include)
+target_link_libraries(kaos_startup PUBLIC kaos_abi)
+kaos_add_ktest(startup_test SOURCES ${S}/tests/host/startup/startup_test.cpp LIBS kaos_startup LABELS h1)
+if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
+  foreach(variant startup_fuzz startup_fuzz_flaw)
+    add_executable(${variant} ${S}/tests/host/startup/startup_fuzz.cpp ${S}/system/runtime/startup/src/startup.cpp)
+    target_include_directories(${variant} PRIVATE ${S}/system/runtime/startup/include ${S}/lib/bootfs/include)
+    target_link_libraries(${variant} PRIVATE kaos_abi)
+    target_compile_options(${variant} PRIVATE ${fuzz_flags})
+    target_link_options(${variant} PRIVATE ${fuzz_flags})
+  endforeach()
+  target_compile_definitions(startup_fuzz_flaw PRIVATE KAOS_STARTUP_FLAW_NO_STRING_BOUND=1)
+  foreach(t smoke full control)
+    set(corpus ${CMAKE_BINARY_DIR}/fuzz/startup-${t})
+    file(MAKE_DIRECTORY ${corpus})
+    set(exe startup_fuzz)
+    set(runs 200000)
+    set(cap "")
+    if(t STREQUAL "full")
+      set(runs 10000000)
+      set(cap -max_total_time=120)
+    elseif(t STREQUAL "control")
+      set(exe startup_fuzz_flaw)
+      set(runs 10000000)  # it stops at the fault
+      set(cap -max_total_time=60)
+    endif()
+    add_test(NAME startup_fuzz.${t}
+      COMMAND ${fuzz_launch} $<TARGET_FILE:${exe}> ${fuzz_args} ${cap} -runs=${runs} -seed=1
+              -artifact_prefix=${corpus}/ ${corpus})
+  endforeach()
+  set_tests_properties(startup_fuzz.smoke PROPERTIES LABELS "fuzz;h1")
+  set_tests_properties(startup_fuzz.full PROPERTIES LABELS "fuzz-full" RESOURCE_LOCK kaos_model_full)
+  set_tests_properties(startup_fuzz.control PROPERTIES LABELS "fuzz;h1"
+    PASS_REGULAR_EXPRESSION "ERROR: AddressSanitizer")
+endif()
+
+# runtime_loader's linker over images for RV64 (LLD-10.5 §8): rld.scope, rld.tls, rld.dtv.
+set(rld_src ${S}/system/runtime/runtime_loader)
+set(rld_images ${CMAKE_BINARY_DIR}/rld-images)
+file(GLOB rld_image_sources CONFIGURE_DEPENDS ${S}/tests/host/rld/images/*)
+add_custom_command(OUTPUT ${rld_images}/made
+  COMMAND ${S}/tests/host/rld/images/make.sh ${CMAKE_C_COMPILER} ${KAOS_LLVM_ROOT}/bin/ld.lld
+          ${S}/tests/host/rld/images ${S}/system/runtime/crt ${rld_images}
+  COMMAND ${CMAKE_COMMAND} -E touch ${rld_images}/made
+  DEPENDS ${rld_image_sources} ${S}/system/runtime/crt/abi_note.inc ${S}/system/runtime/crt/abi_version.inc VERBATIM)
+add_custom_target(rld_images ALL DEPENDS ${rld_images}/made)
+set(rld_sources ${S}/tests/host/rld/rld_test.cpp ${S}/tests/host/rld/fake.cpp ${rld_src}/linker.cpp
+  ${rld_src}/heap.cpp ${S}/system/libs/imageload/src/error_text.cpp)
+# KaOS's <dlfcn.h> alone, for its numbers: the rest of that directory would hide the host's.
+configure_file(${S}/system/runtime/libroot/include/dlfcn.h ${CMAKE_BINARY_DIR}/rld-include/dlfcn.h COPYONLY)
+function(kaos_rld_target exe)
+  target_include_directories(${exe} BEFORE PRIVATE ${CMAKE_BINARY_DIR}/rld-include ${rld_src} ${S}/tests/host/rld ${S}/system/libs/imageload/include)
+  target_compile_definitions(${exe} PRIVATE KAOS_RLD_IMAGES="${rld_images}")
+  add_dependencies(${exe} rld_images)
+endfunction()
+kaos_add_ktest(rld_test SOURCES ${rld_sources} LIBS kaos_elf kaos_startup LABELS h1)
+kaos_rld_target(rld_test)
+foreach(c "scope;KAOS_RLD_FLAW_DEPTH_FIRST;rld_scope;order;the program sees c's symbol, not b's"
+          "tls;KAOS_RLD_FLAW_TLS_PLAIN_ALIGN;rld_tls;static_offsets;the program's block is not where the linker assumed"
+          "dtv;KAOS_RLD_FLAW_STALE_BLOCK;rld_dtv;reused_number;an image has the variables of the one")
+  list(POP_FRONT c name define suite case says)
+  add_executable(rld_test_flaw_${name} ${rld_sources} $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(rld_test_flaw_${name} PRIVATE kaos_ktest kaos_elf kaos_startup)
+  target_compile_definitions(rld_test_flaw_${name} PRIVATE ${define}=1)
+  kaos_rld_target(rld_test_flaw_${name})
+  add_test(NAME rld_test.control-${name} COMMAND rld_test_flaw_${name} --suite ${suite} --case ${case})
+  set_tests_properties(rld_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${says}")
+endforeach()
+
 # ---- P2.libsys: tier H3 (LLD-12.2) ----
 include(${CMAKE_CURRENT_LIST_DIR}/h3.cmake)

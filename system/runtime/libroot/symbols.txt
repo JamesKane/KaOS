@@ -1,0 +1,299 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Every public symbol of libroot.so and where it comes from (LLD-10.1 §4.1). tools/libroot-config
+# makes LLVM libc's entrypoint and header lists and libroot's version script from it, and
+# check-libroot-symbols compares it with the built library.
+#
+#   [llvm <directory>]          LLVM libc's src/<directory>/<name>
+#   [freebsd <group>]           freebsd/
+#   [kaos <group>]              the layer
+#   [kaos <group> skeleton]     the layer, not written yet; the function answers ENOSYS
+#
+# The dlopen family is runtime_loader's (LLD-10.5 §5.1) and is not here.
+
+[llvm ctype]
+isalnum isalnum_l isalpha isalpha_l isascii isblank isblank_l iscntrl iscntrl_l isdigit isdigit_l
+isgraph isgraph_l islower islower_l isprint isprint_l ispunct ispunct_l isspace isspace_l isupper
+isupper_l isxdigit isxdigit_l toascii tolower tolower_l toupper toupper_l
+
+[llvm wctype]
+iswalnum iswalpha iswblank iswcntrl iswctype iswdigit iswgraph iswlower iswprint iswpunct iswspace
+iswupper iswxdigit towlower towupper wctype
+
+[llvm string]
+memccpy memchr memcmp memcpy memmem memmove mempcpy memrchr memset memset_explicit stpcpy stpncpy
+strcasestr strcat strchr strchrnul strcmp strcoll strcoll_l strcpy strcspn strdup strerror strlcat
+strlcpy strlen strncat strncmp strncpy strndup strnlen strnlen_s strpbrk strrchr strsep strsignal
+strspn strstr strtok strtok_r strxfrm strxfrm_l
+
+[llvm strings]
+bcmp bcopy bzero ffs ffsl ffsll index rindex strcasecmp strcasecmp_l strncasecmp strncasecmp_l
+
+[llvm inttypes]
+imaxabs imaxdiv strtoimax strtoumax wcstoimax wcstoumax
+
+[llvm search]
+hcreate hcreate_r hdestroy hdestroy_r hsearch hsearch_r insque lfind lsearch remque tdelete
+tdestroy tfind tsearch twalk twalk_r
+
+[llvm libgen]
+basename dirname
+
+[llvm setjmp]
+longjmp setjmp siglongjmp sigsetjmp
+
+[llvm fenv]
+feclearexcept fedisableexcept feenableexcept fegetenv fegetexcept fegetexceptflag fegetround
+feholdexcept feraiseexcept fesetenv fesetexcept fesetexceptflag fesetround fetestexcept
+fetestexceptflag feupdateenv
+
+[llvm stdlib]
+a64l abs atof atoi atol atoll bsearch div l64a labs ldiv llabs lldiv mblen mbstowcs mbtowc
+memalignment qsort qsort_r rand srand strfromd strfromf strfroml strtod strtod_l strtof strtof_l
+strtol strtol_l strtold strtold_l strtoll strtoll_l strtoul strtoul_l strtoull strtoull_l wcstombs
+wctomb
+
+[llvm stdio]
+asprintf clearerr clearerr_unlocked fclose fdopen feof feof_unlocked ferror ferror_unlocked fflush
+fgetc fgetc_unlocked fgets fileno flockfile fopen fopencookie fprintf fputc fputs fread
+fread_unlocked fscanf fseek fseeko ftell ftello funlockfile fwrite fwrite_unlocked getc
+getc_unlocked getchar getchar_unlocked perror printf putc putchar puts rewind scanf setbuf setvbuf
+snprintf sprintf sscanf stderr stdin stdout ungetc vasprintf vfprintf vfscanf vprintf vscanf
+vsnprintf vsprintf vsscanf
+
+[llvm time]
+difftime strftime strftime_l
+
+[llvm wchar]
+btowc fgetwc fgetws fputwc fputws fwide getwc getwchar mbrlen mbrtowc mbsinit mbsnrtowcs mbsrtowcs
+putwc putwchar ungetwc wcpcpy wcpncpy wcrtomb wcscat wcschr wcscmp wcscoll wcscpy wcscspn wcsdup
+wcslcat wcslcpy wcslen wcsncat wcsncmp wcsncpy wcsnlen wcsnrtombs wcspbrk wcsrchr wcsrtombs wcsspn
+wcsstr wcstod wcstof wcstok wcstol wcstold wcstoll wcstoul wcstoull wcsxfrm wctob wmemchr wmemcmp
+wmemcpy wmemmove wmempcpy wmemset
+
+[llvm unistd]
+getopt optarg opterr optind optopt swab
+
+[llvm locale]
+localeconv
+
+[llvm pthread]
+pthread_attr_destroy pthread_attr_getdetachstate pthread_attr_getguardsize pthread_attr_getstack
+pthread_attr_getstacksize pthread_attr_setdetachstate pthread_attr_setstacksize
+pthread_condattr_destroy pthread_condattr_getclock pthread_condattr_getpshared
+pthread_condattr_init pthread_condattr_setclock pthread_condattr_setpshared pthread_cond_broadcast
+pthread_cond_clockwait pthread_cond_destroy pthread_cond_init pthread_cond_signal
+pthread_cond_timedwait pthread_cond_wait pthread_barrier_init pthread_barrier_wait
+pthread_barrier_destroy pthread_mutex_destroy pthread_mutex_init pthread_mutex_lock
+pthread_mutex_trylock pthread_mutex_unlock pthread_mutexattr_destroy pthread_mutexattr_getpshared
+pthread_mutexattr_getrobust pthread_mutexattr_gettype pthread_mutexattr_init
+pthread_mutexattr_setpshared pthread_mutexattr_setrobust pthread_mutexattr_settype pthread_once
+pthread_rwlock_clockrdlock pthread_rwlock_clockwrlock pthread_rwlock_destroy pthread_rwlock_init
+pthread_rwlock_rdlock pthread_rwlock_timedrdlock pthread_rwlock_timedwrlock
+pthread_rwlock_tryrdlock pthread_rwlock_trywrlock pthread_rwlock_unlock pthread_rwlock_wrlock
+pthread_rwlockattr_destroy pthread_rwlockattr_getkind_np pthread_rwlockattr_getpshared
+pthread_rwlockattr_init pthread_rwlockattr_setkind_np pthread_rwlockattr_setpshared
+pthread_spin_destroy pthread_spin_init pthread_spin_lock pthread_spin_trylock pthread_spin_unlock
+
+[llvm threads]
+call_once cnd_broadcast cnd_destroy cnd_init cnd_signal cnd_timedwait cnd_wait mtx_destroy
+mtx_init mtx_lock mtx_trylock mtx_unlock
+
+[llvm assert]
+__assert_fail
+
+[llvm errno]
+errno
+
+[llvm stdbit]
+stdc_bit_ceil_uc stdc_bit_ceil_ui stdc_bit_ceil_ul stdc_bit_ceil_ull stdc_bit_ceil_us
+stdc_bit_floor_uc stdc_bit_floor_ui stdc_bit_floor_ul stdc_bit_floor_ull stdc_bit_floor_us
+stdc_bit_width_uc stdc_bit_width_ui stdc_bit_width_ul stdc_bit_width_ull stdc_bit_width_us
+stdc_count_ones_uc stdc_count_ones_ui stdc_count_ones_ul stdc_count_ones_ull stdc_count_ones_us
+stdc_count_zeros_uc stdc_count_zeros_ui stdc_count_zeros_ul stdc_count_zeros_ull
+stdc_count_zeros_us stdc_first_leading_one_uc stdc_first_leading_one_ui stdc_first_leading_one_ul
+stdc_first_leading_one_ull stdc_first_leading_one_us stdc_first_leading_zero_uc
+stdc_first_leading_zero_ui stdc_first_leading_zero_ul stdc_first_leading_zero_ull
+stdc_first_leading_zero_us stdc_first_trailing_one_uc stdc_first_trailing_one_ui
+stdc_first_trailing_one_ul stdc_first_trailing_one_ull stdc_first_trailing_one_us
+stdc_first_trailing_zero_uc stdc_first_trailing_zero_ui stdc_first_trailing_zero_ul
+stdc_first_trailing_zero_ull stdc_first_trailing_zero_us stdc_has_single_bit_uc
+stdc_has_single_bit_ui stdc_has_single_bit_ul stdc_has_single_bit_ull stdc_has_single_bit_us
+stdc_leading_ones_uc stdc_leading_ones_ui stdc_leading_ones_ul stdc_leading_ones_ull
+stdc_leading_ones_us stdc_leading_zeros_uc stdc_leading_zeros_ui stdc_leading_zeros_ul
+stdc_leading_zeros_ull stdc_leading_zeros_us stdc_trailing_ones_uc stdc_trailing_ones_ui
+stdc_trailing_ones_ul stdc_trailing_ones_ull stdc_trailing_ones_us stdc_trailing_zeros_uc
+stdc_trailing_zeros_ui stdc_trailing_zeros_ul stdc_trailing_zeros_ull stdc_trailing_zeros_us
+
+[llvm complex]
+cabs cabsf carg cargf cimag cimagf cimagf128 cimagl conj conjf conjf128 conjl cproj cprojf
+cprojf128 cprojl creal crealf crealf128 creall
+
+# Its functions on 16-bit floats are left out: Clang has the types only with a processor extension.
+[llvm math]
+acos acosf acoshf acospif asin asinf asinhf asinpi asinpif atan atan2 atan2f atan2f128 atan2l
+atanf atanhf canonicalize canonicalizef canonicalizef128 canonicalizel cbrt cbrtf ceil ceilf
+ceilf128 ceill copysign copysignf copysignf128 copysignl cos cosf coshf cospif daddf128 daddl
+ddivf128 ddivl dfmaf128 dfmal dmulf128 dmull dsqrtf128 dsqrtl dsubf128 dsubl exp exp10 exp10f
+exp10m1f exp2 exp2f exp2m1f expf expm1 expm1f fabs fabsf fabsf128 fabsl fadd faddf128 faddl fdim
+fdimf fdimf128 fdiml fdiv fdivf128 fdivl ffma ffmaf128 ffmal floor floorf floorf128 floorl fma
+fmaf fmax fmaxf fmaxf128 fmaximum fmaximum_mag fmaximum_mag_num fmaximum_mag_numf
+fmaximum_mag_numf128 fmaximum_mag_numl fmaximum_magf fmaximum_magf128 fmaximum_magl fmaximum_num
+fmaximum_numf fmaximum_numf128 fmaximum_numl fmaximumf fmaximumf128 fmaximuml fmaxl fmin fminf
+fminf128 fminimum fminimum_mag fminimum_mag_num fminimum_mag_numf fminimum_mag_numf128
+fminimum_mag_numl fminimum_magf fminimum_magf128 fminimum_magl fminimum_num fminimum_numf
+fminimum_numf128 fminimum_numl fminimumf fminimumf128 fminimuml fminl fmod fmodf fmodf128 fmodl
+fmul fmulf128 fmull frexp frexpf frexpf128 frexpl fromfp fromfpf fromfpf128 fromfpl fromfpx
+fromfpxf fromfpxf128 fromfpxl fsqrt fsqrtf128 fsqrtl fsub fsubf128 fsubl getpayload getpayloadf
+getpayloadf128 getpayloadl hypot hypotf ilogb ilogbf ilogbf128 ilogbl iscanonical iscanonicalf
+iscanonicalf128 iscanonicall isnan isnanf isnanf128 isnanl issignaling issignalingf
+issignalingf128 issignalingl ldexp ldexpf ldexpf128 ldexpl llogb llogbf llogbf128 llogbl llrint
+llrintf llrintf128 llrintl llround llroundf llroundf128 llroundl log log10 log10f log1p log1pf
+log2 log2f logb logbf logbf128 logbl logf lrint lrintf lrintf128 lrintl lround lroundf lroundf128
+lroundl modf modff modff128 modfl nan nanf nanf128 nanl nearbyint nearbyintf nearbyintf128
+nearbyintl nextafter nextafterf nextafterf128 nextafterl nextdown nextdownf nextdownf128 nextdownl
+nexttoward nexttowardf nexttowardl nextup nextupf nextupf128 nextupl pow powf remainder remainderf
+remainderf128 remainderl remquo remquof remquof128 remquol rint rintf rintf128 rintl round
+roundeven roundevenf roundevenf128 roundevenl roundf roundf128 roundl rsqrtf scalbln scalblnf
+scalblnf128 scalblnl scalbn scalbnf scalbnf128 scalbnl setpayload setpayloadf setpayloadf128
+setpayloadl setpayloadsig setpayloadsigf setpayloadsigf128 setpayloadsigl sin sincos sincosf sinf
+sinhf sinpif sqrt sqrtf sqrtf128 sqrtl tan tanf tanhf tanpif totalorder totalorderf totalorderf128
+totalorderl totalordermag totalordermagf totalordermagf128 totalordermagl trunc truncf truncf128
+truncl ufromfp ufromfpf ufromfpf128 ufromfpl ufromfpx ufromfpxf ufromfpxf128 ufromfpxl
+
+# LLVM libc has no version of these.
+[freebsd math]
+acosh acoshl acosl asinh asinhl asinl atanh atanhl atanl cbrtl cosh coshl cosl erf erfc erfcf erff
+erfcl erfl exp2l expl expm1l fmal hypotl lgamma lgamma_r lgammaf lgammaf_r lgammal lgammal_r
+log10l log1pl log2l logl powl signgam sinh sinhl sinl tanh tanhl tanl tgamma tgammaf tgammal
+
+[freebsd regex]
+regcomp regerror regexec regfree
+
+[freebsd files]
+fnmatch glob globfree fts_children fts_close fts_open fts_read fts_set fts_get_clientptr
+fts_get_stream fts_set_clientptr ftw nftw getmode setmode strmode
+
+[freebsd getopt]
+getopt_long getopt_long_only
+
+[freebsd time]
+asctime asctime_r ctime ctime_r daylight gmtime gmtime_r localtime localtime_r mktime strptime timegm timelocal
+timezone tzname tzset
+
+[kaos stdlib]
+abort at_quick_exit atexit exit quick_exit _Exit
+
+[kaos environ]
+clearenv environ getenv putenv setenv unsetenv
+
+[kaos start]
+__cxa_atexit __cxa_finalize __cxa_thread_atexit_impl __libroot_start_main __stack_chk_fail
+
+# Scudo, through its C wrappers.
+[kaos malloc]
+aligned_alloc calloc free malloc malloc_usable_size memalign posix_memalign realloc reallocarray
+
+[kaos random]
+arc4random arc4random_buf arc4random_uniform getentropy getrandom
+
+[kaos stdio]
+dprintf vdprintf fgetpos fsetpos fmemopen getdelim getline open_memstream
+
+[kaos wchar]
+fwprintf fwscanf swprintf swscanf vfwprintf vfwscanf vswprintf vswscanf vwprintf vwscanf wprintf
+wscanf wcsftime wcwidth wcswidth wcscasecmp wcsncasecmp
+
+[kaos uchar]
+c8rtomb c16rtomb c32rtomb mbrtoc8 mbrtoc16 mbrtoc32
+
+[kaos wctype]
+iswctype_l towctrans wctrans
+
+[kaos string]
+strerror_r
+
+[kaos locale]
+duplocale freelocale newlocale nl_langinfo nl_langinfo_l setlocale uselocale
+
+[kaos time]
+clock clock_getres clock_gettime clock_nanosleep clock_settime gettimeofday nanosleep sleep time
+timespec_get usleep
+
+[kaos pthread]
+pthread_attr_init pthread_attr_setguardsize pthread_attr_setstack pthread_create pthread_detach
+pthread_equal pthread_exit pthread_getattr_np pthread_getname_np pthread_getspecific pthread_join
+pthread_key_create pthread_key_delete pthread_self pthread_setname_np pthread_setspecific
+pthread_getthreadid_np
+
+[kaos threads]
+thrd_create thrd_current thrd_detach thrd_equal thrd_exit thrd_join tss_create tss_delete tss_get
+tss_set thrd_sleep thrd_yield
+
+[kaos sched]
+sched_get_priority_max sched_get_priority_min sched_yield
+
+[kaos mman]
+madvise mmap mprotect msync munmap posix_madvise
+
+[kaos unistd]
+_exit fpathconf getegid geteuid getgid gethostname getlogin getlogin_r getpagesize getpid getppid
+gettid getuid pathconf sysconf
+
+[kaos system]
+getrlimit getrusage setrlimit uname
+
+[kaos users]
+getgrgid getgrgid_r getgrnam getgrnam_r getpwnam getpwnam_r getpwuid getpwuid_r
+
+# P2.libroot replaces the skeletons: today each answers ENOSYS, but for writing to 1 and 2.
+[kaos stdlib skeleton]
+mkdtemp mkostemp mkstemp pclose popen realpath system tmpfile tmpnam
+
+[kaos fcntl skeleton]
+creat open openat
+
+[kaos unistd skeleton]
+access chdir chown dup dup2 faccessat fchdir fchown fdatasync fsync ftruncate getcwd link linkat
+pipe pipe2 pread pwrite readlink readlinkat rmdir symlink symlinkat truncate ttyname ttyname_r
+unlink unlinkat umask
+
+[kaos stat skeleton]
+chmod fchmod fchmodat fstat fstatat futimens lstat mkdir mkdirat stat utimensat utimes
+
+[kaos stdio skeleton]
+freopen remove rename renameat
+
+[kaos dirent skeleton]
+alphasort closedir dirfd fdopendir opendir readdir rewinddir scandir seekdir telldir
+
+[kaos statvfs skeleton]
+fstatvfs statvfs
+
+[kaos signal skeleton]
+alarm kill killpg pause pthread_kill pthread_sigmask raise setitimer getitimer sigaction sigaddset
+sigaltstack sigdelset sigemptyset sigfillset sigismember signal sigpending sigprocmask sigsuspend
+sigtimedwait sigwait sigwaitinfo
+
+[kaos spawn skeleton]
+posix_spawn posix_spawnp posix_spawn_file_actions_addchdir posix_spawn_file_actions_addclose
+posix_spawn_file_actions_adddup2 posix_spawn_file_actions_addfchdir
+posix_spawn_file_actions_addopen posix_spawn_file_actions_destroy posix_spawn_file_actions_init
+posix_spawnattr_destroy posix_spawnattr_getflags posix_spawnattr_getpgroup
+posix_spawnattr_getsigdefault posix_spawnattr_getsigmask posix_spawnattr_init
+posix_spawnattr_setflags posix_spawnattr_setpgroup posix_spawnattr_setsigdefault
+posix_spawnattr_setsigmask
+
+[kaos children skeleton]
+getpgid getpgrp getsid setpgid setsid wait wait3 wait4 waitpid
+
+[kaos poll skeleton]
+poll ppoll pselect select
+
+[kaos terminal skeleton]
+cfgetispeed cfgetospeed cfmakeraw cfsetispeed cfsetospeed cfsetspeed ioctl tcdrain tcflow tcflush
+tcgetattr tcgetpgrp tcgetsid tcsendbreak tcsetattr tcsetpgrp
+
+[kaos descriptors skeleton]
+close fcntl isatty read readv write writev lseek

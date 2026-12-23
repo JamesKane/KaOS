@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# ifunc.manifest with a loader that asks resolvers first.
+file system/init                 files/launcher                         exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/runtime_loader       ../sysroot/flaws/runtime_loader_ifunc  exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libroot.so.1     ../sysroot/root/lib/libroot.so.1       exec type=application/x-vnd.kaos-elf-executable
+file system/test/run/ifunc       ../system/files/ifunc                  exec type=application/x-vnd.kaos-elf-executable

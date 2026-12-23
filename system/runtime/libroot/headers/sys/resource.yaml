@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What <sys/resource.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in.
+types:
+  - {type_name: struct_rusage}
+functions:
+  - {name: getrusage, standards: [posix], return_type: int, arguments: [{type: int}, {type: 'struct rusage *'}]}

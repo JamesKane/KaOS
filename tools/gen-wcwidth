@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# gen-wcwidth > system/runtime/libroot/os/width_table.inc: which characters take no column of a
+# terminal, or two, from the Unicode data in Python's `unicodedata`. Run it for a new Unicode.
+import sys
+import unicodedata as u
+
+
+def width(c):
+    ch = chr(c)
+    # The soft hyphen shows; Hangul's medial vowels and final consonants join the syllable before.
+    if c == 0xAD:
+        return 1
+    if u.category(ch) in ("Mn", "Me", "Cf") or 0x1160 <= c <= 0x11FF or 0xD7B0 <= c <= 0xD7FF:
+        return 0
+    # Unassigned places in the planes for ideographs are wide, as the standard's annex 11 says.
+    return 2 if u.east_asian_width(ch) in ("W", "F") else 1
+
+
+def ranges(want):
+    out, start = [], None
+    for c in range(0xA0, 0x110001):
+        hit = c < 0x110000 and not 0xD800 <= c < 0xE000 and width(c) == want
+        if hit and start is None:
+            start = c
+        elif not hit and start is not None:
+            out.append((start, c - 1))
+            start = None
+    return out
+
+
+def main():
+    print("// SPDX-License-Identifier: BSD-2-Clause")
+    print("// Copyright (c) 2026, The KaOS Authors")
+    print(f"// Made by tools/gen-wcwidth from Unicode {u.unidata_version}. Do not edit.")
+    for name, want in (("kNoColumn", 0), ("kTwoColumns", 2)):
+        r = ranges(want)
+        print(f"constexpr Range {name}[] = {{")
+        for i in range(0, len(r), 4):
+            print("\t" + " ".join(f"{{{a:#x}, {b:#x}}}," for a, b in r[i:i + 4]))
+        print("};")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -4,15 +4,29 @@ Date: Tue, 22 Dec 2026 20:38:33 -0600
 Subject: [PATCH] [clang] Add the KaOS target
 
 It defines __KAOS__ and none of the Unix macros. The driver gives the
-header paths.
+header paths. ifunc resolvers run in KaOS's runtime_loader.
 ---
- clang/lib/Basic/Targets.cpp         |  2 ++
- clang/lib/Basic/Targets/OSTargets.h | 16 ++++++++++++++++
- clang/lib/Lex/InitHeaderSearch.cpp  |  1 +
- clang/test/Preprocessor/init-kaos.c | 23 +++++++++++++++++++++++
- 4 files changed, 42 insertions(+)
+ clang/include/clang/Basic/TargetInfo.h |  2 +-
+ clang/lib/Basic/Targets.cpp            |  2 ++
+ clang/lib/Basic/Targets/OSTargets.h    | 16 ++++++++++++++++
+ clang/lib/Lex/InitHeaderSearch.cpp     |  1 +
+ clang/test/Preprocessor/init-kaos.c    | 28 ++++++++++++++++++++++++++
+ 5 files changed, 48 insertions(+), 1 deletion(-)
  create mode 100644 clang/test/Preprocessor/init-kaos.c
 
+diff --git a/clang/include/clang/Basic/TargetInfo.h b/clang/include/clang/Basic/TargetInfo.h
+index 3aba4d261..c3aa77f87 100644
+--- a/clang/include/clang/Basic/TargetInfo.h
++++ b/clang/include/clang/Basic/TargetInfo.h
+@@ -1582,7 +1582,7 @@ public:
+              getTriple().getOSVersion() >= VersionTuple(7, 2);
+     return getTriple().isOSBinFormatELF() &&
+            ((getTriple().isOSLinux() && !getTriple().isMusl()) ||
+-            getTriple().isOSFreeBSD());
++            getTriple().isOSFreeBSD() || getTriple().isOSKaOS());
+   }
+ 
+   // Default encoding on z/OS is IBM-1047 and UTF-8 otherwise
 diff --git a/clang/lib/Basic/Targets.cpp b/clang/lib/Basic/Targets.cpp
 index 8c01cfca8..b920c0e0c 100644
 --- a/clang/lib/Basic/Targets.cpp
@@ -70,7 +84,7 @@ new file mode 100644
 index 000000000..8da43ee45
 --- /dev/null
 +++ b/clang/test/Preprocessor/init-kaos.c
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,28 @@
 +// RUN: %clang_cc1 -E -dM -triple=riscv64-unknown-kaos < /dev/null \
 +// RUN:   | FileCheck -match-full-lines %s
 +// RUN: %clang_cc1 -E -dM -triple=riscv64-unknown-kaos -pthread < /dev/null \
@@ -94,3 +108,8 @@ index 000000000..8da43ee45
 +// RUN:   | FileCheck -check-prefix=PATHS %s
 +// PATHS-NOT: /usr/
 +// PATHS: End of search list.
++
++// The runtime loader runs ifunc resolvers.
++#if !__has_attribute(ifunc)
++#error "ifunc is not supported"
++#endif
