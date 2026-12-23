@@ -188,9 +188,16 @@ ticked.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | P2.llds | P2 LLDs Accepted: HLD-03, HLD-04, HLD-05, HLD-06, LLD-10.1 to 10.5, LLD-11.1, LLD-12.2 to 12.5 | XL | P0.exit | Charter §6 |
+| [x] | P2.llds.tools | LLDs Accepted: the Clang and LLD port (10.5), libsys-host (12.2) | M | P0.exit | Charter §6, HLD-10, HLD-12 |
+| [ ] | P2.llds.start | LLDs Accepted: the HLD-03 set (startup block, `init`, loader protocol, registrar, policy, priorities, crash report) | L | P0.exit | Charter §6, HLD-03 |
+| [ ] | P2.llds.boards | LLDs Accepted: SD images (12.3), the board harness (12.4) | M | P0.exit | Charter §6, HLD-12 |
+| [ ] | P2.llds.drivers | LLDs Accepted: the HLD-05 set for P2 | L | P0.exit | Charter §6, HLD-05 |
+| [ ] | P2.llds.messaging | LLDs Accepted: the HLD-04 set but the transport; the C++ ABI (11.1) | L | P0.exit | Charter §6, HLD-04, HLD-11 |
+| [ ] | P2.llds.transport | LLD Accepted: the libbe transport, with spike M-1's results | M | P2.m1 | HLD-04 §4.12 |
+| [ ] | P2.llds.storage | LLDs Accepted: the HLD-06 set, 12.5 | L | P0.exit | Charter §6, HLD-06 |
+| [ ] | P2.llds.libroot | LLDs Accepted: libroot (10.1 to 10.4) | L | P0.exit | Charter §6, HLD-10 |
 | [ ] | P2.m1 | Spike M-1 on the RV2: the libbe transport's measurement plan | M | P2.k1, M8.done | HLD-04 |
-| [ ] | P2.toolchain | The `riscv64-unknown-kaos` toolchain, stages 0–1: the triple, crt, the `llvm-kaos`, `sysroot` and `system` sub-builds, `runtime_loader` | XL | P2.llds | HLD-10, HLD-12, LLD-10.5 |
+| [ ] | P2.toolchain | The `riscv64-unknown-kaos` toolchain, stages 0–1: the triple, crt, the `llvm-kaos`, `sysroot` and `system` sub-builds, `runtime_loader` | XL | P2.llds.tools | HLD-10, HLD-12, LLD-10.5 |
 | [ ] | P2.hw | Hardware objects' P2 half: spec, division, `Part`, `DMA_DIRECT` with `K.49` and quarantine, `Supply`, `LINE_MASK`/`MODERATE` | L | P1.exit, P2.spikes | LLD-02.6, HLD-02 §4.1 |
 | [ ] | P2.reach | `Contiguous` with reach, the contiguous pool, `WITHIN_REACH`, the attribute pool (`WC`, `Uncached`) | M | P1.exit | LLD-02.4 |
 | [ ] | P2.memops | `mem SCAN`, `DISCARD`, `SUPPLY` with `MOVE`, `sv::clear_ad` | M | P1.exit | HLD-02 §4.3, LLD-02.4 |
@@ -202,18 +209,18 @@ ticked.
 | [ ] | P2.s5 | S5 clone: host model with the two-domain and shrink additions | M | M6.done | HLD-02 §7.1; LLD-02.4 §8.2 M-1 to M-4 |
 | [ ] | P2.clone | `mem_clone_cow` | M | P2.s5, M9.streams | LLD-02.4 |
 | [ ] | P2.spikes | S6, S8, S9 host legs | M | M9.done, M10.done | HLD-02 §7.1 |
-| [ ] | P2.libsys | libsys-host: servers run on the host | L | P2.llds, M8.done, M6.done, M7.done, M10.done, M11.done | LLD-12.2 |
-| [ ] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
-| [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds, P2.libsys, P2.revoke, P2.m1, P2.toolchain | HLD-04 |
-| [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
-| [ ] | P2.devices | device_manager and libdriver | XL | P2.llds, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05 |
+| [ ] | P2.libsys | libsys-host: servers run on the host | L | P2.llds.tools, M8.done, M6.done, M7.done, M10.done, M11.done | LLD-12.2 |
+| [ ] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds.start, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
+| [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.m1, P2.toolchain | HLD-04 |
+| [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
+| [ ] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05 |
 | [ ] | P2.drivers | Console, virtio block and net drivers | L | P2.devices, P2.toolchain | HLD-05 |
-| [ ] | P2.storage | VFS, KFS, the bootfs server, the Storage Kit | XL | P2.drivers, P2.messaging, P2.memops, P2.toolchain | HLD-06 |
-| [ ] | P2.registrar | The registrar, its MIME database, launcher-built namespaces | L | P2.init, P2.storage, P2.messaging | HLD-03 |
+| [ ] | P2.storage | VFS, KFS, the bootfs server, the Storage Kit | XL | P2.llds.storage, P2.drivers, P2.messaging, P2.memops, P2.toolchain | HLD-06 |
+| [ ] | P2.registrar | The registrar, its MIME database, launcher-built namespaces | L | P2.llds.start, P2.init, P2.storage, P2.messaging | HLD-03 |
 | [ ] | P2.defrag | KFS's online defragmenter, with the ageing test | M | P2.storage | LLD-06.4, HLD-06-D14 |
 | [ ] | P2.attrarchive | The lossy-copy check, the pax attribute archive, the warnings in `cp` and `mv` | M | P2.storage, P2.shell | LLD-06.9, HLD-06-D16 |
 | [ ] | P2.shell | A shell on QEMU | M | P2.libroot, P2.storage, P2.init, P2.registrar, P2.toolchain | Charter §9 |
-| [ ] | P2.boardkit | The board harness and the SD image's FAT boot part | M | P2.llds | LLD-12.3, LLD-12.4 |
+| [ ] | P2.boardkit | The board harness and the SD image's FAT boot part | M | P2.llds.boards | LLD-12.3, LLD-12.4 |
 | [ ] | P2.sdroot | The SD image's KFS root partition (`mkfs.kfs`) | S | P2.boardkit, P2.storage | LLD-12.3, HLD-12 |
 | [ ] | P2.k1 | The kernel on the Orange Pi RV2: non-coherent streams, PLIC, 8 harts | L | P1.exit, P2.boardkit, P2.k1drivers | HLD-01, HLD-02 §6 |
 | [ ] | P2.k1drivers | The RV2's drivers: clocks and supplies, pinctrl, the UART's quirks, SDHCI, `k1_emac`, `k1_pdma`, `k1_twsi`, the P1 PMIC | XL | P2.devices, P2.hw, P2.reach, P2.boardkit | HLD-05 §6.2, LLD-05.8 |
@@ -387,3 +394,4 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-99 | closed | M7.call | The QEMU test "Entries and switches": exactly 2 entries and 2 switches per round trip, with the control that wakes without `Sync`; and "Echo"'s control, a server that replies 31 words (LLD-02.2 §8.3) | M7.timing |
 | D-100 | closed | M8.signals | A domain's `ENDED` posted to its registrations when it is reaped (LLD-02.9 §4.1); until then a watcher gets only `DEAD`, at the record's end | M11.death |
 | D-101 | open | M5.sched | Stealing: an idle core takes a thread from the longest queue (LLD-02.5 §4.7, Q-LLD-02.5.3) | P2.deadline |
+| D-102 | open | P2.llds.tools | HLD-03 §4.4.2's namespace table has no `/apps` row: may a confined application see the other installed applications? (the owner's choice) | P2.llds.start |

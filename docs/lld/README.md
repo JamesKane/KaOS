@@ -42,6 +42,16 @@ LLD-12.2 (libsys-host), LLD-12.3 (SD images) and LLD-12.4 (board harness) belong
 HLD-03's startup block is P2: P1's first program takes Athanor's three start handles
 plus HLD-02's additions, defined in LLD-02.1.
 
+## P2: user space and the first board
+
+Written in batches; [the build order](../plan/build-order.md) has a row for each
+(`P2.llds.*`).
+
+| LLD | Subject | Row | Status |
+|---|---|---|---|
+| [10.5](10.5-clang-lld-port.md) | The Clang and LLD port, the sysroot, `runtime_loader` | P2.toolchain | Accepted |
+| [12.2](12.2-libsys-host.md) | libsys-host: user-space programs on the host | P2.libsys | Accepted |
+
 ## Template
 
 1. **Scope.** The HLD sections detailed; what is left to another LLD.

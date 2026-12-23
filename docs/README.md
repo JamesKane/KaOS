@@ -9,7 +9,7 @@ KaOS is a BeOS-workalike for 64-bit RISC-V. These documents come before the code
 | [00-charter.md](00-charter.md) | Why the project exists, its goals, scope, constraints and process | Accepted |
 | [01-architecture.md](01-architecture.md) | The whole system: layers, components, key decisions (KD-n), the BeOS mapping | Accepted |
 | [hld/](hld/README.md) | One high-level design per subsystem | Accepted |
-| [lld/](lld/README.md) | Low-level designs, written when an HLD names one: the 18 for P1 | Accepted |
+| [lld/](lld/README.md) | Low-level designs, written when an HLD names one: the 18 for P1; P2's in batches | Accepted, as far as written |
 | [hig/00-survey.md](hig/00-survey.md) | Desktop HIG survey: the classic guidelines, the evidence, and post-2012 practice. Research base for the P6 HIG and visual design (Charter §5.5). Notes in [hig/survey-notes/](hig/survey-notes/) | Draft 1 |
 | [hig/01-hig.md](hig/01-hig.md) | KaOS Human Interface Guidelines: the normative rules (H-n.m) for programs and for the Interface Kit's defaults, traced to the survey's principles and the owner's decisions HIG-D1–D13 | Draft 1 |
 | [hig/02-candidates.md](hig/02-candidates.md) | The P6 candidate visual designs: round 1, twelve themes over one fixed desktop structure; round 2, CDE/Motif and cassette futurism, with their source in [hig/prototypes/](hig/prototypes/) | Draft 1 |

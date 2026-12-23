@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-05 — Drivers and devices
 
-> **Status:** Accepted (2026-12-21). **Implements:** G-2, G-3, G-7, KD-2, KD-4, KD-6,
+> **Status:** Accepted (2026-12-21); paths follow HLD-10-D7 since 2026-12-22. **Implements:** G-2, G-3, G-7, KD-2, KD-4, KD-6,
 > KD-16, KD-19. **Depends on:** [00-charter.md](../00-charter.md),
 > [01-architecture.md](../01-architecture.md) §6–§7, Athanor 05 (`Ath-05`),
 > [HLD-01](01-boot-and-platform.md), [HLD-02](02-kernel.md).
@@ -83,7 +83,7 @@ takes the idea of a device tree of nodes with attributes, moved to user space.
 
 **Start.** `init` starts it first among servers, handing it the root lease (Athanor
 `ROOT`), the devicetree blob the kernel received (as a read-only `Memory`, [HLD-01](01-boot-and-platform.md)),
-and a namespace containing the driver images (`/boot/system/drivers`).
+and a namespace containing the driver images (`/system/add-ons/drivers`).
 
 **The device graph.** The manager parses the devicetree with a small FDT library (shared
 with the kernel's boot parser, `lib/fdt`) into a graph of **device nodes**. Each node

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-03 — Processes, Security and System Services
 
-> **Status:** Accepted (2026-12-21). **Implements:** G-1, G-3, G-4, KD-1, KD-7, KD-8,
+> **Status:** Accepted (2026-12-21); paths follow HLD-10-D7 since 2026-12-22. **Implements:** G-1, G-3, G-4, KD-1, KD-7, KD-8,
 > KD-12, KD-13, KD-16. **Depends on:** [00-charter](../00-charter.md),
 > [01-architecture](../01-architecture.md) §3, §4, §8, [HLD-02](02-kernel.md).
 > **Used by:** HLD-04 to HLD-11.
@@ -96,7 +96,7 @@ Its jobs:
 1. **Load the boot services** from the boot file system, using the same loader code as
    the loader service (§4.3) linked in statically.
 2. **Supervise.** Each service has an entry in `init`'s service table (built in, then
-   extended from `/boot/system/settings/services`): its image, its parent capability set,
+   extended from `/system/settings/services`): its image, its parent capability set,
    its restart policy and its dependencies.
 3. **Be the domain factory** (§4.1) and the **budget root** (§4.8).
 4. **Read the kernel log ring** and forward it to `syslog_daemon` once that runs (§4.11).
@@ -110,12 +110,12 @@ deadline; a missed deadline is logged and the service is restarted under its pol
 | 1 | `syslog_daemon` | The log ring (read-only), a console `Window` if the board has one | It has drained the ring |
 | 2 | `loader` (§4.3) | `MINT_EXEC`, a read-only directory capability on the boot file system | It answers a probe |
 | 3 | `device_manager` | `HARDWARE` and the root lease, the devicetree as `Memory` | The boot volume's block device is published ([HLD-05](05-drivers.md)) |
-| 4 | `vfs` and the boot volume's fs server | The block device's capability | `/boot` is mounted ([HLD-06](06-storage.md)) |
-| 5 | `registrar` | The domain factory, `/boot` capabilities, the policy store | The roster and MIME database are loaded |
+| 4 | `vfs` and the boot volume's fs server | The block device's capability | The boot volume is mounted: `/system`, `/apps`, `/home`, `/var` ([HLD-06](06-storage.md)) |
+| 5 | `registrar` | The domain factory, the boot volume's capabilities, the policy store | The roster and MIME database are loaded |
 | 6 | `debug_server` | `INSPECT` and `DEBUG` on every domain it is told of | Bound as fault endpoint (§4.9) |
 | 7 | `app_server`, `input_server` | Their devices from `device_manager` | First frame shown |
 | 8 | `net_server`, `media_server`, `media_addon_server` | Their devices | Parallel with 7; nothing waits on them |
-| 9 | The user session: `Tracker`, `Deskbar`, `/boot/home/config/settings/boot/launch` entries | Launched by the registrar | — |
+| 9 | The user session: `Tracker`, `Deskbar`, `/home/config/settings/boot/launch` entries | Launched by the registrar | — |
 
 Steps 7 and 8 run in parallel. Step 9 starts as soon as step 7 is ready. To meet the
 boot budget (R-03.8), nothing in steps 1 to 7 may wait on the network or on a USB device
@@ -187,16 +187,17 @@ owns resolution). The registrar builds a namespace per launch:
 
 | Mount | Default for a confined application | Default for a trusted tool (§4.4.3) |
 |---|---|---|
-| `/boot/system` | Read-only | Read-only |
-| `/boot/home/config/settings/<signature>` | Read-write, created on demand | — (covered by `/boot/home`) |
-| `/boot/home/config/cache/<signature>` | Read-write | — |
-| `/boot/home` | Absent | Read-write |
+| `/system` | Read-only | Read-only |
+| `/home/config/settings/<signature>` | Read-write, created on demand | — (covered by `/home`) |
+| `/home/config/cache/<signature>` | Read-write | — |
+| `/home` | Absent | Read-write |
 | Files the user opened with it | Each file alone, by powerbox or by `B_REFS_RECEIVED` | — |
 | `/dev` | Absent; devices through their servers | The terminal's devices only |
 | `/tmp` | A private directory per team | The user's shared `/tmp` |
 
-The BeOS paths stay (`/boot/home/config/settings`, `find_directory()`), so existing
-code that opens its settings file works unchanged.
+The layout is [HLD-10](10-posix-and-toolchain.md) §4.9's (HLD-10-D7), without BeOS's `/boot`
+prefix. Code that asks `find_directory()` for its settings directory works unchanged; code with a
+BeOS path written into it must be changed.
 
 #### 4.4.3 Manifests and policy
 
@@ -206,8 +207,8 @@ the program wants:
 
 | Entry | Grants |
 |---|---|
-| `files: home` | `/boot/home` read-write |
-| `files: documents` | `/boot/home/Documents` (and the like) read-write |
+| `files: home` | `/home` read-write |
+| `files: documents` | `/home/Documents` (and the like) read-write |
 | `net: client`, `net: server` | A `net_server` session allowing outgoing, or also listening, sockets |
 | `media: playback`, `media: capture` | A `media_server` session; capture includes microphones and cameras |
 | `input: monitor` | An input filter or global key monitor in `input_server` |
@@ -216,9 +217,9 @@ the program wants:
 | `jit` | `MINT_EXEC` |
 | `script: <signature>` or `script: any` | Messengers to other applications' loopers for scripting (§4.4.5) |
 | `launch: <signature>` | Launching other applications by signature with arguments |
-| `trusted-tool` | The whole of `/boot/home`, the shared `/tmp`, and launching anything (a shell, a terminal, a compiler, `make`) |
+| `trusted-tool` | The whole of `/home`, the shared `/tmp`, and launching anything (a shell, a terminal, a compiler, `make`) |
 
-**Policy** lives in the registrar's policy store (`/boot/home/config/settings/kaos_policy`),
+**Policy** lives in the registrar's policy store (`/home/config/settings/kaos_policy`),
 keyed by signature and by the **BLAKE3-256** hash of the executable (the digest `bootfs` already carries, LLD-01.7). Each entry is `allow`, `deny` or
 `ask`. Defaults: entries a system package declares are `allow`; everything else in a
 user-installed program is `ask` the first time. `trusted-tool`, `jit`, `input: monitor`,
@@ -322,14 +323,14 @@ tool's children are trusted tools.
 
 #### 4.5.3 MIME database and clipboard
 
-**MIME database.** Two layers, as in BeOS: system types in `/boot/system/data/mime_db`
+**MIME database.** Two layers, as in BeOS: system types in `/system/data/mime_db`
 (read-only, installed with the system) and the user's in
-`/boot/home/config/settings/mime_db`, which overrides. Each type is a KFS file whose
+`/home/config/settings/mime_db`, which overrides. Each type is a KFS file whose
 attributes hold its fields (short and long description, icons, preferred application,
 supported types, sniffer rule, extensions, attribute info), as BeOS stored them. Only
 the registrar writes the database; `BMimeType` setters are messages to it, and readers
 may read the files directly through a read-only capability every team gets in
-`/boot/system` and its own read-only view of the user layer. Sniffing (`BMimeType::GuessMimeType`)
+`/system` and its own read-only view of the user layer. Sniffing (`BMimeType::GuessMimeType`)
 runs in the client over the sniffer rules, so it never needs the registrar to read a
 file the client holds. Changes are broadcast to MIME watchers.
 
@@ -472,7 +473,7 @@ bound by the launcher (`fault_bind`), with the badge value naming the team.
 3. Otherwise `debug_server` writes a **crash report** (registers with `REGS_GET`, the
    stack and code around `pc` with `MEM_READ`, the loaded images from the team's
    runtime_loader table, the roster entry) to
-   `/boot/home/config/settings/debug/crash_reports/`, and shows the BeOS alert: "*Team
+   `/home/config/settings/debug/crash_reports/`, and shows the BeOS alert: "*Team
    has crashed*" with **Debug**, **Save report** and **OK** (kill).
 4. **Debug** launches the debugger and hands it `DEBUG` and `INSPECT` handles for the
    team (Athanor 10 §1). Until the interposer is built (Athanor `debug_interpose`), the
@@ -504,7 +505,7 @@ the user chose, per crash or per attach (policy: `ask`).
 - `syslog()`, `openlog()` and `log_write`-style calls in libroot send records over a
   message connection to `syslog_daemon` ([HLD-04](04-messaging.md)); a full connection
   drops and counts rather than blocking the caller.
-- `syslog_daemon` writes `/boot/system/var/log/syslog` with rotation, and keeps the last
+- `syslog_daemon` writes `/var/log/syslog` with rotation, and keeps the last
   1000 lines in memory for a log viewer. Records carry the sender's team koid and
   signature, which the daemon takes from the badge, not from the record.
 - `init` and `syslog_daemon` write to the serial console until `app_server` is up, and
@@ -593,8 +594,8 @@ built, efficiency hints (§4.7) are how background work reaches them.
 |---|---|
 | Q-03.1 | Does the domain factory in `init` become a bottleneck at launch storms (session start)? It is one call per launch; measure on the RV2 |
 | Q-03.2 | Should text sharing by the loader be keyed by content hash rather than inode, to share across volumes and to let the policy key and the cache key be one? |
-| Q-03.3 | What does a confined application see for `/boot/home/Desktop` and drag-and-drop to the Desktop? Tracker owns the Desktop; a drop grants a capability, but saving to the Desktop needs the powerbox |
-| Q-03.4 | Multiple user profiles (NG-4 says later): which parts of the registrar's state are per profile? Keep them under `/boot/home` so the answer is "all of it" |
+| Q-03.3 | What does a confined application see for `/home/Desktop` and drag-and-drop to the Desktop? Tracker owns the Desktop; a drop grants a capability, but saving to the Desktop needs the powerbox |
+| Q-03.4 | Multiple user profiles (NG-4 says later): which parts of the registrar's state are per profile? Keep them under `/home` so the answer is "all of it" |
 | Q-03.5 | Is a shared `Timeshare` context per level per team fair enough against a team that uses several levels? |
 | Q-03.7 | Should a team's threads at one level compete as one entity (group fairness: one scheduling entity per context per core, threads ordered inside it), so that more threads do not buy more CPU? Lean yes, in P2 ([LLD-02.5](../lld/02.5-scheduler.md) Q-LLD-02.5.5) |
 | Q-03.6 | The kernel's support for per-domain budgets is not yet built in Athanor (01 §4); until HLD-02 builds it, §4.8 is policy without enforcement |

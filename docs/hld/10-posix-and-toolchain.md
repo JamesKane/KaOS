@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-10 — POSIX Subset and the Toolchain Port
 
-> **Status:** Accepted (2026-12-21). **Implements:** G-6, C-3, C-5, KD-3, KD-12, KD-13,
+> **Status:** Accepted (2026-12-21); `/var/log` added 2026-12-22. **Implements:** G-6, C-3, C-5, KD-3, KD-12, KD-13,
 > KD-17, KD-18. **Depends on:** [01-architecture](../01-architecture.md),
 > [HLD-02](02-kernel.md), [HLD-03](03-system-services.md), [HLD-06](06-storage.md),
 > [HLD-11](11-api-and-kits.md). **Answers:** architecture Q-3.
@@ -218,6 +218,7 @@ directories by role, and the vfs presents each team's namespace with these names
 | `/home` | the user's home | `B_USER_DIRECTORY` |
 | `/home/config/settings` | per-application settings | `B_USER_SETTINGS_DIRECTORY` |
 | `/home/config/add-ons`, `/home/config/bin`, `/home/config/lib` | user-installed parts | `B_USER_*_DIRECTORY` |
+| `/var/log` | the system log (HLD-03 §4.11) | `B_SYSTEM_LOG_DIRECTORY` |
 | `/var/tmp`, `/tmp` | temporary files (`/tmp` per session) | `B_SYSTEM_TEMP_DIRECTORY` |
 | `/dev` | the device namespace (HLD-05) | — |
 
@@ -329,7 +330,7 @@ memory-bound: boards with 8 GB are assumed.
 |---|---|---|
 | Q-10.1 | Is replacing FreeBSD `sh`'s fork sites tractable, or is toybox's shell (spawn-friendlier) the better start? | Try FreeBSD `sh` in Stage 2; measure the patch size |
 | Q-10.2 | Does CMake's bundled libuv need more than §4.1 (it uses `socketpair` for its signal pipe, and `epoll`/`kqueue`)? | A KaOS libuv backend over `poll`; confirm in Stage 3 |
-| Q-10.3 | Record locks (`fcntl(F_SETLK)`): Ninja and LLVM do not need them; does any §5.2 program? | Omit until a link test fails |
+| Q-10.3 | Record locks (`fcntl(F_SETLK)`): does any §5.2 program need them? LLVM refers to them, and takes a failed lock (LLD-10.5 §5.2) | `fcntl` answers `ENOLCK` until a program needs more |
 | Q-10.4 | Should `__unix__` be defined for portability despite KaOS not being Unix? | No; revisit if many ports need it |
 | Q-10.5 | LLVM libc's maturity for `stdio` on a non-Linux OS at the pinned LLVM version | Measure in Stage 1 before committing to D1's split |
 

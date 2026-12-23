@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-09 — Networking
 
-> **Status:** Accepted (2026-12-21). **Implements:** G-1, G-3, G-6, G-7, KD-7, KD-8,
+> **Status:** Accepted (2026-12-21); paths follow HLD-10-D7 since 2026-12-22. **Implements:** G-1, G-3, G-6, G-7, KD-7, KD-8,
 > KD-12, KD-16, KD-17; answers architecture Q-2. **Depends on:**
 > [01-architecture.md](../01-architecture.md) §5, §8; [HLD-03](03-system-services.md)
 > (manifests, launch); [HLD-04](04-messaging.md); [HLD-05](05-drivers.md) §4.8
@@ -43,7 +43,7 @@ Wi-Fi (later, §6.4); file sharing and remote file systems (a later HLD).
 | Network Kit: `BNetEndpoint`, `BNetAddress`, `BNetBuffer`, `BNetDebug` | Kept, re-implemented over sockets | G-1 |
 | Haiku: `BNetworkAddress`, `BNetworkInterface`, `BNetworkRoster`, the Services Kit (`BUrlRequest`) | `BNetworkAddress`, `BNetworkInterface`, `BNetworkRoster` kept; a URL-loading kit later, over the TLS library | Modern programs need them |
 | No access control: any program can open any port | Capability grants (§4.7) | KD-8 |
-| Settings in `/boot/home/config/settings/network` | The same path, read by net_server | Familiar |
+| Settings in `/boot/home/config/settings/network` | `/home/config/settings/network`, read by net_server | Familiar; HLD-10-D7's layout |
 
 ## 4. Design
 

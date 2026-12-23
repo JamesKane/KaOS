@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-06 — Storage
 
-> **Status:** Accepted, version 2 (2026-12-21). Version 2 adds fragmentation, case-blind
+> **Status:** Accepted, version 2 (2026-12-21); paths follow HLD-10-D7 since 2026-12-22. Version 2 adds fragmentation, case-blind
 > queries and copies that would lose attributes (R-06.13 to R-06.15, HLD-06-D14 to D16).
 > **Implements:** G-1, G-5, G-7; KD-7, KD-8, KD-9,
 > KD-12, KD-14, KD-16. **Depends on:** [01-architecture](../01-architecture.md),
@@ -81,7 +81,7 @@ authority.
 
 Attributes and their type codes; the three built-in indexes and user indexes; the query
 language; live queries; node monitoring and its message format; MIME types in
-`BEOS:TYPE`; the Storage Kit's classes; the `/boot` layout; case-sensitive names;
+`BEOS:TYPE`; the Storage Kit's classes; case-sensitive names;
 volumes as `BVolume`s with `B_FS_*` capability flags.
 
 ### 3.3 Replaced
@@ -178,7 +178,7 @@ The vfs does **naming above the volumes**, not file I/O:
 
 | Responsibility | How |
 |---|---|
-| The virtual root `/` | A tiny synthetic directory of mount points: `/boot`, `/dev`, and one entry per other volume by its name, as BeOS did `[Be]` |
+| The virtual root `/` | A tiny synthetic directory: the boot volume's `/system`, `/apps`, `/home` and `/var` (HLD-10-D7), `/dev`, and one entry per other volume by its name, as BeOS did `[Be]` |
 | The mount table | `(covered directory, volume)` pairs; mounting and unmounting; `B_WATCH_MOUNT` notices |
 | Volumes | The volume roster (`BVolumeRoster`), `fs_info`, the `B_FS_*` flags |
 | Mount crossing | §4.5 |
@@ -189,7 +189,7 @@ The vfs does **naming above the volumes**, not file I/O:
 
 **A namespace is a client-side table** in libroot, as Athanor 08 §2 intends: path
 prefixes mapped to **directory capabilities**. The launcher builds it ([HLD-03](03-system-services.md)):
-an application might get `/boot/home/config/settings/<app>` read-write, `/boot/system`
+an application might get `/home/config/settings/<app>` read-write, `/system`
 read-only, and nothing else. A path is resolved by finding the longest prefix and
 walking the rest from that directory.
 

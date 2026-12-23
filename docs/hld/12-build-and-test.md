@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-12 — Build and Test
 
-> **Status:** Accepted (2026-12-21). **Implements:** G-7, G-8, C-3, C-6, C-7, C-9, KD-5,
+> **Status:** Accepted (2026-12-21); Q-12.2 answered 2026-12-22.
+> **Implements:** G-7, G-8, C-3, C-6, C-7, C-9, KD-5,
 > KD-16, KD-17, KD-18; Charter §6 rules 4–6. **Depends on:**
 > [01-architecture](../01-architecture.md), [HLD-01](01-boot-and-platform.md),
 > [HLD-02](02-kernel.md), [HLD-10](10-posix-and-toolchain.md), [HLD-11](11-api-and-kits.md).
@@ -133,7 +134,7 @@ their own frameworks inside `third_party/` and report through an adapter.
 |---|---|---|
 | **H1 unit** | `ktest` suites for `lib/`, the kernel core on Crucible-Host, libroot's OS layer, kits, servers' logic | Built with ASan+UBSan in one configuration and TSan in another; both run per change |
 | **H2 model checking** | The concurrent algorithms of R-12.6 | §4.8 |
-| **H3 integration** | Servers and kits wired together through **libsys-host** (KD-16): libsys's host implementation emulates domains as threads in one process (or as processes with shared memory, Q-12.2), endpoints, rings and signals, so the registrar, vfs with KFS over a file, and the Application Kit run end to end | A headless app_server variant renders to an in-memory surface and compares against reference images (perceptual diff) |
+| **H3 integration** | Servers and kits wired together through **libsys-host** (KD-16): libsys's host implementation runs each domain as a host process over the real kernel core ([LLD-12.2](../lld/12.2-libsys-host.md)), so the registrar, vfs with KFS over a file, and the Application Kit run end to end | A headless app_server variant renders to an in-memory surface and compares against reference images (perceptual diff) |
 | **H4 fuzzing** | libFuzzer targets: flattened `BMessage` parsing, ring headers and slots (`R.8`), KFS on-disk structures, devicetree parser, ELF loader, image translators, the vfs path resolver | Corpora in `tests/fuzz/corpus`; a short run per change, long runs nightly |
 | **H5 crash injection** | KFS over a block device model that cuts power at every write boundary (and reorders unflushed writes within a flush epoch), then mounts and checks invariants; repeated over workloads | G-5; the device model is the test's, not the driver's |
 
@@ -307,7 +308,7 @@ checker's litmus tests, and a `ktest` self-test suite that checks failure report
 | # | Question | Leaning |
 |---|---|---|
 | Q-12.1 | Which runner: Forgejo Actions or GitHub Actions self-hosted? | Whichever hosts the repository; the script is the same |
-| Q-12.2 | libsys-host: one process with threads per domain (fast, no isolation) or a process per domain with shared memory (catches capability leaks)? | Threads for H3 speed, processes for a nightly isolation run |
+| Q-12.2 | libsys-host: one process with threads per domain (fast, no isolation) or a process per domain with shared memory (catches capability leaks)? | **Answered** (LLD-12.2 D-2, 2026-12-22): a process per domain, the only mode |
 | Q-12.3 | Is a Linux riscv64 host (a third board, or the RV2 running Linux) worth keeping for H1/H2 on real weak memory? | Yes, nightly, once a spare board exists |
 | Q-12.4 | SD-mux hardware or TFTP for image delivery? | TFTP first (no extra hardware), SD-mux when boot-path tests need it |
 
