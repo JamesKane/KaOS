@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-12 — Build and Test
 
-> **Status:** Accepted (2026-12-21); Q-12.2 answered 2026-12-22.
+> **Status:** Accepted (2026-12-21); Q-12.2 answered 2026-12-22; §4.3, §4.10, §4.12, D6 and
+> Q-12.4 follow LLD-12.3 and LLD-12.4 since 2026-12-23.
 > **Implements:** G-7, G-8, C-3, C-6, C-7, C-9, KD-5,
 > KD-16, KD-17, KD-18; Charter §6 rules 4–6. **Depends on:**
 > [01-architecture](../01-architecture.md), [HLD-01](01-boot-and-platform.md),
@@ -59,9 +60,10 @@ A **CMake superbuild** at the top drives one sub-build per target configuration,
 (`CMakePresets.json`) name the common configurations: `host-test`, `qemu-plic`, `qemu-aia`,
 `opi-rv2`, `bpi-sm10`.
 
-**Pinned tools.** The LLVM version (stock LLVM 23 for P1, called by absolute path from `KAOS_LLVM_ROOT`; one release and one commit for the KaOS patch set later), CMake and
-Ninja minimum versions, and QEMU version are pinned in `tools/versions.txt`; the build
-refuses others (a check with its control: a fake newer version must be refused).
+**Pinned tools.** The LLVM version (stock LLVM 23 for P1, called by absolute path from `KAOS_LLVM_ROOT`;
+one release and one commit for the KaOS patch set later), CMake and Ninja minimum versions, and QEMU
+version are pinned in `tools/versions.txt`; the build refuses others (a check with its control: a fake
+newer version must be refused).
 
 ### 4.2 Regimes
 
@@ -86,7 +88,7 @@ A host tool, `mkimage`, written in C++ in regime H, builds:
 | **Boot image** | The kernel's boot file system (format: HLD-01): `init`, the servers and drivers needed to mount the root, a manifest | Every target |
 | **Root disk image** | A KFS volume (HLD-06) built by `mkfs.kfs` (host build of the KFS server's code over a file), populated from the staging tree with attributes and MIME types | QEMU (`virtio-blk`), boards |
 | **QEMU bundle** | Kernel `Image`, boot image, root disk, a run script with the machine configuration | QEMU tiers |
-| **SD card image** | GPT: a FAT partition U-Boot reads (kernel `Image`, the board's devicetree, boot image, `extlinux/extlinux.conf`), then the KFS root partition. On the Orange Pi RV2 the boot script also stops both watchdogs U-Boot starts, the SoC's and the P1 PMIC's (LLD-01.1 Q-LLD-01.1.5), and loads KaOS's own RV2 devicetree (LLD-01.6 §6) | Orange Pi RV2, BPI-SM10 |
+| **SD card image** | GPT: a FAT partition U-Boot reads (kernel `Image`, the board's devicetree, boot image, boot script), then the KFS root partition. On the Orange Pi RV2 there is no `extlinux.conf`: U-Boot would take it first and never run the script. The script stops both watchdogs U-Boot starts, the SoC's and the P1 PMIC's, and loads KaOS's own RV2 devicetree (LLD-12.3) | Orange Pi RV2, BPI-SM10 |
 
 The board firmware (OpenSBI, U-Boot in SPI NOR) is the vendor's and is not rebuilt.
 `mkimage` writes no timestamps except `SOURCE_DATE_EPOCH`.
@@ -168,11 +170,11 @@ The Athanor spikes ran on an exhaustive interleaving checker with a view-based w
 model (Athanor 02 §9, 09 §2). KaOS carries the **method** and rewrites the tool in C++ as
 `lib/check` (regime H):
 
-- Each modelled thread is a **stackful fiber** switched by a small assembly routine (not a
-  C++20 coroutine, which would force every function on the path to be rewritten, so the
-  kernel would no longer run the checked code; LLD-02.8); every shared access through the
-  world is a scheduling point, so the checker chooses the next thread at each one and explores all schedules up to a
-  bound, with state hashing to prune.
+- Each modelled thread is a **stackful fiber** switched by a small assembly routine (not a C++20
+  coroutine, which would force every function on the path to be rewritten, so the kernel would no longer
+  run the checked code; LLD-02.8); every shared access through the world is a scheduling point, so the
+  checker chooses the next thread at each one and explores all schedules up to a bound, with state
+  hashing to prune.
 - Memory model: every location keeps its write history; loads may read any write not older
   than the thread's view; release, acquire and fences join views, as S1's model did.
 - The kernel's concurrent libraries are written **generic over a "world"** (template
@@ -198,18 +200,19 @@ are accepted as evidence and which are re-run.
 
 ### 4.10 Board tier
 
-`tools/board-run <board> <image> <regex> [--timeout]` runs one test boot on a board:
+`tools/board-run` runs one test, described by the same `.qtest` file as in QEMU, on a board (LLD-12.4):
 
 | Step | Orange Pi RV2 | BPI-SM10 |
 |---|---|---|
 | Console | USB-serial on the debug UART, 115200 8N1 | UART0 on the carrier's header (pins 3/4; carrier V2.0 swaps TX/RX) |
-| Power control | A USB-controlled relay or smart plug on the board's supply | Same |
-| Image delivery | U-Boot loads from SD; the harness either swaps a muxed SD card (SD-mux) or uses U-Boot's TFTP over Ethernet with the board's static address | Same; UFS stays untouched until the UFS driver exists |
-| Recovery | Power cycle; U-Boot in SPI NOR is never written by the harness | Same |
+| Power control | None needed: the SoC's watchdog, set by the boot script, resets the board. A relay or smart plug is optional | To be shown (P4.k3) |
+| Image delivery | The card's script waits in U-Boot and fetches each run by TFTP | Same; UFS stays untouched until the UFS driver exists |
+| Recovery | The watchdog brings the board back to the waiting card; U-Boot in SPI NOR is never written by the harness | Same |
 
 A **lock file** per board serialises users (as Athanor's `board-run` does). Board runs record
-the board's identity (model, RAM, firmware version) with each result. Until a power relay is
-installed, a hang needs the owner's hand; the harness then says so instead of waiting.
+the board's identity (model, RAM, firmware version) with each result. Where
+the watchdog does not bring the board back, it needs the owner's hand; the harness then says so instead of
+waiting.
 
 ### 4.11 Performance budgets
 
@@ -227,12 +230,12 @@ runs of the same benchmarks print `INFO` lines for trends only.
 
 ### 4.12 CI
 
-**Local first** (HLD-12-D4): `tools/ci` runs, in order, `check` → H1 → H2 (short bounds) →
-H3 → H4 (60 s per target) → QEMU configurations → board tier if a board lock is free. The
-same script is what any future runner invokes. A **self-hosted runner** on the development
-machine (Forgejo Actions or GitHub Actions self-hosted, Q-12.1) runs it on each push to
-`main` and the long jobs nightly (full model bounds, fuzzing hours, crash injection, all
-QEMU configurations, board budgets).
+**Local first** (HLD-12-D4): `tools/ci` runs, in order, `check` → H1 → H2 (short bounds) → H3 → H4 (60 s
+per target) → QEMU configurations. The board tier runs with `--board <board>`, and with `--nightly` if a
+board is configured and its lock is free. The same script is what any future runner invokes. A
+**self-hosted runner** on the development machine (Forgejo Actions or GitHub Actions self-hosted, Q-12.1)
+runs it on each push to `main` and the long jobs nightly (full model bounds, fuzzing hours, crash
+injection, all QEMU configurations, board budgets).
 
 ### 4.13 Reproducible builds
 
@@ -291,7 +294,7 @@ checker's litmus tests, and a `ktest` self-test suite that checks failure report
 | HLD-12-D3 | **The checker rewritten in C++ with stackful fibers; algorithms generic over a world** | Keep Athanor's Swift checker for models | Models must compile from the same C++ source the kernel runs |
 | HLD-12-D4 | **Local CI script first; a self-hosted runner calls it** | Hosted CI first | Boards and QEMU timing are local; one script avoids drift |
 | HLD-12-D5 | **Budgets judged only on boards; QEMU is functional evidence** | Judge in QEMU | QEMU timing is not the hardware's (Athanor 07 §9) |
-| HLD-12-D6 | **SD image with a FAT boot partition for U-Boot plus a KFS root** | Raw kernel on a partition; UEFI ESP | Matches the vendor U-Boot's `extlinux` flow on both boards (KD-4) |
+| HLD-12-D6 | **SD image with a FAT boot partition for U-Boot plus a KFS root** | Raw kernel on a partition; UEFI ESP | The vendor U-Boot reads FAT, and runs a script from it (KD-4, LLD-12.3) |
 
 ## 9. LLDs needed
 
@@ -299,8 +302,8 @@ checker's litmus tests, and a `ktest` self-test suite that checks failure report
 |---|---|
 | LLD-12.1 `lib/check` | Coroutine scheduler, memory-model rules, state hashing, the world interface shared with the kernel |
 | LLD-12.2 libsys-host | How domains, endpoints, rings, signals and faults are emulated; process or thread per domain |
-| LLD-12.3 `mkimage` and SD layout | Partition layout, `extlinux.conf`, boot image manifest |
-| LLD-12.4 Board harness | Power control, SD-mux or TFTP, console capture, lock protocol |
+| LLD-12.3 `mkimage` and SD layout | Partition layout, boot script, boot image manifest |
+| LLD-12.4 Board harness | Recovery, TFTP delivery, console capture, lock protocol |
 | LLD-12.5 Crash-injection device model | Flush semantics, reordering rules, invariant checks |
 
 ## 10. Open questions
@@ -310,7 +313,7 @@ checker's litmus tests, and a `ktest` self-test suite that checks failure report
 | Q-12.1 | Which runner: Forgejo Actions or GitHub Actions self-hosted? | Whichever hosts the repository; the script is the same |
 | Q-12.2 | libsys-host: one process with threads per domain (fast, no isolation) or a process per domain with shared memory (catches capability leaks)? | **Answered** (LLD-12.2 D-2, 2026-12-22): a process per domain, the only mode |
 | Q-12.3 | Is a Linux riscv64 host (a third board, or the RV2 running Linux) worth keeping for H1/H2 on real weak memory? | Yes, nightly, once a spare board exists |
-| Q-12.4 | SD-mux hardware or TFTP for image delivery? | TFTP first (no extra hardware), SD-mux when boot-path tests need it |
+| Q-12.4 | SD-mux hardware or TFTP for image delivery? | **Answered: TFTP** (LLD-12.4 D-1), asked for by the waiting card; SD-mux only if boot-path tests need it |
 
 ## 11. References
 

@@ -69,6 +69,8 @@ Written in batches; [the build order](../plan/build-order.md) has a row for each
 | [10.4](10.4-pipes-and-ptys.md) | Pipes, terminals, `poll` | P2.libroot, P2.shell | Accepted |
 | [10.5](10.5-clang-lld-port.md) | The Clang and LLD port, the sysroot, `runtime_loader` | P2.toolchain | Accepted |
 | [12.2](12.2-libsys-host.md) | libsys-host: user-space programs on the host | P2.libsys | Accepted |
+| [12.3](12.3-sd-images.md) | SD card images: partitions, the boot script, the RV2's devicetree | P2.boardkit, P2.sdroot | Accepted |
+| [12.4](12.4-board-harness.md) | The board harness: delivery, recovery, verdicts | P2.boardkit, P2.k1 | Accepted |
 
 ## Template
 

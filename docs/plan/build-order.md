@@ -191,7 +191,7 @@ ticked.
 | [x] | P2.llds.tools | LLDs Accepted: the Clang and LLD port (10.5), libsys-host (12.2) | M | P0.exit | Charter §6, HLD-10, HLD-12 |
 | [x] | P2.llds.load | LLDs Accepted: the startup block (03.1), the loader service (03.3) | M | P0.exit | Charter §6, HLD-03 |
 | [x] | P2.llds.start | LLDs Accepted: the rest of the HLD-03 set (`init`, registrar, policy, priorities, crash report) | L | P2.llds.load | Charter §6, HLD-03 |
-| [ ] | P2.llds.boards | LLDs Accepted: SD images (12.3), the board harness (12.4) | M | P0.exit | Charter §6, HLD-12 |
+| [x] | P2.llds.boards | LLDs Accepted: SD images (12.3), the board harness (12.4) | M | P0.exit | Charter §6, HLD-12 |
 | [x] | P2.llds.drivers | LLDs Accepted: the HLD-05 set for P2 | L | P0.exit | Charter §6, HLD-05 |
 | [ ] | P2.llds.messaging | LLDs Accepted: the HLD-04 set but the transport; the C++ ABI (11.1) | L | P0.exit | Charter §6, HLD-04, HLD-11 |
 | [ ] | P2.llds.transport | LLD Accepted: the libbe transport, with spike M-1's results | M | P2.m1 | HLD-04 §4.12 |
@@ -222,7 +222,7 @@ ticked.
 | [ ] | P2.defrag | KFS's online defragmenter, with the ageing test | M | P2.storage | LLD-06.4, HLD-06-D14 |
 | [ ] | P2.attrarchive | The lossy-copy check, the pax attribute archive, the warnings in `cp` and `mv` | M | P2.storage, P2.shell | LLD-06.9, HLD-06-D16 |
 | [ ] | P2.shell | A shell on QEMU | M | P2.libroot, P2.storage, P2.init, P2.registrar, P2.toolchain | Charter §9 |
-| [ ] | P2.boardkit | The board harness and the SD image's FAT boot part | M | P2.llds.boards | LLD-12.3, LLD-12.4 |
+| [ ] | P2.boardkit | The board harness and the SD image's FAT boot part | M | P2.llds.boards, P2.devices | LLD-12.3, LLD-12.4 |
 | [ ] | P2.sdroot | The SD image's KFS root partition (`mkfs.kfs`) | S | P2.boardkit, P2.storage | LLD-12.3, HLD-12 |
 | [ ] | P2.k1 | The kernel on the Orange Pi RV2: non-coherent streams, PLIC, 8 harts | L | P1.exit, P2.boardkit, P2.k1drivers | HLD-01, HLD-02 §6 |
 | [ ] | P2.k1drivers | The RV2's drivers: clocks and supplies, pinctrl, `k1_gpio`, the UART's quirks, SDHCI, `k1_emac`, `k1_twsi`, the P1 PMIC, `k1_wdt` | XL | P2.devices, P2.hw, P2.reach, P2.boardkit | HLD-05 §6.2, LLD-05.8 |
@@ -439,8 +439,15 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-141 | open | P2.llds.drivers | S8's board leg on the RV2: a device behind a clock and a power domain (LLD-02.6 §8.4) | P3.display |
 | D-142 | open | P2.llds.drivers | The RV2's MAC address from the EEPROM on I2C bus 2: a driver `at24` with `NVMEM` (LLD-05.6 §4.7, LLD-05.8 §3.3) | P4.net |
 | D-143 | open | P2.llds.drivers | Large frames, pieces, hashes, time stamps, moderation and several ring sets of the network protocol (LLD-05.6 §1) | P4.net |
-| D-144 | open | P2.llds.drivers | LLD-12.3 must say: the RV2's devicetree with the watchdog's node, and a boot script that stops both watchdogs and the EMAC (LLD-05.8 §4.11, §10) | P2.llds.boards |
+| D-144 | closed | P2.llds.drivers | LLD-12.3 must say: the RV2's devicetree with the watchdog's node, and a boot script that stops both watchdogs and the EMAC (LLD-05.8 §4.11, §10) | P2.llds.boards |
 | D-145 | open | P2.reach | On the RV2, which has caches: uncached and write-combined memory after its frames were cached and dirty, a device that writes it without maintenance, frames given back to the direct map; the K1's `Low` zone and 64 MiB pool with a device of 2 GiB reach (LLD-02.4 §4.4, §4.6) | P2.board |
 | D-146 | open | P2.devices | The product's `system/boot/drivers` from the manifests of the real drivers, `device_manager` in a normal boot with it, and `drivertable.tree` (LLD-05.3 §4, §8) | P2.drivers |
 | D-147 | open | P2.devices | A line thread at 176 in libdriver, for the drivers that must answer soon (LLD-05.2 §4.5) | P2.drivers |
 | D-148 | open | P2.devices | `provider.peer` for fields: one outside the mask is refused (LLD-05.8 §4.5, §8) | P2.k1drivers |
+| D-149 | open | P2.llds.boards | The probe card's answers: where `booti` puts the kernel, which commands the vendor's U-Boot has, `scriptaddr`, whether the firmware's tree has the real memory size (Q-LLD-12.3.1 to 12.3.3, 12.3.6); and whether its `booti` sets the watchdog itself (Q-LLD-12.3.4) | P2.boardkit |
+| D-150 | open | P2.llds.boards | `kaos.off=reset` in `init`, with its test (LLD-12.4 §4.4) | P2.boardkit |
+| D-151 | open | P2.llds.boards | `kaos.wdt.keep=` in `k1_wdt`, and `limit` in a `.qtest` (LLD-05.8 §4.11, LLD-12.4 §3.3) | P2.k1drivers |
+| D-152 | open | P2.llds.boards | `kaos.sd.uhs=0` in `sdhci`; does U-Boot read a card left at 1.8 V (Q-LLD-12.4.1)? | P2.k1drivers |
+| D-153 | open | P2.llds.boards | Does the watchdog reset the board from every state: all harts in `wfi`, a running DMA, a stalled hart (Q-LLD-12.4.2)? | P2.k1 |
+| D-154 | open | P2.llds.boards | `card` and `send` in a `.qtest` (LLD-12.4 §3.3) | P2.serial |
+| D-155 | open | P2.llds.boards | The root volume grows to the card's size (Q-LLD-12.3.5) | P2.sdroot |
