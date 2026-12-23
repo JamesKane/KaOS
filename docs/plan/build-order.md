@@ -179,7 +179,7 @@ ticked.
 |---|---|---|---|---|---|
 | [x] | M12.status | The call-status table check (Ath-D14) | S | M6.done, M8.done, M9.done, M10.done, M11.done | HLD-02 §7 |
 | [x] | M12.invariants | The invariant map: each Athanor invariant names its test | M | M6.done, M8.done, M9.done, M10.done, M11.done | HLD-02 §7 |
-| [ ] | M12.variants | Release build; every QEMU variant (PLIC and AIA, Sv39 and Sv48, 1, 4 and 8 harts) | M | M9.done, M3.done, M6.done, M7.done, M8.done, M10.done, M11.done | HLD-01 §7 |
+| [x] | M12.variants | Release build; every QEMU variant (PLIC and AIA, Sv39 and Sv48, 1, 4 and 8 harts) | M | M9.done, M3.done, M6.done, M7.done, M8.done, M10.done, M11.done | HLD-01 §7 |
 | [x] | M12.demo | The P1 demonstration: calls, rings and faults across domains | M | M8.done, M10.done, M6.done | Charter §9 |
 | [x] | M12.litmus | The litmus runner as a test domain on QEMU, 4 and 8 harts; `tests/litmus/RESULTS.md` | S | M5.done | LLD-01.3 §8.2 |
 | [ ] | P1.exit | **P1 exit** | gate | M12.status, M12.invariants, M12.variants, M12.demo, M12.litmus | Charter §9 |
@@ -345,7 +345,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-57 | open | M1.console | The K1 UART: the unit-enable bit and the 4-byte stride checked on the RV2 (HLD-01 §4.11, K1 spec 11); the console line's `KaOS` banner seen on the board | P2.k1 |
 | D-58 | closed | B.checks | The TSan tree green: `lib/check`'s fibers switch stacks without `__tsan_create_fiber`/`__tsan_switch_to_fiber`, so `check.fiber.drop-no-leak` and the `model-short` cases `s1.early-timeouts`, `s2.counted.flaw.drain-in-part1`, `s2.counted.flaw.skip-part2-on-last-unpin`, `s2.d8-retire.counted` and `s2.weak.counted` crash under TSan (they did before B.checks). Done: `__tsan_create_fiber` per run and `__tsan_switch_to_fiber` at every switch; the TSan tree passes, `model-full` included (LLD-12.6 §4.16) | B.ci |
 | D-59 | closed | B.checks | `check-regimes` rule 4 on `user-p1`'s compile commands (`-ffreestanding` on regime S), registered once `user-p1` builds an object (LLD-12.6 §4.14). Done, with the control `check-regimes.control-user` (LLD-12.6 §4.17) | M5.first |
-| D-60 | open | M1.qtest | `tests/qemu/release-boot.qtest`: the release kernel boots `init` and reaches `KAOS DONE status=0` on every configuration, with its `debug-kernel` control (LLD-12.6 §8, §4.15); `release.qtest` holds the no-`KTEST` half until then | M12.variants |
+| D-60 | closed | M1.qtest | `tests/qemu/release-boot.qtest`: the release kernel boots `init` and reaches `KAOS DONE status=0` on every configuration, with its `debug-kernel` control (LLD-12.6 §8, §4.15); `release.qtest` holds the no-`KTEST` half until then | M12.variants |
 | D-61 | closed | M2.timer | Each core's `CoreClock` in its core record (LLD-02.5 §3.5's `armed`), with `timer_init` and `sie.STIE` on every hart; core 0's is a static until then (LLD-01.2 §4.14). Done: `core_clock()` at offset 2624, `timer_init` on each hart; the debug kernel fires each secondary's compare | M3.harts |
 | D-62 | closed | M2.timer | The support page's `timebase_hz`, `ticks_to_ns_mult` and `ticks_to_ns_shift` (LLD-02.1 §4.9, offsets 0x028-0x038) from `core_clock().clock()` (LLD-01.2 §4.14) | M5.calls |
 | D-63 | closed | M2.trap | The two-core lazy-restore test: a thread migrating A → B → A with an FP change on B sees it on A (LLD-01.2 §8); needs placement. Done: `sched.qtest`, with its control (LLD-02.5 §5.2) | M5.sched |

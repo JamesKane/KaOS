@@ -38,6 +38,19 @@ cpu = "FULL"
 harts = 8
 mem = "2G"
 
+[config.virt-aia-1]
+machine = ",aia=aplic-imsic"
+cpu = "FULL"
+harts = 1
+mem = "1G"
+
+[config.virt-aia-sv48-4]
+machine = ",aia=aplic-imsic"
+cpu = "FULL_SV48"
+harts = 4
+mem = "2G"
+cmdline = "kaos.vm=sv48"
+
 [config.virt-sv48-4]
 cpu = "FULL_SV48"
 harts = 4

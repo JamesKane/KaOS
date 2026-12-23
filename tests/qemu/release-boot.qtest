@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The release kernel on every configuration there is (LLD-12.6 §8; D-60): it boots, runs P1's
+# demonstration (demo.qtest) and is turned off by it. It prints no KTEST line, even with
+# kaos.test.inject_failure=1: release ignores kaos.test.*. The control boots the debug kernel, whose
+# KTEST lines must fail it.
+configs   virt-plic-1 virt-plic-4 virt-aia-8 virt-aia-1 virt-aia-sv48-4 virt-sv48-4 virt-noext-4 virt-plic-8 virt-base-1 virt-3g-1 virt-4g-1 virt-vec256-1 virt-vec1024-1 virt-nocbom-1 virt-nocboz-1 virt-nopbmt-1 virt-zkr-1 virt-noinval-4 virt-noinval-sv48-4
+kernel    release
+bootfs    tests/qemu/manifests/demo.manifest
+timeout   30
+cmdline   kaos.test.inject_failure=1
+expect    ^KaOS [0-9a-z.+-]+ boot hart [0-9]+ console sbi-(dbcn|legacy)$   within 10
+expect    ^KaOS trap: user=ok fp=ok vec=(ok|none) copy=ok guard=ok .* selftest=ok$
+expect    ^demo: cores=${harts} selftest=ok$
+done      0
+forbid    ^PANIC
+forbid    ^KAOS E[0-9]+
+forbid    ^KTEST
+forbid    selftest=FAIL
+control   debug-kernel kernel debug because forbid '\^KTEST' matched
