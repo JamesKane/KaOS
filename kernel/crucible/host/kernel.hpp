@@ -862,12 +862,18 @@ class HostKernel
 	}
 	void devices_stopped() // the proof alone: on a core
 	{
-		using Q = hwlife::Quarantine<core::hw::GraphWorld<World>>;
+		using W = core::hw::GraphWorld<World>;
+		using Q = hwlife::Quarantine<W>;
 		for (const hwlife::QRecord& r : core::hw::Graph<World>::state.records) {
-			if (r.used != 0) {
-				const hwlife::Stopped device{hwlife::Stopped::By::Device, r.device_id};
-				(void)Hw::proved(device, Q::begin(core::hw::Graph<World>::ledger(), device));
+			hwlife::Stopped device{hwlife::Stopped::By::Device, 0};
+			{ // the records are G's, and another core may be writing one
+				const hwlife::Graph<W> lock;
+				if (r.used == 0) {
+					continue;
+				}
+				device.id = r.device_id;
 			}
+			(void)Hw::proved(device, Q::begin(core::hw::Graph<World>::ledger(), device));
 		}
 	}
 

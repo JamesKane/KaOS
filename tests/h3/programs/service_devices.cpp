@@ -342,9 +342,14 @@ void shared_memory_without()
 void life()
 {
 	uint32_t start = 0;
-	for (uint32_t lived = 0; lived < 3; lived++) { // through all its calls
-		start = wait_for("/soc/dev@20000000", KAOS_PART_RUNNING, start + 1, 36'000).start_number;
-		Open("gpio/dev/0").die();
+	for (uint32_t lived = 0; lived < 3;) { // through all its calls
+		(void)wait_for("/soc/dev@20000000", KAOS_PART_RUNNING, start + 1, 36'000);
+		const Open dev("gpio/dev/0"); // of a later start, if that one has ended by now
+		start = driver("/soc/dev@20000000").start_number;
+		const kaos_sysret r = dev.raw(fake::kDie);
+		// Its own end may come first, after it was opened: that one did not live.
+		NEED(r.status == KAOS_CANCELED || r.status == KAOS_REVOKED, r.status);
+		lived += r.status == KAOS_CANCELED ? 1 : 0;
 	}
 	NEED(start > 15, start);
 	Line() << "life: " << start << " starts";

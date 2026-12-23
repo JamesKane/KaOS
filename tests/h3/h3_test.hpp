@@ -30,7 +30,8 @@ inline bool fine(SysHost& s)
 	s.end_all();
 	const std::string f = s.failures();
 	if (!f.empty()) {
-		std::fprintf(stderr, "%s\n%s", f.c_str(), s.dump().c_str());
+		// The programs' lines too: a check that failed in one of them is named only there.
+		std::fprintf(stderr, "%s\n%sthe log:\n%s\n", f.c_str(), s.dump().c_str(), s.log().c_str());
 	}
 	return f.empty();
 }
