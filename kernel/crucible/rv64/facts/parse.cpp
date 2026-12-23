@@ -985,6 +985,10 @@ void parse_options(StrView line, Options& opt)
 			if (number(val, n)) {
 				opt.watchdog_s = n;
 			}
+		} else if (key == "kaos.contig") {
+			if (number(val, n)) {
+				opt.contig_mb = n;
+			}
 		} else if (key == "kaos.lease_quiesce_ms") {
 			if (number(val, n)) {
 				opt.lease_quiesce_ms = n;

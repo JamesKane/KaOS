@@ -60,6 +60,11 @@ inline constexpr bool kFlawNoFlush = true; // the test's control
 #else
 inline constexpr bool kFlawNoFlush = false;
 #endif
+#ifdef KAOS_HW_FLAW_FLUSH_UNCACHED
+inline constexpr bool kFlawCached = true; // every page is maintained
+#else
+inline constexpr bool kFlawCached = false;
+#endif
 #ifdef KAOS_HW_FLAW_SAME_ADDRESS
 inline constexpr bool kFlawSameAddress = true; // a device is given the CPU's address
 #else
@@ -132,7 +137,9 @@ template <class P> class Attachments
 		r.done = uint16_t(r.done + n);
 		if (status == KAOS_OK && !coherent(s) && !kFlawNoFlush) {
 			for (uint32_t i = 0; i < n; i++) { // the zeroes of a new page among it (K.43)
-				crucible::cache::flush(page(s, r.pool_first + at + i), mem::kPageSize);
+				if (cached(s, r.pool_first + at + i)) {
+					crucible::cache::flush(page(s, r.pool_first + at + i), mem::kPageSize);
+				}
 			}
 			crucible::io_full_fence();
 		}
@@ -155,7 +162,9 @@ template <class P> class Attachments
 		if (keep && n != 0 && !coherent(s)) {
 			crucible::io_full_fence();
 			for (uint32_t i = 0; i < n; i++) {
-				crucible::cache::flush(page(s, from + i), mem::kPageSize);
+				if (cached(s, from + i)) {
+					crucible::cache::flush(page(s, from + i), mem::kPageSize);
+				}
 			}
 			crucible::full_fence();
 		}
@@ -287,15 +296,17 @@ template <class P> class Attachments
 		while (at < end) {
 			const uint64_t byte = offset + at, in = byte % mem::kPageSize;
 			const uint64_t n = mem::kPageSize - in < end - at ? mem::kPageSize - in : end - at;
-			const auto* p = static_cast<const std::byte*>(
-			                    page(s, uint32_t(r.pool_first + byte / mem::kPageSize))) +
-			                in;
+			const auto i = uint32_t(r.pool_first + byte / mem::kPageSize);
+			at += n;
+			if (!cached(s, i)) {
+				continue;
+			}
+			const auto* p = static_cast<const std::byte*>(page(s, i)) + in;
 			if (direction == KAOS_SYNC_TO_DEVICE) {
 				crucible::cache::clean(p, n);
 			} else {
 				crucible::cache::flush(p, n);
 			}
-			at += n;
 		}
 		if (direction == KAOS_SYNC_AFTER_DEVICE_WRITE) {
 			crucible::full_fence();
@@ -330,6 +341,11 @@ template <class P> class Attachments
 	static Pfn* slot(const StreamSlot& s, uint32_t i)
 	{
 		return static_cast<Pfn*>(W::table_frame(table(s)->pool[i / kPoolSlots])) + i % kPoolSlots;
+	}
+	// Not of the attribute pool, which no cache has anything of, nor has the kernel an address for.
+	static bool cached(const StreamSlot& s, uint32_t i)
+	{
+		return kFlawCached || mem::meta<F>(*slot(s, i)).pool_of() != mem::Pool::Attr;
 	}
 	static void* page(const StreamSlot& s, uint32_t i) { return W::table_frame(*slot(s, i)); }
 

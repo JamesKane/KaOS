@@ -464,7 +464,8 @@ template <HwPlatform P, class S = sched::Scheduler<P>> class Hw
 			return KAOS_REVOKED;
 		}
 		if (t.step_kind == sched::StepKind::None) {
-			if (!Attached::coherent(s) && crucible::cache::facts().cbom_block == 0) {
+			if (!Attached::coherent(s) && crucible::cache::facts().cbom_block == 0 &&
+			    vm::memory_of(*memory.obj).attr == 0) {
 				return KAOS_UNSUPPORTED; // LLD-01.3 §4.8
 			}
 			if (const Status r = k().add_ref(*memory.obj); r != Status::ok) {

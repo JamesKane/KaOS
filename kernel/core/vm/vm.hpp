@@ -23,6 +23,7 @@
 #include "../sched/rbtree.hpp"
 #include "memory.hpp"
 
+#include <bit>
 #include <crucible/context.hpp>
 #include <kaos/abi/rights.h>
 #include <kaos/abi/status.h>
@@ -100,6 +101,8 @@ template <VmPlatform P> class Vm
 	using Order = sync::Order;
 	using Status = obj::Status;
 	static constexpr VmFlaws kFlaws = vm_flaws_of<W>();
+	// Whether the world has frames within a reach, in runs and uncached (§4.4, §4.6).
+	static constexpr bool kReach = requires(const mem::Within& w) { F::run_alloc(0, w, false); };
 
 	static void init()
 	{
@@ -116,6 +119,14 @@ template <VmPlatform P> class Vm
 		                   contiguous = KAOS_MEM_CONTIGUOUS, attr = KAOS_MEM_ATTR_MASK,
 		                   p2 = contiguous | attr | KAOS_MEM_WITHIN_REACH;
 		const bool resizable = (flags & KAOS_MEM_RESIZABLE) != 0;
+		// What takes a2 or a3 for something else, and what the kernel has to write to itself.
+		if (((flags & (contiguous | KAOS_MEM_WITHIN_REACH)) != 0 &&
+		     (flags & (paged | KAOS_MEM_RESIZABLE)) != 0) ||
+		    ((flags & paged) != 0 && (flags & attr) != 0) ||
+		    ((flags & contiguous) != 0 ? max > mem::kMaxOrder
+		                               : (flags & KAOS_MEM_WITHIN_REACH) != 0 && max != 0)) {
+			return KAOS_INVALID; // one page needs no alignment
+		}
 		if ((flags & ~(p2 | eager | exec | paged | KAOS_MEM_RESIZABLE)) != 0 ||
 		    (flags & attr) == attr || pages > mem::kMemMaxPages || (pages == 0 && !resizable) ||
 		    (resizable && (max < pages || max == 0 || max > mem::kMemMaxPages ||
@@ -124,7 +135,8 @@ template <VmPlatform P> class Vm
 		    ((flags & eager) != 0 && (flags & paged) != 0)) {
 			return KAOS_INVALID;
 		}
-		return (flags & p2) != 0 ? KAOS_UNSUPPORTED : KAOS_OK;
+		const bool can = kReach && ((flags & attr) == 0 || P::svpbmt());
+		return (flags & p2) != 0 && !can ? KAOS_UNSUPPORTED : KAOS_OK;
 	}
 	static uint32_t rights_of(uint64_t flags)
 	{
@@ -136,7 +148,8 @@ template <VmPlatform P> class Vm
 	// fill_step. A Paged one has a hold of its `pager` like a handle's: the CALL of a session too,
 	// so that its server is told when the last memory of it is gone.
 	static Status create(uint32_t owner, uint64_t pages, uint64_t flags, uint64_t max,
-	                     obj::KoidBlock& kb, ObjRef& out, const ObjRef& pager = {})
+	                     obj::KoidBlock& kb, ObjRef& out, const ObjRef& pager = {},
+	                     const mem::Within& within = {})
 	{
 		if (pager.gen != 0) {
 			if (const Status s = hold_pager(pager); s != Status::ok) {
@@ -149,11 +162,23 @@ template <VmPlatform P> class Vm
 		    [&](obj::ObjectHeader& h) {
 			    MemorySlot& m = memory_of(h);
 			    zero_body(m);
-			    m.backing = (flags & KAOS_MEM_EXEC) != 0    ? Backing::Exec
-				            : (flags & KAOS_MEM_EAGER) != 0 ? Backing::Eager
-				            : (flags & KAOS_MEM_PAGED) != 0 ? Backing::Paged
-				                                            : Backing::Zero;
-			    m.mflags = (flags & KAOS_MEM_RESIZABLE) != 0 ? kMemResizable : 0;
+			    m.backing = (flags & KAOS_MEM_CONTIGUOUS) != 0 ? Backing::Contiguous
+				            : (flags & KAOS_MEM_EXEC) != 0     ? Backing::Exec
+				            : (flags & KAOS_MEM_EAGER) != 0    ? Backing::Eager
+				            : (flags & KAOS_MEM_PAGED) != 0    ? Backing::Paged
+				                                               : Backing::Zero;
+			    m.attr = uint8_t((flags & KAOS_MEM_ATTR_MASK) >> KAOS_MEM_ATTR_SHIFT);
+			    m.within = within;
+			    if (m.backing == Backing::Contiguous) { // `max` is its alignment
+				    const auto fits = uint8_t(std::bit_width(pages - 1));
+				    m.contig_order = fits > max ? fits : uint8_t(max);
+			    }
+			    if ((flags & KAOS_MEM_RESIZABLE) != 0) {
+				    m.mflags |= kMemResizable;
+			    }
+			    if ((flags & KAOS_MEM_WITHIN_REACH) != 0) {
+				    m.mflags |= kMemWithinReach;
+			    }
 			    m.size = m.shrink_to = pages;
 			    m.max = (flags & KAOS_MEM_RESIZABLE) != 0 ? max : pages;
 			    m.height = mem::index_height(m.max);
@@ -207,9 +232,9 @@ template <VmPlatform P> class Vm
 	{
 		const Source from(m);
 		const ObjectGuard g(&m.header.lock, obj::kRankObject);
-		const bool stays = m.backing == Backing::Eager || m.backing == Backing::Slice ||
-		                   (m.mflags & kMemSealed) != 0;
-		if (!stays || page >= m.size) {
+		const bool stays = m.backing == Backing::Eager || m.backing == Backing::Contiguous ||
+		                   m.backing == Backing::Slice || (m.mflags & kMemSealed) != 0;
+		if (!stays || page >= m.size || uncached(m)) {
 			return KAOS_INVALID;
 		}
 		if (m.backing == Backing::Slice && from.parent.obj == nullptr) {
@@ -278,12 +303,19 @@ template <VmPlatform P> class Vm
 	static void frame_give(uint32_t domain, Pfn p) { Frames{domain}.give(p); }
 	static bool filled(const MemorySlot& m)
 	{
-		return (m.backing != Backing::Eager && m.backing != Backing::Exec) || m.resident == m.size;
+		return (m.backing != Backing::Eager && m.backing != Backing::Exec &&
+		        m.backing != Backing::Contiguous) ||
+		       m.resident == m.size;
 	}
 	// One step of an Eager object's frames, before anyone else can reach it. False: no memory.
 	static bool fill_step(MemorySlot& m)
 	{
 		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		if constexpr (kReach) {
+			if (m.backing == Backing::Contiguous) {
+				return run_step(m);
+			}
+		}
 		for (uint32_t i = 0; i < mem::kPageUnits && m.resident < m.size; i++) {
 			if (add_page(m, m.resident) == mem::kNoPfn) {
 				return false;
@@ -305,12 +337,13 @@ template <VmPlatform P> class Vm
 	{
 		MemorySlot& p = memory_of(*parent.obj);
 		ObjRef of{index_of(*parent.obj), uint8_t(obj::Kind::memory), {}, parent.gen};
-		uint8_t sealed = 0;
+		uint8_t sealed = 0, attr = 0;
 		{
 			const ObjectGuard g(&p.header.lock, obj::kRankObject);
 			sealed = p.mflags & kMemSealed;
-			if (pages == 0 ||
-			    (p.backing != Backing::Eager && p.backing != Backing::Slice && sealed == 0)) {
+			attr = p.attr;
+			if (pages == 0 || (p.backing != Backing::Eager && p.backing != Backing::Contiguous &&
+			                   p.backing != Backing::Slice && sealed == 0)) {
 				return KAOS_INVALID;
 			}
 			if (first > p.size || pages > p.size - first) {
@@ -335,6 +368,7 @@ template <VmPlatform P> class Vm
 			    MemorySlot& m = memory_of(h);
 			    zero_body(m);
 			    m.backing = Backing::Slice;
+			    m.attr = attr;
 			    m.mflags = sealed;
 			    m.size = m.shrink_to = m.max = pages;
 			    m.other = of;
@@ -437,7 +471,8 @@ template <VmPlatform P> class Vm
 		{
 			const ObjectGuard g(&m.header.lock, obj::kRankObject);
 			if (!mine) {
-				if (m.backing != Backing::Zero && m.backing != Backing::Eager) {
+				if (m.backing != Backing::Zero && m.backing != Backing::Eager &&
+				    m.backing != Backing::Contiguous) {
 					return KAOS_INVALID;
 				}
 				if ((m.mflags & (unsigned{kMemSealed} | kMemUnfilled)) == kMemSealed) {
@@ -483,7 +518,8 @@ template <VmPlatform P> class Vm
 	                       uint64_t pages, uint64_t& at, uint64_t& filled)
 	{
 		if (at == 0) {
-			if (m.backing != Backing::Paged || pages == 0 || pages > KAOS_SUPPLY_MAX_PAGES) {
+			if (m.backing != Backing::Paged || pages == 0 || pages > KAOS_SUPPLY_MAX_PAGES ||
+			    uncached(s)) {
 				return KAOS_INVALID;
 			}
 			if (!within(m, first, pages) || !within(s, source_first, pages)) {
@@ -513,10 +549,13 @@ template <VmPlatform P> class Vm
 
 	static uint64_t abi_flags(const MemorySlot& m)
 	{
-		return (m.backing == Backing::Eager   ? uint64_t{KAOS_MEM_EAGER}
-		        : m.backing == Backing::Exec  ? uint64_t{KAOS_MEM_EXEC}
-		        : m.backing == Backing::Paged ? uint64_t{KAOS_MEM_PAGED}
-		                                      : 0) |
+		return (m.backing == Backing::Eager        ? uint64_t{KAOS_MEM_EAGER}
+		        : m.backing == Backing::Exec       ? uint64_t{KAOS_MEM_EXEC}
+		        : m.backing == Backing::Paged      ? uint64_t{KAOS_MEM_PAGED}
+		        : m.backing == Backing::Contiguous ? uint64_t{KAOS_MEM_CONTIGUOUS}
+		                                           : 0) |
+		       uint64_t{m.attr} << KAOS_MEM_ATTR_SHIFT |
+		       ((m.mflags & kMemWithinReach) != 0 ? uint64_t{KAOS_MEM_WITHIN_REACH} : 0) |
 		       ((m.mflags & kMemResizable) != 0 ? uint64_t{KAOS_MEM_RESIZABLE} : 0) |
 		       ((m.mflags & kMemSealed) != 0 ? uint64_t{KAOS_MEM_SEALED} : 0);
 	}
@@ -753,6 +792,9 @@ template <VmPlatform P> class Vm
 				return KAOS_BAD_ADDRESS;
 			}
 			const MemorySlot& s = memory_of(*m.obj);
+			if (uncached(s)) {
+				return KAOS_BAD_ADDRESS; // the kernel does not reach it
+			}
 			if (s.backing == Backing::Slice) { // both fixed when it was made
 				at.index = s.other.index;
 				at.gen = s.other.gen;
@@ -927,7 +969,7 @@ template <VmPlatform P> class Vm
 	static bool empty(obj::ObjectHeader& o)
 	{
 		const MemorySlot& m = memory_of(o);
-		return m.root == mem::kNoPfn && m.other.gen == 0 && m.pager.gen == 0;
+		return m.root == mem::kNoPfn && m.other.gen == 0 && m.pager.gen == 0 && m.contig_left == 0;
 	}
 	static bool teardown(obj::ObjectHeader& o)
 	{
@@ -935,6 +977,12 @@ template <VmPlatform P> class Vm
 		if (m.other.gen != 0) { // a slice: no index, but a reference
 			release_target(std::exchange(m.other, {}));
 			return true;
+		}
+		if constexpr (kReach) {
+			if (m.contig_left != 0) { // never filled to its end
+				run_back(m, m.contig_left < kRunBack ? m.contig_left : kRunBack);
+				return false;
+			}
 		}
 		Frames frames{owner_of(m)};
 		uint64_t pages = 0;
@@ -969,11 +1017,81 @@ template <VmPlatform P> class Vm
 	{
 		P::objects().release_named(P::objects().header(r.kind, r.index), r.gen, counted(r));
 	}
+	static bool uncached(const MemorySlot& m) { return sv::Attr(m.attr) != sv::Attr::Cached; }
+	// One step of a Contiguous object's frames (§4.7 step 6), under its lock: the run at the first,
+	// then its pages in their order. False: no memory; the teardown gives back what is there.
+	static bool run_step(MemorySlot& m)
+	{
+		constexpr uint64_t kBlock = uint64_t{1} << mem::kBlockOrder;
+		// More than a block of uncached frames leaves the direct map as it is filled.
+		const bool by_block = uncached(m) && m.contig_order > mem::kBlockOrder;
+		if (m.resident == 0 && m.contig_left == 0) {
+			m.contig_pfn = F::run_alloc(m.contig_order, m.within, uncached(m));
+			if (m.contig_pfn == mem::kNoPfn) {
+				return false;
+			}
+			m.contig_left = uint32_t{1} << m.contig_order;
+			run_trim(m, by_block ? (m.size + kBlock - 1) & ~(kBlock - 1) : m.size);
+		}
+		Frames nodes{owner_of(m)};
+		for (uint32_t i = 0; i < mem::kPageUnits && m.resident < m.size; i++) {
+			if (by_block && m.resident % kBlock == 0) {
+				if (i != 0) {
+					return true; // a step of its own
+				}
+				if (!F::run_convert(m.contig_pfn)) {
+					return false;
+				}
+				if (m.size - m.resident < kBlock) {
+					run_trim(m, m.size - m.resident);
+				}
+			}
+			F::run_zero(m.contig_pfn);
+			if (!Index::insert(m.root, m.height, m.resident, m.contig_pfn, nodes)) {
+				return false;
+			}
+			P::charge_frames(nodes.domain, 1);
+			m.contig_pfn++;
+			m.contig_left--;
+			m.resident++;
+		}
+		return true;
+	}
+	// The run's frames past its next `keep` are free again.
+	static void run_trim(MemorySlot& m, uint64_t keep)
+	{
+		if (keep < m.contig_left) {
+			F::run_free(Pfn(m.contig_pfn + keep), m.contig_left - keep);
+			m.contig_left = uint32_t(keep);
+		}
+	}
+	// As are its last `n`, which are of one block, and so of one pool.
+	static constexpr uint32_t kRunBack = 1U << mem::kBlockOrder;
+	static void run_back(MemorySlot& m, uint32_t n)
+	{
+		const Pfn end = m.contig_pfn + m.contig_left, most = ((end - 1) % kRunBack) + 1;
+		run_trim(m, m.contig_left - (n < most ? n : most));
+	}
+	// The frame of a page of `m`, zeroed and charged; kNoPfn: no memory.
+	static Pfn page_frame(const MemorySlot& m, Frames& frames)
+	{
+		if constexpr (kReach) {
+			if (uncached(m) || m.within.n != 0) {
+				P::charge_frames(frames.domain, 1);
+				const Pfn p = F::alloc_within(m.within, uncached(m));
+				if (p == mem::kNoPfn) {
+					P::charge_frames(frames.domain, -1);
+				}
+				return p;
+			}
+		}
+		return frames.take(true);
+	}
 	// A zeroed frame at `page`, under the object's lock.
 	static Pfn add_page(MemorySlot& m, uint64_t page)
 	{
 		Frames frames{owner_of(m)};
-		const Pfn p = frames.take(true);
+		const Pfn p = page_frame(m, frames);
 		if (p == mem::kNoPfn) {
 			return p;
 		}
@@ -1202,7 +1320,7 @@ template <VmPlatform P> class Vm
 		r.prot = prot;
 		r.maxprot = prot_of_rights(target.rights);
 		r.attr =
-		    is_window(target.kind) ? hw::window_of(*target.obj).attr : uint8_t(sv::Attr::Cached);
+		    is_window(target.kind) ? hw::window_of(*target.obj).attr : memory_of(*target.obj).attr;
 		Tree{Records{&d}}.insert(d.map_root, n);
 		d.map_count++;
 		if (hint == 0) {
@@ -1607,7 +1725,7 @@ template <VmPlatform P> class Vm
 			return KAOS_LIMIT;
 		}
 		if (sv::map(d.space, ph, al, va, mem::pa_of(p), mem::kPageSize, r.prot, sv::Attr(r.attr),
-		            sv::MAP_NO_LARGE, false) != sv::Status::ok) {
+		            sv::MAP_NO_LARGE, P::svpbmt()) != sv::Status::ok) {
 			mem::map_unref<F>(p); // the object still holds it
 			return KAOS_NO_MEMORY;
 		}

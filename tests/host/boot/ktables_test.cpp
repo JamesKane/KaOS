@@ -225,3 +225,48 @@ KTEST_CASE(ktables, conflicts_seal_and_frames)
 	CHECK(kmap(r, ph, layout::KVA_RESERVED, 0x9000'0000, PAGE_SIZE, PTE_KERN_RW) ==
 	      KStatus::no_memory);
 }
+
+// LLD-01.5 §5.2: 2 MiB out of the direct map and back. The rest of its gigabyte stays as it was,
+// split or not; a root leaf that user roots have a copy of is not split.
+KTEST_CASE(ktables, dmap_block)
+{
+	for (const u8 levels : {u8{3}, u8{4}}) {
+		FakePhys ph;
+		KRoot r = make_root(ph, levels);
+		const u64 va = dmap_base(levels), pa = 0x8000'0000, hole = 5 * MEGA;
+		REQUIRE(kmap(r, ph, va, pa, 2 * GIGA, PTE_KERN_RW) == KStatus::ok);
+		CHECK(ktranslate(r, ph, va).level == 2);
+		CHECK(dmap_remove_block(r, ph, va + PAGE_SIZE) == KStatus::bad_range);
+		CHECK(dmap_remove_block(r, ph, va + 2 * GIGA) == KStatus::conflict); // nothing there
+		if (levels == 3) {
+			r.sealed = true;
+			CHECK(dmap_remove_block(r, ph, va + hole) == KStatus::sealed);
+			r.sealed = false; // as boot could still do
+		}
+		ph.fail_after = 0;
+		CHECK(dmap_remove_block(r, ph, va + hole) == KStatus::no_memory);
+		CHECK(ktranslate(r, ph, va + hole).level == 2);
+		ph.fail_after = 1; // one table for the split
+		REQUIRE(dmap_remove_block(r, ph, va + hole) == KStatus::ok);
+		REQUIRE(dmap_remove_block(r, ph, va + hole + MEGA) == KStatus::ok); // needs none
+		CHECK(dmap_remove_block(r, ph, va + hole) == KStatus::conflict);
+		for (u64 at = 0; at < 2 * GIGA; at += MEGA) {
+			const KTranslation t = ktranslate(r, ph, va + at + PAGE_SIZE);
+			CHECK(t.ok == (at != hole && at != hole + MEGA));
+			CHECK_MSG(!t.ok || (t.pa == pa + at + PAGE_SIZE && t.level == (at < GIGA ? 1 : 2) &&
+			                    (t.pte & ~PTE_PPN_MASK) == PTE_KERN_RW),
+			          "a split leaf leads elsewhere");
+		}
+		r.sealed = true; // below the root it may go on
+		CHECK(dmap_restore_block(r, ph, va + hole, pa + hole, PTE_KERN_RW) == KStatus::ok);
+		CHECK(dmap_restore_block(r, ph, va + hole, pa + hole, PTE_KERN_RW) == KStatus::conflict);
+		CHECK(ktranslate(r, ph, va + hole).pa == pa + hole &&
+		      ktranslate(r, ph, va + hole).level == 1);
+		CHECK(dmap_remove_block(r, ph, va + hole) == KStatus::ok);
+	}
+	// In smaller leaves, the kernel's or a fringe's.
+	FakePhys ph;
+	const KRoot r = make_root(ph, 3);
+	REQUIRE(kmap(r, ph, dmap_base(3), 0x8000'0000, 4 * PAGE_SIZE, PTE_KERN_RW) == KStatus::ok);
+	CHECK(dmap_remove_block(r, ph, dmap_base(3)) == KStatus::conflict);
+}

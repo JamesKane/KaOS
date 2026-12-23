@@ -11,6 +11,7 @@
 #include <kaos/abi/kinds.h>
 #include <kaos/abi/rights.h>
 #include <kaos/hwlife/supply.hpp>
+#include <kaos/memory/frame.hpp>
 #include <kaos/object/object.hpp>
 
 namespace kaos::core::hw {
@@ -126,6 +127,15 @@ struct Reach {
 	uint32_t reserved;
 	kaos_reach_win win[2];
 };
+// Its frames, for an allocation (LLD-02.4 §4.4).
+constexpr kaos::mem::Within within_of(const Reach& r)
+{
+	kaos::mem::Within w{};
+	for (uint32_t i = 0; i < r.nwin; i++) {
+		w.add(r.win[i].phys_lo, r.win[i].phys_hi);
+	}
+	return w;
+}
 inline constexpr uint16_t kStreamDirect = 1 << 0, kStreamNoncoherent = 1 << 1, // §3.4, flags
     kStreamOwnMmu = 1 << 2, kStreamJudged = 1 << 3, kStreamLost = 1 << 4;
 

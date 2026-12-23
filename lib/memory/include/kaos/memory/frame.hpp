@@ -46,6 +46,26 @@ constexpr u64 pa_of(Pfn p)
 	return u64{p} << kPageShift;
 }
 
+// Where a device can reach (§4.4): frames inside either window, [lo, hi). No window: anywhere.
+struct Within {
+	Pfn lo[2], hi[2];
+	u32 n;
+	constexpr bool holds(u64 from, u64 to) const
+	{
+		return n == 0 || (from >= lo[0] && to <= hi[0]) || (n > 1 && from >= lo[1] && to <= hi[1]);
+	}
+	// Bytes [first, last]: the whole frames among them.
+	constexpr void add(u64 first, u64 last)
+	{
+		constexpr u64 most = ~Pfn{0};
+		const u64 from = first / kPageSize + (first % kPageSize != 0 ? 1 : 0);
+		const u64 to = last / kPageSize + (last % kPageSize == kPageSize - 1 ? 1 : 0);
+		lo[n] = Pfn(from < most ? from : most);
+		hi[n] = Pfn(to < most ? to : most);
+		n++;
+	}
+};
+
 // ---- §2.3 ----------------------------------------------------------------------------------
 enum class FrameState : u8 {
 	Free = 0,

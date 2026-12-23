@@ -158,6 +158,17 @@ struct KernelFrameWorld : KernelWorld {
 	static void zero_frame(mem::Pfn p) { zero_page(phys_to_virt(mem::pa_of(p))); }
 	static mem::Pfn alloc(bool zero) { return frame_alloc(zero); }
 	static void free(mem::Pfn p) { frame_free(p); }
+	static mem::Pfn alloc_within(const mem::Within& w, bool uncached)
+	{
+		return frame_alloc_within(w, uncached);
+	}
+	static mem::Pfn run_alloc(u8 order, const mem::Within& w, bool uncached)
+	{
+		return crucible::run_alloc(order, w, uncached);
+	}
+	static bool run_convert(mem::Pfn p) { return crucible::run_convert(p); }
+	static void run_free(mem::Pfn p, u64 frames) { crucible::run_free(p, frames); }
+	static void run_zero(mem::Pfn p) { crucible::run_zero(p); }
 
   private:
 	static u64* frame_word(mem::Pfn p, unsigned word)

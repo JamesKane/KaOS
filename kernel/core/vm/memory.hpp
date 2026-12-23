@@ -36,6 +36,7 @@ enum class Backing : uint8_t { Zero, Eager, Exec, Paged, Contiguous, Device, Sli
 inline constexpr uint8_t kMemSealed = 1 << 0, kMemResizable = 1 << 1; // mflags
 // Sealed, but a SEAL has not yet filled the entries of every mapping made before.
 inline constexpr uint8_t kMemUnfilled = 1 << 2;
+inline constexpr uint8_t kMemWithinReach = 1 << 3; // `within` is a stream's
 
 // The step operation in progress on an object (§4.10): what its next step does.
 enum class Op : uint32_t {
@@ -64,20 +65,22 @@ struct alignas(64) MemorySlot {
 	Op op;
 	uint64_t op_cursor; // a walk of the mappings: the MapId of the next, 0: past the last
 	uint64_t shrink_to;
-	uint64_t resident; // pages in the index
-	uint32_t loaned;   // pages of its attachments to streams (§4.16)
-	uint32_t contig_pfn;
+	uint64_t resident;   // pages in the index
+	uint32_t loaned;     // pages of its attachments to streams (§4.16)
+	uint32_t contig_pfn; // Contiguous's run: its next frame that is not in the index yet
 	uint8_t contig_order;
 	uint8_t reserved0[7];
-	uint64_t op_page; // the next page: of the operation, or within the mapping at op_cursor
-	uint8_t reserved[64];
+	uint64_t op_page;     // the next page: of the operation, or within the mapping at op_cursor
+	mem::Within within;   // where its frames may be
+	uint32_t contig_left; // of the run, from contig_pfn on
+	uint8_t reserved[40];
 };
 static_assert(sizeof(MemorySlot) == 256 && offsetof(MemorySlot, root) == 64 &&
               offsetof(MemorySlot, size) == 72 && offsetof(MemorySlot, pager) == 88 &&
               offsetof(MemorySlot, other_first) == 120 && offsetof(MemorySlot, maps_head) == 128 &&
               offsetof(MemorySlot, op) == 140 && offsetof(MemorySlot, shrink_to) == 152 &&
               offsetof(MemorySlot, resident) == 160 && offsetof(MemorySlot, contig_order) == 176 &&
-              offsetof(MemorySlot, op_page) == 184);
+              offsetof(MemorySlot, op_page) == 184 && offsetof(MemorySlot, within) == 192);
 static_assert(alignof(MemorySlot) == 64);
 
 inline MemorySlot& memory_of(obj::ObjectHeader& o)

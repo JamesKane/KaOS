@@ -647,6 +647,55 @@ KAOS_HOST_TEST(hw, attach_noncoherent, MachineBuilder::qemu_virt().cores(1))
 	CHECK(r.all_back());
 }
 
+// LLD-02.4 §4.4, §4.6: memory made for a stream. Its frames are where the device reaches, with
+// either flag, and uncached memory needs no maintenance, nor what maintains.
+KAOS_HOST_TEST(hw, attach_reach, MachineBuilder::qemu_virt().cores(1))
+{
+	HwRig r(m);
+	r.k.noncoherent = 5;
+	r.k.svpbmt = true;
+	Party& p = r.driver();
+	const uint64_t base = m.config().ram.front().base;
+	r.k.reach = {
+	    .nwin = 1, .reserved = 0, .win = {{base + (32 << 20), base + (64 << 20) - 1, base}, {}}};
+	const uint64_t s = r.run(p, op(KAOS_LEASE_OP_STREAM, r.lease(p), 5)).r1;
+	const auto create = [&](uint64_t pages, uint64_t flags, uint64_t align, uint64_t stream) {
+		return r.run(p, user_call(KAOS_SYS_MEM_CREATE, pages, flags, align, stream));
+	};
+	constexpr uint64_t kReach = KAOS_MEM_WITHIN_REACH, kRun = KAOS_MEM_CONTIGUOUS,
+	                   kUc = KAOS_MEM_ATTR_UNCACHED;
+	CHECK(create(4, kReach, 1, s).status == KAOS_INVALID); // pages apart have no alignment
+	CHECK(create(4, kReach | KAOS_MEM_RESIZABLE, 4, s).status == KAOS_INVALID);
+	CHECK(create(4, kReach, 0, r.self).status == KAOS_BAD_HANDLE);
+	CHECK(create(4, kRun, 0, r.self).status == KAOS_BAD_HANDLE);
+	crucible::cache::set_facts({.cbom_block = 64});
+	const uint64_t plain = r.pages_of(p, 3, KAOS_MEM_EAGER);
+	CHECK(r.attach(p, s, plain, 0, 3).status == KAOS_OUT_OF_RANGE);
+	for (const uint64_t flags : {kReach, kReach | KAOS_MEM_EAGER, kRun, kRun | kReach}) {
+		const uint64_t mem = create(40, flags, 0, s).r1;
+		const Answer a = r.attach(p, s, mem, 0, 40);
+		REQUIRE(a.status == KAOS_OK);
+		CHECK(r.address(0) >= 32 << 20 && r.address(39) < 64 << 20);
+		CHECK((flags & kRun) == 0 || r.address(39) == r.address(0) + 39 * kPage);
+		CHECK(r.run(p, op(KAOS_LEASE_OP_DETACH, s, a.r1)).status == KAOS_OK);
+	}
+	crucible::cache::set_facts({}); // nothing to maintain with
+	const uint64_t plain_reach = create(4, kReach, 0, s).r1;
+	CHECK(r.attach(p, s, plain_reach, 0, 4).status == KAOS_UNSUPPORTED);
+	for (const uint64_t flags : {kReach | kUc, kRun | kReach | KAOS_MEM_ATTR_WRITE_COMBINE}) {
+		const uint64_t mem = create(40, flags, 0, s).r1;
+		const Answer a = r.attach(p, s, mem, 0, 40);
+		REQUIRE(a.status == KAOS_OK);
+		for (const uint64_t way : {1, 2, 3}) {
+			CHECK(r.run(p, user_call(KAOS_SYS_LEASE, KAOS_LEASE_OP_STREAM_SYNC, s, a.r1, 100,
+			                         20 * kPage, way))
+			          .status == KAOS_OK);
+		}
+		CHECK(r.run(p, op(KAOS_LEASE_OP_DETACH, s, a.r1)).status == KAOS_OK);
+	}
+	CHECK(r.all_back());
+}
+
 // §4.11: what a trap may call, on a board whose firmware can reset it and on one where it hangs.
 KAOS_HOST_TEST(hw, trap, MachineBuilder::qemu_virt().cores(1))
 {

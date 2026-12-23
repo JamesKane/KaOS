@@ -11,6 +11,13 @@
 // links live in the free block's first frame (word 0 next, word 1 previous); the record's `link`
 // copies `next`. Every list change holds the node lock, a leaf.
 //
+// THE ATTRIBUTE ZONE (§4.6) has the frames that left the direct map, so nothing may be kept in
+// them: their links are in their records, `next` in `link` and `previous` in the counts' word,
+// which a free frame does not use. The zone has no range: its frames come from the others, 2 MiB
+// at a time, and go back to them.
+//
+// THE CONTIGUOUS ZONE (§4.4) is a range within another zone's, which that one does not have.
+//
 // MAGAZINES. Two batches of kMagBatch order-0 General frames per core, touched only by their
 // core with interrupts masked, so they need no lock. A refill takes the frames' blocks off the
 // lists under the node lock and writes the batch after unlocking (Athanor milestone 13); a flush
@@ -44,7 +51,8 @@ template <class W> consteval BuddyFlaws buddy_flaws_of()
 	}
 }
 
-inline constexpr u32 kZones = 3; // the index is the Pool value: General, Low, Contig (P2)
+inline constexpr u32 kZones = 4;      // the index is the Pool value: General, Low, Contig, Attr
+inline constexpr u32 kReachLook = 64; // free attribute blocks of an order looked at for a reach
 
 struct FreeArea {
 	Pfn head[kMaxOrder + 1];
@@ -52,7 +60,7 @@ struct FreeArea {
 };
 struct Zone {
 	FreeArea area;
-	Pfn lo, hi;      // [lo, hi) frame numbers
+	Pfn lo, hi;      // [lo, hi) frame numbers, less Contig's; Attr has none
 	u64 free_frames; // on this zone's lists
 };
 struct Node {
@@ -74,22 +82,52 @@ struct alignas(64) Magazine {
 
 enum class ZonePref : u8 {
 	General, // General, then Low: memory every device reaches is spent last
-	Low,     // Low only (WITHIN_REACH, P2)
+	Low,     // Low only
 };
 
 namespace detail {
+
+// The two links of a free block's head, by the zone it is in.
+template <FrameWorld W> Pfn next_of(u32 z, Pfn p)
+{
+	return z == u32(Pool::Attr) ? meta<W>(p).link : Pfn(W::node_load(p, 0));
+}
+template <FrameWorld W> Pfn prev_of(u32 z, Pfn p)
+{
+	return Pfn(z == u32(Pool::Attr) ? W::load(&W::frame(p)->map_refs, Order::relaxed)
+	                                : W::node_load(p, 1));
+}
+template <FrameWorld W> void set_next(u32 z, Pfn p, Pfn next)
+{
+	if (z != u32(Pool::Attr)) {
+		W::node_store(p, 0, next);
+	}
+	Meta m = meta<W>(p);
+	m.link = next;
+	set_meta<W>(p, m);
+}
+template <FrameWorld W> void set_prev(u32 z, Pfn p, Pfn prev)
+{
+	if (z == u32(Pool::Attr)) {
+		set_counts<W>(p, prev, 0);
+	} else {
+		W::node_store(p, 1, prev);
+	}
+}
 
 template <FrameWorld W> void push(Node& n, u32 z, Pfn p, u8 k)
 {
 	FreeArea& a = n.zone[z].area;
 	// NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): every caller keeps k <= kMaxOrder
 	Pfn next = a.head[k];
-	W::node_store(p, 0, next);
-	W::node_store(p, 1, kNoPfn);
-	if (next != kNoPfn) {
-		W::node_store(next, 1, p);
-	}
 	set_meta<W>(p, {next, 0, FrameState::Free, pool_byte(Pool(z), k)});
+	if (z != u32(Pool::Attr)) {
+		W::node_store(p, 0, next);
+	}
+	set_prev<W>(z, p, kNoPfn);
+	if (next != kNoPfn) {
+		set_prev<W>(z, next, p);
+	}
 	a.head[k] = p;
 	a.count[k]++;
 	n.zone[z].free_frames += u64{1} << k;
@@ -98,17 +136,17 @@ template <FrameWorld W> void push(Node& n, u32 z, Pfn p, u8 k)
 template <FrameWorld W> void unlink(Node& n, u32 z, Pfn p, u8 k)
 {
 	FreeArea& a = n.zone[z].area;
-	Pfn next = Pfn(W::node_load(p, 0)), prev = Pfn(W::node_load(p, 1));
+	const Pfn next = next_of<W>(z, p), prev = prev_of<W>(z, p);
 	if (prev != kNoPfn) {
-		W::node_store(prev, 0, next);
-		Meta pm = meta<W>(prev);
-		pm.link = next;
-		set_meta<W>(prev, pm);
+		set_next<W>(z, prev, next);
 	} else {
 		a.head[k] = next;
 	}
 	if (next != kNoPfn) {
-		W::node_store(next, 1, prev);
+		set_prev<W>(z, next, prev);
+	}
+	if (z == u32(Pool::Attr)) {
+		set_counts<W>(p, 0, 0);
 	}
 	set_meta<W>(p, {kNoPfn, 0, FrameState::Free, pool_byte(Pool(z), kNotHead)});
 	a.count[k]--;
@@ -155,12 +193,22 @@ constexpr u8 fit_order(Pfn p, Pfn end)
 
 constexpr u32 zone_index(const Node& n, Pfn p)
 {
-	for (u32 z = 0; z < kZones; z++) {
-		if (p >= n.zone[z].lo && p < n.zone[z].hi) {
-			return z;
+	for (const Pool z : {Pool::Contig, Pool::Low}) {
+		if (p >= n.zone[u32(z)].lo && p < n.zone[u32(z)].hi) {
+			return u32(z);
 		}
 	}
 	return u32(Pool::General);
+}
+// Where the zone that has `p` stops, or `hi` if that is first.
+constexpr Pfn zone_stop(const Node& n, Pfn p, Pfn hi)
+{
+	for (const Pool z : {Pool::Contig, Pool::Low, Pool::General}) {
+		for (const Pfn edge : {n.zone[u32(z)].lo, n.zone[u32(z)].hi}) {
+			hi = edge > p && edge < hi ? edge : hi;
+		}
+	}
+	return hi;
 }
 
 template <FrameWorld W> void mark_allocated(Pfn p, u64 frames, u32 z)
@@ -174,8 +222,9 @@ template <FrameWorld W> void mark_allocated(Pfn p, u64 frames, u32 z)
 } // namespace detail
 
 // The zones (§4.4): Low is RAM below `low_limit` (frame number of the lowest device reach limit;
-// kNoPfn if every device reaches all RAM), General the rest. Contig is empty until P2.
-inline void node_init(Node& n, const RamMap& ram, Pfn low_limit)
+// kNoPfn if every device reaches all RAM), General the rest; `contig` is a range of either that
+// is kept for contiguous memory.
+inline void node_init(Node& n, const RamMap& ram, Pfn low_limit, PfnRange contig = {})
 {
 	n = Node{};
 	n.ram = &ram;
@@ -189,17 +238,16 @@ inline void node_init(Node& n, const RamMap& ram, Pfn low_limit)
 	n.zone[u32(Pool::Low)].hi = split;
 	n.zone[u32(Pool::General)].lo = split;
 	n.zone[u32(Pool::General)].hi = ram.end();
+	n.zone[u32(Pool::Contig)].lo = contig.lo;
+	n.zone[u32(Pool::Contig)].hi = contig.hi;
 }
 
 // Frees [lo, hi) of RAM into its zones, in the largest aligned blocks that fit (§4.1 step 3).
 template <FrameWorld W> void free_range(Node& n, Pfn lo, Pfn hi)
 {
-	for (u32 z = 0; z < kZones; z++) {
-		Pfn a = lo > n.zone[z].lo ? lo : n.zone[z].lo;
-		Pfn b = hi < n.zone[z].hi ? hi : n.zone[z].hi;
-		if (a >= b) {
-			continue;
-		}
+	for (Pfn a = lo, b = 0; a < hi; a = b) {
+		const u32 z = detail::zone_index(n, a);
+		b = detail::zone_stop(n, a, hi);
 		for (Pfn p = a; p < b; p++) {
 			set_meta<W>(p, {kNoPfn, 0, FrameState::Free, pool_byte(Pool(z), kNotHead)});
 			set_counts<W>(p, 0, 0);
@@ -215,6 +263,50 @@ template <FrameWorld W> void free_range(Node& n, Pfn lo, Pfn hi)
 	}
 }
 
+namespace detail {
+// A block of 2^order frames of zone z off its lists, under the node lock; kNoPfn if none. In the
+// attribute zone, whose blocks come from anywhere, the first one `within` of those looked at.
+template <FrameWorld W> Pfn take(Node& n, u32 z, u8 order, const Within& within = {})
+{
+	FreeArea& a = n.zone[z].area;
+	for (u8 j = order; j <= kMaxOrder; j++) {
+		Pfn p = a.count[j] != 0 ? a.head[j] : kNoPfn;
+		for (u32 looked = 1; p != kNoPfn && !within.holds(p, u64{p} + (u64{1} << j)); looked++) {
+			p = looked < kReachLook ? next_of<W>(z, p) : kNoPfn;
+		}
+		if (p == kNoPfn) {
+			continue;
+		}
+		unlink<W>(n, z, p, j);
+		while (j > order) { // split: hand out the low half
+			j--;
+			push<W>(n, z, Pfn(p + (Pfn{1} << unsigned(j))), j);
+		}
+		return p;
+	}
+	return kNoPfn;
+}
+
+// A block of the first of `zs` that has one, each frame Allocated with one holding unit (§4.2).
+template <FrameWorld W>
+Pfn alloc_from(Node& n, const u32* zs, u32 nz, u8 order, const Within& within = {})
+{
+	Pfn p = kNoPfn;
+	u32 z = 0;
+	W::lock(&n.lock);
+	for (u32 i = 0; i < nz && p == kNoPfn; i++) {
+		z = zs[i];
+		p = take<W>(n, z, order, within);
+	}
+	W::unlock(&n.lock);
+	if (p != kNoPfn) {
+		mark_allocated<W>(p, u64{1} << order, z);
+		W::fetch_add(&n.frames_free, ~((u64{1} << order) - 1), Order::relaxed); // - the frames
+	}
+	return p;
+}
+} // namespace detail
+
 // One block of 2^order frames, each Allocated with one holding unit (§4.2). kNoPfn if none.
 template <FrameWorld W>
 Pfn alloc_block(Node& n, u8 order, ZonePref pref = ZonePref::General, bool zero = false)
@@ -222,42 +314,57 @@ Pfn alloc_block(Node& n, u8 order, ZonePref pref = ZonePref::General, bool zero 
 	if (order > kMaxOrder) {
 		return kNoPfn;
 	}
-	const u32 general[] = {u32(Pool::General), u32(Pool::Low)};
-	const u32 low[] = {u32(Pool::Low)};
-	const u32* zs = pref == ZonePref::General ? general : low;
-	const u32 nz = pref == ZonePref::General ? 2 : 1;
-	Pfn p = kNoPfn;
-	u32 z = 0;
-	W::lock(&n.lock);
-	for (u32 i = 0; i < nz && p == kNoPfn; i++) {
-		z = zs[i];
-		FreeArea& a = n.zone[z].area;
-		for (u8 j = order; j <= kMaxOrder; j++) {
-			if (a.count[j] == 0) {
-				continue;
-			}
-			p = a.head[j];
-			detail::unlink<W>(n, z, p, j);
-			while (j > order) { // split: hand out the low half
-				j--;
-				detail::push<W>(n, z, Pfn(p + (Pfn{1} << unsigned(j))), j);
-			}
-			break;
-		}
-	}
-	W::unlock(&n.lock);
-	if (p == kNoPfn) {
-		return kNoPfn;
-	}
-	const u64 frames = u64{1} << order;
-	detail::mark_allocated<W>(p, frames, z);
-	W::fetch_add(&n.frames_free, ~(frames - 1), Order::relaxed); // - frames
-	if (zero) {
-		for (u64 i = 0; i < frames; i++) {
-			W::zero_frame(Pfn(p + i));
-		}
+	constexpr u32 zs[] = {u32(Pool::General), u32(Pool::Low)};
+	const Pfn p = pref == ZonePref::General ? detail::alloc_from<W>(n, zs, 2, order)
+	                                        : detail::alloc_from<W>(n, zs + 1, 1, order);
+	for (u64 i = 0; zero && p != kNoPfn && i < u64{1} << order; i++) {
+		W::zero_frame(Pfn(p + i));
 	}
 	return p;
+}
+
+// ---- §4.4, §4.6: within a reach, contiguous, with attributes ----------------------------------
+
+// A block, not zeroed, of the zones that are wholly within: a device reaches all of Low, by what
+// Low is. General is first for a page, so that Low lasts; a `run` has Contig before both.
+template <FrameWorld W> Pfn alloc_within(Node& n, u8 order, const Within& within, bool run)
+{
+	if (order > kMaxOrder) {
+		return kNoPfn;
+	}
+	u32 zs[3]{}, nz = 0;
+	const auto add = [&](Pool z) {
+		const Zone& zone = n.zone[u32(z)];
+		if (zone.lo < zone.hi && within.holds(zone.lo, zone.hi)) {
+			zs[nz++] = u32(z);
+		}
+	};
+	if (run) {
+		add(Pool::Contig);
+		add(Pool::Low);
+	}
+	add(Pool::General);
+	if (!run) {
+		add(Pool::Low);
+	}
+	return detail::alloc_from<W>(n, zs, nz, order);
+}
+// A block of the attribute zone, not zeroed.
+template <FrameWorld W> Pfn alloc_attr(Node& n, u8 order, const Within& within)
+{
+	constexpr u32 z = u32(Pool::Attr);
+	return order > kMaxOrder ? kNoPfn : detail::alloc_from<W>(n, &z, 1, order, within);
+}
+// The 2 MiB block `p`, Allocated, is out of the direct map from now on: whoever frees its frames
+// gives them to the attribute zone. Or it is in it again, and they are its own zone's.
+template <FrameWorld W> void retag_block(const Node& n, Pfn p, bool attr)
+{
+	const u32 z = attr ? u32(Pool::Attr) : detail::zone_index(n, p);
+	for (Pfn i = 0; i < Pfn{1} << kBlockOrder; i++) {
+		Meta m = meta<W>(p + i);
+		m.pool = pool_byte(Pool(z), kNotHead);
+		set_meta<W>(p + i, m);
+	}
 }
 
 // Returns a block alloc_block gave (or one Allocated frame, order 0) to its zone's lists.
@@ -273,6 +380,16 @@ template <FrameWorld W> void free_block(Node& n, Pfn p, u8 order)
 	detail::merge_push<W>(n, z, p, order);
 	W::unlock(&n.lock);
 	W::fetch_add(&n.frames_free, frames, Order::relaxed);
+}
+
+// Returns `frames` frames from `p` on, all of one zone and Allocated, which need not be a block.
+template <FrameWorld W> void free_run(Node& n, Pfn p, u64 frames)
+{
+	for (const Pfn end = Pfn(p + frames); p < end;) {
+		const u8 k = detail::fit_order(p, end);
+		free_block<W>(n, p, k);
+		p += Pfn{1} << k;
+	}
 }
 
 // ---- Magazines -------------------------------------------------------------------------------
@@ -409,20 +526,21 @@ template <FrameWorld W> Audit audit(Node& n)
 			u64 count = 0;
 			Pfn prev = kNoPfn;
 			for (Pfn p = n.zone[z].area.head[k]; p != kNoPfn && !r.fault;
-			     p = Pfn(W::node_load(p, 0))) {
+			     p = detail::next_of<W>(z, p)) {
 				const Pfn end = Pfn(p + (Pfn{1} << k));
 				if (!n.ram->contains(p) || !n.ram->contains(end - 1)) {
 					r = {"a free block outside RAM", p, 0};
 					break;
 				}
 				const Meta m = meta<W>(p);
-				if (p < n.zone[z].lo || end > n.zone[z].hi) {
+				if (z != u32(Pool::Attr) &&
+				    (detail::zone_index(n, p) != z || detail::zone_stop(n, p, end) != end)) {
 					r = {"a free block outside its zone", p, 0};
 				} else if (p & ((Pfn{1} << k) - 1)) {
 					r = {"a free block not aligned to its order", p, 0};
 				} else if (m.state != FrameState::Free || m.order() != k || u32(m.pool_of()) != z) {
 					r = {"a list head whose record disagrees", p, 0};
-				} else if (Pfn(W::node_load(p, 1)) != prev) {
+				} else if (detail::prev_of<W>(z, p) != prev) {
 					r = {"a broken back link", p, 0};
 				} else if (++count > n.zone[z].area.count[k]) {
 					r = {"a list longer than its count", p, 0};

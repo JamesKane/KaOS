@@ -201,7 +201,7 @@ ticked.
 | [x] | P2.llvm | Clang and LLD for `riscv64-unknown-kaos`: the patch series but LLVM libc's part, `tools/llvm-kaos` and its cache | M | P2.llds.tools | HLD-10, LLD-10.5 §4.1, §4.2 |
 | [x] | P2.toolchain | The sysroot, stages 0–1: crt, LLVM libc's patch, the `sysroot` and `system` sub-builds, `lib/elf`, `runtime_loader` | L | P2.llvm, P2.llds.load, P2.llds.libroot | HLD-10, HLD-12, LLD-10.5 |
 | [x] | P2.hw | Hardware objects' P2 half: spec, division, `Part`, `DMA_DIRECT` with `K.49` and quarantine, `Supply`, `LINE_MASK`/`MODERATE` | L | P1.exit, P2.spikes | LLD-02.6, HLD-02 §4.1 |
-| [ ] | P2.reach | `Contiguous` with reach, the contiguous pool, `WITHIN_REACH`, the attribute pool (`WC`, `Uncached`) | M | P1.exit | LLD-02.4 |
+| [x] | P2.reach | `Contiguous` with reach, the contiguous pool, `WITHIN_REACH`, the attribute pool (`WC`, `Uncached`) | M | P1.exit | LLD-02.4 |
 | [ ] | P2.memops | `mem SCAN`, `DISCARD`, `SUPPLY` with `MOVE`, `sv::clear_ad` | M | P1.exit | HLD-02 §4.3, LLD-02.4 |
 | [ ] | P2.revoke | `badge_revoke` (call 40), with the endpoint's list of its badges | S | P1.exit | LLD-02.1, HLD-04 |
 | [ ] | P2.timelines | Timeline-mode `Signal`, `signal_ctl` `ADVANCE`/`POISON` | M | P1.exit | LLD-02.9 §4.3 |
@@ -377,7 +377,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-79 | open | M2.trap | FP and vector register writes bumping the save serial (LLD-01.2 §4.9) | P2.stop |
 | D-80 | open | M10.debug | `qemu.dbg.suspend-resume` (libroot `suspend_thread`/`resume_thread`) and `qemu.dbg.signal-frame` (`sigreturn`) (LLD-02.7 §8) | P2.libroot |
 | D-81 | open | P2.storage | Storage tests that need the registrar's MIME database and launcher-built namespaces (HLD-06 §7) | P2.registrar |
-| D-82 | open | M3.tables | `sv::dmap_remove_block`/`dmap_restore_block` (LLD-01.5 §5.2), for LLD-02.4's attribute pool | P2.reach |
+| D-82 | closed | M3.tables | `sv::dmap_remove_block`/`dmap_restore_block` (LLD-01.5 §5.2), for LLD-02.4's attribute pool. Done: `ktables.hpp`, `ktables_test`'s `dmap_block` | P2.reach |
 | D-83 | open | M2.barriers | The weaker fence's 10⁶ runs and the litmus results on the K3 (LLD-01.3 §8.4) | P4.k3 |
 | D-84 | open | P4.audio | The 5 ms glitch test while the board builds LLVM on every core for an hour (HLD-08 §7) | P5.build |
 | D-85 | closed | M1.entry | `boot-qemu-lottery` (LLD-01.1 §8): a tiny test firmware releases every hart into `_start` at once; one banner, `lottery=4` reported. Done: `release-all.S`, `boot-qemu-lottery.qtest` | M3.plic |
@@ -440,3 +440,4 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-142 | open | P2.llds.drivers | The RV2's MAC address from the EEPROM on I2C bus 2: a driver `at24` with `NVMEM` (LLD-05.6 §4.7, LLD-05.8 §3.3) | P4.net |
 | D-143 | open | P2.llds.drivers | Large frames, pieces, hashes, time stamps, moderation and several ring sets of the network protocol (LLD-05.6 §1) | P4.net |
 | D-144 | open | P2.llds.drivers | LLD-12.3 must say: the RV2's devicetree with the watchdog's node, and a boot script that stops both watchdogs and the EMAC (LLD-05.8 §4.11, §10) | P2.llds.boards |
+| D-145 | open | P2.reach | On the RV2, which has caches: uncached and write-combined memory after its frames were cached and dirty, a device that writes it without maintenance, frames given back to the direct map; the K1's `Low` zone and 64 MiB pool with a device of 2 GiB reach (LLD-02.4 §4.4, §4.6) | P2.board |

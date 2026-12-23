@@ -48,10 +48,20 @@ struct FakeWorld : kaos::sync::NativeWorld {
 		return p - g_m.first;
 	}
 	static Frame* frame(Pfn p) { return &g_m.records[index(p)]; }
-	static u64 node_load(Pfn p, unsigned w) { return g_m.words[index(p)][w]; }
-	static void node_store(Pfn p, unsigned w, u64 v) { g_m.words[index(p)][w] = v; }
+	// The kernel has no address for a frame of the attribute pool.
+	static std::size_t reach(Pfn p)
+	{
+		if (meta<FakeWorld>(p).pool_of() == Pool::Attr) {
+			std::fprintf(stderr, "a look into frame %#x of the attribute pool\n", p);
+			std::abort();
+		}
+		return index(p);
+	}
+	static u64 node_load(Pfn p, unsigned w) { return g_m.words[reach(p)][w]; }
+	static void node_store(Pfn p, unsigned w, u64 v) { g_m.words[reach(p)][w] = v; }
 	static void zero_frame(Pfn p)
 	{
+		(void)reach(p);
 		g_m.zeroed[index(p)] = 1;
 		g_m.words[index(p)] = {0, 0};
 	}
@@ -80,7 +90,7 @@ struct Booted {
 	Node node{};
 	u64 window_pages = 0;
 };
-void boot(Booted& b, u32 boot_pages = 10)
+void boot(Booted& b, u32 boot_pages = 10, u64 contig_pages = 0)
 {
 	g_ram.init(kRam, 2);
 	g_m.ram = &g_ram;
@@ -97,7 +107,8 @@ void boot(Booted& b, u32 boot_pages = 10)
 		b.window_pages += pages;
 		return true;
 	});
-	frame_table_fill<W>(b.node, g_ram, b.ba, kLowLimit);
+	frame_table_fill<W>(b.node, g_ram, b.ba, kLowLimit,
+	                    contig_place(g_ram, b.ba, kLowLimit, contig_pages));
 	b.ba.close();
 }
 
@@ -365,6 +376,109 @@ KTEST_CASE(frames, buddy_oracle)
 	CHECK_MSG(!a.fault, a.fault);
 	CHECK(frames_free(b.node) == initial_free);
 	CHECK_MSG(shape(b.node) == initial, "freeing everything did not restore the initial blocks");
+}
+
+// §4.4, §4.6: runs and pages for devices of three reaches, and blocks that leave the direct map and
+// come back, against an oracle: every frame is where its reach says, no run crosses a zone, and in
+// the end every zone has what it had.
+KTEST_CASE(frames, reach_and_attributes)
+{
+	Booted b;
+	boot(b, 10, 16 * MiB / kPageSize);
+	const Zone& pool = b.node.zone[u32(Pool::Contig)];
+	REQUIRE(pool.hi - pool.lo == 16 * MiB / kPageSize && pool.hi <= kLowLimit);
+	CHECK(pool.lo % 512 == 0 && pool.free_frames == pool.hi - pool.lo);
+	const Shape initial = shape(b.node);
+	const u64 initial_free = frames_free(b.node);
+	Within low{}, high{}, both{};
+	low.add(0, pa_of(kLowLimit) - 1);
+	high.add(4 * GiB, 6 * GiB - 1);
+	both.add(0, 4 * GiB - 1);
+	both.add(5 * GiB, 6 * GiB - 1);
+	const Within reaches[] = {Within{}, low, both, high};
+	struct Block {
+		Pfn p;
+		u8 k;
+	};
+	std::vector<Block> live;
+	std::vector<u8> used(g_m.records.size(), 0);
+	Rng rng{0xC0FFEE};
+	u64 converted = 0, restored = 0, from_pool = 0;
+	const auto shrink = [&] {
+		const Pfn p = alloc_attr<W>(b.node, kBlockOrder, {});
+		if (p != kNoPfn) {
+			retag_block<W>(b.node, p, false);
+			free_block<W>(b.node, p, kBlockOrder);
+			restored++;
+		}
+		return p != kNoPfn;
+	};
+	for (int op = 0; op < 20000; op++) {
+		if (rng.below(200) == 0) {
+			(void)shrink();
+		} else if (live.empty() || rng.below(100) < 55) {
+			const Within& w = reaches[rng.below(4)];
+			const u8 k = u8(rng.below(kBlockOrder + 1));
+			const bool attr = rng.below(2) == 0;
+			Pfn p = attr ? alloc_attr<W>(b.node, k, w) : alloc_within<W>(b.node, k, w, k != 0);
+			if (attr && p == kNoPfn) {
+				p = alloc_within<W>(b.node, kBlockOrder, w, false);
+				if (p != kNoPfn) {
+					retag_block<W>(b.node, p, true);
+					free_run<W>(b.node, p + (Pfn{1} << k), 512 - (u64{1} << k));
+					converted++;
+				}
+			}
+			if (&w == &reaches[3]) { // no zone is wholly in it, but a block may be
+				CHECK(attr || p == kNoPfn);
+			}
+			if (p == kNoPfn) {
+				continue;
+			}
+			CHECK(p % (Pfn{1} << k) == 0 && w.holds(p, p + (u64{1} << k)));
+			from_pool += meta<W>(p).pool_of() == Pool::Contig ? 1 : 0;
+			const u8 tag = meta<W>(p).pool;
+			for (Pfn i = p; i < p + (Pfn{1} << k); i++) {
+				if (used[i - g_m.first] != 0 || sharers<W>(i) != 1 || meta<W>(i).pool != tag ||
+				    (meta<W>(i).pool_of() == Pool::Attr) != attr) {
+					CHECK_MSG(false, "a frame handed out twice, or of another zone");
+					return;
+				}
+				used[i - g_m.first] = 1;
+			}
+			live.push_back({p, k});
+		} else {
+			const std::size_t i = rng.below(live.size());
+			const Block bl = live[i];
+			live[i] = live.back();
+			live.pop_back();
+			std::fill_n(used.begin() + (bl.p - g_m.first), std::size_t{1} << bl.k, 0);
+			free_run<W>(b.node, bl.p, u64{1} << bl.k);
+		}
+		if (op % 1000 == 0) {
+			const Audit a = audit<W>(b.node);
+			REQUIRE(!a.fault);
+			CHECK(a.list_frames == frames_free(b.node));
+		}
+	}
+	CHECK(converted > 20 && restored > 5 && from_pool > 100);
+	for (const Block& bl : live) {
+		free_block<W>(b.node, bl.p, bl.k);
+	}
+	while (shrink()) {
+	}
+	const Audit a = audit<W>(b.node);
+	CHECK_MSG(!a.fault, a.fault);
+	CHECK(b.node.zone[u32(Pool::Attr)].free_frames == 0);
+	CHECK(frames_free(b.node) == initial_free);
+	CHECK_MSG(shape(b.node) == initial, "a zone does not have what it had");
+	// A run longer than the pool is of Low; a machine with little RAM gives little of it.
+	const Pfn big = alloc_within<W>(b.node, 13, low, true);
+	CHECK(big != kNoPfn && meta<W>(big).pool_of() == Pool::Low);
+	CHECK(alloc_within<W>(b.node, kMaxOrder + 1, {}, true) == kNoPfn);
+	const PfnRange most = contig_place(g_ram, b.ba, kNoPfn, ~u64{0});
+	CHECK(most.pages() <= b.ba.usable_pages() / 8 && most.pages() % 512 == 0 && most.pages() != 0);
+	CHECK(contig_place(g_ram, b.ba, kNoPfn, 0).pages() == 0);
 }
 
 KTEST_CASE(frames, alloc_zero_and_exhaustion)

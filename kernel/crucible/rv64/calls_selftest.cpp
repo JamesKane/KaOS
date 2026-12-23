@@ -214,7 +214,7 @@ constexpr Case kCases[] = {
     // Memory: made, mapped, written by the kernel's copies, weakened, cut and gone.
     plain(KAOS_SYS_MEM_CREATE, KAOS_INVALID, 0),
     plain(KAOS_SYS_MEM_CREATE, KAOS_NO_RIGHTS, 1, KAOS_MEM_EXEC),
-    plain(KAOS_SYS_MEM_CREATE, KAOS_UNSUPPORTED, 1, KAOS_MEM_CONTIGUOUS),
+    plain(KAOS_SYS_MEM_CREATE, KAOS_INVALID, 1, KAOS_MEM_CONTIGUOUS, 99),
     save(Tmp, plain(KAOS_SYS_MEM_CREATE, KAOS_OK, 300, KAOS_MEM_EAGER)),
     holds(plain(KAOS_SYS_CAP_INFO, KAOS_OK, ref(Tmp), kOut),
 	      [](const u64* r) {

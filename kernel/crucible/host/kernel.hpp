@@ -66,7 +66,13 @@ class HostKernel
 	struct TlbPlatform;
 	struct World : sync::NativeWorld {
 		static uint64_t table_frame_alloc() { return g->frame_alloc(); }
-		static void* table_frame(uint64_t pfn) { return g->m.phys(pfn << 12, 4096); }
+		static void* table_frame(uint64_t pfn)
+		{
+			if (g->uncached(mem::Pfn(pfn))) { // no direct map has it
+				assert_failed(__FILE__, __LINE__, "the kernel reached for an uncached frame");
+			}
+			return g->m.phys(pfn << 12, 4096);
+		}
 		static void table_frame_free(uint64_t pfn) { g->frame_free(pfn); }
 		static void table_frame_charge(uint32_t domain, int64_t n) { P::charge_frames(domain, n); }
 		static uint64_t pin_limit() { return 0xFFFF - 2 * 64 - 1; }
@@ -113,7 +119,56 @@ class HostKernel
 			}
 			return p;
 		}
-		static void free(mem::Pfn p) { g->frame_free(p); }
+		static void free(mem::Pfn p)
+		{
+			mem::set_meta<FrameWorld>(p, {});
+			g->frame_free(p);
+		}
+		// Runs from the RAM not used yet, wherever `w` says.
+		static mem::Pfn run_alloc(uint8_t order, const mem::Within& w, bool uncached)
+		{
+			const auto p = mem::Pfn(g->run_alloc(uint64_t{1} << order, w));
+			for (uint64_t i = 0; p != mem::kNoPfn && i < uint64_t{1} << order; i++) {
+				mem::set_counts<FrameWorld>(mem::Pfn(p + i), 0, 1);
+				tag(mem::Pfn(p + i), uncached && order <= mem::kBlockOrder);
+			}
+			return p;
+		}
+		static bool run_convert(mem::Pfn p)
+		{
+			for (uint32_t i = 0; i < 1U << mem::kBlockOrder; i++) {
+				tag(p + i, true);
+			}
+			g->converted++;
+			return true;
+		}
+		static void run_free(mem::Pfn p, uint64_t frames)
+		{
+			for (uint64_t i = 0; i < frames; i++) {
+				free(mem::Pfn(p + i));
+			}
+		}
+		static void run_zero(mem::Pfn p)
+		{
+			std::memset(g->m.phys(uint64_t{p} << 12, 4096), 0, 4096);
+		}
+		static mem::Pfn alloc_within(const mem::Within& w, bool uncached)
+		{
+			return run_alloc(0, w, uncached); // zeroed too
+		}
+
+	  private:
+		static void tag(mem::Pfn p, bool uncached)
+		{
+			mem::set_meta<FrameWorld>(
+			    p, {.link = 0,
+				    .dma_loans = 0,
+				    .state = mem::FrameState::Allocated,
+				    .pool = mem::pool_byte(uncached ? mem::Pool::Attr : mem::Pool::General,
+				                           mem::kNotHead)});
+		}
+
+	  public:
 		static uint32_t count_limit() { return g->count_limit; }
 	};
 	uint32_t count_limit = ~0u - 129;
@@ -612,6 +667,39 @@ class HostKernel
 		frames_out += n;
 		return p;
 	}
+	// `n` frames, a power of two and so aligned, inside `w`. What is passed over is free.
+	uint64_t run_alloc(uint64_t n, const mem::Within& w)
+	{
+		const std::scoped_lock l(frames_mu_);
+		if (refuse_after == 0) {
+			return 0;
+		}
+		uint64_t p = (next_ + n - 1) & ~(n - 1);
+		while (p + n <= end_ && !w.holds(p, p + n)) {
+			p += n;
+		}
+		if (p + n > end_) {
+			return 0;
+		}
+		refuse_after -= refuse_after > 0;
+		for (; next_ < p; next_++) {
+			free_.push_back(next_);
+		}
+		next_ += n;
+		for (uint64_t i = 0; i < n; i++) {
+			std::memset(m.phys((p + i) << 12, 4096), 0, 4096);
+			m.note_frame_alloc(p + i);
+		}
+		frames_out += n;
+		return p;
+	}
+	bool uncached(mem::Pfn p) const
+	{
+		return p >= base_ && p < end_ &&
+		       mem::Meta::unpack(World::load(&records_[p - base_].link, sync::Order::relaxed))
+		               .pool_of() == mem::Pool::Attr;
+	}
+	uint32_t converted = 0; // blocks, by run_convert
 	void frame_free(uint64_t pfn)
 	{
 		const std::scoped_lock l(frames_mu_);

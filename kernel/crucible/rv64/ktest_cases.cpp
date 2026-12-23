@@ -145,6 +145,85 @@ KTEST_CASE(mm, frame_round_trip)
 	CHECK(frames_free() == before);
 }
 
+// LLD-02.4 §4.4: the contiguous pool is there, and gives a run at its alignment.
+KTEST_CASE(mm, contiguous_pool)
+{
+	const auto& f = *g_ktest_env.facts;
+	const u64 want = (f.opt.contig_mb == kaos::boot::NO_CONTIG ? 16U : f.opt.contig_mb) * u64{256};
+	const u64 eighth = frames_total() / 8;
+	const u64 got = g_ktest_env.memory->contig_pages;
+	CHECK(got == want || (got < want && got + 512 > eighth));
+	const u64 before = frames_free();
+	const u32 p = run_alloc(6, {}, false);
+	REQUIRE(p != 0);
+	CHECK(p % 64 == 0 && frames_free() == before - 64);
+	CHECK((KernelFrameWorld::frame(p)->pool >> 5) == u8(kaos::mem::Pool::Contig) || got == 0);
+	run_free(p, 64);
+	CHECK(frames_free() == before);
+}
+
+// §4.6: a frame of the attribute pool is not in the direct map, nor are the others of its 2 MiB;
+// all come back when the kernel finds no memory elsewhere.
+KTEST_CASE(mm, attribute_pool)
+{
+	if (!cache::facts().svpbmt) {
+		return;
+	}
+	KernelPh ph;
+	constexpr u32 kBlock = 512;
+	const auto there = [&](u32 pfn) {
+		return sv::ktranslate(kernel_root(), ph, dmap_va(u64(pfn) * kPage)).ok;
+	};
+	// The first of a gigabyte may split a leaf of the direct map, whose new table stays (Sv48).
+	const u32 first = frame_alloc_within({}, true);
+	REQUIRE(first != 0);
+	frame_free(first);
+	const u64 before = frames_free();
+	const u32 p = frame_alloc_within({}, true), q = frame_alloc_within({}, true);
+	REQUIRE(p != 0 && q != 0);
+	const u32 block = p & ~(kBlock - 1);
+	CHECK(frames_free() == before - 2);
+	CHECK((q & ~(kBlock - 1)) == block); // the pool grows only when it is empty
+	CHECK(!there(block) && !there(p) && !there(q) && !there(block + kBlock - 1));
+	CHECK(there(block - 1) || block == g_first_pfn);
+	CHECK(
+	    !sv::ktranslate(kernel_root(), ph, layout::KVA_ATTR_WINDOW + this_core().index * MEGA).ok);
+	frame_free(p);
+	frame_free(q);
+	CHECK(frames_free() == before && !there(p));
+	// Every block of 2 MiB and more, the largest first: the pool's is the last to come.
+	struct {
+		u32 pfn;
+		u8 order;
+	} taken[200];
+	u32 n = 0;
+	bool found = false;
+	for (u8 k = kaos::mem::kMaxOrder; k >= kaos::mem::kBlockOrder; k--) {
+		while (n < 200) {
+			const u32 b = run_alloc(k, {}, false);
+			if (b == 0) {
+				break;
+			}
+			found = found || (b <= block && block < b + (1U << k));
+			taken[n++] = {b, k};
+		}
+	}
+	CHECK_MSG(found, "the attribute pool kept a free block from an allocation");
+	CHECK(there(block) && there(block + kBlock - 1));
+	if (there(block)) {
+		auto* w = reinterpret_cast<volatile u64*>(dmap_va(u64(block) * kPage));
+		w[0] = 0x5AFE;
+		CHECK(w[0] == 0x5AFE);
+	}
+	while (n > 0) {
+		n--;
+		run_free(taken[n].pfn, u64{1} << taken[n].order);
+	}
+	CHECK(frames_free() == before);
+	CHECK(!attr_shrink());
+	(void)cache::done(); // the count is for a device's stream (virtio-noncoherent.qtest)
+}
+
 // The image's three permissions in the kernel's own tables: text RX, rodata R, data RW, each
 // global, at the load address's offsets.
 KTEST_CASE(space, kernel_image)

@@ -428,6 +428,13 @@ target_compile_definitions(ktables_test_flaw PRIVATE KAOS_KTABLES_FLAW_UNALIGNED
 add_test(NAME ktables_test.control COMMAND $<TARGET_FILE:ktables_test_flaw> --suite ktables --case unaligned_pa)
 set_tests_properties(ktables_test.control PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "a direct-map page translated to the wrong frame")
+add_executable(ktables_test_flaw_split ${S}/tests/host/boot/ktables_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+target_link_libraries(ktables_test_flaw_split PRIVATE kaos_ktest)
+target_include_directories(ktables_test_flaw_split PRIVATE ${S}/kernel/crucible/rv64)
+target_compile_definitions(ktables_test_flaw_split PRIVATE KAOS_KTABLES_FLAW_SPLIT=1)
+add_test(NAME ktables_test.control-split COMMAND $<TARGET_FILE:ktables_test_flaw_split> --suite ktables --case dmap_block)
+set_tests_properties(ktables_test.control-split PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "a split leaf leads elsewhere")
 
 # ---- M2.trap: the trap path's portable parts (LLD-01.2 §8) ----
 kaos_add_ktest(trap_test SOURCES ${S}/tests/host/boot/trap_test.cpp LABELS h1)
@@ -699,12 +706,14 @@ foreach(c "clear-early;KAOS_HW_FLAW_CLEAR_EARLY;sever_many;clear with something 
           "trap-unmasked;KAOS_HW_FLAW_TRAP_UNMASKED;trap;a trap called what it may not"
           "same-address;KAOS_HW_FLAW_SAME_ADDRESS;attach_addresses;a device was given the CPU's address"
           "no-flush;KAOS_HW_FLAW_ATTACH_NO_FLUSH;attach_noncoherent;a device read what the attach had not written back"
+          "flush-uncached;KAOS_HW_FLAW_FLUSH_UNCACHED;attach_reach;the kernel reached for an uncached frame"
           "loan-unheld;KAOS_MEM_FLAW_LOAN_UNHELD;loans_shrink;a frame on loan went with its memory's page")
   list(POP_FRONT c name def case regex)
   add_executable(hw_test_flaw_${name} ${S}/tests/host/core/hw_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
   target_link_libraries(hw_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
   target_compile_definitions(hw_test_flaw_${name} PRIVATE ${def}=1)
-  add_test(NAME hw_test.control-${name} COMMAND $<TARGET_FILE:hw_test_flaw_${name}> --suite hw --case ${case})
+  # by cmake, for a control that aborts
+  add_test(NAME hw_test.control-${name} COMMAND ${CMAKE_COMMAND} -E env $<TARGET_FILE:hw_test_flaw_${name}> --suite hw --case ${case})
   set_tests_properties(hw_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 

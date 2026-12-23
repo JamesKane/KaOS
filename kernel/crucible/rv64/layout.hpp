@@ -64,6 +64,8 @@ inline constexpr uptr KERNEL_LINK_BASE = 0xFFFF'FFFF'8000'0000;
 inline constexpr uptr KVA_EARLY = 0xFFFF'FFFF'0000'0000;
 inline constexpr uptr KVA_DEVICE = 0xFFFF'FFF0'0000'0000;
 inline constexpr uptr KVA_RESERVED = 0xFFFF'FFEE'0000'0000;
+// Each core's 2 MiB of it: a block of the attribute pool for as long as the core zeroes in it.
+inline constexpr uptr KVA_ATTR_WINDOW = KVA_RESERVED;
 inline constexpr uptr KVA_PERCORE = 0xFFFF'FFEC'0000'0000;
 inline constexpr uptr KVA_ARENAS = 0xFFFF'FFE4'0000'0000;
 inline constexpr uptr KVA_FRAMES = 0xFFFF'FFE0'0000'0000;

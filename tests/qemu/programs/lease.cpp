@@ -233,6 +233,76 @@ void loans()
 	close(l);
 }
 
+// Memory made for a device (LLD-02.4 §4.4, §4.6): runs and pages, cached and not, each zeroed
+// though the frames were written before, and lent. Without Svpbmt there is none that is not cached.
+void reaches()
+{
+	constexpr u32 kPages = 40;
+	constexpr u64 kUnits = kPages * kPage / sizeof(u64);
+	static u64 at[kPages];
+	const bool attributes = (g_support->platform_flags & KAOS_PLAT_SVPBMT) != 0;
+	const kaos_handle_t l = root(), s = made(op(KAOS_LEASE_OP_STREAM, l, kNoncoherent), "a stream");
+	const bool maintained = g_support->cbom_block_size != 0;
+	for (u32 round = 0; round < 3; round++) {
+		for (const u64 flags :
+		     {u64{KAOS_MEM_CONTIGUOUS}, u64{KAOS_MEM_WITHIN_REACH}, u64{KAOS_MEM_ATTR_UNCACHED},
+		      u64{KAOS_MEM_CONTIGUOUS} | KAOS_MEM_WITHIN_REACH | KAOS_MEM_ATTR_WRITE_COMBINE,
+		      u64{KAOS_MEM_EAGER} | KAOS_MEM_WITHIN_REACH | KAOS_MEM_ATTR_UNCACHED}) {
+			const bool cached = (flags & KAOS_MEM_ATTR_MASK) == 0,
+			           run = (flags & KAOS_MEM_CONTIGUOUS) != 0;
+			const u64 stream = (flags & KAOS_MEM_WITHIN_REACH) != 0 ? s : 0;
+			const kaos_sysret r = call(KAOS_SYS_MEM_CREATE, kPages, flags, run ? 3 : 0, stream);
+			if (!cached && !attributes) {
+				is(r, KAOS_UNSUPPORTED, "an attribute that the harts lack");
+				continue;
+			}
+			const kaos_handle_t m = made(r, "memory for a device");
+			const u64 va = map(m, 0, kPages, kReadWrite);
+			auto* w = reinterpret_cast<volatile u64*>(va);
+			u64 seen = 0;
+			for (u64 i = 0; i < kUnits; i++) {
+				seen |= w[i];
+				w[i] = i ^ flags;
+			}
+			check(seen == 0, "memory for a device that is not zeroed");
+			const kaos_attach_req q{
+			    .memory = m, .first_page = 0, .page_count = kPages, .direction = 3, .reserved = 0};
+			const kaos_sysret a =
+			    op(KAOS_LEASE_OP_ATTACH, s, reinterpret_cast<u64>(&q), reinterpret_cast<u64>(at));
+			if (cached && !maintained) {
+				is(a, KAOS_UNSUPPORTED, "an attach nobody can maintain");
+			} else {
+				is(a, KAOS_OK, "an attach of memory for a device");
+				for (u32 k = 1; run && k < kPages; k++) {
+					check(at[k] == at[k - 1] + kPage, "a run with a gap");
+				}
+				check(!run || at[0] % (8 * kPage) == 0, "a run's alignment");
+				is(op(KAOS_LEASE_OP_STREAM_SYNC, s, a.r1, 0, kPages * kPage, 3), KAOS_OK,
+				   "its STREAM_SYNC");
+				is(op(KAOS_LEASE_OP_DETACH, s, a.r1), KAOS_OK, "its DETACH");
+			}
+			u64 wrong = 0;
+			for (u64 i = 0; i < kUnits; i++) {
+				wrong += w[i] != (i ^ flags) ? 1 : 0;
+			}
+			check(wrong == 0, "what was stored is not there");
+			unmap(va, kPages);
+			close(m);
+		}
+	}
+	// A framebuffer's size, in more blocks than one.
+	if (attributes) {
+		const kaos_handle_t m = made(
+		    call(KAOS_SYS_MEM_CREATE, 1300, u64{KAOS_MEM_CONTIGUOUS} | KAOS_MEM_ATTR_WRITE_COMBINE),
+		    "a long run");
+		const u64 va = map(m, 0, 1300, kReadWrite);
+		*reinterpret_cast<volatile u64*>(va + 1299 * kPage) = 1;
+		unmap(va, 1300);
+		close(m);
+	}
+	close(l);
+}
+
 } // namespace
 
 extern "C" [[noreturn]] void p1_main(const kaos_start_info* start, const kaos_support_page* support,
@@ -246,9 +316,11 @@ extern "C" [[noreturn]] void p1_main(const kaos_start_info* start, const kaos_su
 	ends();
 	many();
 	loans();
+	reaches();
 	const u64 frames = settled();
 	many();
 	loans();
+	reaches();
 	check(settled() == frames, "frames are left behind");
 	Line() << "lease: alarms=" << fired << " selftest=" << (g_bad != 0 ? "FAIL" : "ok");
 	exit(g_bad);

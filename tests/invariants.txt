@@ -45,8 +45,7 @@
 04.2  No frame is reused while mapped, held, loaned or quarantined.
   test mm.m5.loan mm.m9 mm.m10 hw.attach hw.quarantine vm_test.vm hw_test.hw hw_share_test.hw_share qemu.virtio
 04.3  No frame has two cache attributes, counting the direct map.
-  test hw_test.hw
-  waits P2.reach  memory with an attribute of its own; until then a window never shows RAM
+  test hw_test.hw vm_test.vm frames_test.frames ktables_test.ktables qemu.selftest qemu.lease
 04.4  Sealed memory never faults for want of a page.
   test vm_test.vm qemu.ring qemu.deaths
 04.5  A domain never sees another's old data.

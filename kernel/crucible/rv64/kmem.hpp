@@ -14,6 +14,7 @@ class Report;
 #include "sv/ktables.hpp"
 
 #include <cstdint>
+#include <kaos/memory/frame.hpp>
 
 namespace kaos::boot {
 struct BootFacts;
@@ -63,8 +64,9 @@ struct BootMemory {
 	u64 window_slots; // of them, reached through the boot window before the direct map
 	u64 dmap_bytes;   // mapped by the direct map
 	u32 dmap_ranges;
-	u64 log_pa;     // the system log's KAOS_LOG_PAGES
-	u64 boot_pages; // frames the boot allocator handed out
+	u64 log_pa;       // the system log's KAOS_LOG_PAGES
+	u64 boot_pages;   // frames the boot allocator handed out
+	u64 contig_pages; // the contiguous pool's
 	u64 frames_total, frames_free;
 };
 
@@ -82,6 +84,19 @@ void frame_free(u32 pfn);
 // `frames` (a power of two) contiguous frames, zeroed, past the magazine; 0: none.
 u32 frames_alloc(u64 frames);
 void frames_release(u32 pfn, u64 frames);
+// Frames a device reaches, and frames without the direct map (LLD-02.4 §4.4, §4.6). `uncached`: of
+// the attribute pool, which grows by 2 MiB when it has none and gives them back when frame_alloc
+// finds nothing. 0: none.
+u32 frame_alloc_within(const mem::Within& within, bool uncached); // zeroed
+// A block of 2^order frames, not zeroed. Uncached and above kBlockOrder, it has the direct map
+// still: each 2 MiB of it is the caller's to take out with run_convert before its first use.
+u32 run_alloc(u8 order, const mem::Within& within, bool uncached);
+// One free 2 MiB block of the attribute pool back to the direct map and to its own zone, as
+// frame_alloc does when it finds nothing. False: there is none.
+bool attr_shrink();
+bool run_convert(u32 pfn); // false: no memory for a table
+void run_free(u32 pfn, u64 frames);
+void run_zero(u32 pfn); // one frame, whichever way it is reached
 // Gives this core's cached frames back: a hart about to stop would strand them.
 void frame_cache_drain();
 u64 frames_total(); // the node's counts now (LLD-02.4 §4.1)

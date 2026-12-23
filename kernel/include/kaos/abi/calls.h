@@ -58,16 +58,18 @@ enum {
 	KAOS_CAP_CLOSE_DESTROY = 1 << 0,
 };
 
-/* §4.3 mem_create flags (a1); cap_info aux1 of a Memory reports them, with SEALED. */
+/* §4.3 mem_create flags (a1); cap_info aux1 of a Memory reports them, with SEALED. With CONTIGUOUS
+ * a2 is the run's alignment, as log2 of pages. With WITHIN_REACH a3 is the Stream whose device is
+ * to reach every frame; with CONTIGUOUS alone a3 may be one, or 0. */
 enum {
 	KAOS_MEM_EAGER = 1 << 0,
 	KAOS_MEM_EXEC = 1 << 1,
 	KAOS_MEM_RESIZABLE = 1 << 2,
 	KAOS_MEM_PAGED = 1 << 3,
-	KAOS_MEM_CONTIGUOUS = 1 << 4,   /* P2 */
-	KAOS_MEM_SEALED = 1 << 5,       /* reported only; INVALID at creation */
-	KAOS_MEM_WITHIN_REACH = 1 << 6, /* P2 */
-	KAOS_MEM_ATTR_SHIFT = 7,        /* bits 7-8 */
+	KAOS_MEM_CONTIGUOUS = 1 << 4,
+	KAOS_MEM_SEALED = 1 << 5, /* reported only; INVALID at creation */
+	KAOS_MEM_WITHIN_REACH = 1 << 6,
+	KAOS_MEM_ATTR_SHIFT = 7, /* bits 7-8 */
 	KAOS_MEM_ATTR_MASK = 3 << 7,
 	KAOS_MEM_ATTR_CACHED = 0 << 7,
 	KAOS_MEM_ATTR_WRITE_COMBINE = 1 << 7,

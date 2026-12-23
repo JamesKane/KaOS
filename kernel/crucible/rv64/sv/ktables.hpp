@@ -184,6 +184,66 @@ template <KernelPhys Phys> KTranslation ktranslate(const KRoot& r, Phys& ph, u64
 	}
 }
 
+// ---- The direct map with holes (LLD-01.5 §5.2, for LLD-02.4 §4.6) -------------------------------
+
+// Takes the 2 MiB at `va` out of the direct map. A 1 GiB leaf over it becomes 512 of 2 MiB first,
+// which needs a table from `ph`. The caller then flushes every core's TLB, all of it: a large leaf
+// may be cached in pieces. conflict: `va` is not mapped, or in smaller leaves. sealed: the leaf is
+// an entry of the root, which every user root has a copy of (Sv39, whose direct map is therefore
+// made of 2 MiB leaves).
+template <KernelPhys Phys> KStatus dmap_remove_block(const KRoot& r, Phys& ph, u64 va)
+{
+	constexpr u8 kBlock = 1, kSplit = 2;
+	if ((va & (level_size(kBlock) - 1)) != 0) {
+		return KStatus::bad_range;
+	}
+	u64 table_pa = r.root_pa;
+	for (u8 l = u8(r.levels - 1);; l--) {
+		u64* p = ph.table(table_pa) + level_index(va, l);
+		u64 e = detail::load_acquire(p);
+		if (!is_valid(e)) {
+			return KStatus::conflict;
+		}
+		if (l == kBlock) {
+			if (!is_leaf(e)) {
+				return KStatus::conflict;
+			}
+			detail::store_release(p, 0);
+			return KStatus::ok;
+		}
+		if (is_leaf(e)) {
+			if (l != kSplit) {
+				return KStatus::conflict;
+			}
+			if (l == r.levels - 1 && r.sealed) {
+				return KStatus::sealed;
+			}
+			const u64 t = ph.take_table();
+			if (t == 0) {
+				return KStatus::no_memory;
+			}
+			u64* below = ph.table(t);
+			for (u32 i = 0; i < kPtes; i++) {
+#ifndef KAOS_KTABLES_FLAW_SPLIT
+				below[i] = pte_leaf(pte_pa(e) + i * level_size(kBlock), e & ~PTE_PPN_MASK);
+#else
+				below[i] = e; // the control of dmap_block: all of them lead to the first
+#endif
+			}
+			e = pte_table(t);
+			detail::store_release(p, e); // the same translations, by one more step
+		}
+		table_pa = pte_pa(e);
+	}
+}
+
+// Puts it back. The caller flushes again: a core may have cached that nothing was there.
+template <KernelPhys Phys>
+KStatus dmap_restore_block(const KRoot& r, Phys& ph, u64 va, u64 pa, u64 perm)
+{
+	return kmap(r, ph, va, pa, level_size(1), perm, 1);
+}
+
 // The direct map's ranges: RAM (aligned inward to pages) minus the no-map reservations (aligned
 // outward), sorted, merged where they touch. `n` in/out; false if `out` is too small.
 struct PaRange {

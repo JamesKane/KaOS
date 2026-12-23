@@ -84,11 +84,40 @@ template <FrameWorld W, class Map> bool frame_table_map(BootAlloc& ba, const Ram
 	return true;
 }
 
-// Step 2. `low_limit`: the Low zone's end (§4.4), kNoPfn for none.
-template <FrameWorld W>
-void frame_table_fill(Node& n, const RamMap& ram, const BootAlloc& ba, Pfn low_limit)
+// Where the contiguous pool goes (§4.4): `pages` frames, a multiple of 2 MiB, at the top of what
+// boot has left of Low, or of General if there is no Low; a smaller machine gives an eighth of it
+// at most. Empty: no room.
+constexpr PfnRange contig_place(const RamMap& ram, const BootAlloc& ba, Pfn low_limit, u64 pages)
 {
-	node_init(n, ram, low_limit);
+	constexpr Pfn kBlock = Pfn{1} << kBlockOrder;
+	const bool low = low_limit != kNoPfn && low_limit > ram.first();
+	const Pfn end = low && low_limit < ram.end() ? low_limit : ram.end();
+	u64 usable = 0;
+	for (u32 i = 0; i < ba.usable_count(); i++) {
+		const PfnRange r = ba.usable(i);
+		usable += r.lo < end ? (r.hi < end ? r.hi : end) - r.lo : 0;
+	}
+	pages = (pages < usable / 8 ? pages : usable / 8) & ~u64{kBlock - 1};
+	for (u32 i = ba.usable_count(); pages != 0 && i-- > 0;) {
+		const PfnRange r = ba.usable(i);
+		Pfn hi = r.hi < end ? r.hi : end;
+		for (u32 t = 0; t < ba.taken_count(); t++) { // boot takes from the top down
+			hi = ba.taken(t).lo >= r.lo && ba.taken(t).lo < hi ? ba.taken(t).lo : hi;
+		}
+		hi &= ~(kBlock - 1);
+		if (hi > r.lo && hi - r.lo >= pages) {
+			return {Pfn(hi - pages), hi};
+		}
+	}
+	return {};
+}
+
+// Step 2. `low_limit`: the Low zone's end (§4.4), kNoPfn for none; `contig`: contig_place's.
+template <FrameWorld W>
+void frame_table_fill(Node& n, const RamMap& ram, const BootAlloc& ba, Pfn low_limit,
+                      PfnRange contig = {})
+{
+	node_init(n, ram, low_limit, contig);
 	for (u32 i = 0; i < ram.count(); i++) {
 		for (Pfn p = ram[i].lo; p < ram[i].hi; p++) {
 			const u32 z = detail::zone_index(n, p);

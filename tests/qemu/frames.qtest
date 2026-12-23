@@ -9,7 +9,7 @@ kernel    debug
 timeout   30
 cmdline   kaos.test.suite=mm
 expect    ^KTEST mm/accounting PASS   within 20
-expect    ^KTEST-END kernel pass=2 fail=0 skip=0$
+expect    ^KTEST-END kernel pass=4 fail=0 skip=0$
 forbid    ^PANIC
 forbid    ^KAOS E[0-9]+
 forbid    ^KTEST \S+ FAIL

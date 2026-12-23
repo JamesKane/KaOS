@@ -13,15 +13,18 @@
 #include "boot.hpp"
 #include "facts/facts.hpp"
 #include "intc.hpp"
+#include "kspace.hpp"
 #include "kworld.hpp"
 #include "sbi_early.hpp"
 
+#include <crucible/barrier.hpp>
 #include <kaos/abi/ring.h>
 #include <kaos/memory/boot_alloc.hpp>
 #include <kaos/memory/buddy.hpp>
 #include <kaos/memory/frame_table.hpp>
 #include <libc-min/string.h>
 #include <span>
+#include <utility>
 
 namespace kaos::crucible {
 
@@ -54,6 +57,9 @@ mem::BootAlloc g_ba;
 mem::Node g_node;
 mem::Magazine g_mags[layout::MAX_CORES];
 
+// The contiguous pool in MiB unless kaos.contig= says: with a Low zone, whose devices have no
+// other memory, or without (LLD-02.4 §4.4).
+constexpr u64 CONTIG_LOW_MB = 64, CONTIG_MB = 16;
 constexpr u32 kWindowL1 = 511;
 static_assert(layout::KVA_BOOT_WINDOW == layout::KERNEL_LINK_BASE + kWindowL1 * MEGA);
 
@@ -168,6 +174,53 @@ u32 exclusions(const boot::BootFacts& f, const BootMemory& bm,
 	return n;
 }
 
+// ---- The attribute pool (LLD-02.4 §4.6) --------------------------------------------------------
+
+constinit u64 g_kmap_lock = 0;          // a leaf: the direct map's tables after boot
+constinit u64* g_attr_window = nullptr; // KVA_ATTR_WINDOW's level-1 table
+constexpr u64 kBlockFrames = u64{1} << mem::kBlockOrder;
+static_assert(kBlockFrames * PAGE_SIZE == MEGA);
+
+// This core's window over the 2 MiB block at `pa`, uncached. Nothing else is done meanwhile.
+class AttrWindow
+{
+  public:
+	explicit AttrWindow(u64 pa)
+	    : slot_(this_core().index), va_(layout::KVA_ATTR_WINDOW + slot_ * MEGA)
+	{
+		g_attr_window[slot_] = pte_leaf(pa, PTE_KERN_RW | sv::PBMT_NC << sv::PTE_PBMT_SHIFT);
+		sfence_va(va_);
+	}
+	~AttrWindow()
+	{
+		g_attr_window[slot_] = 0;
+		sfence_va(va_);
+	}
+	AttrWindow(const AttrWindow&) = delete;
+	AttrWindow& operator=(const AttrWindow&) = delete;
+	void* at(u64 offset) const { return reinterpret_cast<void*>(va_ + offset); }
+
+  private:
+	u64 slot_;
+	uptr va_;
+};
+
+struct SparePhys { // at most one table, had before the lock
+	u32 spare = 0;
+	u64* table(u64 pa) { return static_cast<u64*>(phys_to_virt(pa)); }
+	u64 take_table() { return mem::pa_of(std::exchange(spare, 0)); }
+};
+
+// alloc_within, with the attribute pool's free blocks given back until there is one.
+mem::Pfn block_within(u8 order, const mem::Within& within, bool run)
+{
+	mem::Pfn p = mem::alloc_within<FW>(g_node, order, within, run);
+	while (p == mem::kNoPfn && attr_shrink()) {
+		p = mem::alloc_within<FW>(g_node, order, within, run);
+	}
+	return p;
+}
+
 } // namespace
 
 // ---- kmem.hpp -----------------------------------------------------------------------------------
@@ -239,7 +292,11 @@ u32 frame_alloc(bool zero)
 {
 	Core* c;
 	asm("mv %0, tp" : "=r"(c));
-	return mem::alloc0<FW>(g_node, g_mags[c->index], zero);
+	u32 p = mem::alloc0<FW>(g_node, g_mags[c->index], zero);
+	while (p == mem::kNoPfn && attr_shrink()) {
+		p = mem::alloc0<FW>(g_node, g_mags[c->index], zero);
+	}
+	return p;
 }
 
 void frame_free(u32 pfn)
@@ -247,6 +304,115 @@ void frame_free(u32 pfn)
 	Core* c;
 	asm("mv %0, tp" : "=r"(c));
 	mem::free0<FW>(g_node, g_mags[c->index], pfn);
+}
+
+bool attr_shrink()
+{
+	const mem::Pfn p = mem::alloc_attr<FW>(g_node, mem::kBlockOrder, {});
+	if (p == mem::kNoPfn) {
+		return false;
+	}
+	io_full_fence(); // what was stored uncached comes before any cached access
+	const u64 pa = mem::pa_of(p);
+	SparePhys ph;
+	KernelWorld::lock(&g_kmap_lock);
+	const sv::KStatus s = sv::dmap_restore_block(kernel_root(), ph, dmap_va(pa), pa, PTE_KERN_RW);
+	KernelWorld::unlock(&g_kmap_lock);
+	if (s != sv::KStatus::ok) {
+		kpanic("attribute pool: restore", pa);
+	}
+	g_tlb.flush_kernel();
+	mem::retag_block<FW>(g_node, p, false);
+	mem::free_block<FW>(g_node, p, mem::kBlockOrder);
+	return true;
+}
+
+bool run_convert(u32 pfn)
+{
+	const u64 pa = mem::pa_of(pfn);
+	const uptr va = dmap_va(pa);
+	SparePhys ph;
+	if (g_vm_mode == VmMode::Sv48) { // where a 1 GiB leaf may have to be split
+		ph.spare = frame_alloc(true);
+	}
+	io_full_fence();
+	cache::flush(reinterpret_cast<const void*>(va), MEGA); // while it has a cached address
+	io_full_fence();
+	KernelWorld::lock(&g_kmap_lock);
+	const sv::KStatus s = sv::dmap_remove_block(kernel_root(), ph, va);
+	KernelWorld::unlock(&g_kmap_lock);
+	if (ph.spare != 0) {
+		frame_free(ph.spare);
+	}
+	if (s == sv::KStatus::no_memory) {
+		return false;
+	}
+	if (s != sv::KStatus::ok) {
+		kpanic("attribute pool: remove", pa);
+	}
+	g_tlb.flush_kernel();
+	{
+		// Again, for the lines a core fetched ahead of need between the first flush and now.
+		const AttrWindow w(pa);
+		cache::flush(w.at(0), MEGA);
+		io_full_fence();
+	}
+	mem::retag_block<FW>(g_node, pfn, true);
+	return true;
+}
+
+u32 run_alloc(u8 order, const mem::Within& within, bool uncached)
+{
+	if (!uncached || order > mem::kBlockOrder) {
+		return block_within(order, within, true);
+	}
+	if (const mem::Pfn p = mem::alloc_attr<FW>(g_node, order, within); p != mem::kNoPfn) {
+		return p;
+	}
+	const mem::Pfn p = block_within(mem::kBlockOrder, within, false);
+	if (p == mem::kNoPfn) {
+		return 0;
+	}
+	if (!run_convert(p)) {
+		mem::free_block<FW>(g_node, p, mem::kBlockOrder);
+		return 0;
+	}
+	mem::free_run<FW>(g_node, p + (1U << order), kBlockFrames - (u64{1} << order));
+	return p;
+}
+
+void run_free(u32 pfn, u64 frames)
+{
+	mem::free_run<FW>(g_node, pfn, frames);
+}
+
+void run_zero(u32 pfn)
+{
+	const u64 pa = mem::pa_of(pfn);
+	if (mem::meta<FW>(pfn).pool_of() == mem::Pool::Attr) {
+		const AttrWindow w(pa & ~(MEGA - 1));
+		zero_page(w.at(pa & (MEGA - 1)));
+	} else {
+		zero_page(phys_to_virt(pa));
+	}
+}
+
+u32 frame_alloc_within(const mem::Within& within, bool uncached)
+{
+	u32 p = 0;
+	if (uncached) {
+		p = run_alloc(0, within, true);
+	} else {
+		p = frame_alloc(false); // mostly in reach, and quicker
+		if (p != 0 && !within.holds(p, u64{p} + 1)) {
+			frame_free(p);
+			p = block_within(0, within, false);
+		}
+	}
+	if (p != 0) {
+		run_zero(p);
+	}
+	return p;
 }
 
 u32 frames_alloc(u64 frames)
@@ -343,7 +509,10 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 		kpanic("direct map ranges", ndm);
 	}
 	for (u32 i = 0; i < ndm; i++) {
-		kmap_or_panic(dmap_va(dm[i].base), dm[i].base, dm[i].size, PTE_KERN_RW, 2, "direct map");
+		// Under Sv39 a 1 GiB leaf is an entry of the root, which every user root copies: no 2 MiB
+		// could ever leave it (LLD-02.4 §4.6).
+		kmap_or_panic(dmap_va(dm[i].base), dm[i].base, dm[i].size, PTE_KERN_RW, vm == 48 ? 2 : 1,
+		              "direct map");
 		bm.dmap_bytes += dm[i].size;
 	}
 	bm.dmap_ranges = g_dmap_range_count = ndm;
@@ -374,14 +543,19 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 	g_kernel_root[layout::root_index(layout::KVA_EARLY) + 1] = 0;
 	sfence_all();
 
-	// The upper half's fixed tables (LLD-01.1 §2.2): per-core areas and the first device
-	// entries. The frame window's come with the frame table below; the arenas' with
-	// objects_init.
+	// The upper half's fixed tables (LLD-01.1 §2.2): per-core areas, the attribute pool's windows
+	// and the first device entries. The frame window's come with the frame table below; the arenas'
+	// with objects_init.
 	{
 		BootPhys ph;
 		const sv::KRoot r = kernel_root();
 		if (sv::klink(r, ph, layout::KVA_PERCORE, 1) != sv::KStatus::ok) {
 			kpanic("per-core tables", 0);
+		}
+		sv::KStatus st = sv::KStatus::ok;
+		g_attr_window = sv::detail::entry(r, ph, layout::KVA_ATTR_WINDOW, 1, st);
+		if (g_attr_window == nullptr) {
+			kpanic("attribute window's table", u64(st));
 		}
 		for (u32 i = 0; i < layout::KVA_DEVICE_TABLES; i++) {
 			if (sv::klink(r, ph, layout::KVA_DEVICE + u64(i) * GIGA, 1) != sv::KStatus::ok) {
@@ -404,7 +578,14 @@ BootMemory boot_memory(boot::BootFacts& f, u64 load_pa, u64 image_size, boot::Re
 	}
 	bm.boot_tables = g_boot_tables;
 	bm.boot_pages = g_ba.taken_pages();
-	mem::frame_table_fill<FW>(g_node, g_ram, g_ba, mem::kNoPfn);
+	const mem::Pfn low_limit = mem::kNoPfn; // no fact says so yet (D-18)
+	const u64 contig_mb = f.opt.contig_mb != boot::NO_CONTIG ? f.opt.contig_mb
+	                      : low_limit != mem::kNoPfn         ? CONTIG_LOW_MB
+	                                                         : CONTIG_MB;
+	const mem::PfnRange contig =
+	    mem::contig_place(g_ram, g_ba, low_limit, contig_mb * ((u64{1} << 20) / PAGE_SIZE));
+	mem::frame_table_fill<FW>(g_node, g_ram, g_ba, low_limit, contig);
+	bm.contig_pages = contig.pages();
 	g_ba.close();
 	bm.frames_total = g_node.frames_total;
 	bm.frames_free = g_node.frames_free;

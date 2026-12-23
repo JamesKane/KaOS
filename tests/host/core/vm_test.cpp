@@ -309,8 +309,14 @@ KAOS_HOST_TEST(vm, rows, MachineBuilder::qemu_virt().cores(1))
 	    {create(4, KAOS_MEM_RESIZABLE | KAOS_MEM_EXEC, 8), KAOS_INVALID, "resizable, exec"},
 	    {create(4, KAOS_MEM_EXEC | KAOS_MEM_PAGED), KAOS_BAD_HANDLE,
 		 "exec, paged: its pager first"},
-	    {create(4, KAOS_MEM_CONTIGUOUS), KAOS_UNSUPPORTED, "contiguous"},
-	    {create(4, KAOS_MEM_ATTR_UNCACHED), KAOS_UNSUPPORTED, "uncached"},
+	    {create(4, KAOS_MEM_ATTR_UNCACHED), KAOS_UNSUPPORTED, "uncached, without Svpbmt"},
+	    {create(4, KAOS_MEM_CONTIGUOUS | KAOS_MEM_RESIZABLE, 4), KAOS_INVALID, "a run that grows"},
+	    {create(4, KAOS_MEM_CONTIGUOUS | KAOS_MEM_EXEC), KAOS_INVALID, "a run of code"},
+	    {create(4, KAOS_MEM_ATTR_UNCACHED | KAOS_MEM_EXEC), KAOS_INVALID, "uncached code"},
+	    {create(4, KAOS_MEM_CONTIGUOUS, mem::kMaxOrder + 1), KAOS_INVALID, "too much alignment"},
+	    {create(uint64_t{1} << 19, KAOS_MEM_CONTIGUOUS), KAOS_NO_MEMORY, "too long a run"},
+	    {create(4, KAOS_MEM_WITHIN_REACH), KAOS_BAD_HANDLE, "within no stream's reach"},
+	    {create(4, KAOS_MEM_CONTIGUOUS), KAOS_OK, "contiguous"},
 	    {create(8), KAOS_OK, "zero", [&](uint64_t v) { h = v; }},
 	    {create(200, KAOS_MEM_EXEC), KAOS_OK, "exec, in steps", [&](uint64_t v) { exec = v; }},
 	    {[&] { return user_call(KAOS_SYS_CAP_COPY, h, KAOS_RIGHT_MAP_READ, 0); }, KAOS_OK, "copy",
@@ -1334,5 +1340,108 @@ KAOS_HOST_TEST(vm, many_records, MachineBuilder::qemu_virt().cores(1))
 		(void)Vm::fault(b.domain(0), kBase, Access::Read);
 		b.close(h, false);
 		CHECK(b.all_back(false));
+	});
+}
+
+// §4.4, §4.6, §4.7 step 6: runs, reaches and attributes: where the frames are, what an object's
+// mappings say, what the kernel then refuses, and every frame back, whatever was refused memory.
+KAOS_HOST_TEST(vm, runs_and_attributes, MachineBuilder::qemu_virt().cores(1))
+{
+	constexpr uint64_t kRun = KAOS_MEM_CONTIGUOUS, kUc = KAOS_MEM_ATTR_UNCACHED,
+	                   kWc = KAOS_MEM_ATTR_WRITE_COMBINE;
+	Bench b(m, 1);
+	b.k.svpbmt = true;
+	m.on_core(0, [&] {
+		uint64_t next = 0x4000'0000;
+		const struct {
+			uint64_t pages, flags, align;
+			uint32_t blocks; // that leave the direct map one by one
+		} shapes[] = {
+		    {1, kRun, 0, 0},          {5, kRun, 4, 0},          {300, kRun, 0, 0},
+		    {512, kRun, 9, 0},        {7, kRun | kUc, 3, 0},    {512, kRun | kWc, 0, 0},
+		    {1100, kRun | kWc, 0, 3}, {600, kRun | kUc, 11, 2}, {40, KAOS_MEM_EAGER | kUc, 0, 0},
+		    {40, kWc, 0, 0}};
+		for (const auto& s : shapes) {
+			uint64_t h = 0, va = 0;
+			const uint32_t before = b.k.converted;
+			REQUIRE(Vm::check_create(s.pages, s.flags, s.align) == KAOS_OK);
+			REQUIRE(b.create(b.index(0), s.pages, s.flags, s.align, h) == KAOS_OK);
+			CHECK(b.k.converted - before == s.blocks);
+			MemorySlot& o = core::vm::memory_of(b.named(h));
+			CHECK(Vm::abi_flags(o) == s.flags && o.contig_left == 0);
+			CHECK(b.map(0, h, 0, s.pages, next, true, RW, va) == KAOS_OK);
+			const auto attr = sv::Attr((s.flags & KAOS_MEM_ATTR_MASK) >> KAOS_MEM_ATTR_SHIFT);
+			uint64_t first = 0;
+			std::set<uint64_t> mapped;
+			for (uint64_t i = 0; i < s.pages; i++) {
+				REQUIRE(Vm::fault(b.domain(0), va + i * kPage, Access::Write) == Fault::Resolved);
+				const sv::Translation t =
+				    sv::translate(b.domain(0).space, b.k.phys, va + i * kPage);
+				first = i == 0 ? t.pa : first;
+				CHECK(t.ok && (t.pte & sv::PTE_PBMT_MASK) ==
+				                  (sv::encode(RW, attr, true, true).bits & sv::PTE_PBMT_MASK));
+				if ((s.flags & kRun) != 0) {
+					CHECK_MSG(t.pa == first + i * kPage, "a run with a gap");
+				}
+				CHECK(b.k.uncached(mem::pfn_of(t.pa)) == (attr != sv::Attr::Cached));
+				mapped.insert(va + i * kPage);
+			}
+			CHECK(first % (kPage << s.align) == 0);
+			std::string why;
+			CHECK_MSG(b.recount({mapped}, {h}, why), why.c_str());
+			// What reads or writes a page by the kernel's own address.
+			uint64_t word = 0;
+			CHECK(Vm::words(b.domain(0), va, &word, 1, false) ==
+			      (attr == sv::Attr::Cached ? KAOS_OK : KAOS_NO_RIGHTS));
+			mem::Pfn p = 0;
+			const uint32_t held = Vm::hold_page(o, 0, p);
+			CHECK((held == KAOS_OK) == (attr == sv::Attr::Cached && (s.flags & kRun) != 0));
+			if (held == KAOS_OK) {
+				Vm::drop_page(p);
+			}
+			uint64_t part = 0;
+			CHECK(b.seal(h) == KAOS_OK && b.slice(b.index(0), h, 0, 1, part) == KAOS_OK);
+			CHECK(core::vm::memory_of(b.named(part)).attr == uint8_t(attr));
+			CHECK(b.unmap(0, va, s.pages) == KAOS_OK);
+			b.close(part, false);
+			b.close(h, false);
+			b.k.reclaim_all();
+			next += 0x100'0000;
+		}
+		// A reach: every page inside it, whichever way the object gets them.
+		mem::Within reach{};
+		const host::Bank& ram = m.config().ram.front();
+		reach.add(ram.base + (32 << 20), ram.base + (48 << 20) - 1);
+		for (const uint64_t flags : {uint64_t{0}, uint64_t{KAOS_MEM_EAGER}, kRun, kRun | kUc}) {
+			core::vm::ObjRef r{};
+			REQUIRE(Vm::create(b.index(0), 20, flags | KAOS_MEM_WITHIN_REACH, 0, b.k.koids[0], r,
+			                   {}, reach) == Status::ok);
+			while (!Vm::filled(Vm::at(r))) {
+				REQUIRE(Vm::fill_step(Vm::at(r)));
+			}
+			for (uint64_t i = 0; i < 20; i++) {
+				const mem::Pfn p = Vm::make_page(Vm::at(r), i);
+				CHECK_MSG(p != mem::kNoPfn && reach.holds(p, p + 1), "a page out of reach");
+			}
+			CHECK(Vm::abi_flags(Vm::at(r)) == (flags | KAOS_MEM_WITHIN_REACH));
+			Vm::abandon(r);
+			b.k.reclaim_all();
+		}
+		// Refused at every allocation of a run's making: the rest of the run goes back.
+		uint32_t refused = 0;
+		const uint64_t used = b.domain(0).frames_used;
+		for (long n = 0; n < 12; n++) {
+			b.k.refuse_after = n;
+			uint64_t h = 0;
+			refused += b.create(b.index(0), 1100, kRun | kUc, 0, h) != KAOS_OK;
+			b.k.refuse_after = -1;
+			if (h != 0) {
+				b.close(h, false);
+			}
+			b.k.reclaim_all();
+			CHECK(b.domain(0).frames_used == used);
+		}
+		CHECK(refused > 3 && refused < 12);
+		CHECK_MSG(b.all_back(), "a refused run left frames");
 	});
 }

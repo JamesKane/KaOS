@@ -224,6 +224,17 @@ template <class P> class Tlb
 		shoot(cores & p_.started() & ~bit(me), flags, n, 0, g.space, g.va, g.n);
 	}
 
+	// Every kernel translation, on every started core: what a large leaf's end needs, which may be
+	// cached in pieces.
+	void flush_kernel()
+	{
+		const u32 me = p_.self();
+		W::fence(Order::seq_cst);
+		p_.tlb_flush_global(nullptr, 0, true);
+		shoot(p_.started() & ~bit(me), unsigned{ShootAllAsid} | ShootGlobal, 0, 0, nullptr, nullptr,
+		      0);
+	}
+
 	// Ends one step of unmap or protect: the flush, then what the step emptied. Nothing is freed
 	// before every target answered (T1, T3). `free_leaf` takes a sv::frame_entry.
 	template <class Alloc, class FreeLeaf>

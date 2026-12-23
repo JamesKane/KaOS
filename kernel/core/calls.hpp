@@ -339,12 +339,22 @@ template <CallPlatform P> class Calls
 			}
 			pager = {r.index, r.kind, {}, r.gen};
 		}
+		mem::Within within{};
+		if ((a.a1 & KAOS_MEM_WITHIN_REACH) != 0 ||
+		    ((a.a1 & KAOS_MEM_CONTIGUOUS) != 0 && a.a3 != 0)) {
+			Pinned s;
+			if (const Status e = find(t, a.a3, Kind::stream, 0, s); e != Status::ok) {
+				return e;
+			}
+			within = hw::within_of(hw::stream_of(*s.obj).reach);
+		}
 		if (const uint32_t s = Vm::check_create(a.a0, a.a1, a.a2); s != KAOS_OK) {
 			return s;
 		}
 		vm::ObjRef r{t.step_index, uint8_t(Kind::memory), {}, t.step_gen};
 		if (t.step_kind == StepKind::None) {
-			if (const Status s = Vm::create(t.domain, a.a0, a.a1, a.a2, P::koids(core), r, pager);
+			if (const Status s =
+			        Vm::create(t.domain, a.a0, a.a1, a.a2, P::koids(core), r, pager, within);
 			    s != Status::ok) {
 				return s;
 			}
