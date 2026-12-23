@@ -9,6 +9,9 @@
 # Each test takes harts / 2 (at least 1) `qemu_slots` of the superbuild's resource spec (§7):
 # TCG gives every hart a host thread. A .qtest's boot images (its own and its controls') are made
 # from their manifests into BOOTFS_DIR by the host's mkimage (§4.5), each once.
+#
+# A .qtest with `boards` also makes board.<name>.<board> and its controls, label board, if the list
+# KAOS_BOARDS names that board (LLD-12.4 §4.9); exit 3 (taken, or needs a hand) is "skipped".
 include_guard(GLOBAL)
 find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
 get_filename_component(KAOS_QEMU_SRC_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
@@ -47,7 +50,8 @@ function(kaos_add_qemu_test qtest)
   get_filename_component(qtest "${qtest}" ABSOLUTE)
   get_filename_component(name "${qtest}" NAME_WE)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    ${qtest} ${KAOS_QEMU_SRC_ROOT}/tools/qemu-configs.toml ${runner} ${KAOS_QEMU_SRC_ROOT}/tools/kaos_card.py)
+    ${qtest} ${KAOS_QEMU_SRC_ROOT}/tools/qemu-configs.toml ${runner} ${KAOS_QEMU_SRC_ROOT}/tools/kaos_card.py
+    ${KAOS_QEMU_SRC_ROOT}/tools/kaos_console.py)
   execute_process(COMMAND ${Python3_EXECUTABLE} ${runner} --describe ${qtest}
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
   if(NOT rc EQUAL 0)
@@ -56,6 +60,7 @@ function(kaos_add_qemu_test qtest)
   string(REPLACE "\n" ";" lines "${out}")
   set(configs "")
   set(controls "")
+  set(boards "")
   set(timeout 60)
   foreach(line IN LISTS lines)
     string(REPLACE " " ";" w "${line}")
@@ -70,6 +75,10 @@ function(kaos_add_qemu_test qtest)
       list(GET w 3 harts)
       if(NOT KAOS_QEMU_CONFIGS OR value IN_LIST KAOS_QEMU_CONFIGS)
         list(APPEND configs "${value}:${label}:${harts}")
+      endif()
+    elseif(kind STREQUAL "board")
+      if(value IN_LIST KAOS_BOARDS)
+        list(APPEND boards ${value})
       endif()
     elseif(kind STREQUAL "control")
       list(APPEND controls ${value})
@@ -105,6 +114,22 @@ function(kaos_add_qemu_test qtest)
                 --workdir ${CMAKE_BINARY_DIR}/qemu-runs/${test}.control.${id})
       set_tests_properties(${test}.control.${id} PROPERTIES LABELS qemu-control TIMEOUT ${ctest_timeout}
         PASS_REGULAR_EXPRESSION "^FAIL " RESOURCE_GROUPS "qemu_slots:${slots}")
+    endforeach()
+  endforeach()
+  # The board's return, the loading and the reset after it take their time as well (LLD-12.4 §2).
+  math(EXPR board_timeout "${timeout} + 1200")
+  foreach(board IN LISTS boards)
+    set(test board.${name}.${board})
+    set(run ${Python3_EXECUTABLE} ${KAOS_QEMU_SRC_ROOT}/tools/board-run ${board} --kernel-dir ${Q_KERNEL_DIR}
+        --qtest ${qtest} ${bootfs_args} --mkimage ${KAOS_BUILD_ROOT}/host/mkimage)
+    add_test(NAME ${test} COMMAND ${run} --workdir ${CMAKE_BINARY_DIR}/board-runs/${name}.${board})
+    set_tests_properties(${test} PROPERTIES LABELS board TIMEOUT ${board_timeout} SKIP_RETURN_CODE 3
+      RESOURCE_LOCK board-${board})
+    foreach(id IN LISTS controls)
+      add_test(NAME ${test}.control.${id}
+        COMMAND ${run} --control ${id} --workdir ${CMAKE_BINARY_DIR}/board-runs/${name}.control.${id}.${board})
+      set_tests_properties(${test}.control.${id} PROPERTIES LABELS board TIMEOUT ${board_timeout}
+        SKIP_RETURN_CODE 3 PASS_REGULAR_EXPRESSION "(^|\n)FAIL " RESOURCE_LOCK board-${board})
     endforeach()
   endforeach()
 endfunction()

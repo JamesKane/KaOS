@@ -1,0 +1,753 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# board-run (LLD-12.4 §4): boots a kernel and a boot image on a real board and says whether the test
+# passed. The board waits in U-Boot with a harness card, asks for its next run by TFTP, and comes
+# back by its watchdog. What this tool cannot do, it says; it never waits for a person.
+#
+#   board-run <board> --image <Image> --bootfs <img> [--cmdline "<words>"]
+#             [--qtest <file> [--control <id>]] [--wait <s>] [--workdir <dir>] [--record]
+#   board-run <board> --kernel-dir <dir> --bootfs-dir <dir> --qtest <file> ...    as qemu-run has them
+#   board-run <board> --listen         the console on this terminal; Ctrl-] ends it
+#   board-run <board> --check          is all there that a run needs?
+#
+# Exit 0 passed, 1 failed, 2 the runner cannot work, 3 the board needs a hand, or somebody has it.
+import argparse
+import fcntl
+import json
+import os
+import queue
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import termios
+import threading
+import time
+import tomllib
+import tty
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kaos_console as kc  # noqa: E402
+import kaos_tftp  # noqa: E402
+from kaos_console import RunnerError  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+BOARDS = ROOT / "system/boot/boards"
+BOOT_CMD = BOARDS / "boot.cmd"
+RESULTS = ROOT / "tests/board/RESULTS.md"
+PORT = 6969
+KEEP = 10
+
+
+@dataclass
+class Times:                # LLD-12.4 §2, in seconds
+    ask: float = 90         # until the waiting card asks
+    loop: float = 255       # the watchdog's time while the card waits and loads
+    grace: float = 15       # from the test's timeout to the watchdog's
+    back: float = 120       # from the watchdog's time to the card's next question
+    hand: float = 10        # a listen, if the board is known to need a hand
+    late: float = 10        # a reset this far from the watchdog's time was not ours
+
+
+TIMES = Times()
+
+
+class NeedsHand(Exception):
+    """Exit 3."""
+
+
+# ---- The owner's file and the board's (§3.1, §3.2) ---------------------------------------------
+
+@dataclass
+class Board:
+    name: str
+    console: str
+    listen: str
+    port: int
+    address: str | None
+    power: list
+    folder: str | None
+    limit_max: int
+    harts: str
+    watchdog: bool
+
+
+def home(variable, fallback):
+    return Path(os.environ.get(variable) or Path.home() / fallback) / "kaos"
+
+
+def load_board(name):
+    path = home("XDG_CONFIG_HOME", ".config") / "boards.toml"
+    try:
+        mine = tomllib.loads(path.read_text()).get(name)
+        text = (BOARDS / name / "board.toml").read_text()
+        its = tomllib.loads(text)
+    except FileNotFoundError as e:
+        raise RunnerError(f"no {e.filename} (LLD-12.4 §3.1)")
+    except tomllib.TOMLDecodeError as e:
+        raise RunnerError(f"{path}: {e}")
+    if mine is None:
+        raise RunnerError(f"{path} has no [{name}]")
+    known = {"console", "listen", "port", "address", "power", "folder"}
+    if set(mine) - known:
+        raise RunnerError(f"{path}: [{name}]: unknown {', '.join(sorted(set(mine) - known))}")
+    if "console" not in mine or not ("listen" in mine or "folder" in mine):
+        raise RunnerError(f"{path}: [{name}] needs console and listen")
+    return Board(name=name, console=mine["console"], listen=mine.get("listen", ""), port=mine.get("port", PORT),
+                 address=mine.get("address"), power=list(mine.get("power", [])), folder=mine.get("folder"),
+                 limit_max=int(its["limit_max"]), harts=str(its.get("harts", "")), watchdog="wdt" in its["script"])
+
+
+# ---- One user at a time (§4.7) -----------------------------------------------------------------
+
+class Lock:
+    """flock, which ends with its holder. The file says who has the board, when it is due back, and
+    whether it needs a hand. The time is the wall's: the next runner is another process."""
+
+    def __init__(self, board, test):
+        self.path = home("XDG_CACHE_HOME", ".cache") / "boards" / f"{board}.lock"
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+        self.test, self.due, self.hand = test, 0.0, False
+
+    def read(self):
+        try:
+            return json.loads(os.pread(self.fd, 65536, 0) or b"{}")
+        except ValueError:
+            return {}
+
+    def take(self, wait):
+        end = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    who = self.read()
+                    raise NeedsHand(f"the board is taken: {who.get('test', 'a run')}, process {who.get('pid')}, "
+                                    f"since {who.get('since')}")
+                time.sleep(0.1)
+        was = self.read()
+        self.due, self.hand = float(was.get("due", 0)), bool(was.get("hand"))
+        self.write()
+
+    def write(self):
+        text = json.dumps({"pid": os.getpid(), "since": datetime.now().isoformat(" ", "seconds"), "test": self.test,
+                           "due": self.due, "hand": self.hand}).encode()
+        os.pwrite(self.fd, text, 0)
+        os.ftruncate(self.fd, len(text))
+
+    def back_at(self, seconds):
+        self.due = time.time() + seconds
+        self.write()
+
+    def needs_hand(self, yes):
+        self.hand = yes
+        if not yes:
+            self.due = 0.0
+        self.write()
+
+
+# ---- The console (§4.8) ------------------------------------------------------------------------
+
+# Runs here, or on the machine that has the adapter: nothing to install there but Python 3. The
+# speed is set on the open descriptor, for macOS forgets it when the last one is closed.
+READER = r"""
+import os, select, sys, termios, tty, fcntl
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+fcntl.ioctl(fd, termios.TIOCEXCL)
+tty.setraw(fd)
+a = termios.tcgetattr(fd)
+a[2] = a[2] & ~(termios.CSTOPB | termios.PARENB | getattr(termios, "CRTSCTS", 0)) | termios.CLOCAL | termios.CREAD
+a[4] = a[5] = termios.B115200
+termios.tcsetattr(fd, termios.TCSANOW, a)
+try:
+    os.write(1, b"\0")
+    while True:
+        ready = select.select([fd, 0], [], [])[0]
+        if fd in ready:
+            try:
+                b = os.read(fd, 4096)
+            except BlockingIOError:
+                continue
+            if not b:
+                sys.exit("the console is gone")
+            os.write(1, b)
+        if 0 in ready:
+            b = os.read(0, 4096)
+            if not b:
+                break
+            while b:
+                select.select([], [fd], [])
+                b = b[os.write(fd, b):]
+finally:
+    # It would stay as long as anybody else has the device open. This program ends by itself when
+    # its runner does, however that ends.
+    fcntl.ioctl(fd, termios.TIOCNXCL)
+"""
+
+
+def reader_command(console):
+    if console.startswith("ssh:"):
+        _, host, device = console.split(":", 2)
+        there = shlex.join(["python3", "-uc", READER, device])
+        return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", host, there]
+    return [sys.executable, "-uc", READER, console]
+
+
+class Console:
+    """Its lines go to the queue as ("line", time, text); its end as ("gone", time, why)."""
+
+    def __init__(self, board, events, raw=None):
+        self.events, self.raw = events, raw
+        self.proc = subprocess.Popen(reader_command(board.console), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, start_new_session=True)
+        if self.proc.stdout.read(1) != b"\0":       # it is open, and set
+            why = self.proc.stderr.read().decode("utf-8", "replace").strip().splitlines()
+            self.proc.wait()
+            raise RunnerError(f"console {board.console}: {why[-1] if why else 'cannot be opened'}")
+
+    def follow(self):
+        threading.Thread(target=self._follow, daemon=True).start()
+
+    def _follow(self):
+        rest = b""
+        while b := os.read(self.proc.stdout.fileno(), 4096):
+            if self.raw:
+                self.raw.write(b)
+                self.raw.flush()
+            *lines, rest = (rest + b).split(b"\n")
+            for line in lines:
+                self.events.put(("line", time.monotonic(), line.decode("utf-8", "replace").replace("\r", "")))
+        self.events.put(("gone", time.monotonic(), "the console is gone"))
+
+    def close(self):
+        self.proc.stdin.close()
+        try:
+            self.proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+
+
+# ---- Judging (§4.2, §4.6) ----------------------------------------------------------------------
+
+FIRMWARE = re.compile(r"^(U-Boot (SPL )?\d{4}\.|OpenSBI v\d)")
+BANNER = re.compile(r"^KaOS (\S+) boot hart ")
+BUDGET = re.compile(r"^BUDGET (\S+) target=(\S+) measured=(\S+) p99=(\S+) n=(\d+) board=(\S+) build=(\S+) (PASS|MISS)$")
+
+
+class Judge(kc.Matcher):
+    """The .qtest's rules, and those of a board: a KTEST-END with failures fails, whatever became of
+    the lines before it."""
+
+    def __init__(self, q):
+        super().__init__(q)
+        self.ktests = 0
+        self.notes = []
+        self.budgets = []
+
+    def line(self, t, text):
+        super().line(t, text)
+        if re.match(r"^KTEST \S+ (PASS|FAIL|SKIP)", text):
+            self.ktests += 1
+        if m := BUDGET.match(text):
+            self.budgets.append(m.groups())
+        if m := kc.KTEST_END.match(text):
+            said = sum(int(n) for n in m.groups()[1:])
+            if self.ktests < said:
+                self.notes.append(f"{m[1]}: {said} tests, {self.ktests} KTEST lines: the serial line lost some")
+            self.ktests = 0
+            if int(m[3]) and not self.failure:
+                self.failure = f"{m[3]} failed: {text}"
+
+    def verdict(self, t):
+        # Off is a reset here, and the board's return is looked at by itself.
+        return self.end(t, True, self.done_at)
+
+
+def image_version(path):
+    data = Path(path).read_bytes()
+    at = data.find(b"KaOS version ")
+    if at < 0:
+        raise RunnerError(f"{path} has no `KaOS version`: not a kernel of KaOS, or an old one")
+    return data[at + 13:data.index(b"\0", at)].decode()
+
+
+# ---- A run (§4.1) ------------------------------------------------------------------------------
+
+@dataclass
+class Files:
+    image: str
+    bootfs: str
+    tree: str
+    mkimage: str
+
+
+@dataclass
+class Run:
+    board: Board
+    q: kc.Qtest
+    files: Files
+    lock: Lock
+    work: Path
+    cmdline: list
+    test: str
+    id: str = field(default_factory=lambda: secrets.token_hex(4))
+
+    def __post_init__(self):
+        self.events = queue.Queue()
+        self.began = time.monotonic()
+        self.log = open(self.work / "console.log", "w")
+        self.served = open(self.work / "served.log", "w")
+        self.raw = open(self.work / "raw.log", "wb")
+        self.judge = Judge(self.q)
+        self.identity = []
+        self.notes = self.judge.notes
+        self.limit = min(self.q.timeout + TIMES.grace, self.board.limit_max)
+        self.version = image_version(self.files.image)
+        self.others = set()
+        self.waiting_line = False
+        self.console = None
+        self.server = None
+
+    # What the board hears.
+
+    @property
+    def next(self):
+        return f"kaos/{self.board.name}/next.scr"
+
+    def script(self, fresh):
+        words = list(self.cmdline)
+        if self.board.watchdog:
+            words.append(f"kaos.wdt.keep={int(self.limit)}")
+        words += ["kaos.off=reset", "kaos.sd.uhs=0"]
+        to = self.work / ("next.scr" if fresh else "next-again.scr")
+        cmd = [self.files.mkimage, "script", "--board", BOARDS / self.board.name / "board.toml",
+               "--in", BOOT_CMD, "--out", to, "--text", to.with_suffix(".txt"),
+               "--build", self.version, "--args", " ".join(words), "--set", f"run={self.id}",
+               "--set", f"limit={int(self.limit * 256):x}", "--file", f"kernel={self.files.image}",
+               "--file", f"bootfs={self.files.bootfs}", "--file", f"tree={self.files.tree}"]
+        if fresh:
+            cmd += ["--set", "fresh=1"]
+        r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RunnerError(r.stderr.strip())
+        return to.read_bytes()
+
+    def say(self, kind, name, detail):
+        self.events.put((kind, time.monotonic(), (name, detail)))
+
+    def serve(self):
+        b = self.board
+        if b.folder:
+            self.server = kaos_tftp.Folder(Path(b.folder))
+        else:
+            try:
+                self.server = kaos_tftp.Server(b.listen, b.port, self.say, b.address)
+            except OSError as e:
+                raise RunnerError(f"{b.listen}, UDP port {b.port}: {e.strerror}; is another server there?")
+        for name, path in (("kernel", self.files.image), ("bootfs.img", self.files.bootfs),
+                           (f"{b.name}.dtb", self.files.tree)):
+            data = Path(path).read_bytes()
+            if len(data) > 256 << 20:
+                raise RunnerError(f"{path}: more than 256 MiB")
+            self.server.put(f"kaos/{b.name}/{self.id}/{name}", data)
+        self.server.start()
+
+    # What it says.
+
+    def event(self, deadline):
+        """The next (kind, time, what), or None at the deadline. Writes all of them down."""
+        while True:
+            try:
+                kind, t, what = self.events.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                return None
+            ms = int((t - self.began) * 1000)
+            if kind == "line":
+                self.log.write(f"{ms} {what}\n")
+                self.log.flush()
+                if what == f"KaOS board {self.board.name}: waiting":
+                    self.waiting_line = True
+                    if self.board.folder:           # QEMU's server tells nobody that it was asked
+                        return "ask", t, (self.next, "")
+            elif kind == "gone":
+                raise RunnerError(what)
+            else:
+                name, detail = what
+                self.served.write(f"{ms} {kind} {name} {detail if kind != 'sent' else f'{detail:.2f} s'}\n")
+                self.served.flush()
+                if kind == "other":
+                    self.others.add(detail)
+            return kind, t, what
+
+    def asked(self, seconds):
+        """True when the card asks for its next run within that time."""
+        deadline = time.monotonic() + seconds
+        while e := self.event(deadline):
+            if e[0] == "ask" and e[2][0] == self.next:
+                return True
+        return False
+
+    def cycle(self):
+        print("board-run: power cycle", file=sys.stderr)
+        r = subprocess.run([*self.board.power, "cycle"], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RunnerError(f"power {self.board.power[0]}: exit {r.returncode}: {r.stderr.strip()}")
+
+    def find(self):
+        """The board asks, or it is said why not (§4.5)."""
+        away = max(0.0, self.lock.due - time.time())
+        self.waiting_line = False
+        if self.asked(TIMES.hand if self.lock.hand and not self.board.power else away + TIMES.ask):
+            return self.lock.needs_hand(False)
+        if self.waiting_line:
+            who = f"; {', '.join(sorted(self.others))} asked, but address is {self.board.address}" if self.others else ""
+            raise RunnerError(f"the board asks and nobody hears it: look at the firewall (UDP 69 to "
+                              f"{self.board.port}), listen = {self.board.listen}, and the card's kaos_server{who}")
+        if self.board.power:
+            self.cycle()
+            if self.asked(TIMES.ask):
+                return self.lock.needs_hand(False)
+        self.lock.needs_hand(True)
+        raise NeedsHand("the board does not answer: switch it off and on")
+
+    def begins(self, line):
+        return line == f"KaOS run {self.id}"
+
+    def deliver(self, fresh=True):
+        """Until `Starting kernel`: its time. The run is offered once more if a file came wrong."""
+        script = self.script(fresh)
+        head = f"KaOS run {self.id}"
+        for _ in range(2):
+            self.lock.back_at(2 * TIMES.loop)       # if this runner dies: the loading, then the test
+            self.server.put(self.next, script)
+            started = heard = False
+            deadline = time.monotonic() + TIMES.loop + TIMES.ask
+            while e := self.event(deadline):
+                kind, t, what = e
+                if kind != "line":
+                    continue
+                if self.begins(what):
+                    heard = True
+                    self.server.drop(self.next)     # it has it: after its reset it hears "not found"
+                elif not heard:
+                    continue                        # an older run's, out of the adapter's memory
+                elif what.startswith(head + ": bad "):
+                    self.notes.append(f"delivery: {what.rpartition(' ')[2]} came wrong")
+                    break
+                elif what.startswith("KaOS: booti came back"):
+                    raise RunnerError("U-Boot refused the kernel")
+                elif what.startswith("Starting kernel"):
+                    started = True
+                    break
+                else:
+                    self.identity.append(what)
+            if started:
+                self.lock.back_at(self.limit)
+                return t
+            self.server.drop(self.next)
+            if not heard:
+                raise RunnerError("the board has its run, or was offered it, and the console shows none of it")
+            if e is None:
+                raise RunnerError(f"delivery: no kernel after {TIMES.loop + TIMES.ask:g} s")
+        raise RunnerError("delivery: a file came wrong twice")
+
+    def watch(self, start):
+        """The verdict: None, or why it failed. `self.reset_at`: when the board was reset."""
+        j, again = self.judge, self.q.reboot
+        self.reset_at = None
+        end = start
+        while not j.finished(time.monotonic() - start):
+            e = self.event(start + j.deadline() + 0.01)
+            if e is None:
+                continue
+            kind, t, text = e
+            if kind != "line":
+                continue
+            end = t
+            if FIRMWARE.match(text):
+                if not again:
+                    self.reset_at = t
+                    return j.failure or "the board was reset"
+                again = False
+                if not self.asked(TIMES.back):
+                    return "the board did not come back for the second boot"
+                self.deliver(fresh=False)
+                continue
+            if m := BANNER.match(text):
+                self.identity.append(text)
+                if m[1] != self.version:
+                    raise RunnerError(f"void: kernel {m[1]} spoke, {self.version} was sent")
+            elif text.startswith("platform: "):
+                self.identity.append(text)
+            j.line(t - start, text)
+        return j.verdict(max(end, time.monotonic()) - start)
+
+    def bring_back(self, start):
+        """Waits until the card asks: the board is free. False: it is lost (§4.5)."""
+        deadline = start + self.limit + TIMES.back
+        by_itself = self.judge.done_at is None
+        while e := self.event(deadline):
+            kind, t, what = e
+            if kind == "line" and self.reset_at is None and FIRMWARE.match(what):
+                self.reset_at = t
+            if kind == "ask" and what[0] == self.next:
+                off = abs(self.reset_at - start - self.limit) if self.reset_at else 0
+                if self.board.watchdog and by_itself and off > TIMES.late:
+                    self.notes.append(f"the reset came {self.reset_at - start:.0f} s after the start, and the watchdog "
+                                      f"was set to {self.limit:g} s: not ours? (Q-LLD-12.3.4)")
+                self.lock.needs_hand(False)
+                return True
+        if self.board.power:
+            self.cycle()
+            if self.asked(TIMES.ask):
+                self.notes.append("the board came back only after a power cycle")
+                self.lock.needs_hand(False)
+                return True
+        self.lock.needs_hand(True)
+        return False
+
+    def go(self):
+        self.console = Console(self.board, self.events, self.raw)
+        self.console.follow()
+        self.serve()
+        self.find()
+        start = self.deliver()
+        verdict = self.watch(start)
+        self.server.drop(self.next)
+        self.result(verdict)
+        if not self.bring_back(start):
+            self.notes.append("LOST: the board does not ask again; it needs a hand")
+            print("board-run: the board does not ask again: switch it off and on", file=sys.stderr)
+        self.result(verdict)
+        return verdict
+
+    def result(self, verdict):
+        lines = ["PASS" if verdict is None else f"FAIL {verdict}", *(f"note: {n}" for n in self.notes),
+                 "--- last console lines", *self.judge.tail]
+        (self.work / "result.txt").write_text("\n".join(lines) + "\n")
+        (self.work / "identity.txt").write_text("\n".join([f"board: {self.board.name}", f"build: {self.version}",
+                                                           *(i for i in self.identity if i.strip())]) + "\n")
+
+    def close(self):
+        if self.server:
+            self.server.close()
+        if self.console:
+            self.console.close()
+        for f in (self.log, self.served, self.raw):
+            f.close()
+
+
+# ---- Budgets (HLD-12 §4.11) ----------------------------------------------------------------------
+
+HEAD = """<!-- SPDX-License-Identifier: BSD-2-Clause -->
+# Budgets on the boards
+
+One row for each `BUDGET` line of a run with `tools/board-run --record` (LLD-12.4 §4.6).
+
+| Date | Board | Build | Budget | Target | Measured | p99 | Runs | |
+|---|---|---|---|---|---|---|---|---|
+"""
+
+
+def worse(budgets, board, text):
+    """The budgets that miss, and that passed when this board was last recorded."""
+    last = {}
+    for row in text.splitlines():
+        cells = [c.strip().strip("`") for c in row.strip("|").split("|")]
+        if len(cells) == 9 and cells[1] == board:
+            last[cells[3]] = cells[8]
+    return [b[0] for b in budgets if b[7] == "MISS" and last.get(b[0]) == "PASS"]
+
+
+def record(run):
+    text = RESULTS.read_text() if RESULTS.exists() else HEAD
+    day = datetime.now().strftime("%Y-%m-%d")
+    for name, target, measured, p99, n, _, _, how in run.judge.budgets:
+        text += f"| {day} | {run.board.name} | `{run.version}` | `{name}` | {target} | {measured} | {p99} | {n} | {how} |\n"
+    RESULTS.parent.mkdir(parents=True, exist_ok=True)
+    RESULTS.write_text(text)
+
+
+# ---- The commands --------------------------------------------------------------------------------
+
+def listen(board):
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise RunnerError("--listen needs a terminal")
+    con = Console(board, queue.Queue())
+    print("board-run: the board's console; Ctrl-] ends it", file=sys.stderr)
+    old = termios.tcgetattr(0)
+
+    def out():
+        while b := os.read(con.proc.stdout.fileno(), 4096):
+            os.write(1, b)
+        os.kill(os.getpid(), signal.SIGINT)
+    threading.Thread(target=out, daemon=True).start()
+    try:
+        tty.setraw(0)
+        while (b := os.read(0, 256)) and b"\x1d" not in b:
+            con.proc.stdin.write(b)
+            con.proc.stdin.flush()
+    except KeyboardInterrupt:
+        print("\r\nboard-run: the console is gone\r", file=sys.stderr)
+    finally:
+        termios.tcsetattr(0, termios.TCSADRAIN, old)
+        con.close()
+    return 0
+
+
+def check(board, args):
+    bad = 0
+
+    def one(what, do):
+        nonlocal bad
+        try:
+            print(f"ok    {what}{do() or ''}")
+        except (RunnerError, OSError) as e:
+            bad += 1
+            print(f"NOT   {what}: {e}")
+
+    def port():
+        kaos_tftp.Server(board.listen, board.port, lambda *_: None).close()
+
+    def there(p):
+        if not Path(p).is_file():
+            raise RunnerError("is not there")
+
+    one(f"console {board.console}", lambda: Console(board, queue.Queue()).close())
+    if not board.folder:
+        one(f"UDP port {board.port} at {board.listen}", port)
+    one(f"mkimage {args.mkimage}", lambda: there(args.mkimage))
+    one(f"the devicetree {args.tree}", lambda: there(args.tree))
+    if board.power:
+        one(f"power {board.power[0]}", lambda: None if shutil.which(board.power[0]) else there(board.power[0]))
+    print("      The firewall's rules only a run can show: a board that asks unheard is told of by name.")
+    return 2 if bad else 0
+
+
+def newest_run(workdir):
+    """A new directory for this run; the oldest go, so that KEEP stay."""
+    workdir.mkdir(parents=True, exist_ok=True)
+    old = sorted(p for p in workdir.iterdir() if re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{4}", p.name))
+    for p in old[:max(0, len(old) - KEEP + 1)]:
+        shutil.rmtree(p)
+    d = workdir / f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+    d.mkdir()
+    return d
+
+
+def do_run(board, args):
+    control = None
+    if args.qtest:
+        q = kc.parse_qtest(args.qtest, OnBoard(board))
+        if board.name not in q.boards:
+            raise RunnerError(f"{args.qtest}: {board.name!r} is not in its boards")
+        control = kc.apply_control(q, args.control) if args.control else None
+    else:
+        q = kc.Qtest(path=Path("-"), boards=[board.name], timeout=args.timeout or 60, done=0)
+    if args.timeout:
+        q.timeout = args.timeout
+    if q.timeout + TIMES.grace > board.limit_max:
+        raise RunnerError(f"{q.path}: timeout {q.timeout:g} s: with {TIMES.grace:g} s of grace the watchdog can be set to "
+                          f"{board.limit_max} s at most (`limit` comes with k1_wdt, D-151)")
+    image = args.image or (args.kernel_dir and str(Path(args.kernel_dir) / {
+        "debug": "Image", "release": "Image-release"}.get(q.kernel, f"Image-{q.kernel}")))
+    bootfs = args.bootfs or (args.bootfs_dir and q.bootfs
+                             and str(Path(args.bootfs_dir) / f"bootfs-{Path(q.bootfs).stem}.img"))
+    for what, path in (("--image", image), ("--bootfs", bootfs), ("--tree", args.tree), ("--mkimage", args.mkimage)):
+        if not path or not Path(path).is_file():
+            raise RunnerError(f"{what}: no file {path or 'given'}")
+    test = Path(args.qtest).stem if args.qtest else "run"
+    if args.control:
+        test += f".control.{args.control}"
+    if args.record:
+        now = subprocess.run(["git", "-C", ROOT, "describe", "--always", "--dirty"], capture_output=True, text=True)
+        if now.stdout.strip() != image_version(image) or "dirty" in now.stdout:
+            raise RunnerError(f"--record: the kernel is {image_version(image)}, the tree {now.stdout.strip()}: commit, "
+                              "configure and build first")
+    work = newest_run(Path(args.workdir) if args.workdir else ROOT / "build/board-runs" / f"{test}.{board.name}")
+    lock = Lock(board.name, test)
+    lock.take(args.wait)
+    run = Run(board, q, Files(image, bootfs, args.tree, args.mkimage), lock, work,
+              q.cmdline + shlex.split(args.cmdline), test)
+    if control:
+        run.judge.because = control.because
+    try:
+        verdict = run.go()
+    finally:
+        run.close()
+    missed = worse(run.judge.budgets, board.name, RESULTS.read_text() if RESULTS.exists() else "")
+    if verdict is None and missed:
+        verdict = f"budget {', '.join(missed)}: MISS, and it was PASS before"
+        run.result(verdict)
+    if args.record:
+        record(run)
+    for n in run.notes:
+        print(f"note: {n}")
+    print(f"log: {work}")
+    if verdict is None:
+        print("PASS")
+        return 0
+    if not control:
+        print("\n".join(f"  | {line}" for line in run.judge.tail[:-10]))
+    return kc.report(verdict, run.judge, control, "board-run")
+
+
+@dataclass
+class OnBoard:
+    """What a .qtest's ${config} and ${harts} are on a board."""
+    board: Board
+
+    @property
+    def name(self):
+        return self.board.name
+
+    @property
+    def harts(self):
+        return self.board.harts
+
+    mem = "${mem}"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="board-run")
+    ap.add_argument("board")
+    for option in ("image", "kernel-dir", "bootfs", "bootfs-dir", "qtest", "control", "workdir", "tree"):
+        ap.add_argument(f"--{option}")
+    ap.add_argument("--mkimage", default=str(ROOT / "build/qemu/host/mkimage"))
+    ap.add_argument("--cmdline", default="")
+    ap.add_argument("--timeout", type=float)
+    ap.add_argument("--wait", type=float, default=0)
+    ap.add_argument("--record", action="store_true")
+    ap.add_argument("--listen", action="store_true")
+    ap.add_argument("--check", action="store_true")
+    args = ap.parse_args(argv)
+    try:
+        board = load_board(args.board)
+        args.tree = args.tree or str(BOARDS / board.name / f"{board.name}.dtb")
+        if args.listen or args.check:
+            Lock(board.name, "--listen" if args.listen else "--check").take(args.wait)
+            return listen(board) if args.listen else check(board, args)
+        return do_run(board, args)
+    except NeedsHand as e:
+        print(f"board-run: {e}", file=sys.stderr)
+        return 3
+    except RunnerError as e:
+        print(f"board-run: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

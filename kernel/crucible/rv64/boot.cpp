@@ -138,6 +138,10 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 	panic(PanicReason::Invariant, {.pc = pc}, nullptr, "stack smashed pc=0x%016llx", ull(pc));
 }
 
+// Whole in the image, for tools/board-run: the kernel that spoke is the one that was sent
+// (LLD-12.4 §4.6). The banner has what follows the mark's 13 letters.
+constexpr char kVersionMark[] = "KaOS version " KAOS_VERSION_STR;
+
 [[noreturn]] void kernel_main(u64 boot_hart, u64 dtb_pa, u64 load_pa)
 {
 	g_core0.self = reinterpret_cast<uptr>(&g_core0);
@@ -149,7 +153,7 @@ uptr __stack_chk_guard = 0x5ca1ab1e5ca1ab1e;
 	g_core0.emergency_top = g_core0.kstack_top;
 	// Step 1: the early console and the banner.
 	console::early_init();
-	console::printf("\nKaOS %s boot hart %llu console %s\n", KAOS_VERSION_STR, ull(boot_hart),
+	console::printf("\nKaOS %s boot hart %llu console %s\n", kVersionMark + 13, ull(boot_hart),
 	                console::sink_name(console::sink()));
 	console::printf(
 	    "KaOS entry: upper half pc=0x%016llx hart=0x%016llx load_pa=0x%016llx dtb_pa=0x%016llx "

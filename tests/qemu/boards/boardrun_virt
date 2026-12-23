@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# LLD-12.4 §8, `boardrun.virt`: the whole way of tools/board-run, with QEMU as the board: a real
+# U-Boot, a harness card that waits, and the kernel. Its network's own TFTP server stands in for
+# board-run's (tests/host/boards has the tests of that one). Three runs, one after the other:
+#   1  passes, and the board comes back by itself
+#   2  a kernel that says nothing more: out of time, and `power cycle` brings the board back
+#   3  a kernel that comes wrong: it is offered twice, and never started
+#
+#   boardrun_virt --mkimage <exe> --kernel-dir <dir> --bootfs-dir <dir> --workdir <dir> [--control no-if]
+import argparse
+import json
+import os
+import pty
+import shutil
+import subprocess
+import sys
+import threading
+import tty
+from importlib import machinery, util
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "tools"))
+import kaos_card  # noqa: E402
+
+
+def tool(name):
+    module = name.replace("-", "_")
+    loader = machinery.SourceFileLoader(module, str(ROOT / "tools" / name))
+    m = util.module_from_spec(util.spec_from_loader(module, loader))
+    sys.modules[module] = m
+    loader.exec_module(m)
+    return m
+
+
+def runner(settings, argv):
+    """board-run with short times, for a board without a watchdog; `spoil`: the kernel comes wrong."""
+    br = tool("board-run")
+    br.TIMES = br.Times(ask=25, loop=20, grace=1, back=4)
+    br.BOOT_CMD = Path(settings["boot_cmd"])
+    if settings["spoil"]:
+        put = br.kaos_tftp.Folder.put
+
+        def spoilt(self, name, data):
+            if name.endswith("/kernel"):
+                data = data[:-9] + bytes([data[-9] ^ 1]) + data[-8:]
+            put(self, name, data)
+        br.kaos_tftp.Folder.put = spoilt
+    return br.main(argv)
+
+
+class Board:
+    """QEMU on a pseudo-terminal, with its power."""
+
+    def __init__(self, cmd):
+        self.cmd = cmd
+        self.master, self.slave = pty.openpty()
+        tty.setraw(self.slave)
+        self.device = os.ttyname(self.slave)
+        self.on()
+
+    def on(self):
+        self.qemu = subprocess.Popen(self.cmd, stdin=self.master, stdout=self.master, stderr=subprocess.DEVNULL)
+
+    def off(self):
+        self.qemu.kill()
+        self.qemu.wait()
+
+
+def main():
+    if sys.argv[1] == "--as-runner":
+        return runner(json.loads(sys.argv[2]), sys.argv[3:])
+    ap = argparse.ArgumentParser()
+    for option in ("mkimage", "kernel-dir", "bootfs-dir", "workdir"):
+        ap.add_argument(f"--{option}", required=True)
+    ap.add_argument("--control", choices=("no-if",))
+    a = ap.parse_args()
+    if not kaos_card.UBOOT.is_file():
+        print(f"no {kaos_card.UBOOT}: run tools/get-uboot")
+        return 2
+    qr = tool("qemu-run")
+    work = Path(a.workdir).resolve()
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    kernel, bootfs = Path(a.kernel_dir) / "Image", Path(a.bootfs_dir) / "bootfs-init.img"
+    cfg = qr.load_configs()["virt-plic-4"]
+    none = argparse.Namespace(gdb=None)
+    cmd = qr.qemu_command(none, cfg, str(kaos_card.UBOOT), qr.opensbi_path(), None, [], [], False, reboot=True)
+    tree = kaos_card.card_tree(qr.dump_tree(cmd, work / "qemu.dtb"))
+    card = kaos_card.make_card(a.mkimage, work, kernel=kernel, bootfs=bootfs, tree=tree,
+                               env=["kaos_harness=1", "kaos_server=10.0.2.2"])
+    (work / "tftp").mkdir()
+    cmd += ["-drive", f"if=none,id=card,format=raw,file={card}", "-device", "virtio-blk-device,drive=card",
+            "-netdev", f"user,id=net,restrict=on,tftp={work / 'tftp'}", "-device", "virtio-net-device,netdev=net"]
+    text = kaos_card.BOARDS.joinpath("boot.cmd").read_text()
+    (work / "run.cmd").write_text(kaos_card.change(text, a.control) if a.control else text)
+
+    board = Board(cmd)
+    os.mkfifo(work / "switch")
+    cycles = []
+
+    def switch():
+        while True:
+            with open(work / "switch") as f:
+                word = f.read().strip()
+            if word != "cycle":
+                return
+            cycles.append(word)
+            board.off()
+            board.on()
+    hand = threading.Thread(target=switch, daemon=True)
+    hand.start()
+    (work / "power").write_text(f'#!/bin/sh\necho "$1" > {work / "switch"}\n')
+    (work / "power").chmod(0o755)
+    config = work / "config/kaos/boards.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f'[virt]\nconsole = "{board.device}"\nfolder = "{work / "tftp"}"\npower = ["{work / "power"}"]\n')
+    env = os.environ | {"XDG_CONFIG_HOME": str(work / "config"), "XDG_CACHE_HOME": str(work / "cache")}
+    bad = []
+
+    def run(name, qtest, status, says=(), silent=(), cycled=0, spoil=False):
+        (work / f"{name}.qtest").write_text("boards virt\nbootfs x\n" + qtest)
+        before = len(cycles)
+        settings = json.dumps({"boot_cmd": str(work / "run.cmd"), "spoil": spoil})
+        r = subprocess.run([sys.executable, __file__, "--as-runner", settings, "virt", "--mkimage", a.mkimage,
+                            "--image", kernel, "--bootfs", bootfs, "--tree", work / "virt.dtb", "--qtest",
+                            work / f"{name}.qtest", "--workdir", work / name],
+                           env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, timeout=150)
+        log = next((work / name).iterdir()).joinpath("console.log").read_text()
+        wrong = [f"exit {r.returncode}, want {status}"] if r.returncode != status else []
+        wrong += [f"not said: {s}" for s in says if s not in r.stdout + log]
+        wrong += [f"said: {s}" for s in silent if s in r.stdout + log]
+        if len(cycles) - before != cycled:
+            wrong.append(f"{len(cycles) - before} power cycles, want {cycled}")
+        print(f"{name}: {'; '.join(wrong) or 'ok'}", flush=True)
+        if wrong:
+            bad.append(name)
+            print("  | " + "\n  | ".join(r.stdout.splitlines()[-15:]))
+
+    try:
+        if not a.control:
+            run("passes", "cmdline kaos.test.only=init kaos.test.panic=once kaos.panic.reset=1\ntimeout 20\n"
+                "expect ^KTEST-END kernel pass=[0-9]+ fail=0\nexpect ^PANIC KERNEL_TRAP\n",
+                0, says=["PASS", "ram 2046 MiB cores 4/4"])
+            run("hangs", "cmdline kaos.test.only=init\ntimeout 4\nexpect ^KTEST-END kernel\nexpect ^never said$\n",
+                1, says=["timeout 4 s waiting for expect '^never said$'", "init: files=2 refused=0"], cycled=1)
+        run("spoilt", "timeout 4\nexpect ^KTEST-END kernel\n", 2, says=["a file came wrong twice", ": bad kernel"],
+            silent=["Starting kernel"], spoil=True)
+    finally:
+        with open(work / "switch", "w") as f:
+            f.write("end")
+        hand.join()
+        board.off()
+    print(f"boardrun_virt: {'FAIL ' + ' '.join(bad) if bad else 'PASS'}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

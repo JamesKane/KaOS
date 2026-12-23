@@ -2,8 +2,8 @@
 # Copyright (c) 2026, The KaOS Authors
 #
 # Cards for the board `virt`, which are rehearsed on a real U-Boot in QEMU (LLD-12.3 §8.1): used by
-# tools/qemu-run. The script and the card are mkimage's; here are the devicetrees, which
-# come from QEMU's own, and the changes that a test's control makes.
+# tools/qemu-run and tests/qemu/boards/boardrun_virt. The script and the card are mkimage's; here are
+# the devicetrees, which come from QEMU's own, and the changes that a test's control makes.
 import struct
 import subprocess
 from pathlib import Path
@@ -24,6 +24,7 @@ CHANGES = {
     "any-name": [("${filesize} kaos_args kaos_harness kaos_server kaos_ip;", "${filesize};")],
     "no-mask": [(' setexpr.l v ${v} "&" fffffffb;', "")],
     "no-clock": [("if itest ${v} == 3; then mw.l", "if true; then mw.l")],
+    "no-if": [('if test -n "${kaos_bad}"; then', "if false; then")],
 }
 SPOILT = "spoilt-kernel"
 
@@ -32,7 +33,7 @@ class CardError(Exception):
     pass
 
 
-def _change(text, name):
+def change(text, name):
     for old, new in CHANGES[name]:
         if text.count(old) != 1:
             raise CardError(f"boot.cmd has {old!r} {text.count(old)} times, want 1 (change {name})")
@@ -131,7 +132,7 @@ def firmware_tree(dumped, how, ram):
 
 # ---- The card ----
 
-def _mkimage(mkimage, *args):
+def run_mkimage(mkimage, *args):
     r = subprocess.run([str(mkimage), *map(str, args)], capture_output=True, text=True)
     if r.returncode != 0:
         raise CardError(r.stderr.strip() or f"mkimage {args[0]}: exit {r.returncode}")
@@ -146,7 +147,7 @@ def make_card(mkimage, workdir, *, kernel, bootfs, tree, args="", env=(), board=
     text = (BOARDS / "boot.cmd").read_text()
     for name in changes:
         if name != SPOILT:
-            text = _change(text, name)
+            text = change(text, name)
     if script:
         at = text.index(DEFINITIONS_END)
         text = text[:at] + Path(script).read_text()
@@ -155,7 +156,7 @@ def make_card(mkimage, workdir, *, kernel, bootfs, tree, args="", env=(), board=
     # A person's editor may end its lines with CR (§6).
     (work / "board.env").write_bytes("".join(line + "\r\n" for line in env).encode())
     files = ["--file", f"kernel={kernel}", "--file", f"bootfs={bootfs}", "--file", f"tree={work / 'virt.dtb'}"]
-    _mkimage(mkimage, "script", "--board", board or BOARDS / "virt/board.toml", "--in", work / "boot.cmd",
+    run_mkimage(mkimage, "script", "--board", board or BOARDS / "virt/board.toml", "--in", work / "boot.cmd",
              "--out", work / "boot.scr", "--text", work / "boot.txt", "--build", "rehearsal",
              "--args", args, *files)
     if SPOILT in changes:
@@ -169,6 +170,6 @@ def make_card(mkimage, workdir, *, kernel, bootfs, tree, args="", env=(), board=
     if env:
         puts["kaos/board.env"] = work / "board.env"
     card = work / "card.img"
-    _mkimage(mkimage, "card", "--recipe", work / "card", "--root", work, "--out", card,
+    run_mkimage(mkimage, "card", "--recipe", work / "card", "--root", work, "--out", card,
              *[x for name, path in puts.items() for x in ("--put", f"{name}={path}")])
     return card

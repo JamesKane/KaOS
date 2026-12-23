@@ -194,10 +194,13 @@ if("sysroot" IN_LIST KAOS_SUBBUILDS)
   endif()
 endif()
 if("images" IN_LIST KAOS_SUBBUILDS)
+  set(KAOS_BOARDS "" CACHE STRING "The boards here to run tests on: a list (LLD-12.4 §4.9)")
+  string(REPLACE ";" "|" kaos_boards "${KAOS_BOARDS}")
   ExternalProject_Add(images
     SOURCE_DIR ${CMAKE_SOURCE_DIR}/cmake/sub/images
     BINARY_DIR ${CMAKE_BINARY_DIR}/images
-    CMAKE_ARGS ${KAOS_SUB_ARGS} -DKAOS_BUILD_ROOT=${CMAKE_BINARY_DIR}
+    LIST_SEPARATOR |
+    CMAKE_ARGS ${KAOS_SUB_ARGS} -DKAOS_BUILD_ROOT=${CMAKE_BINARY_DIR} -DKAOS_BOARDS=${kaos_boards}
     DEPENDS ${host_dep} ${kernel_dep} ${user_dep} ${system_dep}
     BUILD_ALWAYS ON
     INSTALL_COMMAND "")

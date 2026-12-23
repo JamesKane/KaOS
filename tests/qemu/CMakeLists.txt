@@ -19,6 +19,24 @@ foreach(t IN ITEMS boot-qemu-1 release memory-sv48 trap-vec256 trap-vec1024 ksta
     BOOTFS_DIR ${CMAKE_BINARY_DIR})
 endforeach()
 
+# LLD-12.4 §8: tools/board-run, with QEMU as the board.
+foreach(control IN ITEMS "" no-if)
+  set(test boardrun.virt)
+  set(more "")
+  if(control)
+    set(test boardrun.virt.control.${control})
+    set(more --control ${control})
+  endif()
+  add_test(NAME ${test}
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/boards/boardrun_virt
+            --mkimage ${KAOS_BUILD_ROOT}/host/mkimage --kernel-dir ${kernels} --bootfs-dir ${CMAKE_BINARY_DIR}
+            --workdir ${CMAKE_BINARY_DIR}/qemu-runs/${test} ${more})
+  set_tests_properties(${test} PROPERTIES LABELS qemu TIMEOUT 300 RESOURCE_GROUPS "qemu_slots:2")
+endforeach()
+# It is found by its own words: anything else that goes wrong there is no proof.
+set_tests_properties(boardrun.virt.control.no-if PROPERTIES LABELS qemu-control
+  PASS_REGULAR_EXPRESSION "spoilt: exit 0, want 2;[^\n]*said: Starting kernel")
+
 # §4.11: the debugger scripts, each with its debugger; the boot image is stuck.qtest's.
 foreach(debugger IN ITEMS lldb gdb)
   find_program(KAOS_${debugger} ${debugger} PATHS ${KAOS_LLVM_ROOT}/bin NO_DEFAULT_PATH)

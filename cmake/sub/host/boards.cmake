@@ -29,6 +29,17 @@ endforeach()
 set_tests_properties(sd-write.control-mounted PROPERTIES PASS_REGULAR_EXPRESSION "sdb1 is mounted at /run/media")
 set_tests_properties(sd-write.control-holes PROPERTIES PASS_REGULAR_EXPRESSION "the two FATs")
 
+# board-run and its file server, with a fake board (LLD-12.4 §8).
+set(boardrun ${Python3_EXECUTABLE} ${board_tests}/boardrun_test --mkimage $<TARGET_FILE:mkimage> --workdir)
+foreach(suite IN ITEMS Runs Rules Tftp)
+  add_test(NAME boardrun.${suite} COMMAND ${boardrun} ${CMAKE_BINARY_DIR}/boardrun.${suite} ${suite})
+  set_tests_properties(boardrun.${suite} PROPERTIES LABELS h1 TIMEOUT 180)
+endforeach()
+foreach(c IN ITEMS anyend-fail anyend-hang anyend-reset twice anyid forbid due nolock lastack)
+  add_test(NAME boardrun.control-${c} COMMAND ${boardrun} ${CMAKE_BINARY_DIR}/boardrun.control-${c} --control ${c})
+  set_tests_properties(boardrun.control-${c} PROPERTIES LABELS h1 TIMEOUT 60)
+endforeach()
+
 set(card_flaw SOURCES ${board_tests}/card_test.cpp ${image_sources} INCLUDES ${IMG} LIBS kaos_bootfs)
 kaos_h1_control(card_test chain KAOS_IMAGE_FLAW_SHORT_CHAIN card files "FAIL .*read_card" ${card_flaw})
 kaos_h1_control(card_test second KAOS_IMAGE_FLAW_SECOND_PLACE card tables "FAIL .*read_card" ${card_flaw})

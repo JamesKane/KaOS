@@ -12,7 +12,8 @@
 #   h3      the libsys-host integration tests                      qemu, host-asan, host-tsan
 #   h4      the fuzz targets' short runs (nightly: the long ones)  qemu, host-asan
 #   qemu    the QEMU tests and their controls (nightly: qemu-long) qemu
-#   board   the board tier: none yet
+#   board   the tests on a real board (LLD-12.4 §4.9)              qemu, only with --board, or
+#           nightly if KAOS_BOARDS of the qemu tree names boards
 #
 # The same script is what any runner invokes (HLD-12-D4). Before the stages it checks that every
 # registered test belongs to one, so a test with a new label cannot drop out of CI unseen.
@@ -22,6 +23,8 @@
 #                            and check-tidy (also an Epic's close)
 #   tools/ci --release-candidate   --nightly, plus the model checker's full depth searches,
 #                            which never run in normal development
+#   tools/ci --board opi-rv2       the tests on that board too; the qemu tree must be configured
+#                            with it in KAOS_BOARDS
 #   tools/ci --stage h1,h2   only these stages (the build and the coverage check still run)
 #   tools/ci --no-build      use the trees as they stand
 #   tools/ci --plan          print the commands and run nothing
@@ -60,13 +63,13 @@ STAGES = [
     Stage("h3", TREES, "^h3$", "^h3$"),
     Stage("h4", ("qemu", "host-asan"), "^fuzz$", "^(fuzz|fuzz-full)$"),
     Stage("qemu", ("qemu",), "^(qemu|qemu-control)$", "^(qemu|qemu-control|qemu-long)$"),
-    Stage("board", (), "", ""),
+    Stage("board", ("qemu",), "^board$", "^board$"),
 ]
 # Labels that mark a test's kind but not its stage: a test needs one stage label besides these.
 SIDE_LABELS = {"ktest"}
 # Every label some stage runs, nightly or per change.
 STAGE_LABELS = {"check", "h1", "check-unit", "model-short", "model-full", "fuzz", "fuzz-full",
-                "h3", "qemu", "qemu-control", "qemu-long"}
+                "h3", "qemu", "qemu-control", "qemu-long", "board"}
 
 
 def tests_of(tree: Path):
@@ -89,6 +92,15 @@ def coverage(tree: Path, extra=()):
     return lost
 
 
+def boards_of(tree: Path):
+    """The boards that the tree's tests are registered for."""
+    try:
+        lines = (tree / "CMakeCache.txt").read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    return [b for line in lines if line.startswith("KAOS_BOARDS:") for b in line.partition("=")[2].split(";") if b]
+
+
 def run(cmd, plan, env=None):
     print("+ " + " ".join(cmd), flush=True)
     if plan:
@@ -108,6 +120,7 @@ def main():
     ap.add_argument("--release-candidate", action="store_true",
                     help="--nightly plus the full depth searches (model-full)")
     ap.add_argument("--stage", help="comma-separated stages to run")
+    ap.add_argument("--board", help="run the tests on this board too")
     ap.add_argument("--no-build", action="store_true")
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
@@ -132,6 +145,13 @@ def main():
 
     if a.release_candidate:
         a.nightly = True
+    boards = boards_of(ROOT / "build/qemu")
+    if a.board and a.board not in boards:
+        ap.error(f"the qemu tree has no tests for {a.board}: cmake --preset qemu -DKAOS_BOARDS={a.board}")
+    if a.board:
+        boards = [a.board]
+    elif not a.nightly:
+        boards = []
     env = dict(os.environ)
     if a.nightly:
         env["KAOS_CHECK_ALL"] = "1"
@@ -159,12 +179,14 @@ def main():
     for s in STAGES:
         if s.name not in chosen:
             continue
-        if not s.trees:
-            summary.append((s.name, "-", "none yet", 0.0))
+        if s.name == "board" and not boards:
+            summary.append((s.name, "-", "not asked", 0.0))
             continue
         for t in s.trees:
             cmd = ["ctest", "--test-dir", f"build/{t}", "-j", str(a.jobs), "--output-on-failure",
                    "--no-tests=ignore", "-L", labels_for(s, t, a)]
+            if s.name == "board":
+                cmd += ["-R", rf"^board\..*\.({'|'.join(boards)})(\.control\.|$)"]
             if s.exclude:
                 cmd += ["-LE", s.exclude]
             start = time.monotonic()
