@@ -194,10 +194,10 @@ ticked.
 | [x] | P2.llds.boards | LLDs Accepted: SD images (12.3), the board harness (12.4) | M | P0.exit | Charter §6, HLD-12 |
 | [x] | P2.llds.drivers | LLDs Accepted: the HLD-05 set for P2 | L | P0.exit | Charter §6, HLD-05 |
 | [ ] | P2.llds.messaging | LLDs Accepted: the HLD-04 set but the transport; the C++ ABI (11.1) | L | P0.exit | Charter §6, HLD-04, HLD-11 |
-| [ ] | P2.llds.transport | LLD Accepted: the libbe transport, with spike M-1's results | M | P2.m1 | HLD-04 §4.12 |
+| [ ] | P2.llds.transport | LLD Accepted: the libbe transport, one connection per (team, looper), with the choice of ring behind one interface | M | P2.llds.messaging | HLD-04 §4.12 |
 | [ ] | P2.llds.storage | LLDs Accepted: the HLD-06 set, 12.5 | L | P0.exit | Charter §6, HLD-06 |
 | [x] | P2.llds.libroot | LLDs Accepted: libroot (10.1 to 10.4) | L | P0.exit | Charter §6, HLD-10 |
-| [ ] | P2.m1 | Spike M-1 on the RV2: the libbe transport's measurement plan | M | P2.k1, M8.done | HLD-04 |
+| [ ] | P2.m1 | Spike M-1 on the RV2: the built libbe transport measured against HLD-04 §4.12's pass rule | M | P2.k1, P2.messaging | HLD-04 |
 | [x] | P2.llvm | Clang and LLD for `riscv64-unknown-kaos`: the patch series but LLVM libc's part, `tools/llvm-kaos` and its cache | M | P2.llds.tools | HLD-10, LLD-10.5 §4.1, §4.2 |
 | [x] | P2.toolchain | The sysroot, stages 0–1: crt, LLVM libc's patch, the `sysroot` and `system` sub-builds, `lib/elf`, `runtime_loader` | L | P2.llvm, P2.llds.load, P2.llds.libroot | HLD-10, HLD-12, LLD-10.5 |
 | [x] | P2.hw | Hardware objects' P2 half: spec, division, `Part`, `DMA_DIRECT` with `K.49` and quarantine, `Supply`, `LINE_MASK`/`MODERATE` | L | P1.exit, P2.spikes | LLD-02.6, HLD-02 §4.1 |
@@ -213,7 +213,7 @@ ticked.
 | [x] | P2.spikes | S6, S8, S9 host legs | M | M9.done, M10.done | HLD-02 §7.1 |
 | [x] | P2.libsys | libsys-host: servers run on the host | L | P2.llds.tools, P2.llds.load, M8.done, M6.done, M7.done, M10.done, M11.done | LLD-12.2 |
 | [x] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds.start, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
-| [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.m1, P2.toolchain | HLD-04 |
+| [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.toolchain | HLD-04 |
 | [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
 | [x] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05, LLD-05.1 to 05.3 |
 | [ ] | P2.drivers | Console, virtio block, net and rng drivers, `goldfish_rtc` | L | P2.devices, P2.toolchain | HLD-05, LLD-05.4 to 05.6 |
@@ -229,7 +229,7 @@ ticked.
 | [ ] | P2.k1drivers | The RV2's drivers: clocks and supplies, pinctrl, `k1_gpio`, the UART's quirks, SDHCI, `k1_emac`, `k1_twsi`, the P1 PMIC, `k1_wdt` | XL | P2.devices, P2.hw, P2.reach, P2.firstboot | HLD-05 §6.2, LLD-05.8 |
 | [ ] | P2.board | S3, S4 on the RV2; S1 hardware leg on the K1; S6 board leg | M | P2.k1, P2.spikes, P2.hw, P2.reach, P2.devices, P2.k1drivers | HLD-02 §7.1 |
 | [ ] | P2.serial | A serial shell on the RV2 | M | P2.k1, P2.shell, P2.k1drivers, P2.sdroot | Charter §9 |
-| [ ] | P2.exit | **P2 exit** | gate | P2.clone, P2.board, P2.serial, P2.defrag, P2.attrarchive, P2.deadline, P2.budgets, P2.stop, P2.timelines | Charter §9 |
+| [ ] | P2.exit | **P2 exit** | gate | P2.clone, P2.board, P2.m1, P2.serial, P2.defrag, P2.attrarchive, P2.deadline, P2.budgets, P2.stop, P2.timelines | Charter §9 |
 
 ## P3: Desktop
 

@@ -446,7 +446,10 @@ pair drained by the receiving team's dispatcher, saves memory but adds a thread 
 every message, which costs a cross-core wake (Athanor 07 §9: about 2–3 µs) on the
 latency-critical path to a window.
 
-**Measurement plan** (spike M-1, before the LLD is accepted). On the Orange Pi RV2, with
+**Measurement plan** (spike M-1, before P2 exits). The transport is built first with
+HLD-04-D7's connections, and its LLD keeps the choice of ring behind one interface, so that
+a failure changes that part alone (changed 2026-12-23: the work goes on in QEMU, whose times
+prove nothing here). On the Orange Pi RV2, with
 1, 10, 100 and 500 sending teams to one looper: messages per second, p50 and p99 latency
 from post to `MessageReceived`, memory per connection, and the same for the team-pair
 alternative. Pass rule: per-looper connections keep p99 below 100 µs at 100 senders and
