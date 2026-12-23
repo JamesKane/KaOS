@@ -2,7 +2,7 @@
 # HLD-10 — POSIX Subset and the Toolchain Port
 
 > **Status:** Accepted (2026-12-21); `/var/log` added, and §4.4 to
-> §4.6 follow LLD-10.2 to 10.4, since 2026-12-22. **Implements:** G-6, C-3, C-5, KD-3, KD-12, KD-13,
+> §4.6 follow LLD-10.2 to 10.4, since 2026-12-22; `/var/lib` and `/opened` since 2026-12-23. **Implements:** G-6, C-3, C-5, KD-3, KD-12, KD-13,
 > KD-17, KD-18. **Depends on:** [01-architecture](../01-architecture.md),
 > [HLD-02](02-kernel.md), [HLD-03](03-system-services.md), [HLD-06](06-storage.md),
 > [HLD-11](11-api-and-kits.md). **Answers:** architecture Q-3.
@@ -223,6 +223,8 @@ directories by role, and the vfs presents each team's namespace with these names
 | `/home/config/settings` | per-application settings | `B_USER_SETTINGS_DIRECTORY` |
 | `/home/config/add-ons`, `/home/config/bin`, `/home/config/lib` | user-installed parts | `B_USER_*_DIRECTORY` |
 | `/var/log` | the system log (HLD-03 §4.11) | `B_SYSTEM_LOG_DIRECTORY` |
+| `/var/lib` | state of the system's servers, such as the registrar's roster | — |
+| `/opened` | files given to a program that takes paths (LLD-03.4 §4.4) | — |
 | `/var/tmp`, `/tmp` | temporary files (`/tmp` per session) | `B_SYSTEM_TEMP_DIRECTORY` |
 | `/dev` | the device namespace (HLD-05) | — |
 

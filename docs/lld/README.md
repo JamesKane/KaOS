@@ -50,7 +50,12 @@ Written in batches; [the build order](../plan/build-order.md) has a row for each
 | LLD | Subject | Row | Status |
 |---|---|---|---|
 | [03.1](03.1-startup-block.md) | The startup block, the startup capabilities, the launch sequence | P2.toolchain, P2.init | Accepted |
+| [03.2](03.2-init-and-services.md) | `init`: the service table, supervision, the domain factory, safe mode, shutdown | P2.init, P2.registrar | Accepted |
 | [03.3](03.3-loader-service.md) | The loader service: images, the text cache, what may become code | P2.toolchain, P2.init | Accepted |
+| [03.4](03.4-registrar-protocols.md) | The registrar's protocols: lookup, roster, launch, MIME, clipboard | P2.registrar | Accepted |
+| [03.5](03.5-policy-and-manifest.md) | Manifests, policy, consent | P2.registrar | Accepted |
+| [03.6](03.6-priorities.md) | BeOS priorities, scheduling contexts, real-time shares | P2.libroot, P2.registrar | Accepted |
+| [03.7](03.7-crash-reports-and-log.md) | `debug_server`, crash reports, the system log | P2.init, P2.stop | Accepted |
 | [10.1](10.1-libroot-os-layer.md) | libroot's OS layer: origins of the functions, `errno`, descriptors, files, memory, threads | P2.toolchain, P2.libroot | Accepted |
 | [10.2](10.2-signals.md) | Signals: the control signal, the signal and fault threads, frames, `EINTR` | P2.libroot | Accepted |
 | [10.3](10.3-spawn.md) | `posix_spawn`, children, `waitpid`, process groups | P2.libroot | Accepted |

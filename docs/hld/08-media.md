@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-08 — Media
 
-> **Status:** Accepted (2026-12-21). **Implements:** G-1, G-4, KD-7, KD-8, KD-15, KD-16,
+> **Status:** Accepted (2026-12-21); §4.7 follows LLD-03.6 since 2026-12-23. **Implements:** G-1, G-4, KD-7, KD-8, KD-15, KD-16,
 > KD-17. **Depends on:** [01-architecture](../01-architecture.md),
 > [HLD-02](02-kernel.md) (sealed memory, timelines, doorbells, `Deadline` contexts),
 > [HLD-03](03-system-services.md) (manifests, scheduling rights),
@@ -201,7 +201,7 @@ quality 10 for offline conversion, with RVV kernels added for the inner loop (HL
   ([HLD-03](03-system-services.md)). The media_server creates the context in the client's
   name, so admission is checked in one place.
 - **An application without the right** still plays audio: its `BSoundPlayer` runs on a
-  `Fixed` context in the real-time display band, and the media_server gives it a ring
+  `Fixed` context at priority 99, below the real-time band ([LLD-03.6](../lld/03.6-priorities.md) §4.4), and the media_server gives it a ring
   **four periods deep** (20 ms at the default period) between it and the mixer, so it may be
   late by up to three periods without a gap.
 - **Misses** are counted per node and per graph and raised on a `Signal`; the Media

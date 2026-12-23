@@ -2,7 +2,8 @@
 # HLD-03 — Processes, Security and System Services
 
 > **Status:** Accepted (2026-12-21); paths follow HLD-10-D7, launch and
-> loading follow LLD-03.1 and LLD-03.3, faults LLD-10.2, since 2026-12-22. **Implements:** G-1, G-3, G-4, KD-1, KD-7, KD-8,
+> loading follow LLD-03.1 and LLD-03.3, faults LLD-10.2, since 2026-12-22; §4.2, §4.4 to §4.11, D3 and
+> §7 to §10 follow LLD-03.2 and LLD-03.4 to 03.7 since 2026-12-23. **Implements:** G-1, G-3, G-4, KD-1, KD-7, KD-8,
 > KD-12, KD-13, KD-16. **Depends on:** [00-charter](../00-charter.md),
 > [01-architecture](../01-architecture.md) §3, §4, §8, [HLD-02](02-kernel.md).
 > **Used by:** HLD-04 to HLD-11.
@@ -96,24 +97,25 @@ Its jobs:
 
 1. **Load the boot services** from the boot file system, using the same loader code as
    the loader service (§4.3) linked in statically.
-2. **Supervise.** Each service has an entry in `init`'s service table (built in, then
-   extended from `/system/settings/services`): its image, its parent capability set,
+2. **Supervise.** Each service has an entry in `init`'s service table (in the boot image, then
+   extended by the registrar from `/system/settings/services`; the registrar also launches what is
+   on the volume, and `init` supervises it, [LLD-03.2](../lld/03.2-init-and-services.md) §4.5): its image, its parent capability set,
    its restart policy and its dependencies.
 3. **Be the domain factory** (§4.1) and the **budget root** (§4.8).
-4. **Read the kernel log ring** and forward it to `syslog_daemon` once that runs (§4.11).
+4. **Stand in** for `syslog_daemon` and `debug_server` while they are down (LLD-03.2 §4.4).
 5. **End the system** when the registrar asks (§4.5.4).
 
-**Boot order.** Each step waits for the previous step's readiness message, with a
+**Boot order.** Each step waits for the readiness of what it needs, which is a call to `init`, with a
 deadline; a missed deadline is logged and the service is restarted under its policy.
 
 | Step | Service | Given | Ready when |
 |---|---|---|---|
 | 1 | `syslog_daemon` | The log ring (read-only), a console `Window` if the board has one | It has drained the ring |
-| 2 | `loader` (§4.3) | `MINT_EXEC`, a read-only directory capability on the boot file system | It answers a probe |
+| 2 | `loader` (§4.3) | `MINT_EXEC`, a read-only directory capability on the boot file system | It can serve loads |
 | 3 | `device_manager` | `HARDWARE` and the root lease, the devicetree as `Memory` | The boot volume's block device is published ([HLD-05](05-drivers.md)) |
 | 4 | `vfs` and the boot volume's fs server | The block device's capability | The boot volume is mounted: `/system`, `/apps`, `/home`, `/var` ([HLD-06](06-storage.md)) |
-| 5 | `registrar` | The domain factory, the boot volume's capabilities, the policy store | The roster and MIME database are loaded |
-| 6 | `debug_server` | `INSPECT` and `DEBUG` on every domain it is told of | Bound as fault endpoint (§4.9) |
+| 5 | `debug_server` | `INSPECT` and `DEBUG` on every domain it is told of | It takes faults (§4.9) |
+| 6 | `registrar` | The domain factory, the boot volume's capabilities, the policy store | The roster and MIME database are loaded |
 | 7 | `app_server`, `input_server` | Their devices from `device_manager` | First frame shown |
 | 8 | `net_server`, `media_server`, `media_addon_server` | Their devices | Parallel with 7; nothing waits on them |
 | 9 | The user session: `Tracker`, `Deskbar`, `/home/config/settings/boot/launch` entries | Launched by the registrar | — |
@@ -126,7 +128,7 @@ other than the boot volume.
 
 | Policy | On exit or crash | Examples |
 |---|---|---|
-| `critical` | Restart up to 3 times in 60 s, then end the system with a report and reboot to the safe-mode profile (no user add-ons, software composition) | `loader`, `device_manager`, `vfs`, `registrar` |
+| `critical` | Restart; at the third failure in 60 s stop everything and start again in the safe-mode profile, without a reboot (no user add-ons, software composition; LLD-03.2 §4.6) | `loader`, `device_manager`, `vfs`, `registrar` |
 | `restart` | Restart with back-off (0, 1, 2, 4 … 60 s) | `app_server`, `input_server`, `net_server`, `media_server`, `syslog_daemon`, `debug_server` |
 | `once` | Logged, not restarted | Boot scripts |
 
@@ -196,15 +198,18 @@ owns resolution). The registrar builds a namespace per launch:
 | Mount | Default for a confined application | Default for a trusted tool (§4.4.3) |
 |---|---|---|
 | `/system` | Read-only | Read-only |
+| `/apps/<its own directory>` | Read-only | — (covered by `/apps`) |
+| `/apps` | Absent: other installed applications are not visible | Read-write |
+| `/var/log` | Absent | Read-only |
 | `/home/config/settings/<signature>` | Read-write, created on demand | — (covered by `/home`) |
 | `/home/config/cache/<signature>` | Read-write | — |
 | `/home/config/lib`, `/home/config/add-ons` | Read-only | — (covered by `/home`) |
 | `/home` | Absent | Read-write |
-| Files the user opened with it | Each file alone, by powerbox or by `B_REFS_RECEIVED` | — |
+| Files the user opened with it | Each file alone, by powerbox or by `B_REFS_RECEIVED`; under `/opened` for a program that takes paths | — |
 | `/dev` | Absent; devices through their servers | The terminal's devices only |
 | `/tmp` | A private directory per team | The user's shared `/tmp` |
 
-**`EXECUTE`** goes with the read-only mounts, and for a trusted tool with `/home` and `/tmp` as well.
+**`EXECUTE`** goes with the read-only mounts, and for a trusted tool with `/apps`, `/home` and `/tmp` as well.
 A confined application's settings, cache and `/tmp`, and files the user opened with it, are without it.
 
 The layout is [HLD-10](10-posix-and-toolchain.md) §4.9's (HLD-10-D7), without BeOS's `/boot`
@@ -219,26 +224,31 @@ the program wants:
 
 | Entry | Grants |
 |---|---|
-| `files: home` | `/home` read-write |
-| `files: documents` | `/home/Documents` (and the like) read-write |
-| `net: client`, `net: server` | A `net_server` session allowing outgoing, or also listening, sockets |
-| `media: playback`, `media: capture` | A `media_server` session; capture includes microphones and cameras |
-| `input: monitor` | An input filter or global key monitor in `input_server` |
-| `screen: capture` | `BScreen::GetBitmap()` and screen recording |
-| `realtime` | `Fixed` contexts in the real-time band and `Deadline` contexts, within a budget (§4.7). In the kernel this is the domain's **`REALTIME` authority** (LLD-02.1 D-6), set at `domain_create` by a creator that holds it |
+| `files:home` | Every directory in `/home` but `config`, read-write. `/home/config` holds the policy itself and code that other programs load |
+| `files:documents` | `/home/Documents` (and the like) read-write |
+| `files:apps` | `/apps` read-only |
+| `net:client`, `net:listen:<port>` | A `net_server` session allowing outgoing, or also listening, sockets |
+| `media:playback`, `media:capture` | A `media_server` session; capture includes microphones and cameras |
+| `input:monitor` | An input filter or global key monitor in `input_server` |
+| `screen:capture` | `BScreen::GetBitmap()` and screen recording |
+| `realtime` | `Fixed` contexts in the real-time band and `Deadline` contexts, within a budget (§4.7). The registrar makes them and hands them over; the program does **not** get the kernel's `REALTIME` authority, with which it could make its own without a budget ([LLD-03.6](../lld/03.6-priorities.md) §4.4) |
 | `jit` | `MINT_EXEC` |
-| `script: <signature>` or `script: any` | Messengers to other applications' loopers for scripting (§4.4.5) |
-| `launch: <signature>` | Launching other applications by signature with arguments |
+| `script:<signature>` or `script:any` | Messengers to other applications' loopers for scripting (§4.4.5); `any` also broadcasting |
+| `system:<what>` | Rights of the system's own programs, such as shutdown. Only for programs in `/system` |
+| `launch:<signature>` | Launching other applications by signature with arguments |
 | `trusted-tool` | The whole of `/home`, the shared `/tmp`, and launching anything (a shell, a terminal, a compiler, `make`) |
 
 **Policy** lives in the registrar's policy store (`/home/config/settings/kaos_policy`),
-keyed by signature and by the **BLAKE3-256** hash of the executable (the digest `bootfs` already carries, LLD-01.7). Each entry is `allow`, `deny` or
+keyed by signature, place and path, since any file can carry any signature. Outside `/system` and `/apps`, where
+other programs can write, the **BLAKE3-256** hash of the executable (the digest `bootfs` already carries,
+LLD-01.7) must match too ([LLD-03.5](../lld/03.5-policy-and-manifest.md) §4.2). Each entry is `allow`, `deny` or
 `ask`. Defaults: entries a system package declares are `allow`; everything else in a
-user-installed program is `ask` the first time. `trusted-tool`, `jit`, `input: monitor`,
-`screen: capture` and `realtime` always ask the first time, whatever the package says.
+user-installed program is `ask` the first time. `jit`, `media:capture`,
+`input:monitor`, `screen:capture` and `realtime` always ask the first time, whatever the package says; so does
+`trusted-tool`, except for programs in `/system`.
 
-**Consent** dialogs are drawn by the registrar through `app_server` with a **trusted
-indicator**: a window decoration only `app_server` can draw for a session the registrar
+**Consent** dialogs are drawn by a team of the registrar's, `registrar_ui`, through `app_server` with a **trusted
+indicator**: a window decoration only `app_server` can draw for the session that team
 holds, which a program cannot imitate (HLD-07 owns the decoration). The answer is stored
 in policy.
 
@@ -259,8 +269,8 @@ This is a deliberate hole, visible to the user: Deskbar marks trusted-tool teams
 #### 4.4.4 The powerbox
 
 `BFilePanel` keeps its BeBook API. It no longer runs in the application: the kit sends
-a request to the registrar's **file panel service**, which shows the panel in its own
-team with the user's full view of the disk. When the user picks a file or folder, the
+a request to the registrar's **file panel service**, which shows the panel in
+`registrar_ui` with the user's full view of the disk. When the user picks a file or folder, the
 registrar mints a capability for exactly that entry and sends it to the application in
 the `B_REFS_RECEIVED` or `B_SAVE_REQUESTED` message, as BeOS did (with an `entry_ref`
 that now carries a capability, [HLD-04](04-messaging.md) §4.2, [HLD-06](06-storage.md)).
@@ -283,7 +293,10 @@ program for the applications it launched. A messenger a program received in a me
 
 The registrar is one team with one looper per service: roster, MIME, clipboard, launch,
 file panel, policy, shutdown. It is `critical` (§4.2) and keeps its state in files, so a
-restart reloads it; running applications re-register (§4.5.1).
+restart reloads it; running applications re-register (§4.5.1). Dialogs run in a team of their own,
+`registrar_ui`, whose crash does not matter. The protocols are
+[LLD-03.4](../lld/03.4-registrar-protocols.md)'s; service lookup is one by words, since libroot and
+`runtime_loader` need it.
 
 #### 4.5.1 The roster
 
@@ -306,8 +319,8 @@ BRoster::Launch(signature or ref, message or argv)
          yes -> send B_ARGV_RECEIVED / B_REFS_RECEIVED to it, reply with its team
   5. registrar: policy check on that digest; ask the user if an entry says ask
   6. registrar -> init (domain factory):  CREATE_DOMAIN { budget, authorities }
-         init -> registrar:              Domain handle (MANAGE, KILL, INSPECT)
-  7. registrar -> loader, vfs:            sessions for the new team
+         init -> registrar:              Domain handle (MANAGE, KILL, INSPECT, DEBUG)
+  7. registrar -> loader, vfs, syslog_daemon, debug_server: sessions for the new team
   8. registrar: install the startup capability table (cap_copy into the domain);
                 write and map the startup block; map runtime_loader's text;
                 create the first thread at runtime_loader's entry; fault_bind to debug_server
@@ -336,7 +349,9 @@ tool's children are trusted tools.
 
 #### 4.5.3 MIME database and clipboard
 
-**MIME database.** Two layers, as in BeOS: system types in `/system/data/mime_db`
+**MIME database.** Two layers, as in BeOS, and a third below them for what confined programs say of
+themselves (a program cannot make itself the reader of a type that the system or the user has settled,
+LLD-03.4 §4.8): system types in `/system/data/mime_db`
 (read-only, installed with the system) and the user's in
 `/home/config/settings/mime_db`, which overrides. Each type is a KFS file whose
 attributes hold its fields (short and long description, icons, preferred application,
@@ -350,8 +365,8 @@ file the client holds. Changes are broadcast to MIME watchers.
 **Clipboard.** As in BeOS: named clipboards (`"system"` and others), each a `BMessage`
 the registrar holds, with a count that changes on every write, and watchers. Writes are
 open to all. **Reads are restricted** (HLD-03-D6): the system clipboard is readable by
-the application that has focus (the registrar asks `app_server`), by trusted tools, and
-by programs whose manifest says `clipboard: read`; others get an empty clipboard. Named
+the application that has focus (the `app_server` tells the registrar at each change), by trusted tools, and
+by programs whose manifest says `clipboard:read`; others get an empty clipboard. Named
 clipboards other than `"system"` are scoped to the team that created them unless shared
 by capability.
 
@@ -366,10 +381,11 @@ with one addition at the end:
 3. The same to background and system applications (Tracker, Deskbar last).
 4. Tell `init` to stop services in reverse boot order: `net_server`, `media_server`,
    `input_server`, `app_server`, `registrar` itself saves its state.
-5. `init` asks `vfs` to unmount everything (each fs server commits and flushes,
-   [HLD-06](06-storage.md)), then `device_manager` to quiesce devices and end supplies
-   (Athanor 05 §4, §8).
-6. `init` calls the reset or power-off `Trap` that `device_manager` handed it.
+5. `init` tells `vfs` to stop: it unmounts everything (each fs server commits and flushes,
+   [HLD-06](06-storage.md)) and exits; then `device_manager`, which quiesces devices and ends supplies
+   (Athanor 05 §4, §8) and exits.
+6. `init` calls its own reset or power-off `Trap`. Where the kernel has none (the RV2), the
+   `device_manager` does it as its last act (LLD-03.2 §4.8).
 
 **Force quit** uses step 2's alert for one application. When the user closes a window that is
 not responding ([HLD-07](07-graphics.md) §4.6, HLD-07-D23), the app_server sends the
@@ -396,12 +412,12 @@ A program never names a server by a guessable id (R-03.2). It finds:
 Servers publish themselves by registering with the registrar like applications, with a
 flag saying they are services. `init` gives each server, at start, an endpoint pre-made
 for it, so a client's badge minted before a restart is invalid after it (it names the
-old endpoint) and the client always re-looks-up.
+old endpoint) and the client always re-looks-up. **Three endpoints outlive their servers:** those of the
+registrar, `debug_server` and `syslog_daemon`, which a team could not find again (LLD-03.2 §4.4).
 
 ### 4.7 Priorities and scheduling contexts
 
-BeOS's constants (from `OS.h`, as the designer recalls them; to be checked against the
-BeBook before the LLD):
+BeOS's constants (checked against the BeBook and Haiku's `OS.h`, [LLD-03.6](../lld/03.6-priorities.md) §1):
 
 | Constant | Value |
 |---|---|
@@ -440,17 +456,18 @@ Athanor's 256 levels and context kinds:
   `set_thread_deadline(period, budget, deadline)`, used by the Media Kit
   ([HLD-08](08-media.md)); BeOS had no equivalent.
 - **Budgets.** Every team's threads share one `Timeshare` context per priority level the
-  team uses. Sharing a context shares its **budget**, but not its **share** of a core: the
+  team uses. At 20 to 99 each thread has its own context, with 90 % of a core: a shared budget would
+  be at most one core for all of them. Sharing a context shares its **budget**, but not its **share** of a core: the
   P1 scheduler's virtual time is per thread ([LLD-02.5](../lld/02.5-scheduler.md) §4.4), so
-  a team that creates more threads at one level still gets more CPU. Closing that needs
-  group fairness in the scheduler (Q-03.7).
-  Real-time contexts are per thread, with a budget the registrar sets from policy (default:
-  25 % of one core per team, unlimited for `media_server`). A real-time thread that spins
+  a team that creates more threads at one level still gets more CPU. Group
+  fairness in the scheduler closes that, in P2 (Q-03.7).
+  Real-time contexts are made by the registrar with a budget from policy (default:
+  25 % of one core per team; the `media_server` makes its own). A real-time thread that spins
   is throttled, not able to freeze the machine as on BeOS.
 - **Core classes** (K3, KD-19): `B_LOW_PRIORITY` and below get the efficiency hint;
   window threads the balanced hint; real-time the performance hint.
 
-The exact numbers are an LLD's; this table fixes the shape. Which levels BeOS treated as
+The numbers are LLD-03.6's; this table fixes the shape. Which levels BeOS treated as
 "display" (15, 20) matters to responsiveness: window threads default to
 `B_DISPLAY_PRIORITY` in BeOS and to 20 (`Fixed`, 80) here, so a window thread is never
 starved by a compute-bound `Timeshare` thread (HLD-03-D5).
@@ -483,15 +500,18 @@ bound by the launcher (`fault_bind`), with the badge value naming the team.
 2. A team with its own handler (a POSIX `SIGSEGV` handler, a language runtime) has bound its faults to
    itself. What it does not handle it gives back: it binds `debug_server` again and lets the thread
    fault once more ([LLD-10.2](../lld/10.2-signals.md) §4.5). `debug_server` forwards nothing to teams.
-3. `debug_server` writes a **crash report** (registers with `REGS_GET`, the
+3. `debug_server` always writes a **crash report** (registers with `REGS_GET`, the
    stack and code around `pc` with `MEM_READ`, the loaded images from the team's
    runtime_loader table, the roster entry) to
    `/home/config/settings/debug/crash_reports/`, and shows the BeOS alert: "*Team
-   has crashed*" with **Debug**, **Save report** and **OK** (kill).
+   has crashed*" with **Debug**, **Show report** and **OK** (kill).
 4. **Debug** launches the debugger and hands it `DEBUG` and `INSPECT` handles for the
-   team (Athanor 10 §1). Until the interposer is built (Athanor `debug_interpose`), the
-   debugger asks `debug_server` to forward the team's faults to it.
+   stopped team (Athanor 10 §1), to look at. Debugging a team that runs needs the interposer
+   (Athanor `debug_interpose`) and comes with it ([LLD-03.7](../lld/03.7-crash-reports-and-log.md) §4.6).
 5. **OK** replies "end the domain", with the exit code of the fault's signal.
+
+The teams that writing a file depends on (the loader, `syslog_daemon`, the `device_manager` and its drivers,
+the `vfs` and the file system servers) have their faults at `init`, which logs them and ends the team.
 
 Programs ask for a debugger with `debug_thread()` / `debugger()` as in BeOS; it becomes
 a fault of kind "breakpoint" with the message in the record.
@@ -507,22 +527,22 @@ the user chose, per crash or per attach (policy: `ask`).
 |---|---|
 | `get_system_info()` | The kernel's **support page** (cores online, frames total and free, time, Athanor 07 §3) and the registrar's counts (teams, threads); `used_threads` and `used_teams` are approximate |
 | `get_cpu_info()`, load | The support page's per-core load words (`K.60`) |
-| `get_team_info()`, `get_next_team_info()` | Public fields (team, `argv[0]`, thread count, signature) from the registrar's roster for every team the caller may know of; `area_count`, image list and memory use only with `INSPECT` on the domain (`domain_info`, the team's runtime_loader table through `debug_server`) |
+| `get_team_info()`, `get_next_team_info()` | Applications: public fields (team, `argv[0]`, thread count, signature) from the registrar's roster. All teams: `debug_server`'s list, for trusted tools; `area_count`, image list and memory use only with `INSPECT` on the domain (`domain_info`, the team's runtime_loader table through `debug_server`) |
 | `get_thread_info()` | Own team: `thread_info`. Other teams: `debug` `THREADS`, needing `INSPECT` |
 | `get_area_info()` | Own team only, from libroot's area table (Athanor has no call listing another domain's mappings yet, 10 §10) |
 
 ### 4.11 Logging
 
 - The **kernel log ring** (Athanor 02 §10: 512 records of 64 bytes, overwrite, polled)
-  is read by `init` until `syslog_daemon` runs, then handed to it.
-- `syslog()`, `openlog()` and `log_write`-style calls in libroot send records over a
-  message connection to `syslog_daemon` ([HLD-04](04-messaging.md)); a full connection
-  drops and counts rather than blocking the caller.
+  is read by `syslog_daemon`, from its first start on.
+- `syslog()`, `openlog()` and `log_write`-style calls in libroot send records by
+  `ipc_call` with a short deadline to `syslog_daemon` (libroot has no `BMessage`); a record that does
+  not get through is dropped and counted rather than blocking the caller.
 - `syslog_daemon` writes `/var/log/syslog` with rotation, and keeps the last
   1000 lines in memory for a log viewer. Records carry the sender's team koid and
-  signature, which the daemon takes from the badge, not from the record.
-- `init` and `syslog_daemon` write to the serial console until `app_server` is up, and
-  always when booted with `kaos.console=serial`.
+  name, which the daemon takes from the badge, not from the record.
+- `init` writes to the kernel's log, and `syslog_daemon` what is an error or worse; the kernel's console
+  shows it.
 
 ### 4.12 Threat model for a desktop
 
@@ -535,7 +555,7 @@ Refines Athanor 00 §7.
 | A document | Yes | Opened by a confined program, it reaches only that program's grants |
 | Another application scripting this one | Yes | Needs a messenger the registrar granted or this application sent |
 | A program faking a consent dialog or a file panel | Yes | The trusted decoration (§4.4.3) cannot be drawn by a client |
-| A program injecting input | Yes | Only `input_server` posts input events; `input: monitor` grants filters, not injection; synthetic input for automation is a separate grant |
+| A program injecting input | Yes | Only `input_server` posts input events; `input:monitor` grants filters, not injection; synthetic input for automation is a separate grant |
 | A server (`registrar`, `app_server`, `vfs`, fs servers, `net_server`) | No | Trusted with what it manages; each holds only that |
 | A driver with no IOMMU (all on the K1) | No: trusted with all memory | Listed (Athanor `K.49`); the Device preferences show the list |
 | `init`, `loader` | No | Trusted with everything |
@@ -550,7 +570,7 @@ Refines Athanor 00 §7.
 | The domain factory call on `init` | registrar, shells, `posix_spawn` |
 | The loader service protocol (image → text `Memory`) | runtime_loader, `dlopen`, `load_add_on` |
 | Registrar protocols: roster, launch, lookup, MIME, clipboard, file panel, policy, shutdown | `BRoster`, `BMimeType`, `BClipboard`, `BFilePanel`, every server |
-| The forwarding of a team's faults by `debug_server` to a debugger | Debuggers |
+| `debug_server`'s list of teams and its handing over of a crashed one | Debuggers, `ps` |
 | `syslog_daemon`'s record protocol | libroot |
 
 | This HLD uses | From |
@@ -582,7 +602,7 @@ built, efficiency hints (§4.7) are how background work reaches them.
 |---|---|---|---|
 | HLD-03-D1 | **One loader service holds `MINT_EXEC`** and makes all code memory; teams relocate their own data | Every team holds `MINT_EXEC` (no `W^X` guarantee); the kernel loads ELF (Athanor's non-goal) | Keeps `MINT_EXEC` rare; shares text across teams |
 | HLD-03-D2 | **`init` is the parent of every long-lived domain** (domain factory) | The registrar creates applications | A domain dies with its parent; the registrar is larger and more likely to crash |
-| HLD-03-D3 | **Three restart policies**, `critical` reboots to safe mode after 3 failures in 60 s | Always restart; never restart | Safe mode recovers from a broken add-on or driver without a recovery medium |
+| HLD-03-D3 | **Three restart policies**, `critical` leads to safe mode after 3 failures in 60 s, without a reboot | Always restart; never restart | Safe mode recovers from a broken add-on or driver without a recovery medium |
 | HLD-03-D4 | **Ids are koids widened to `int64`**, informative only | Keep `int32` ids as per-team indices | Stable across teams for tools and logs; no authority; 64-bit clean |
 | HLD-03-D5 | **Window threads run `Fixed` at the urgent-display level**, every team's ordinary threads share a `Timeshare` context per level | Per-thread contexts for all | Windows stay responsive under compile load (G-4); a team cannot outrun others by spawning threads only once group fairness exists (Q-03.7) |
 | HLD-03-D6 | **Clipboard reads are restricted to the focused application** and grantees | BeOS's open clipboard | Clipboard sniffing is a common desktop leak; paste needs focus anyway |
@@ -594,12 +614,12 @@ built, efficiency hints (§4.7) are how background work reaches them.
 | LLD | Must settle |
 |---|---|
 | Startup block and capability table | Exact layout, versioning, the slot-name table, how `argv`/`envp` and inherited file descriptors are encoded |
-| `init` service table and supervisor | File format, dependency and readiness protocol, safe mode profile |
+| `init` service table and supervisor ([LLD-03.2](../lld/03.2-init-and-services.md)) | File format, dependency and readiness protocol, safe mode profile |
 | Loader service protocol | Requests, the text cache key and invalidation, the checks on an image, add-on loading |
-| Registrar protocols | Message codes and fields for roster, launch, lookup, MIME, clipboard, policy, shutdown, force quit (request and withdrawal) |
-| Policy store and manifest | Manifest schema, policy file format, the BLAKE3-256 hash of an executable, the consent dialog's flow |
-| Priority mapping | Final numbers, the real-time budget defaults, the core-class hints |
-| Crash report | File format; the exit code of a team ended for a fault (`KAOS_EXIT_SIGNALED + n`, LLD-10.2 §2.2) |
+| Registrar protocols ([LLD-03.4](../lld/03.4-registrar-protocols.md)) | Message codes and fields for roster, launch, lookup, MIME, clipboard, policy, shutdown, force quit (request and withdrawal) |
+| Policy store and manifest ([LLD-03.5](../lld/03.5-policy-and-manifest.md)) | Manifest schema, policy file format, the BLAKE3-256 hash of an executable, the consent dialog's flow |
+| Priority mapping ([LLD-03.6](../lld/03.6-priorities.md)) | Final numbers, the real-time budget defaults, the core-class hints |
+| Crash report ([LLD-03.7](../lld/03.7-crash-reports-and-log.md)) | File format; the exit code of a team ended for a fault (`KAOS_EXIT_SIGNALED + n`, LLD-10.2 §2.2) |
 
 ## 10. Open questions
 
@@ -610,7 +630,7 @@ built, efficiency hints (§4.7) are how background work reaches them.
 | Q-03.3 | What does a confined application see for `/home/Desktop` and drag-and-drop to the Desktop? Tracker owns the Desktop; a drop grants a capability, but saving to the Desktop needs the powerbox |
 | Q-03.4 | Multiple user profiles (NG-4 says later): which parts of the registrar's state are per profile? Keep them under `/home` so the answer is "all of it" |
 | Q-03.5 | Is a shared `Timeshare` context per level per team fair enough against a team that uses several levels? |
-| Q-03.7 | Should a team's threads at one level compete as one entity (group fairness: one scheduling entity per context per core, threads ordered inside it), so that more threads do not buy more CPU? Lean yes, in P2 ([LLD-02.5](../lld/02.5-scheduler.md) Q-LLD-02.5.5) |
+| Q-03.7 | Should a team's threads at one level compete as one entity (group fairness: one scheduling entity per context per core, threads ordered inside it), so that more threads do not buy more CPU? **Answered** (LLD-03.6 §4.7): yes, in P2 ([LLD-02.5](../lld/02.5-scheduler.md) Q-LLD-02.5.5) |
 | Q-03.6 | The kernel's support for per-domain budgets is not yet built in Athanor (01 §4); until HLD-02 builds it, §4.8 is policy without enforcement |
 
 ## 11. References

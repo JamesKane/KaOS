@@ -190,7 +190,7 @@ ticked.
 |---|---|---|---|---|---|
 | [x] | P2.llds.tools | LLDs Accepted: the Clang and LLD port (10.5), libsys-host (12.2) | M | P0.exit | Charter §6, HLD-10, HLD-12 |
 | [x] | P2.llds.load | LLDs Accepted: the startup block (03.1), the loader service (03.3) | M | P0.exit | Charter §6, HLD-03 |
-| [ ] | P2.llds.start | LLDs Accepted: the rest of the HLD-03 set (`init`, registrar, policy, priorities, crash report) | L | P2.llds.load | Charter §6, HLD-03 |
+| [x] | P2.llds.start | LLDs Accepted: the rest of the HLD-03 set (`init`, registrar, policy, priorities, crash report) | L | P2.llds.load | Charter §6, HLD-03 |
 | [ ] | P2.llds.boards | LLDs Accepted: SD images (12.3), the board harness (12.4) | M | P0.exit | Charter §6, HLD-12 |
 | [ ] | P2.llds.drivers | LLDs Accepted: the HLD-05 set for P2 | L | P0.exit | Charter §6, HLD-05 |
 | [ ] | P2.llds.messaging | LLDs Accepted: the HLD-04 set but the transport; the C++ ABI (11.1) | L | P0.exit | Charter §6, HLD-04, HLD-11 |
@@ -396,13 +396,13 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-99 | closed | M7.call | The QEMU test "Entries and switches": exactly 2 entries and 2 switches per round trip, with the control that wakes without `Sync`; and "Echo"'s control, a server that replies 31 words (LLD-02.2 §8.3) | M7.timing |
 | D-100 | closed | M8.signals | A domain's `ENDED` posted to its registrations when it is reaped (LLD-02.9 §4.1); until then a watcher gets only `DEAD`, at the record's end | M11.death |
 | D-101 | open | M5.sched | Stealing: an idle core takes a thread from the longest queue (LLD-02.5 §4.7, Q-LLD-02.5.3) | P2.deadline |
-| D-102 | open | P2.llds.tools | HLD-03 §4.4.2's namespace table has no `/apps` row: may a confined application see the other installed applications? (the owner's choice) | P2.llds.start |
+| D-102 | closed | P2.llds.tools | HLD-03 §4.4.2's namespace table has no `/apps` row: may a confined application see the other installed applications? (the owner's choice) | P2.llds.start |
 | D-103 | open | P2.llds.load | What the loader needs of LLD-06.2 (Q-LLD-03.3.2): `REDEEM` by a badge's koid, `data_version`, `UNSTABLE`, the `vfs` handing the loader its sessions, `EXECUTE` | P2.llds.storage |
 | D-104 | open | P2.llds.load | Measure the launch time and BLAKE3 on the RV2 (Q-LLD-03.1.2, Q-LLD-03.3.3, Q-LLD-03.3.5) | P2.serial |
 | D-105 | closed | P2.llvm | Patches 0006 and 0007 (compiler-rt, libc++) are compiled for KaOS and tested with the sysroot; 0007 has only been preprocessed, 0006 not run | P2.toolchain |
 | D-106 | open | P2.llvm | Patch 0005 (LLVM Support without `fork`) is compiled for KaOS; no build of it exists yet | P5.port |
 | D-107 | open | P2.llds.libroot | What libroot needs of LLD-06.2 (LLD-10.1 §5.3): `walk`'s four results, node info, `APPEND`'s offset, exports that may be redeemed many times | P2.llds.storage |
-| D-108 | open | P2.llds.libroot | The crash report's LLD: no fault forwarding, slot 12 `debug`, exit code `KAOS_EXIT_SIGNALED + n` (LLD-10.2) | P2.llds.start |
+| D-108 | closed | P2.llds.libroot | The crash report's LLD: no fault forwarding, slot 12 `debug`, exit code `KAOS_EXIT_SIGNALED + n` (LLD-10.2) | P2.llds.start |
 | D-109 | closed | P2.llds.libroot | `doorbell CREATE`'s manager handle with `GRANT`: ABI, kernel, golden file, a test that passes a pipe's read end on (LLD-10.4 §3.3) | P2.libsys |
 | D-110 | open | P2.llds.libroot | Stop and continue, `SIGTTIN` and `SIGTTOU`; FreeBSD `sh` without `longjmp` from its handler and with `SETPGROUP` (LLD-10.2 §4.4, §4.8, LLD-10.3) | P2.shell |
 | D-111 | open | P2.llds.libroot | Writable private file mappings by `CLONE_COW` in place of a copy (LLD-10.1 §4.6) | P2.clone |
@@ -411,8 +411,21 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-114 | open | P2.libsys | `@startup` stubs: the program named in the startup block (LLD-12.2 §4.2); `tools/host-run` starts `init`, with arguments and a console (§5.3) | P2.init |
 | D-115 | open | P2.libsys | libroot's POSIX functions under other names on the host, by one forced header, and `check-host-symbols` over libroot (LLD-12.2 §4.6) | P2.libroot |
 | D-116 | open | P2.toolchain | libroot's tests of LLD-10.1 §8 that are not there yet: `fd.*`, `path.walk`, `thread.life`, `clock` over 4 harts, FreeBSD's and LLVM libc's own tests, `strerror` over every code (Q-LLD-10.1.1) | P2.libroot |
-| D-117 | open | P2.toolchain | The launch library's full `Request`, `Approve`, mounts and descriptors, and the `launch.*` and `spawn.fds` tests (LLD-03.1 §5.1, §8); the QEMU tests' `launcher` program gives way to `init` | P2.init |
+| D-117 | open | P2.toolchain | The launch library's full `Request`, `prepare` and `start`, mounts and descriptors, and the `launch.*` and `spawn.fds` tests (LLD-03.1 §5.1, §8); the QEMU tests' `launcher` program gives way to `init` | P2.init |
 | D-118 | open | P2.toolchain | `runtime_loader` finds libraries through directories held with `EXECUTE`, not only among the boot files; `KAOS_LIBRARY_PATH` (LLD-10.5 §4.6) | P2.storage |
 | D-119 | open | P2.toolchain | A scheduling context per priority in use; Scudo, `munmap` and `madvise` give single pages back with `mem DISCARD` (LLD-10.1 §4.6, §4.7) | P2.libroot |
 | D-120 | open | P2.toolchain | Nightly: two builds in different directories give identical sysroots (LLD-10.5 §8); `check-licences` over `third_party/MANIFEST` (HLD-12 §4.4) | P2.exit |
 | D-121 | open | P2.toolchain | Link test: the unmodified objects of HLD-10's listed programs find every symbol in libroot (LLD-10.1 §8) | P5.port |
+| D-122 | open | P2.llds.start | The file panel's protocol, in `registrar_ui` (LLD-03.4 §1, LLD-03.5 §4.7) | P3.llds |
+| D-123 | open | P2.llds.start | A call that sets a domain's frame and object budget (LLD-02.1, LLD-03.2 §4.7) | P2.budgets |
+| D-124 | open | P2.llds.start | The authority `FIXED_HIGH` and the ceiling below it in `check_config` (LLD-03.6 §4.1): today any program can starve the system from priority 191 | P2.budgets |
+| D-125 | open | P2.llds.start | Group fairness: one scheduling entity for each context on each core (LLD-03.6 §4.7, Q-LLD-02.5.5) | P2.deadline |
+| D-126 | open | P2.llds.start | `-fno-omit-frame-pointer` as the KaOS default in Clang (LLD-10.5 §2.1, LLD-03.7 §4.3) | P2.init |
+| D-127 | open | P2.llds.start | The kernel panics with `INIT_ENDED` when the first domain ends (LLD-03.2 §4.1) | P2.init |
+| D-128 | open | P2.llds.start | The service table's part on the volume: `EXTEND`, `TAKE_START`, the service starter (LLD-03.2 §4.5) | P2.registrar |
+| D-129 | open | P2.llds.start | `RESET` and `POWER_OFF` on the `device_manager`'s control signal (LLD-03.2 §4.8) | P2.devices |
+| D-130 | open | P2.llds.start | Reset by the watchdog and power-off by the PMIC on the RV2, for D-129 (LLD-03.2 §4.8) | P2.k1drivers |
+| D-131 | open | P2.llds.start | What LLD-04.x must give the registrar: the badge a message came on, a messenger over a given endpoint (Q-LLD-03.4.2) | P2.llds.messaging |
+| D-132 | open | P2.llds.start | What LLD-06.2 must give: a `KAOS_BADGE_INIT` badge as a session, the system namespace, an export of one file, the directory of a ref (Q-LLD-03.4.2) | P2.llds.storage |
+| D-133 | open | P2.llds.start | Live attach for a debugger, on the interposer (LLD-03.7 §4.6) | P2.stop |
+| D-134 | open | P2.llds.start | Measure frame pointers on the X60; above 2 %, only the system keeps them (Q-LLD-03.7.1) | P2.serial |

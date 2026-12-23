@@ -3,6 +3,7 @@
 
 > **Status:** Accepted, version 2 (2026-12-21). Version 2 adds posts that never block,
 > deadlock detection and the shared-document pattern (R-04.10, R-04.11, HLD-04-D9 to D12).
+> §4.10 follows LLD-03.4 since 2026-12-23.
 > **Implements:** G-1, G-4, KD-7, KD-8, KD-11, KD-16.
 > **Depends on:** [01-architecture](../01-architecture.md) §5, [HLD-02](02-kernel.md),
 > [HLD-03](03-system-services.md). **Used by:** every kit and server.
@@ -361,7 +362,8 @@ These keep the BeBook's semantics; the notes below are what the transport change
 1. libroot has already read the startup block (HLD-03 §4.4.1): the registrar's
    messenger and the lookup badge are known.
 2. Create the team endpoint, the dispatcher thread, the application looper.
-3. `REGISTER { signature, flags, app messenger }` to the registrar, synchronously. The
+3. `REGISTER { signature, flags, app messenger, a thread's handle }` to the registrar, synchronously
+   (the handle proves which team this is, [LLD-03.4](../lld/03.4-registrar-protocols.md) §4.2). The
    registrar may answer "already running" for single or exclusive launch: the constructor
    then forwards `argv` and refs to the running instance and sets its status to
    `B_ALREADY_RUNNING`, as in BeOS.
@@ -379,7 +381,7 @@ when its domain ends (HLD-03 §4.5.1).
 `GetAppInfo`, `GetAppList`, `Launch`, `FindApp`, `ActivateApp`, `Broadcast`,
 `StartWatching`, `AddToRecentDocuments`, `GetRecentDocuments`. `Broadcast` is a request
 to the registrar, which sends to each application on the sender's behalf only if the
-sender's manifest allows broadcasting (otherwise to the sender's own team only).
+sender's manifest allows broadcasting (`script:any`; otherwise to the sender's own team only).
 
 ### 4.11 Ports, semaphores and locks in libroot
 
