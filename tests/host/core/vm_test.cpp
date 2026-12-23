@@ -75,6 +75,7 @@ struct Bench {
 	}
 	obj::ObjectHeader& named(uint64_t h)
 	{
+		// NOLINTNEXTLINE(clang-analyzer-core.uninitialized.UndefReturn): a handle that is there
 		return *pinned(h).obj; // the handle keeps it
 	}
 	Pinned pinned(uint64_t h)

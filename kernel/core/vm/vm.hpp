@@ -523,16 +523,28 @@ template <VmPlatform P> class Vm
 
 	// ---- §4.15: mappings -----------------------------------------------------------------------
 
-	// [USER_BASE, the support page).
+	// [USER_BASE, the support page), or the platform's own window (LLD-12.2 §4.1).
+	static uint64_t window_base()
+	{
+		if constexpr (requires { P::user_window(); }) {
+			return P::user_window().base;
+		} else {
+			return crucible::layout::USER_BASE;
+		}
+	}
 	static uint64_t window_end(const DomainSlot& d)
 	{
-		return sv::user_top(d.space.levels) - 2 * mem::kPageSize;
+		if constexpr (requires { P::user_window(); }) {
+			return P::user_window().end;
+		} else {
+			return sv::user_top(d.space.levels) - 2 * mem::kPageSize;
+		}
 	}
 	static bool range_ok(const DomainSlot& d, uint64_t va, uint64_t pages)
 	{
 		const uint64_t end = window_end(d);
-		return va % mem::kPageSize == 0 && pages != 0 && va >= crucible::layout::USER_BASE &&
-		       va < end && pages <= (end - va) / mem::kPageSize;
+		return va % mem::kPageSize == 0 && pages != 0 && va >= window_base() && va < end &&
+		       pages <= (end - va) / mem::kPageSize;
 	}
 	// READ, WRITE with it, EXEC without WRITE.
 	static bool prot_ok(uint64_t prot)
@@ -553,7 +565,7 @@ template <VmPlatform P> class Vm
 	static uint32_t map(DomainSlot& d, Pinned& target, uint64_t first, uint64_t pages,
 	                    uint64_t hint, bool fixed, uint8_t prot, uint64_t& va, bool& prefill)
 	{
-		const uint64_t most = (window_end(d) - crucible::layout::USER_BASE) / mem::kPageSize;
+		const uint64_t most = (window_end(d) - window_base()) / mem::kPageSize;
 		if (pages == 0 || pages > most || hint % mem::kPageSize != 0 ||
 		    (fixed && !range_ok(d, hint, pages))) {
 			return KAOS_INVALID;
@@ -1152,7 +1164,7 @@ template <VmPlatform P> class Vm
 	static uint32_t map_locked(DomainSlot& d, Pinned& target, uint64_t first, uint64_t pages,
 	                           uint64_t hint, bool fixed, uint8_t prot, uint64_t& va, bool& prefill)
 	{
-		constexpr uint64_t base = crucible::layout::USER_BASE;
+		const uint64_t base = window_base();
 		const uint64_t len = pages * mem::kPageSize;
 		const SpaceGuard g(&d.space_lock, obj::kRankSpace);
 		if (object::life_of(d) != object::Life::live) {

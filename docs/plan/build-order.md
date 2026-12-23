@@ -211,7 +211,7 @@ ticked.
 | [ ] | P2.s5 | S5 clone: host model with the two-domain and shrink additions | M | M6.done | HLD-02 §7.1; LLD-02.4 §8.2 M-1 to M-4 |
 | [ ] | P2.clone | `mem_clone_cow` | M | P2.s5, M9.streams | LLD-02.4 |
 | [ ] | P2.spikes | S6, S8, S9 host legs | M | M9.done, M10.done | HLD-02 §7.1 |
-| [ ] | P2.libsys | libsys-host: servers run on the host | L | P2.llds.tools, P2.llds.load, M8.done, M6.done, M7.done, M10.done, M11.done | LLD-12.2 |
+| [x] | P2.libsys | libsys-host: servers run on the host | L | P2.llds.tools, P2.llds.load, M8.done, M6.done, M7.done, M10.done, M11.done | LLD-12.2 |
 | [ ] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds.start, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
 | [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.m1, P2.toolchain | HLD-04 |
 | [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
@@ -403,7 +403,10 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-106 | open | P2.llvm | Patch 0005 (LLVM Support without `fork`) is compiled for KaOS; no build of it exists yet | P5.port |
 | D-107 | open | P2.llds.libroot | What libroot needs of LLD-06.2 (LLD-10.1 §5.3): `walk`'s four results, node info, `APPEND`'s offset, exports that may be redeemed many times | P2.llds.storage |
 | D-108 | open | P2.llds.libroot | The crash report's LLD: no fault forwarding, slot 12 `debug`, exit code `KAOS_EXIT_SIGNALED + n` (LLD-10.2) | P2.llds.start |
-| D-109 | open | P2.llds.libroot | `doorbell CREATE`'s manager handle with `GRANT`: ABI, kernel, golden file, a test that passes a pipe's read end on (LLD-10.4 §3.3) | P2.libsys |
+| D-109 | closed | P2.llds.libroot | `doorbell CREATE`'s manager handle with `GRANT`: ABI, kernel, golden file, a test that passes a pipe's read end on (LLD-10.4 §3.3) | P2.libsys |
 | D-110 | open | P2.llds.libroot | Stop and continue, `SIGTTIN` and `SIGTTOU`; FreeBSD `sh` without `longjmp` from its handler and with `SETPGROUP` (LLD-10.2 §4.4, §4.8, LLD-10.3) | P2.shell |
 | D-111 | open | P2.llds.libroot | Writable private file mappings by `CLONE_COW` in place of a copy (LLD-10.1 §4.6) | P2.clone |
 | D-112 | open | P2.llds.libroot | Patch 0009, Scudo for KaOS; libc++'s localization on LLVM libc (LLD-10.1 §4.1, Q-LLD-10.1.2) | P2.toolchain |
+| D-113 | open | P2.libsys | The fake programs `fake_block`, `fake_console` and `fake_display`, and `kaos_host_io.h` with the hold on the clock (LLD-12.2 §4.9): their protocols have no LLD yet | P2.drivers |
+| D-114 | open | P2.libsys | `@startup` stubs: the program named in the startup block (LLD-12.2 §4.2); `tools/host-run` starts `init`, with arguments and a console (§5.3) | P2.init |
+| D-115 | open | P2.libsys | libroot's POSIX functions under other names on the host, by one forced header, and `check-host-symbols` over libroot (LLD-12.2 §4.6) | P2.libroot |

@@ -47,6 +47,7 @@ struct Config {
 	std::string dtb_file;             // non-empty: boot on this blob instead of the writer's
 	std::uint64_t dtb_boot_hart = 0;  // the boot hart's id in dtb_file
 	std::size_t record_capacity = 1u << 20;
+	int ram_fd = -1; // the RAM's backing, bank after bank; -1: private memory (LLD-12.2 §4.1)
 
 	bool has(Feature f) const { return features >> unsigned(f) & 1; }
 	std::uint64_t hartid(std::uint32_t core) const { return 0x100 + core; } // core != hart

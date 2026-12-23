@@ -224,7 +224,7 @@ struct Builder {
 
 } // namespace
 
-std::string build(std::string_view manifest, const std::string& root, Built& out)
+std::string build(std::string_view manifest, const std::string& root, Built& out, UserRange user)
 {
 	Builder b{.root = root, .out = out, .writer = {}, .corrupt = {}};
 	u32 number = 0;
@@ -243,7 +243,7 @@ std::string build(std::string_view manifest, const std::string& root, Built& out
 	if (std::string e = b.writer.write(out.canonical, out.image); !e.empty()) {
 		return e;
 	}
-	if (const std::string e = verify(out.image); !e.empty()) {
+	if (const std::string e = verify(out.image, user); !e.empty()) {
 		return "the image does not verify: " + e;
 	}
 	for (const u64 at : b.corrupt) {

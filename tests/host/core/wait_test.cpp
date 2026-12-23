@@ -425,8 +425,8 @@ KAOS_HOST_TEST(wait, bells, MachineBuilder::qemu_virt().cores(1))
 	CHECK(b.status == KAOS_OK && b.r1 != b.r2 && r.held(p) == held + 2);
 	const Answer im = r.run(p, user_call(KAOS_SYS_CAP_INFO, b.r1));
 	const Answer ir = r.run(p, user_call(KAOS_SYS_CAP_INFO, b.r2));
-	CHECK(im.r1 == KAOS_KIND_DOORBELL &&
-	      im.r2 == (uint32_t{KAOS_RIGHT_MANAGE} | KAOS_RIGHT_INSPECT | KAOS_RIGHT_DESTROY));
+	CHECK(im.r1 == KAOS_KIND_DOORBELL && im.r2 == (uint32_t{KAOS_RIGHT_MANAGE} | KAOS_RIGHT_GRANT |
+	                                               KAOS_RIGHT_INSPECT | KAOS_RIGHT_DESTROY));
 	CHECK(ir.r1 == KAOS_KIND_DOORBELL && ir.r2 == (uint32_t{KAOS_RIGHT_SIGNAL} | KAOS_RIGHT_GRANT));
 	is(ring(b.r1), KAOS_NO_RIGHTS, "a ring by the manager");
 	is(ring(s), KAOS_BAD_HANDLE, "a ring of a signal");
@@ -505,6 +505,33 @@ KAOS_HOST_TEST(wait, last_ringer, MachineBuilder::qemu_virt().cores(1))
 	CHECK(r.run(p, ring(c.r2)).status == KAOS_REVOKED);
 	CHECK(r.run(p, gather(late, 8, 1)).status == KAOS_OK && e->cookie == 7 && e->bits == 0 &&
 	      e->flags == KAOS_WAIT_EVENT_DEAD);
+	CHECK(r.all_back());
+}
+
+// The manager's handle is sent on, as a pipe's read end is (LLD-10.4 §3.3): the domain that gets it
+// is told of the ringers' end, and the one that made the bell may go without it.
+KAOS_HOST_TEST(wait, manager_sent, MachineBuilder::qemu_virt().cores(1))
+{
+	WaitRig r(m);
+	Party &p = r.thread(), &peer = r.thread();
+	const uint64_t s = r.signal(p), e_h = r.endpoint(p), w = r.set(peer);
+	const uint64_t to = r.give(peer, r.slot(p, e_h).header, KAOS_RIGHT_CALL);
+	const Answer b = r.run(p, bell(s, 1));
+	CHECK(r.run(peer, call(to, 1)).status == kWaiting);
+	const Answer got = r.run(p, recv(e_h));
+	p.page[0] = b.r1;
+	CHECK_MSG(r.run(p, reply(got.r4, 0, kaos_meta(1, 1))).status == KAOS_OK,
+	          "a manager's handle cannot be sent");
+	const uint64_t theirs = peer.page[0];
+	(void)r.run(p, close(b.r1)); // the sent one may have moved
+	CHECK(r.run(peer, ring(theirs)).status == KAOS_NO_RIGHTS);
+	CHECK(r.run(peer, watch(w, theirs, KAOS_WS_PEER_GONE, 5)).status == KAOS_OK);
+	CHECK(r.run(peer, gather(w)).status == kWaiting);
+	CHECK(r.run(p, ring(b.r2)).status == KAOS_OK && peer.busy);
+	CHECK(r.run(p, close(b.r2)).status == KAOS_OK);
+	const kaos_wait_event* e = r.events[peer.d];
+	CHECK_MSG(!peer.busy && peer.last.r1 == 1 && e->cookie == 5 && e->bits == KAOS_WS_PEER_GONE,
+	          "the new manager was not told that the ringers have gone");
 	CHECK(r.all_back());
 }
 

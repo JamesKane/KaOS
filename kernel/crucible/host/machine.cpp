@@ -88,6 +88,7 @@ HostMachine::HostMachine(Config c)
 	if (cfg_.cores == 0 || cfg_.cores > 64) {
 		throw std::runtime_error("Crucible-Host: 1 to 64 cores");
 	}
+	off_t at = 0; // in ram_fd
 	for (const Bank& b : cfg_.ram) {
 		const std::size_t len = b.bytes + 2 * kGuard;
 		void* p = mmap(nullptr, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
@@ -95,7 +96,13 @@ HostMachine::HostMachine(Config c)
 			throw std::runtime_error("Crucible-Host: mmap of RAM failed");
 		}
 		auto* host = static_cast<std::byte*>(p) + kGuard;
-		if (mprotect(host, b.bytes, PROT_READ | PROT_WRITE) != 0) {
+		if (cfg_.ram_fd >= 0) {
+			if (mmap(host, b.bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, cfg_.ram_fd,
+			         at) == MAP_FAILED) {
+				throw std::runtime_error("Crucible-Host: mmap of the RAM file failed");
+			}
+			at += off_t(b.bytes);
+		} else if (mprotect(host, b.bytes, PROT_READ | PROT_WRITE) != 0) {
 			throw std::runtime_error("Crucible-Host: mprotect failed");
 		}
 		banks_.push_back({b.base, b.bytes, host, len});
@@ -257,7 +264,7 @@ bool HostMachine::deliverable(std::uint32_t c) const
 		}
 	}
 	const std::uint64_t late = faults_.late_timers ? 1 : 0;
-	if (k.timer_compare != ~0ull && k.timer_compare + late <= clock_.ticks()) {
+	if (k.timer_compare != ~0ull && k.timer_compare + late <= time_now()) {
 		return true;
 	}
 	return intc_.deliverable(c) || (c == 0 && faults_.spurious_interrupt_line);
@@ -308,9 +315,9 @@ void HostMachine::deliver(std::uint32_t c)
 			d = {Cause::ipi, std::uint32_t(ipi->kind)};
 			k.ipis.erase(ipi);
 			rec_.add(c, Kind::ipi_take, d.source);
-		} else if (k.timer_compare != ~0ull && k.timer_compare + late <= clock_.ticks()) {
+		} else if (k.timer_compare != ~0ull && k.timer_compare + late <= time_now()) {
 			d = {Cause::timer, 0};
-			rec_.add(c, Kind::timer_fire, k.timer_compare, clock_.ticks());
+			rec_.add(c, Kind::timer_fire, k.timer_compare, time_now());
 			k.timer_compare = ~0ull; // delivered once; the kernel arms the next
 		}
 		rec_.add(c, Kind::deliver, std::uint64_t(d.cause), d.source);
@@ -444,9 +451,48 @@ void HostMachine::after_delivery(std::uint32_t c)
 			fail(fmt("lost wakeup: core %u idled with %u runnable thread(s)", c, n));
 		}
 	}
+	if (port_) {
+		return;
+	}
 	for (std::string& s : check_tlb()) {
 		fail(std::move(s));
 	}
+}
+
+// A program's turn on the core (LLD-12.2 §4.3).
+void HostMachine::port_step(std::uint32_t c, rv64::Frame& f)
+{
+	const std::optional<UserPort::Trap> t = port_->run(c, f);
+	if (!t) {
+		return;
+	}
+	f.scause = t->scause;
+	f.stval = t->stval;
+	f.flags = t->scause == SCAUSE_ECALL_U ? FLAG_SYSCALL : 0;
+	kernel_entry(c, [&] { enter_(c, rv64::decode(t->scause, t->stval, f.pc), f); });
+}
+
+void HostMachine::run_core(std::uint32_t c, const std::function<bool()>& stop)
+{
+	t_current = this;
+	current_ = c;
+	in_delivery_ = true;
+	try {
+		while (!stop()) {
+			if (deliverable(c)) {
+				deliver(c);
+			} else if (cores_[c].user != nullptr) {
+				port_step(c, *cores_[c].user);
+			} else {
+				port_->idle(c);
+			}
+		}
+	} catch (const Halted&) {
+		cores_[c].in_kernel = false;
+	}
+	in_delivery_ = false;
+	t_current = nullptr;
+	current_ = ~0u;
 }
 
 void HostMachine::on_core(std::uint32_t core, const std::function<void()>& f)
@@ -728,10 +774,31 @@ void HostMachine::switch_space(PhysAddr root, std::uint16_t asid)
 	k.root = root;
 	k.asid = asid;
 	rec_.add(current_, Kind::satp_write, root, asid);
+	if (port_) {
+		port_->space(root, asid);
+	}
+}
+
+void HostMachine::sfence(std::optional<std::uint16_t> asid, const VirtAddr* va, std::uint32_t n)
+{
+	if (port_) { // without the machine's lock: it waits for the program's process
+		port_->flush(asid, va, n);
+		return;
+	}
+	if (n == 0) {
+		sfence(asid, std::nullopt);
+	}
+	for (std::uint32_t i = 0; i < n; i++) {
+		sfence(asid, va[i]);
+	}
 }
 
 void HostMachine::sfence(std::optional<std::uint16_t> asid, std::optional<VirtAddr> va)
 {
+	if (port_) {
+		port_->flush(asid, va ? &*va : nullptr, va ? 1 : 0);
+		return;
+	}
 	const Guard g(*this);
 	cores_.at(current_).tlb.flush(asid, va);
 	rec_.add(current_, va || asid ? Kind::sfence : Kind::sfence_all, asid.value_or(0xFFFF),
@@ -752,6 +819,9 @@ void HostMachine::send_ipi(std::uint64_t mask, Ipi kind)
 			continue;
 		}
 		cores_[c].ipis.push_back({kind, steps_ + faults_.ipi_delay_steps});
+		if (port_) {
+			port_->kick(c);
+		}
 	}
 }
 
@@ -855,6 +925,9 @@ bool HostMachine::start_core(std::uint32_t core, CoreEntry entry)
 
 void HostMachine::note_frame_free(std::uint64_t pfn)
 {
+	if (port_) {
+		return;
+	}
 	const Guard g(*this);
 	const std::byte* page = phys(pfn << 12, 4096);
 	std::erase_if(bound_, [&](const auto& b) { // a thread ended: its script with it
@@ -866,6 +939,9 @@ void HostMachine::note_frame_free(std::uint64_t pfn)
 
 void HostMachine::note_frame_alloc(std::uint64_t pfn)
 {
+	if (port_) {
+		return;
+	}
 	const Guard g(*this);
 	freed_.erase(pfn);
 	rec_.add(current_, Kind::frame_alloc, pfn);
@@ -910,7 +986,14 @@ std::optional<PhysAddr> HostMachine::translate(std::uint32_t core, VirtAddr va, 
 	HostCore& k = cores_.at(core);
 	std::uint64_t pte;
 	PhysAddr pa;
-	if (const TlbEntry* e = k.tlb.lookup(k.asid, va)) {
+	if (port_) {
+		const Walk w = walk_tables(k.root, va);
+		if (!w.ok) {
+			return std::nullopt;
+		}
+		pte = w.pte;
+		pa = w.pa;
+	} else if (const TlbEntry* e = k.tlb.lookup(k.asid, va)) {
 		pte = e->pte;
 		pa = pte_pa(e->pte) | (va - e->page);
 	} else {
@@ -937,7 +1020,7 @@ void HostMachine::resume_user(std::uint32_t core)
 {
 	const Guard g(*this);
 	HostCore& k = cores_.at(core);
-	if (!cfg_.tlb_prefetch || k.root == 0) {
+	if (port_ || !cfg_.tlb_prefetch || k.root == 0) {
 		return;
 	}
 	const std::uint64_t seq = rec_.mark();
@@ -954,6 +1037,9 @@ void HostMachine::resume_user(std::uint32_t core, rv64::Frame& f)
 	const Guard g(*this);
 	resume_user(core);
 	cores_.at(core).user = &f;
+	if (port_) {
+		return;
+	}
 	if (bound_.contains(&f)) { // else its first resume, as its frame was not freed since
 		return;
 	}

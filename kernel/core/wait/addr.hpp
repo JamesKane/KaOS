@@ -105,34 +105,22 @@ template <AddrPlatform P, class S = sched::Scheduler<P>, class M = vm::Vm<P>> cl
 	static uint32_t wait(ThreadSlot& t, DomainSlot& d, uint64_t va, uint32_t expected,
 	                     uint64_t deadline)
 	{
+		if constexpr (kForeign) {
+			if (P::foreign_word(d, va, nullptr)) {
+				uint32_t early = 0;
+				if (!P::foreign_word(d, va, &early)) {
+					return KAOS_BAD_ADDRESS;
+				}
+				return queue(t, foreign_key(d, va), expected, deadline, [&] {
+					uint32_t now = ~expected; // gone since: the thread looks again
+					return P::foreign_word(d, va, &now) ? now : ~expected;
+				});
+			}
+		}
 		return M::at_word(d, va, [&](const auto& w) -> uint32_t {
-			if (w.word == nullptr) {
-				return kAbsent;
-			}
-			const Key key = key_of(w, va);
-			const uint32_t n = bucket_of(key);
-			WaitBucket& b = P::wait_buckets().at[n];
-			const uint32_t early = kFlaws.compare_unlocked ? read(w.word) : 0;
-			const Guard g(&b.lock, obj::kRankObject);
-			if ((kFlaws.compare_unlocked ? early : read(w.word)) != expected || deadline == 1) {
-				return KAOS_WOULD_BLOCK;
-			}
-			if (deadline > 1 && deadline <= P::now_ns()) {
-				return KAOS_TIMED_OUT;
-			}
-			const Idx me = Threads::index_of(t.header);
-			t.wait_cookie = key.word;
-			t.wait_key2 = key.gen;
-			b.last = (b.last | 0xFFFF) + 1 | n;
-			W::store(&t.wait_result, b.last, Order::relaxed);
-			t.queue_next = kNull;
-			t.queue_prev = b.tail;
-			(b.tail != kNull ? thread_at(b.tail).queue_next : b.head) = me;
-			b.tail = me;
-			b.count++;
-			S::wait_join(t, sched::queue_ref(sched::kQueueAddress, n), 0,
-			             sched::WaitKind::Restartable, deadline == 0 ? time::kNever : deadline);
-			return kWaits;
+			return w.word == nullptr
+			           ? kAbsent
+					   : queue(t, key_of(w, va), expected, deadline, [&] { return read(w.word); });
 		});
 	}
 
@@ -140,11 +128,20 @@ template <AddrPlatform P, class S = sched::Scheduler<P>, class M = vm::Vm<P>> cl
 	static uint32_t wake(DomainSlot& d, uint64_t va, uint64_t count, Scan& at)
 	{
 		Key key{};
-		if (const uint32_t s = M::at_word(d, va,
-		                                  [&](const auto& w) -> uint32_t {
-			                                  key = key_of(w, va);
-			                                  return KAOS_OK;
-		                                  });
+		bool foreign = false;
+		if constexpr (kForeign) {
+			foreign = P::foreign_word(d, va, nullptr);
+			if (uint32_t any = 0; foreign && !P::foreign_word(d, va, &any)) {
+				return KAOS_BAD_ADDRESS;
+			}
+			key = foreign ? foreign_key(d, va) : key;
+		}
+		if (const uint32_t s = foreign ? uint32_t{KAOS_OK}
+		                               : M::at_word(d, va,
+		                                            [&](const auto& w) -> uint32_t {
+			                                            key = key_of(w, va);
+			                                            return KAOS_OK;
+		                                            });
 		    s != KAOS_OK) {
 			return s;
 		}
@@ -221,6 +218,47 @@ template <AddrPlatform P, class S = sched::Scheduler<P>, class M = vm::Vm<P>> cl
 	};
 	static ThreadSlot& thread_at(Idx i) { return Threads::thread_at(i); }
 	static uint32_t read(const uint32_t* w) { return W::load32(w, Order::relaxed); }
+
+	// libsys-host alone (LLD-12.2 §4.5): a word of the program's that the kernel has not mapped.
+	// foreign_word(d, va, nullptr) says whether `va` is outside the kernel's mappings; with
+	// somewhere to put it, it reads the word, and is false if nothing is there.
+	static constexpr bool kForeign = requires(DomainSlot& d, uint32_t* p) {
+		{ P::foreign_word(d, uint64_t{}, p) } -> std::same_as<bool>;
+	};
+	static Key foreign_key(const DomainSlot& d, uint64_t va)
+	{
+		return {va, d.header.koid | uint64_t{1} << 63}; // no memory has such a generation
+	}
+
+	// The compare and the place in the queue, under the bucket's lock.
+	template <class Read>
+	static uint32_t queue(ThreadSlot& t, const Key& key, uint32_t expected, uint64_t deadline,
+	                      Read&& now)
+	{
+		const uint32_t n = bucket_of(key);
+		WaitBucket& b = P::wait_buckets().at[n];
+		const uint32_t early = kFlaws.compare_unlocked ? now() : 0;
+		const Guard g(&b.lock, obj::kRankObject);
+		if ((kFlaws.compare_unlocked ? early : now()) != expected || deadline == 1) {
+			return KAOS_WOULD_BLOCK;
+		}
+		if (deadline > 1 && deadline <= P::now_ns()) {
+			return KAOS_TIMED_OUT;
+		}
+		const Idx me = Threads::index_of(t.header);
+		t.wait_cookie = key.word;
+		t.wait_key2 = key.gen;
+		b.last = (b.last | 0xFFFF) + 1 | n;
+		W::store(&t.wait_result, b.last, Order::relaxed);
+		t.queue_next = kNull;
+		t.queue_prev = b.tail;
+		(b.tail != kNull ? thread_at(b.tail).queue_next : b.head) = me;
+		b.tail = me;
+		b.count++;
+		S::wait_join(t, sched::queue_ref(sched::kQueueAddress, n), 0, sched::WaitKind::Restartable,
+		             deadline == 0 ? time::kNever : deadline);
+		return kWaits;
+	}
 
 	template <class At> static Key key_of(const At& w, uint64_t va)
 	{

@@ -69,6 +69,7 @@ struct Watch {
 	static u64 now_ns() { return now() * (1'000'000'000 / g_support->timebase_hz); }
 };
 
+#if defined(__riscv) // the host has no device to load from (LLD-12.2 §4.9)
 inline u32 load(u64 va)
 {
 	const u32 v = *reinterpret_cast<const volatile u32*>(va);
@@ -81,6 +82,7 @@ inline void store(u64 va, u32 v)
 	*reinterpret_cast<volatile u32*>(va) = v;
 	asm volatile("fence o, iorw" : : : "memory");
 }
+#endif
 // This domain's frames once the reclaim thread has given back what it is going to: the same count
 // for 20 ms.
 inline u64 settled()

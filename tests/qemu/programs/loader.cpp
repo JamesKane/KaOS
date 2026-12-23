@@ -128,7 +128,8 @@ const char* Loader::load_into(u32 index, Child& c)
 	const char* why = "the slice cannot be mapped";
 	if (const u64 file = map(slice.r1, 0, pages, KAOS_PROT_READ); file != 0) {
 		bootfs::LoadPlan plan;
-		const auto s = bootfs::load_plan({reinterpret_cast<const u8*>(file), e.size}, plan);
+		const auto s = bootfs::load_plan({reinterpret_cast<const u8*>(file), e.size}, plan,
+		                                 {g_support->user_va_min, g_support->user_va_end});
 		c.entry = plan.entry;
 		why = s != bootfs::ElfError::Ok ? bootfs::error_name(s)
 		                                : map_segments(c.domain, slice.r1, file, plan);

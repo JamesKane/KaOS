@@ -40,6 +40,7 @@ struct BellFlaws {
 	bool post_before_gone = false; // posted first, remembered after
 	bool ring_any = false;         // a ring raises whatever signal is in the slot now
 	bool manager_rings = false;    // the maker's handle counts as a ringer
+	bool manager_kept = false;     // the maker's handle cannot be sent
 };
 template <class W> consteval BellFlaws bell_flaws_of()
 {
@@ -56,6 +57,9 @@ template <class W> consteval BellFlaws bell_flaws_of()
 #ifdef KAOS_BELL_FLAW_MANAGER_RINGS
 		f.manager_rings = true;
 #endif
+#ifdef KAOS_BELL_FLAW_MANAGER_KEPT
+		f.manager_kept = true;
+#endif
 		return f;
 	}
 }
@@ -71,7 +75,9 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Doorbell
 	using Pinned = typename Kernel::Pinned;
 
 	static constexpr uint32_t kManager =
-	    uint32_t{KAOS_RIGHT_MANAGE} | KAOS_RIGHT_INSPECT | KAOS_RIGHT_DESTROY;
+	    uint32_t{KAOS_RIGHT_MANAGE} |
+	    (bell_flaws_of<W>().manager_kept ? 0 : uint32_t{KAOS_RIGHT_GRANT}) | KAOS_RIGHT_INSPECT |
+	    KAOS_RIGHT_DESTROY;
 	static constexpr uint32_t kRinger = uint32_t{KAOS_RIGHT_SIGNAL} | KAOS_RIGHT_GRANT;
 
 	static void init()

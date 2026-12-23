@@ -42,6 +42,11 @@ struct LoadPlan {
 	Segment segments[kMaxSegments]{};
 };
 
-ElfError load_plan(Bytes file, LoadPlan& out);
+// Where segments may go: the user half of either mode, unless the loader's own window is another
+// (the support page's user_va_min and user_va_end).
+struct UserRange {
+	u64 base = kUserBase, end = kUserTop;
+};
+ElfError load_plan(Bytes file, LoadPlan& out, UserRange user = {});
 
 } // namespace kaos::bootfs

@@ -224,6 +224,7 @@ void arguments()
 	const auto h = [](Kind k) { return g_h[k].good; };
 	static u64 buffer[8];
 	const u64 buf = ptr(buffer), me = g_start->thread, dom = g_start->domain;
+	const u64 own = g_start->msg_page; // memory the kernel mapped, on the host too
 	const struct {
 		kaos_sysret r;
 		u64 want;
@@ -299,13 +300,13 @@ void arguments()
 		 "its own"},
 	    {call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_REGS_SET, h(Thread), kNoPage), KAOS_BAD_ADDRESS,
 		 "DEBUG.REGS_SET", "from nowhere"},
-	    {call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_MEM_READ, dom, buf + 4, buf, 1), KAOS_INVALID,
+	    {call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_MEM_READ, dom, own + 4, buf, 1), KAOS_INVALID,
 		 "DEBUG.MEM_READ", "an odd address"},
-	    {call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_MEM_READ, dom, buf, kNoPage, 1), KAOS_BAD_ADDRESS,
+	    {call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_MEM_READ, dom, own, kNoPage, 1), KAOS_BAD_ADDRESS,
 		 "DEBUG.MEM_READ", "to nowhere"},
-	    {call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_MEM_WRITE, dom, buf, kNoPage, 1), KAOS_BAD_ADDRESS,
+	    {call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_MEM_WRITE, dom, own, kNoPage, 1), KAOS_BAD_ADDRESS,
 		 "DEBUG.MEM_WRITE", "from nowhere"},
-	    {call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_MEM_WRITE, dom, buf, buf, 0), KAOS_INVALID,
+	    {call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_MEM_WRITE, dom, own, buf, 0), KAOS_INVALID,
 		 "DEBUG.MEM_WRITE", "no words"},
 	    {op(KAOS_LEASE_OP_WINDOW, h(Lease), 0x1000'1000, 0, 3), KAOS_INVALID, "LEASE.WINDOW",
 		 "of no pages"},

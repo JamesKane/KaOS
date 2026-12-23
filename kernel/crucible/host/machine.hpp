@@ -107,6 +107,29 @@ struct HostCore {
 	rv64::Frame* user = nullptr; // the frame last resumed, while its thread runs
 };
 
+// ---- LLD-12.2 §4.1: programs in place of scripts. Every call is from the core's own thread. ----
+class UserPort
+{
+  public:
+	struct Trap {
+		std::uint64_t scause, stval;
+	};
+	UserPort() = default;
+	UserPort(const UserPort&) = delete;
+	UserPort& operator=(const UserPort&) = delete;
+	virtual ~UserPort() = default;
+	// Runs the thread of `f` until it traps, with its registers in `f`; nullopt: an event for the
+	// core came first, and the thread has stopped.
+	virtual std::optional<Trap> run(std::uint32_t core, rv64::Frame& f) = 0;
+	// wfi: returns when there may be an event.
+	virtual void idle(std::uint32_t core) = 0;
+	virtual void kick(std::uint32_t core) = 0; // from any thread
+	virtual void space(PhysAddr root, std::uint16_t asid) = 0;
+	// sfence.vma, for `n` pages, or for all addresses if n is 0. No asid: every space.
+	virtual void flush(std::optional<std::uint16_t> asid, const VirtAddr* va, std::uint32_t n) = 0;
+	virtual std::uint64_t ticks() const = 0;
+};
+
 class HostMachine
 {
   public:
@@ -155,6 +178,22 @@ class HostMachine
 	// Mode::threaded: each started core on its own host thread, until `done` (called by every
 	// core's thread) or `limit` steps on one core. False: a core reached the limit or panicked.
 	bool run_threaded(const std::function<bool()>& done, std::uint64_t limit = 10'000'000);
+	// With a port, before the first resume: the TLB model, the scripts and the virtual clock are
+	// off, and the walks for user copies read the tables themselves.
+	void set_user_port(UserPort* p) { port_ = p; }
+	// Mode::threaded with a port: the calling thread is `core` until `stop`.
+	void run_core(std::uint32_t core, const std::function<bool()>& stop);
+	bool event_due(std::uint32_t core) const { return deliverable(core); }
+	std::uint64_t timer_of(std::uint32_t core) const // ~0: disarmed
+	{
+		const Guard g(*this);
+		return cores_.at(core).timer_compare;
+	}
+	// The leaf for `va` below `root`, by the tables alone.
+	Walk walk_tables(PhysAddr root, VirtAddr va) const
+	{
+		return walk(reader(), cfg_.paging, root, va);
+	}
 	// Runs `f` as kernel code on `core` (it must have started): what a test does to act as the
 	// core between deliveries, until the core's own code exists.
 	void on_core(std::uint32_t core, const std::function<void()>& f);
@@ -202,11 +241,12 @@ class HostMachine
 	std::uint64_t time_now() const
 	{
 		const Guard g(*this);
-		return clock_.ticks();
+		return port_ ? port_->ticks() : clock_.ticks();
 	}
 	void timer_arm(std::uint64_t ticks);
 	void switch_space(PhysAddr root, std::uint16_t asid);
 	void sfence(std::optional<std::uint16_t> asid, std::optional<VirtAddr> va); // sfence.vma
+	void sfence(std::optional<std::uint16_t> asid, const VirtAddr* va, std::uint32_t n);
 	void send_ipi(std::uint64_t core_mask, Ipi kind);
 	void line_mask(std::uint32_t line);
 	void line_unmask(std::uint32_t line);
@@ -269,6 +309,7 @@ class HostMachine
 	bool user_ready(std::uint32_t core) const;  // a user thread with something to do
 	void deliver(std::uint32_t core);
 	void user_step(std::uint32_t core);
+	void port_step(std::uint32_t core, rv64::Frame& f);
 	void kernel_entry(std::uint32_t core, const std::function<void()>& f);
 	std::optional<VirtAddr> user_copy(std::byte* k, VirtAddr u, std::uint64_t n, bool to_user);
 	void after_delivery(std::uint32_t core);
@@ -289,6 +330,7 @@ class HostMachine
 	std::unique_ptr<kaos::boot::BootFacts> facts_;
 	mutable std::recursive_mutex mu_;
 	Upcall upcall_;
+	UserPort* port_ = nullptr;
 	EnterFn enter_;
 	WakeFn wake_;
 	struct Script {

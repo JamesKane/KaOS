@@ -74,9 +74,7 @@ void yield()
 }
 u64 now()
 {
-	u64 t = 0;
-	__asm__ volatile("rdtime %0" : "=r"(t));
-	return t;
+	return kaos_rdtime();
 }
 
 u32 core_of(kaos_handle_t thread)

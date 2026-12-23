@@ -47,8 +47,7 @@ void fill(kaos_handle_t child)
 		const kaos_handle_t s = made(call(KAOS_SYS_SIGNAL_CREATE), "a signal");
 		if (i < kDoorbells) {
 			const kaos_sysret b = call(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_CREATE, s, 1);
-			(void)made(b,
-			           "a doorbell"); // its manager's handle cannot be given: this domain keeps it
+			(void)made(b, "a doorbell"); // this domain keeps the manager's handle
 			hand(child, b.r2);
 		}
 		hand(child, s);

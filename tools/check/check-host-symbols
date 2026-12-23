@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-host-symbols (LLD-12.2 §4.6): KaOS code that runs in a host program takes from the host only
+# memory and string functions, malloc, mathematics, formatting to memory and the C++ runtime. A
+# host lock, thread, file or clock in it would be outside the KaOS kernel's knowledge.
+#
+#   check-host-symbols --nm <nm> [--allow <name>]... <object or archive>...
+import argparse
+import re
+import subprocess
+import sys
+
+ALLOWED = re.compile(
+    r"""^(
+    # libsys-host's own, and what the linker and the sanitizers bring
+    kaos_\w+ | _GLOBAL_OFFSET_TABLE_ | __(asan|ubsan|tsan|sanitizer|lsan|llvm_profile|llvm_covmap)_\w+
+    | __dso_handle | _start | __gcc_personality_v0 | __(start|stop)_asan_globals | __stack_chk_fail | _Unwind_\w+ | __ehdr_start | __executable_start | etext
+    # memory and strings
+    | mem(cpy|move|set|cmp|chr|rchr|mem) | bcmp | str(n?len|n?cpy|n?cmp|chr|rchr|str|n?cat|n?dup|spn|cspn|pbrk|tok_r)
+    | __(mem|str)\w+_chk | malloc | calloc | realloc | free | aligned_alloc | posix_memalign | qsort | abort
+    # mathematics and numbers
+    | (sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|exp|exp2|expm1|log|log2|log10|log1p|pow|sqrt|cbrt
+       |hypot|floor|ceil|round|l?lround|l?lrint|rint|nearbyint|trunc|fmod|remainder|fma|ldexp|frexp|modf
+       |copysign|fabs)[fl]?
+    | strto(d|f|ld|l|ul|ll|ull|imax|umax) | __udivti3 | __umodti3 | __divti3 | __modti3
+    | v?snprintf
+    # the C++ runtime and library, without what is refused below
+    | __cxa_\w+ | __gxx_personality_v0 | _Z(n|d)[wal]\w+ | _ZT[VISv]\w+ | _ZN?K?St\w+ | _ZN?K?10__cxxabiv1\w+
+    )$""", re.VERBOSE)
+# In libc++: its locks and threads, files, streams and clocks.
+REFUSED = re.compile(
+    r"NK?St3__1\d+(thread|(\w*_)?mutex|\w*condition_variable\w*|this_thread|call_once|\w*_clock|basic_\w*stream"
+    r"|\w*filebuf|random_device|\w*semaphore|barrier|latch|(promise|future)\b)|St3__14(cout|cerr|clog)|St3__13cin"
+    r"|St3__14__fs|__libcpp_atomic_wait|__cxx_atomic_")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--nm", required=True)
+    p.add_argument("--allow", action="append", default=[])
+    p.add_argument("files", nargs="+")
+    a = p.parse_args()
+    r = subprocess.run([a.nm, "--format=posix", *a.files], capture_output=True, text=True)
+    if r.returncode != 0:
+        print(f"check-host-symbols: {r.stderr.strip()}", file=sys.stderr)
+        return 1
+    defined, wanted, where = set(), {}, a.files[0]
+    for line in r.stdout.splitlines():
+        if line.endswith(":"):
+            where = line[:-1]
+            continue
+        f = line.split()
+        if len(f) < 2:
+            continue
+        if f[1] in "Uwv":
+            wanted.setdefault(f[0], where)
+        elif f[1].isupper() or f[1] == "u":
+            defined.add(f[0])
+    bad = sorted(s for s in wanted if s not in defined and s not in a.allow
+                 and (not ALLOWED.match(s) or REFUSED.search(s)))
+    for s in bad:
+        print(f"{wanted[s]}: takes {s} from the host")
+    if bad or not wanted:
+        print(f"check-host-symbols: {len(bad)} symbol(s) that KaOS code may not have")
+        return 1
+    print(f"check-host-symbols: {len(a.files)} files take {len(set(wanted) - defined)} symbols, all allowed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

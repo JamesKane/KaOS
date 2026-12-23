@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# libsys-host's programs and tests (LLD-12.2 §5.2):
+#   kaos_host_program(<name> SOURCES <src...> [LIBS <lib...>] [DEFINES <def...>])
+#     programs/<name>, which a SysHost starts, and stubs/<name>, which stands for it in an image
+#   kaos_add_h3(<exe> SOURCES <src...> PROGRAMS <program...> [LIBS <lib...>] [DEFINES <def...>])
+#     a ktest executable over SysHost, one CTest test a suite, labelled h3
+#   kaos_h3_control(<exe> <name> <suite> <case> <regex>)
+#     the case, with KAOS_H3_FLAW=<name> set, must fail and say so
+include_guard(GLOBAL)
+
+set(KAOS_HOST_PROGRAMS ${CMAKE_BINARY_DIR}/programs)
+set(KAOS_HOST_STUBS ${CMAKE_BINARY_DIR}/stubs)
+file(MAKE_DIRECTORY ${KAOS_HOST_PROGRAMS} ${KAOS_HOST_STUBS})
+set(KAOS_SYSHOST_WINDOW 0x200000000000)
+# The sanitizers' runtimes are shared objects, so that an address tells KaOS code from theirs (§4.6).
+set(KAOS_HOST_PROGRAM_LINK "")
+if(KAOS_HOST_SANITIZE)
+  execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-runtime-dir
+    OUTPUT_VARIABLE rtdir OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+  set(KAOS_HOST_PROGRAM_LINK -shared-libsan -Wl,-rpath,${rtdir})
+  if(KAOS_HOST_SANITIZE MATCHES "thread")
+    set(KAOS_SYSHOST_WINDOW 0x10000000000)
+  endif()
+endif()
+
+function(kaos_host_program name)
+  cmake_parse_arguments(P "" "" "SOURCES;LIBS;DEFINES" ${ARGN})
+  add_executable(prog_${name} ${P_SOURCES})
+  target_link_libraries(prog_${name} PRIVATE kaos_syshost_program ${P_LIBS})
+  target_link_options(prog_${name} PRIVATE ${KAOS_HOST_PROGRAM_LINK})
+  target_compile_definitions(prog_${name} PRIVATE ${P_DEFINES})
+  target_compile_options(prog_${name} PRIVATE -falign-functions=16) # the ABI wants an even pc
+  set_target_properties(prog_${name} PROPERTIES OUTPUT_NAME ${name}
+    RUNTIME_OUTPUT_DIRECTORY ${KAOS_HOST_PROGRAMS})
+  add_custom_command(OUTPUT ${KAOS_HOST_STUBS}/${name}
+    COMMAND ${Python3_EXECUTABLE} ${KAOS_SRC}/tools/mkhoststub ${name} ${KAOS_SYSHOST_WINDOW}
+            ${KAOS_HOST_STUBS}/${name}
+    DEPENDS ${KAOS_SRC}/tools/mkhoststub VERBATIM)
+  add_custom_target(stub_${name} DEPENDS ${KAOS_HOST_STUBS}/${name})
+  add_dependencies(prog_${name} stub_${name})
+  set_property(GLOBAL APPEND PROPERTY KAOS_HOST_PROGRAM_LIST prog_${name})
+endfunction()
+
+function(kaos_add_h3 exe)
+  cmake_parse_arguments(H "" "" "SOURCES;PROGRAMS;LIBS;DEFINES" ${ARGN})
+  kaos_add_ktest(${exe} SOURCES ${H_SOURCES} LIBS kaos_syshost ${H_LIBS} LABELS h3)
+  target_compile_definitions(${exe} PRIVATE ${H_DEFINES})
+  foreach(p IN LISTS H_PROGRAMS)
+    add_dependencies(${exe} prog_${p})
+  endforeach()
+endfunction()
+
+function(kaos_h3_control exe name suite case regex)
+  add_test(NAME ${exe}.control-${name} COMMAND $<TARGET_FILE:${exe}> --suite ${suite} --case ${case})
+  set_tests_properties(${exe}.control-${name} PROPERTIES LABELS "ktest;h3"
+    ENVIRONMENT "KAOS_H3_FLAW=${name}" PASS_REGULAR_EXPRESSION "${regex}")
+endfunction()

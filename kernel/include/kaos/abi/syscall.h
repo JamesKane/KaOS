@@ -67,6 +67,21 @@ static inline struct kaos_sysret kaos_syscall_short(uint64_t num, uint64_t a0, u
 	return r;
 }
 
+/* The clock, in the support page's timebase. */
+static inline uint64_t kaos_rdtime(void)
+{
+	uint64_t t = 0;
+	__asm__ volatile("rdtime %0" : "=r"(t));
+	return t;
+}
+
+static inline uint64_t kaos_thread_pointer(void)
+{
+	uint64_t tp = 0;
+	__asm__ volatile("mv %0, tp" : "=r"(tp));
+	return tp;
+}
+
 #endif /* RV64 */
 
 #endif /* KAOS_ABI_SYSCALL_H */

@@ -655,6 +655,7 @@ foreach(c "raise-to-all;KAOS_WAIT_FLAW_RAISE_TO_ALL;raises;one raise was taken t
           "initial-unseen;KAOS_WAIT_FLAW_INITIAL_UNSEEN;watches;bits from before the watch were not shown"
           "gone-unkept;KAOS_BELL_FLAW_GONE_UNKEPT;last_ringer;a late watcher was not told that the ringers have gone"
           "manager-rings;KAOS_BELL_FLAW_MANAGER_RINGS;last_ringer;the last ringer went and nobody was told"
+          "manager-kept;KAOS_BELL_FLAW_MANAGER_KEPT;manager_sent;a manager's handle cannot be sent"
           "ring-any;KAOS_BELL_FLAW_RING_ANY;bells;a bell rang another signal")
   list(POP_FRONT c name def case regex)
   add_executable(wait_test_flaw_${name} ${S}/tests/host/core/wait_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
@@ -753,3 +754,6 @@ foreach(c "recolour;KAOS_RB_FLAW_NO_RECOLOUR;rbtree;reference;reference FAIL .*d
   add_test(NAME sched_test.control-${name} COMMAND $<TARGET_FILE:sched_test_flaw_${name}> --suite ${suite} --case ${case})
   set_tests_properties(sched_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
+
+# ---- P2.libsys: tier H3 (LLD-12.2) ----
+include(${CMAKE_CURRENT_LIST_DIR}/h3.cmake)

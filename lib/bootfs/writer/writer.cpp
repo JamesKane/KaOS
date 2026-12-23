@@ -199,7 +199,7 @@ std::string Writer::write(std::string_view canonical, std::vector<u8>& image) co
 	return "";
 }
 
-std::string verify(Bytes image)
+std::string verify(Bytes image, UserRange user)
 {
 	Bootfs b;
 	u32 where = 0;
@@ -223,7 +223,7 @@ std::string verify(Bytes image)
 		clean = clean && zeros(e.data_offset + e.size, round_up_page(e.data_offset + e.size));
 		LoadPlan plan;
 		if ((e.flags & KAOS_BOOTFS_INIT) != 0) {
-			if (const ElfError r = load_plan(b.data(i), plan); r != ElfError::Ok) {
+			if (const ElfError r = load_plan(b.data(i), plan, user); r != ElfError::Ok) {
 				return name + " cannot be the first program: " + error_name(r);
 			}
 		}

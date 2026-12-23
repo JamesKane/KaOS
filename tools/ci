@@ -9,7 +9,7 @@
 #   h1      host unit tests, the checker's own tests               qemu, host-asan, host-tsan
 #   h2      model checking at the short bounds; the full depth     qemu, host-asan, host-tsan
 #           searches (model-full) only with --release-candidate, on the qemu tree
-#   h3      the libsys-host integration tests: none yet (M6)
+#   h3      the libsys-host integration tests                      qemu, host-asan, host-tsan
 #   h4      the fuzz targets' short runs (nightly: the long ones)  qemu, host-asan
 #   qemu    the QEMU tests and their controls (nightly: qemu-long) qemu
 #   board   the board tier: none yet
@@ -57,7 +57,7 @@ STAGES = [
     # tree only: the sanitizers check memory use, which the short tier already exercises.
     Stage("h2", TREES, "^model-short$", "^model-short$", rc="^(model-short|model-full)$",
           rc_trees=("qemu",)),
-    Stage("h3", (), "", ""),
+    Stage("h3", TREES, "^h3$", "^h3$"),
     Stage("h4", ("qemu", "host-asan"), "^fuzz$", "^(fuzz|fuzz-full)$"),
     Stage("qemu", ("qemu",), "^(qemu|qemu-control)$", "^(qemu|qemu-control|qemu-long)$"),
     Stage("board", (), "", ""),
@@ -66,7 +66,7 @@ STAGES = [
 SIDE_LABELS = {"ktest"}
 # Every label some stage runs, nightly or per change.
 STAGE_LABELS = {"check", "h1", "check-unit", "model-short", "model-full", "fuzz", "fuzz-full",
-                "qemu", "qemu-control", "qemu-long"}
+                "h3", "qemu", "qemu-control", "qemu-long"}
 
 
 def tests_of(tree: Path):

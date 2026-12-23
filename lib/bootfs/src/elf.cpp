@@ -43,7 +43,7 @@ constexpr u32 kWrite = 2;
 constexpr u16 kRiscv = 243;
 constexpr u32 kMaxHeaders = 32;
 
-ElfError segment_of(const Phdr& p, u64 file_size, Segment& s)
+ElfError segment_of(const Phdr& p, u64 file_size, UserRange user, Segment& s)
 {
 	const bool write = (p.flags & kWrite) != 0;
 	const bool exec = (p.flags & kExec) != 0;
@@ -52,7 +52,7 @@ ElfError segment_of(const Phdr& p, u64 file_size, Segment& s)
 	}
 	if (p.offset % kPage != p.vaddr % kPage || p.offset > file_size ||
 	    p.filesz > file_size - p.offset || p.filesz > p.memsz || (!write && p.filesz != p.memsz) ||
-	    p.vaddr < kUserBase || p.vaddr >= kUserTop || p.memsz > kUserTop - p.vaddr) {
+	    p.vaddr < user.base || p.vaddr >= user.end || p.memsz > user.end - p.vaddr) {
 		return ElfError::BadSegment;
 	}
 	s = {.va = p.vaddr,
@@ -91,7 +91,7 @@ const char* error_name(ElfError e)
 	return "?";
 }
 
-ElfError load_plan(Bytes file, LoadPlan& out)
+ElfError load_plan(Bytes file, LoadPlan& out, UserRange user)
 {
 	Ehdr h{};
 	if (file.size() < sizeof h) {
@@ -132,7 +132,7 @@ ElfError load_plan(Bytes file, LoadPlan& out)
 			return ElfError::TooMany;
 		}
 		Segment& s = plan.segments[plan.count];
-		if (const ElfError e = segment_of(p, file.size(), s); e != ElfError::Ok) {
+		if (const ElfError e = segment_of(p, file.size(), user, s); e != ElfError::Ok) {
 			return e;
 		}
 		if (s.va / kPage * kPage < end) {

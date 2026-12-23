@@ -6,6 +6,7 @@
 #pragma once
 
 #include <kaos/bootfs/bootfs.hpp>
+#include <kaos/bootfs/elf.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,11 +46,13 @@ struct Built {
 	std::vector<std::string> sources; // for the dependency file
 	std::string canonical;
 };
-std::string build(std::string_view manifest, const std::string& root, Built& out);
+// `user`: where its init may be loaded.
+std::string build(std::string_view manifest, const std::string& root, Built& out,
+                  UserRange user = {});
 
 // Reads the image as the kernel and init do, then checks what only the builder promises: every
 // digest, and zeros in every gap.
-std::string verify(Bytes image);
+std::string verify(Bytes image, UserRange user = {});
 
 std::string read_file(const std::string& path, std::vector<u8>& out);
 
