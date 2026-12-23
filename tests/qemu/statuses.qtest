@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What every call refuses (LLD-02.1 §8, Ath-D14): a handle of another kind, one whose object has
+# ended, one without the right; and arguments that no call takes.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/statuses.manifest
+cmdline   kaos.test.only=init
+timeout   30
+expect    ^statuses: calls=[0-9]+ cases=[0-9]+ selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL

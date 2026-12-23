@@ -370,6 +370,10 @@ kaos_add_check(check-abi-doc
   COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-abi-doc --cxx ${CMAKE_CXX_COMPILER}
   CONTROL ${Python3_EXECUTABLE} ${S}/tools/check/check-abi-doc --cxx ${CMAKE_CXX_COMPILER} --control
   CONTROL_REASON "FAIL in the headers, not in the document: KAOS_SYS_IPC_CALL = 16")
+kaos_add_check(check-call-statuses
+  COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-call-statuses
+  CONTROL ${Python3_EXECUTABLE} ${S}/tools/check/check-call-statuses --control
+  CONTROL_REASON "VM_MAP has no line")
 
 kaos_add_ktest(abi_test SOURCES ${S}/tests/host/abi/abi_test.cpp LIBS kaos_abi LABELS h1)
 

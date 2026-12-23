@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-call-statuses (Ath-D14; LLD-02.1 §5.3, §8): tests/abi/call-statuses.txt, which tools/qemu-run
+# holds each status of the debug kernel to, accounts for the whole ABI (tests/abi/abi1.golden). Each
+# call, or each operation of one that has them, has one line: the statuses it may return, OK among
+# them, or the row of docs/plan/build-order.md that it `waits` for, which exists and is not done.
+#
+#   check-call-statuses [--control]
+# --control leaves a call out of the table, which must fail. Exit 0 pass, 1 fail.
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def main():
+    consts = [w[1] for w in map(str.split, (ROOT / "tests/abi/abi1.golden").read_text().splitlines())
+              if len(w) == 3 and w[0] == "const"]
+    calls = [c.removeprefix("KAOS_SYS_") for c in consts if c.startswith("KAOS_SYS_")]
+    wanted = set()
+    for c in calls:
+        prefix = f"KAOS_{c.removesuffix('_CTL')}_OP_"
+        wanted |= {f"{c}.{o.removeprefix(prefix)}" for o in consts if o.startswith(prefix)} or {c}
+    plan = (ROOT / "docs/plan/build-order.md").read_text()
+    rows = {name: done == "x" for done, name in re.findall(r"^\| \[([ x])\] \| ([\w.]+) \|", plan, re.M)}
+    table = (ROOT / "tests/abi/call-statuses.txt").read_text()
+    if "--control" in sys.argv[1:]:
+        table = re.sub(r"^VM_MAP .*\n", "", table, flags=re.M)
+    errors, seen, built = [], set(), 0
+    for n, line in enumerate(table.splitlines(), 1):
+        w = line.split("#")[0].split()
+        if not w:
+            continue
+        if w[0] not in wanted:
+            errors.append(f"{n}: the ABI has no {w[0]}")
+        if w[0] in seen:
+            errors.append(f"{n}: {w[0]} has two lines")
+        seen.add(w[0])
+        if w[1:2] == ["waits"]:
+            if len(w) != 3 or w[2] not in rows:
+                errors.append(f"{n}: {w[0]} waits for no row of the build order")
+            elif rows[w[2]]:
+                errors.append(f"{n}: {w[0]} waits for {w[2]}, which is done")
+        elif w[1:] != ["never"]:
+            built += 1
+            errors += [f"{n}: {w[0]}: no status {s}" for s in w[1:] if f"KAOS_{s}" not in consts]
+            if "OK" not in w[1:] or len(set(w)) != len(w):
+                errors.append(f"{n}: {w[0]}: no OK, or a status twice")
+    errors += [f"{c} has no line" for c in sorted(wanted - seen)]
+    for e in errors:
+        print(f"FAIL call-statuses.txt: {e}")
+    if not errors:
+        print(f"check-call-statuses: pass ({built} built, {len(seen) - built} not)")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# What every call refuses.
+file system/init         files/statuses  exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init

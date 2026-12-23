@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Every status each call may return (Ath-D14; LLD-02.1 §5.3, §8). The debug kernel prints each
 # (call, op, status) at its first return, and tools/qemu-run fails a test that shows one not
-# listed here. A call or operation without a line is not built: UNSUPPORTED only. thread_exit
-# returns nothing.
+# listed here. A call or operation that is not built says which row of docs/plan/build-order.md it
+# `waits` for, and returns UNSUPPORTED only. check-call-statuses holds this file to the ABI: each
+# call and operation has one line. thread_exit returns nothing.
 CAP_CLOSE        OK BAD_HANDLE REVOKED NO_RIGHTS INVALID
 CAP_ATTENUATE    OK BAD_HANDLE REVOKED NO_RIGHTS INVALID
 CAP_COPY         OK BAD_HANDLE REVOKED NO_RIGHTS INVALID NO_MEMORY LIMIT
@@ -71,3 +72,27 @@ DEBUG.REGS_GET   OK BAD_HANDLE REVOKED NO_RIGHTS INVALID BAD_ADDRESS BUSY NOT_ST
 DEBUG.REGS_SET   OK BAD_HANDLE REVOKED NO_RIGHTS INVALID BAD_ADDRESS NOT_STOPPED
 DEBUG.MEM_READ   OK BAD_HANDLE REVOKED NO_RIGHTS INVALID BAD_ADDRESS WOULD_BLOCK
 DEBUG.MEM_WRITE  OK BAD_HANDLE REVOKED NO_RIGHTS INVALID BAD_ADDRESS WOULD_BLOCK NO_MEMORY
+
+THREAD_EXIT      never
+LEASE.DIVIDE             waits P2.hw
+LEASE.PART_OFFER         waits P2.hw
+LEASE.PART_CLAIM         waits P2.hw
+LEASE.MSI                waits P2.hw
+LEASE.LINE_MASK          waits P2.hw
+LEASE.LINE_MODERATE      waits P2.hw
+LEASE.UNCONFINED         waits P2.hw
+LEASE.STOP_BEGIN         waits P2.hw
+LEASE.STOP_PROVED        waits P2.hw
+SUPPLY.CREATE            waits P2.hw
+SUPPLY.BIND              waits P2.hw
+SUPPLY.END               waits P2.hw
+SUPPLY.DONE              waits P2.hw
+MEM.SCAN                 waits P2.memops
+MEM.DISCARD              waits P2.memops
+MEM.CLONE_COW            waits P2.clone
+SIGNAL_CTL.ADVANCE       waits P2.timelines
+SIGNAL_CTL.POISON        waits P2.timelines
+BADGE_REVOKE             waits P2.revoke
+DEBUG.INTERPOSE          waits P2.stop
+SCHED.CORE_INFO          waits P4.k3
+LEASE.SLICE              waits P4.exit

@@ -268,7 +268,7 @@ def load_statuses(golden=ROOT / "tests/abi/abi1.golden", table=ROOT / "tests/abi
     out = {}
     for n, line in enumerate(table.read_text().splitlines(), 1):
         w = line.split("#")[0].split()
-        if not w:
+        if not w or w[1] in ("waits", "never"):
             continue
         call, _, op = w[0].partition(".")
         try:

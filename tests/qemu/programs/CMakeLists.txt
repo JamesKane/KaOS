@@ -19,7 +19,7 @@ target_include_directories(p1_lib PUBLIC ${KAOS_SRC}/kernel/include ${KAOS_SRC}/
 add_library(p1_rt STATIC p1.cpp loader.cpp)
 target_link_libraries(p1_rt PUBLIC p1_lib)
 
-foreach(program IN ITEMS init spawn child tlbstress ipc ipcpeer pager pagepeer storm stormer waits addr addrpeer ring ringpeer stuck lease trips trippeer deaths deathspeer tree treepeer debug debugpeer budgets traps virtio virtiopeer demo demopeer)
+foreach(program IN ITEMS init spawn child tlbstress ipc ipcpeer pager pagepeer storm stormer waits addr addrpeer ring ringpeer stuck lease trips trippeer deaths deathspeer tree treepeer debug debugpeer budgets traps virtio virtiopeer demo demopeer statuses)
   add_executable(${program} start.S ${program}.cpp)
   target_link_libraries(${program} PRIVATE p1_rt)
   target_link_options(${program} PRIVATE -Wl,--no-undefined -Wl,-z,separate-code -Wl,-z,norelro)
