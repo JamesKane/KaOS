@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-10 — POSIX Subset and the Toolchain Port
 
-> **Status:** Accepted (2026-12-21); `/var/log` added 2026-12-22. **Implements:** G-6, C-3, C-5, KD-3, KD-12, KD-13,
+> **Status:** Accepted (2026-12-21); `/var/log` added, and §4.4 to
+> §4.6 follow LLD-10.2 to 10.4, since 2026-12-22. **Implements:** G-6, C-3, C-5, KD-3, KD-12, KD-13,
 > KD-17, KD-18. **Depends on:** [01-architecture](../01-architecture.md),
 > [HLD-02](02-kernel.md), [HLD-03](03-system-services.md), [HLD-06](06-storage.md),
 > [HLD-11](11-api-and-kits.md). **Answers:** architecture Q-3.
@@ -125,7 +126,8 @@ at spawn**; later moves are not shared. This departure is listed (§8 HLD-10-D5)
    start block. Descriptors with `FD_CLOEXEC` are not passed.
 3. Start the child's main thread. The child's libroot rebuilds its table from the image.
 
-A **pid** is a libroot number mapping to a `Domain` handle the parent holds. `waitpid` waits
+A **pid** is the domain's koid, for which the parent holds a `Domain` handle ([LLD-10.3](../lld/10.3-spawn.md)).
+Children end with their parent, unless started with `SETSID` through `init`'s domain factory. `waitpid` waits
 on the domain through a `Wait_Set` (Athanor 03 §5: a domain's bit 0 means it has ended) and
 reads the exit code with `domain_info`. `getppid` returns the pid the parent passed in the
 start block, or 1. A child's own children are invisible to its parent, as POSIX requires.
@@ -135,35 +137,37 @@ Process groups exist only in libroot, for the shell's job control (§4.8).
 
 There is no kernel signal. libroot provides POSIX signal semantics for the subset in §4.1:
 
-- **Each team has a signal thread**, created lazily at the first `sigaction` or when a child
-  is spawned. It waits on a **control endpoint** (badged per sender) and on the team's
-  `Wait_Set` of children.
-- **`kill(pid, sig)`** sends a call to the target team's control endpoint. Only holders of a
-  messenger for it can (the parent holds one for each child; the terminal for its foreground
-  group). There is no system-wide `kill`.
+- **Each team has a control signal**, a kernel `Signal` whose sticky bits are its pending set, and a
+  **signal thread**, created at the first `sigaction` or when a child is spawned, that waits on it and on
+  the team's children ([LLD-10.2](../lld/10.2-signals.md)).
+- **`kill(pid, sig)`** raises a bit of the target's control signal. Only the parent holds a handle for
+  it. The terminal signals the shell, which passes the signal to its foreground group. There is no
+  system-wide `kill`.
 - **Delivery.** Default actions (terminate, ignore) are taken by the signal thread directly:
-  termination calls `domain_kill` on its own domain with code `128 + sig`. A handler is run
+  termination calls `domain_kill` on its own domain with the code 2³² + `sig`, which cannot be
+  mistaken for an exit status. For a child without a signal thread the parent does it. A handler is run
   **on the signal thread**, not by interrupting another thread, for `SIGINT`, `SIGTERM`,
-  `SIGCHLD`, `SIGWINCH`, `SIGPIPE`. This differs from POSIX's "some thread is interrupted";
+  `SIGCHLD`, `SIGWINCH`. This differs from POSIX's "some thread is interrupted";
   the programs in §5.2 install handlers that set a flag or write to a self-pipe, which are
-  correct either way. `EINTR` is never returned.
+  correct either way. `EINTR` is returned only by calls that wait for events: `sigsuspend`, `poll`,
+  `waitpid`, `nanosleep`, a terminal's `read` (LLD-10.2 §4.6).
 - **Synchronous signals.** A fault (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`) is a kernel fault
-  call to the team's fault endpoint (Athanor 01 §6), which libroot binds to its signal thread.
-  If a handler is installed, the signal thread writes the handler's frame into the faulting
-  thread's registers (fault reply "resume at a new pc", Athanor 01 §6) so the handler **runs
-  on the faulting thread** with a `ucontext`, as Clang's `CrashRecoveryContext` expects;
-  otherwise it passes the fault on to the `debug_server`.
-- `SIGPIPE`: a `write` to a pipe whose reader has gone (`PEER_GONE`) returns `EPIPE` and
-  raises `SIGPIPE` to the signal thread.
+  call to the team's fault endpoint (Athanor 01 §6). While a handler for one is installed, libroot binds
+  that endpoint to a second helper thread, the **fault thread**, which answers "resume at a new pc"
+  so that the handler **runs on the faulting thread** with a `ucontext`, as Clang's
+  `CrashRecoveryContext` expects. A fault without a handler goes to the `debug_server`.
+- `SIGPIPE`: a `write` to a pipe whose reader has gone (`PEER_GONE`) raises `SIGPIPE` in the writing
+  thread and returns `EPIPE`.
 - `sigprocmask` / `pthread_sigmask` mask delivery to the signal thread's handler dispatch;
   masked signals are held pending, one bit each.
 
 ### 4.6 Pipes, ptys and `poll`
 
-A **pipe** is a ring (Athanor 02) between two descriptors with a doorbell each way, in two
-sealed `Memory` objects, so it works across teams after spawn. Its capacity is 64 KiB.
-End-of-file is `PEER_GONE` with the ring empty. A **pty** is a pair of rings to the terminal
-plus an endpoint for `tc*` control. `poll` and `select` build a `Wait_Set` over the
+A **pipe** is a queue in one shared `Memory` with a doorbell each way, for any number of writers and
+readers in any teams; one that is killed half way does not stop the others
+([LLD-10.4](../lld/10.4-pipes-and-ptys.md)). Its capacity is 64 KiB.
+End-of-file is `PEER_GONE` with the queue empty. A **pty** is a pair of pipes to the terminal, a page
+with its attributes, and an endpoint for `tc*` control. `poll` and `select` build a `Wait_Set` over the
 descriptors' signals, check readiness first (no lost wakeup, Athanor 03 §5), then wait.
 Files are always ready.
 
@@ -319,8 +323,8 @@ memory-bound: boards with 8 GB are assumed.
 | LLD | Must settle |
 |---|---|
 | LLD-10.1 The KaOS OS layer of libroot | Every §4.1 function's mapping, errno values, the fd table and open-file record layout |
-| LLD-10.2 Signal emulation | Control-endpoint protocol, fault-to-handler frame layout for RV64 (`ucontext_t`), masks, pending set |
-| LLD-10.3 Spawn and the start block | Start block layout (args, env, fd table image, namespace, pid), with HLD-03's launch protocol |
+| LLD-10.2 Signal emulation | The control signal, fault-to-handler frame layout for RV64 (`ucontext_t`), masks, pending set |
+| LLD-10.3 Spawn | `posix_spawn`, children, `waitpid`, process groups. The start block is LLD-03.1's |
 | LLD-10.4 Pipes and ptys | Ring formats, EOF and `EPIPE`, pty control messages and `termios` subset |
 | LLD-10.5 The Clang/LLD port | The patch series, driver paths, crt contents, `runtime_loader` interface for TLS and `dl_iterate_phdr` |
 

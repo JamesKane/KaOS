@@ -2,7 +2,7 @@
 # HLD-03 — Processes, Security and System Services
 
 > **Status:** Accepted (2026-12-21); paths follow HLD-10-D7, launch and
-> loading follow LLD-03.1 and LLD-03.3 since 2026-12-22. **Implements:** G-1, G-3, G-4, KD-1, KD-7, KD-8,
+> loading follow LLD-03.1 and LLD-03.3, faults LLD-10.2, since 2026-12-22. **Implements:** G-1, G-3, G-4, KD-1, KD-7, KD-8,
 > KD-12, KD-13, KD-16. **Depends on:** [00-charter](../00-charter.md),
 > [01-architecture](../01-architecture.md) §3, §4, §8, [HLD-02](02-kernel.md).
 > **Used by:** HLD-04 to HLD-11.
@@ -171,14 +171,15 @@ whose address is passed in `a0` to the first thread ([LLD-03.1](../lld/03.1-star
 
 | Slot | Capability | Present |
 |---|---|---|
-| 0 | The team's own `Domain`, with the rights its launcher chose (never `KILL` on itself by default) | Always |
+| 0 | The team's own `Domain`, with `MANAGE`, `INSPECT` and `KILL` (to end itself at once); never `GRANT` | Always |
 | 1 | A `BMessenger` capability to the registrar (a badge naming this team) | Always |
 | 2 | The loader (a badge) | Always |
 | 3 | `syslog_daemon` (a badge) | Always |
 | 4 | The team's namespace (§4.4.2), as a `vfs` session badge | Always |
 | 5 | A service-lookup badge on the registrar (§4.6) | Always |
 | 6–11 | Its first `Thread` and `Sched_Context`; its executable (text, image, file); the boot image for boot services | LLD-03.1 §3.3 |
-| 12–15 | Reserved | — |
+| 12 | `debug_server` (the badge its faults are bound to) | Always |
+| 13–15 | Reserved | — |
 | 16 … | Capabilities the manifest asked for and policy granted; capabilities the parent passed explicitly (`posix_spawn` file actions, a pipe, a terminal) | As granted |
 
 The startup block also carries `argv`, `envp`, the team's signature and launch flags,
@@ -479,10 +480,10 @@ bound by the launcher (`fault_bind`), with the badge value naming the team.
 
 1. A thread faults. The kernel calls `debug_server` with the 8-word fault record and
    parks the thread.
-2. If the team has its own handler registered (a POSIX `SIGSEGV` handler, a language
-   runtime), `debug_server` forwards the fault to the team's **fault looper** first
-   ([HLD-10](10-posix-and-toolchain.md) owns signals) and returns that reply's verdict.
-3. Otherwise `debug_server` writes a **crash report** (registers with `REGS_GET`, the
+2. A team with its own handler (a POSIX `SIGSEGV` handler, a language runtime) has bound its faults to
+   itself. What it does not handle it gives back: it binds `debug_server` again and lets the thread
+   fault once more ([LLD-10.2](../lld/10.2-signals.md) §4.5). `debug_server` forwards nothing to teams.
+3. `debug_server` writes a **crash report** (registers with `REGS_GET`, the
    stack and code around `pc` with `MEM_READ`, the loaded images from the team's
    runtime_loader table, the roster entry) to
    `/home/config/settings/debug/crash_reports/`, and shows the BeOS alert: "*Team
@@ -490,7 +491,7 @@ bound by the launcher (`fault_bind`), with the badge value naming the team.
 4. **Debug** launches the debugger and hands it `DEBUG` and `INSPECT` handles for the
    team (Athanor 10 §1). Until the interposer is built (Athanor `debug_interpose`), the
    debugger asks `debug_server` to forward the team's faults to it.
-5. **OK** replies "end the domain".
+5. **OK** replies "end the domain", with the exit code of the fault's signal.
 
 Programs ask for a debugger with `debug_thread()` / `debugger()` as in BeOS; it becomes
 a fault of kind "breakpoint" with the message in the record.
@@ -549,7 +550,7 @@ Refines Athanor 00 §7.
 | The domain factory call on `init` | registrar, shells, `posix_spawn` |
 | The loader service protocol (image → text `Memory`) | runtime_loader, `dlopen`, `load_add_on` |
 | Registrar protocols: roster, launch, lookup, MIME, clipboard, file panel, policy, shutdown | `BRoster`, `BMimeType`, `BClipboard`, `BFilePanel`, every server |
-| The fault record forwarding protocol of `debug_server` | libroot's signal support, debuggers |
+| The forwarding of a team's faults by `debug_server` to a debugger | Debuggers |
 | `syslog_daemon`'s record protocol | libroot |
 
 | This HLD uses | From |
@@ -598,7 +599,7 @@ built, efficiency hints (§4.7) are how background work reaches them.
 | Registrar protocols | Message codes and fields for roster, launch, lookup, MIME, clipboard, policy, shutdown, force quit (request and withdrawal) |
 | Policy store and manifest | Manifest schema, policy file format, the BLAKE3-256 hash of an executable, the consent dialog's flow |
 | Priority mapping | Final numbers, the real-time budget defaults, the core-class hints |
-| Crash report | File format, the fault forwarding protocol to a team's own handler |
+| Crash report | File format; the exit code of a team ended for a fault (`KAOS_EXIT_SIGNALED + n`, LLD-10.2 §2.2) |
 
 ## 10. Open questions
 

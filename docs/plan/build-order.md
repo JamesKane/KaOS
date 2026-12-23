@@ -196,7 +196,7 @@ ticked.
 | [ ] | P2.llds.messaging | LLDs Accepted: the HLD-04 set but the transport; the C++ ABI (11.1) | L | P0.exit | Charter §6, HLD-04, HLD-11 |
 | [ ] | P2.llds.transport | LLD Accepted: the libbe transport, with spike M-1's results | M | P2.m1 | HLD-04 §4.12 |
 | [ ] | P2.llds.storage | LLDs Accepted: the HLD-06 set, 12.5 | L | P0.exit | Charter §6, HLD-06 |
-| [ ] | P2.llds.libroot | LLDs Accepted: libroot (10.1 to 10.4) | L | P0.exit | Charter §6, HLD-10 |
+| [x] | P2.llds.libroot | LLDs Accepted: libroot (10.1 to 10.4) | L | P0.exit | Charter §6, HLD-10 |
 | [ ] | P2.m1 | Spike M-1 on the RV2: the libbe transport's measurement plan | M | P2.k1, M8.done | HLD-04 |
 | [x] | P2.llvm | Clang and LLD for `riscv64-unknown-kaos`: the patch series but LLVM libc's part, `tools/llvm-kaos` and its cache | M | P2.llds.tools | HLD-10, LLD-10.5 §4.1, §4.2 |
 | [ ] | P2.toolchain | The sysroot, stages 0–1: crt, LLVM libc's patch, the `sysroot` and `system` sub-builds, `lib/elf`, `runtime_loader` | L | P2.llvm, P2.llds.load, P2.llds.libroot | HLD-10, HLD-12, LLD-10.5 |
@@ -401,3 +401,9 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-104 | open | P2.llds.load | Measure the launch time and BLAKE3 on the RV2 (Q-LLD-03.1.2, Q-LLD-03.3.3, Q-LLD-03.3.5) | P2.serial |
 | D-105 | open | P2.llvm | Patches 0006 and 0007 (compiler-rt, libc++) are compiled for KaOS and tested with the sysroot; 0007 has only been preprocessed, 0006 not run | P2.toolchain |
 | D-106 | open | P2.llvm | Patch 0005 (LLVM Support without `fork`) is compiled for KaOS; no build of it exists yet | P5.port |
+| D-107 | open | P2.llds.libroot | What libroot needs of LLD-06.2 (LLD-10.1 §5.3): `walk`'s four results, node info, `APPEND`'s offset, exports that may be redeemed many times | P2.llds.storage |
+| D-108 | open | P2.llds.libroot | The crash report's LLD: no fault forwarding, slot 12 `debug`, exit code `KAOS_EXIT_SIGNALED + n` (LLD-10.2) | P2.llds.start |
+| D-109 | open | P2.llds.libroot | `doorbell CREATE`'s manager handle with `GRANT`: ABI, kernel, golden file, a test that passes a pipe's read end on (LLD-10.4 §3.3) | P2.libsys |
+| D-110 | open | P2.llds.libroot | Stop and continue, `SIGTTIN` and `SIGTTOU`; FreeBSD `sh` without `longjmp` from its handler and with `SETPGROUP` (LLD-10.2 §4.4, §4.8, LLD-10.3) | P2.shell |
+| D-111 | open | P2.llds.libroot | Writable private file mappings by `CLONE_COW` in place of a copy (LLD-10.1 §4.6) | P2.clone |
+| D-112 | open | P2.llds.libroot | Patch 0009, Scudo for KaOS; libc++'s localization on LLVM libc (LLD-10.1 §4.1, Q-LLD-10.1.2) | P2.toolchain |

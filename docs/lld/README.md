@@ -51,6 +51,10 @@ Written in batches; [the build order](../plan/build-order.md) has a row for each
 |---|---|---|---|
 | [03.1](03.1-startup-block.md) | The startup block, the startup capabilities, the launch sequence | P2.toolchain, P2.init | Accepted |
 | [03.3](03.3-loader-service.md) | The loader service: images, the text cache, what may become code | P2.toolchain, P2.init | Accepted |
+| [10.1](10.1-libroot-os-layer.md) | libroot's OS layer: origins of the functions, `errno`, descriptors, files, memory, threads | P2.toolchain, P2.libroot | Accepted |
+| [10.2](10.2-signals.md) | Signals: the control signal, the signal and fault threads, frames, `EINTR` | P2.libroot | Accepted |
+| [10.3](10.3-spawn.md) | `posix_spawn`, children, `waitpid`, process groups | P2.libroot | Accepted |
+| [10.4](10.4-pipes-and-ptys.md) | Pipes, terminals, `poll` | P2.libroot, P2.shell | Accepted |
 | [10.5](10.5-clang-lld-port.md) | The Clang and LLD port, the sysroot, `runtime_loader` | P2.toolchain | Accepted |
 | [12.2](12.2-libsys-host.md) | libsys-host: user-space programs on the host | P2.libsys | Accepted |
 
