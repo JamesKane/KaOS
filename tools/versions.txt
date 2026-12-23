@@ -13,3 +13,5 @@ opensbi-qemu-sha256 894e2aef99590fc07ec6c60ab00282b8bc5d5d5bb2a1d0c6ada0c52df242
 herd7-version       7.59
 genmc-version       0.20.0
 genmc-commit        fab5bba7d9efaf76990227c2f59d62c11c7ea2a3
+uboot-qemu-url      https://deb.debian.org/debian/pool/main/u/u-boot/u-boot-qemu_2023.01+dfsg-2+deb12u3_all.deb
+uboot-qemu-sha256   02a14f0876b76c0d7d7934e9b83a77515c5bdbad1e00af84c445bfeb1e6b8665

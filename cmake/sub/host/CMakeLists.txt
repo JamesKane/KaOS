@@ -940,5 +940,8 @@ endforeach()
 include(${CMAKE_CURRENT_LIST_DIR}/services.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/devices.cmake)
 
+# ---- P2.boardkit: the SD card, the boot script, the board harness ----
+include(${CMAKE_CURRENT_LIST_DIR}/boards.cmake)
+
 # ---- P2.libsys: tier H3 (LLD-12.2) ----
 include(${CMAKE_CURRENT_LIST_DIR}/h3.cmake)

@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# get-uboot (LLD-12.3 §8.1): a U-Boot for QEMU's `virt`, which the tests of the SD card's script run.
+# It is Debian's build, taken by the SHA-256 that tools/versions.txt pins, into
+# build/uboot/u-boot.bin. Like QEMU it is a program that we run, not a part of KaOS. The package's
+# scripts are not run; one file is read out of it.
+import hashlib
+import io
+import sys
+import tarfile
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MEMBER = "./usr/lib/u-boot/qemu-riscv64_smode/u-boot.bin"
+
+
+def ar_members(data):
+    """(name, bytes) of an `ar` archive, which a Debian package is."""
+    if data[:8] != b"!<arch>\n":
+        raise ValueError("not a Debian package")
+    at = 8
+    while at + 60 <= len(data):
+        name = data[at:at + 16].decode().strip().rstrip("/")
+        size = int(data[at + 48:at + 58])
+        yield name, data[at + 60:at + 60 + size]
+        at += 60 + size + size % 2
+
+
+def main():
+    pins = dict(line.split(None, 1) for line in (ROOT / "tools/versions.txt").read_text().splitlines()
+                if line.strip() and not line.startswith("#"))
+    want = pins["uboot-qemu-sha256"].strip()
+    to = ROOT / "build/uboot"
+    if (to / "sha256").is_file() and (to / "sha256").read_text().strip() == want:
+        print(f"{to / 'u-boot.bin'}: there already")
+        return 0
+    with urllib.request.urlopen(pins["uboot-qemu-url"].strip(), timeout=60) as r:
+        package = r.read()
+    got = hashlib.sha256(package).hexdigest()
+    if got != want:
+        print(f"get-uboot: the package's SHA-256 is {got}, want {want}", file=sys.stderr)
+        return 1
+    tar = next(d for n, d in ar_members(package) if n.startswith("data.tar"))
+    with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+        image = t.extractfile(MEMBER).read()
+    to.mkdir(parents=True, exist_ok=True)
+    (to / "u-boot.bin").write_bytes(image)
+    (to / "sha256").write_text(want + "\n")
+    print(f"{to / 'u-boot.bin'}: {len(image)} bytes")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# LLD-12.3 §8.1, `script.registers`: what boot.cmd writes to the RV2's watchdog and EMACs (§4.2), done by
+# a real U-Boot to plain memory. The words are in the order 0xB0, B4, B8, BC and C0, C4, C8, CC. The
+# second EMAC has its clock on and is in reset: an access would stall the hart, so nothing may touch it.
+configs   virt-plic-1
+kernel    debug
+bootfs    tests/qemu/manifests/init.manifest
+uboot     tests/qemu/boards/registers.toml tests/qemu/boards/registers.cmd
+forbid    syntax error
+timeout   30
+expect    ^stop:
+expect    ^860000b0: 0000baba 0000eb10 00000000 5a5a5a5a
+expect    ^860000c0: 5a5a5a5a 5a5a5a5a 00000001 5a5a5a5a
+expect    ^86002000: fffffffb
+expect    ^arm:
+expect    ^860000b0: 0000baba 0000eb10 00000003 00006400
+expect    ^860000c0: 00000000 5a5a5a5a 00000001 5a5a5a5a
+expect    ^86002010: 00000011
+expect    ^kick:
+expect    ^860000b0: 0000baba 0000eb10 00000000 00000000
+expect    ^860000c0: 00000000 00000000 00000001 00000000
+expect    ^mac0:
+expect    ^86010000: 77777777 00000000 77777777 00000000
+expect    ^86010100: 77777777 00000000 00000000 77777777
+expect    ^860101e0: 77777777 00000000 77777777 77777777
+expect    ^mac1:
+expect    ^86011000: 77777777 77777777 77777777 77777777
+expect    ^86011100: 77777777 77777777 77777777 77777777
+expect    ^860111e0: 77777777 77777777 77777777 77777777
+expect    ^registers: end
+control   no-mask   card no-mask because ^86002000: ffffffff
+control   no-clock  card no-clock because ^86011000: 77777777 00000000

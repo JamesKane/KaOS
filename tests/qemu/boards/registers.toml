@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# card-registers.qtest: the RV2's register lines, over plain memory of `virt`.
+name       = "virt"
+args       = ""
+
+[script]
+scratch    = "84201000"
+wdt        = "860000"
+wdt_clock  = "86002000"
+wdt_reset  = "86002010"
+mac0       = "86010"
+mac0_word  = "86002020"
+mac1       = "86011"
+mac1_word  = "86002030"

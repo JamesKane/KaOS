@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# LLD-12.3 §8.1, `boot.memory`: the script finds no memory in the firmware's tree. It says so, and
+# KaOS runs with the bank that the card's tree has.
+configs   virt-plic-4
+kernel    debug
+bootfs    tests/qemu/manifests/init.manifest
+cmdline   kaos.test.only=init
+uboot
+firmware-memory none
+forbid    syntax error
+timeout   60
+expect    ^KaOS: the firmware does not say how much memory there is$
+expect    ^Starting kernel
+expect    ^platform: sv39 ram 510 MiB cores 4/4
+expect    ^init: files=2 refused=0 credited=1 selftest=ok$
+forbid    ^PANIC

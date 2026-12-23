@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# LLD-12.3 §8.1, `boot.card` and `boot.card-args`: a card made by mkimage starts KaOS through a real
+# U-Boot. The memory is the firmware's, not the 512 MiB of the card's tree; board.env's kaos_args
+# reach the kernel, and its other names do nothing: kaos_kick is a name that the script runs.
+configs   virt-plic-4
+kernel    debug
+bootfs    tests/qemu/manifests/init.manifest
+cmdline   kaos.test.only=init
+uboot
+board-env kaos_args=kaos.maxcpus=2
+board-env kaos_kick=echo hijacked
+forbid    syntax error
+timeout   60
+expect    ^KaOS card rehearsal: board virt, virtio 0:1$
+expect    ^Starting kernel
+expect    ^platform: sv39 ram 2046 MiB cores 2/
+expect    ^init: files=2 refused=0 credited=1 selftest=ok$
+forbid    ^PANIC
+forbid    ^KaOS cannot start
+forbid    ^hijacked
+forbid    ram 510 MiB
+control   spoilt    card spoilt-kernel because ^KaOS cannot start: kaos/kernel is missing or damaged$
+control   any-name  card any-name because ^hijacked$
+control   no-copy   card no-copy because ram 510 MiB

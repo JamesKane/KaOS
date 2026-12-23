@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The Orange Pi RV2 (LLD-12.3 §2, §4.2; LLD-12.4 §3.2).
+name      = "opi-rv2"
+args      = "kaos.console=uart"
+limit_max = 255                 # seconds: the longest time of the K1's watchdog
+
+# What boot.cmd puts between at-signs: U-Boot's numbers, hexadecimal without 0x.
+[script]
+kernel     = "00200000"         # the start of RAM and text_offset: booti moves nothing
+tree       = "04000000"
+script     = "04100000"
+env        = "04200000"
+scratch    = "04201000"
+panic      = "07000000"
+bootfs     = "08000000"
+memory     = "/memory@0"
+memory2    = "/memory@100000000"
+pmic_wdt   = "PMIC_WDT"
+wdt        = "d40800"           # 0xD4080000, without its last two digits (K1-10 §10.2)
+wdt_clock  = "d4050200"         # WDTPCR
+wdt_reset  = "d4051020"         # APRR
+mac0       = "cac80"            # EMAC0, 0xCAC80000, without its last three digits (K1-06)
+mac0_word  = "d4282be4"
+mac1       = "cac81"
+mac1_word  = "d4282bec"

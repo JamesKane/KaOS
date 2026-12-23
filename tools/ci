@@ -138,6 +138,8 @@ def main():
 
     trees = sorted({t for s in STAGES if s.name in chosen for t in s.trees} | {"qemu"},
                    key=TREES.index)
+    if "qemu" in chosen and run(["tools/get-uboot"], a.plan) != 0:    # the card tests' (LLD-12.3 §8.1)
+        return 1
     if not a.no_build:
         for t in trees:
             if not (ROOT / "build" / t / "CMakeCache.txt").exists():

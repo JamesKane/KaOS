@@ -42,11 +42,12 @@ endfunction()
 function(kaos_add_qemu_test qtest)
   cmake_parse_arguments(Q "" "KERNEL_DIR;BOOTFS_DIR" "" ${ARGN})
   set(bootfs_args "")
+  set(card_args "")
   set(runner ${KAOS_QEMU_SRC_ROOT}/tools/qemu-run)
   get_filename_component(qtest "${qtest}" ABSOLUTE)
   get_filename_component(name "${qtest}" NAME_WE)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    ${qtest} ${KAOS_QEMU_SRC_ROOT}/tools/qemu-configs.toml ${runner})
+    ${qtest} ${KAOS_QEMU_SRC_ROOT}/tools/qemu-configs.toml ${runner} ${KAOS_QEMU_SRC_ROOT}/tools/kaos_card.py)
   execute_process(COMMAND ${Python3_EXECUTABLE} ${runner} --describe ${qtest}
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
   if(NOT rc EQUAL 0)
@@ -74,6 +75,8 @@ function(kaos_add_qemu_test qtest)
       list(APPEND controls ${value})
     elseif(kind STREQUAL "timeout")
       set(timeout ${value})
+    elseif(kind STREQUAL "uboot") # from a card (LLD-12.3 §8.1); U-Boot itself is tools/get-uboot's
+      set(card_args --mkimage ${KAOS_BUILD_ROOT}/host/mkimage)
     elseif(kind STREQUAL "bootfs")
       kaos_bootfs_image(${KAOS_QEMU_SRC_ROOT}/${value} ${Q_BOOTFS_DIR})
       set(bootfs_args --bootfs-dir ${Q_BOOTFS_DIR})
@@ -92,13 +95,14 @@ function(kaos_add_qemu_test qtest)
     set(test qemu.${name}.${config})
     add_test(NAME ${test}
       COMMAND ${Python3_EXECUTABLE} ${runner} --config ${config} --kernel-dir ${Q_KERNEL_DIR}
-              --qtest ${qtest} ${bootfs_args} --workdir ${CMAKE_BINARY_DIR}/qemu-runs/${test})
+              --qtest ${qtest} ${bootfs_args} ${card_args} --workdir ${CMAKE_BINARY_DIR}/qemu-runs/${test})
     set_tests_properties(${test} PROPERTIES LABELS ${label} TIMEOUT ${ctest_timeout}
       RESOURCE_GROUPS "qemu_slots:${slots}")
     foreach(id IN LISTS controls)
       add_test(NAME ${test}.control.${id}
         COMMAND ${Python3_EXECUTABLE} ${runner} --config ${config} --kernel-dir ${Q_KERNEL_DIR}
-                --qtest ${qtest} ${bootfs_args} --control ${id} --workdir ${CMAKE_BINARY_DIR}/qemu-runs/${test}.control.${id})
+                --qtest ${qtest} ${bootfs_args} ${card_args} --control ${id}
+                --workdir ${CMAKE_BINARY_DIR}/qemu-runs/${test}.control.${id})
       set_tests_properties(${test}.control.${id} PROPERTIES LABELS qemu-control TIMEOUT ${ctest_timeout}
         PASS_REGULAR_EXPRESSION "^FAIL " RESOURCE_GROUPS "qemu_slots:${slots}")
     endforeach()

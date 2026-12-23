@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# QEMU's virt with a U-Boot (LLD-12.3 §8.1): the board that the cards are rehearsed on. It has no
+# watchdog, and no network card that needs to be stopped.
+name      = "virt"
+args      = ""
+limit_max = 255
+
+[script]
+kernel     = "80200000"
+tree       = "84000000"
+script     = "84100000"
+env        = "84200000"
+scratch    = "84201000"
+panic      = "87000000"
+bootfs     = "88000000"
+memory     = "/memory@80000000"
+memory2    = "/memory@a0000000"
+no_wdt     = "1"

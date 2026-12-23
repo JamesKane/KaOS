@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# LLD-12.3 §8.1, `boot.memory`: the firmware's tree has two banks, each in a node of its own.
+configs   virt-plic-4
+kernel    debug
+bootfs    tests/qemu/manifests/init.manifest
+cmdline   kaos.test.only=init
+uboot
+firmware-memory two
+forbid    syntax error
+timeout   60
+expect    ^Starting kernel
+expect    ^platform: sv39 ram 2046 MiB cores 4/4
+expect    ^init: files=2 refused=0 credited=1 selftest=ok$
+forbid    ^PANIC
+forbid    ram 510 MiB
+control   no-copy   card no-copy because ram 510 MiB

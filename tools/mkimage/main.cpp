@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// mkimage (HLD-12 §4.3): the images a board or QEMU starts from. So far `bootfs` (LLD-01.7 §4.7).
-// Its output depends on nothing but the manifest and the files it names.
+// mkimage (HLD-12 §4.3): the images a board or QEMU starts from. `bootfs` (LLD-01.7 §4.7),
+// the driver table (LLD-05.3 §4), and an SD card with its boot script (LLD-12.3 §4.4,
+// commands.cpp). Its output depends on nothing but the manifest and the files it names.
 //
 //   mkimage bootfs --manifest <file> --root <dir> --out <image> [--depfile <file>]
 //   mkimage bootfs --verify <image>
 //   mkimage bootfs --list <image>
 //   mkimage drivers --out <table> <manifest>...
+//   mkimage script ...
+//   mkimage card ...
 // Exit 0 done, 1 refused, 2 bad usage.
+#include "commands.hpp"
 #include "writer.hpp"
 
 #include <cstdio>
@@ -37,7 +41,9 @@ int usage()
 	    "usage: mkimage bootfs --manifest <file> --root <dir> --out <image> [--depfile <file>]\n"
 	    "       mkimage bootfs --verify <image>\n"
 	    "       mkimage bootfs --list <image>\n"
-	    "       mkimage drivers --out <table> <manifest>...\n",
+	    "       mkimage drivers --out <table> <manifest>...\n"
+	    "       mkimage script ...\n"
+	    "       mkimage card ...\n",
 	    stderr);
 	return 2;
 }
@@ -223,6 +229,12 @@ int run(std::span<char*> args)
 {
 	if (args.size() >= 2 && std::string_view(args[1]) == "drivers") {
 		return drivers(args.subspan(2));
+	}
+	if (args.size() >= 2 && std::string_view(args[1]) == "script") {
+		return kaos::image::script_command(args.subspan(2));
+	}
+	if (args.size() >= 2 && std::string_view(args[1]) == "card") {
+		return kaos::image::card_command(args.subspan(2));
 	}
 	if (args.size() < 4 || std::string_view(args[1]) != "bootfs" || args.size() % 2 != 0) {
 		return usage();

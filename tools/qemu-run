@@ -9,6 +9,7 @@
 #   qemu-run --config <name> (--image <Image> | --kernel-dir <dir>) [--bootfs <img>]
 #            [--cmdline "<words>"] [--qtest <file> [--control <id>]] [--timeout <s>]
 #            [--gdb[=<port>]] [--log <file>] [--extra "<qemu args>"] [--workdir <dir>]
+#            [--mkimage <exe>]            for a .qtest with `uboot`, which starts from a card
 #   qemu-run --describe <qtest>            what kaos_add_qemu_test registers
 #   qemu-run --qtest <file> --config <name> --replay <console.log>   no QEMU: a recorded run
 #
@@ -35,6 +36,10 @@ import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kaos_card  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIGS = ROOT / "tools" / "qemu-configs.toml"
@@ -109,6 +114,10 @@ class Qtest:
     reboot: bool = False            # a reset starts the machine again
     extra: list = field(default_factory=list)
     disk: int = 0                   # KiB of a virtio disk, made anew for each run
+    uboot: list | None = None       # U-Boot and a card: [] or [board.toml, script] (LLD-12.3 §8.1)
+    board_env: list = field(default_factory=list)   # the lines of the card's kaos/board.env
+    firmware_memory: str | None = None              # how the firmware's tree gives the memory
+    card_changes: list = field(default_factory=list)    # a control's (kaos_card.CHANGES)
 
 
 @dataclass
@@ -118,27 +127,28 @@ class Control:
     firmware: str | None = None
     bootfs: str | None = None
     cmdline: list = field(default_factory=list)
+    card: str | None = None
     because: re.Pattern | None = None
     because_text: str | None = None
 
 
-CHANGES = ("kernel", "firmware", "bootfs", "cmdline+")
+CHANGES = ("kernel", "firmware", "bootfs", "card", "cmdline+")
 CONTROL_WORDS = CHANGES + ("because",)
 
 
 def parse_control(rest, where):
-    """`<id> <change>... [because <regex>]`, each change `kernel <f>`, `firmware <f>`, `bootfs <m>` or
-    `cmdline+ <words>...` (its words run to the next keyword)."""
+    """`<id> <change>... [because <regex>]`, each change `kernel <f>`, `firmware <f>`, `bootfs <m>`,
+    `card <change of kaos_card>` or `cmdline+ <words>...` (its words run to the next keyword)."""
     head, sep, because = rest.partition(" because ")
     words = head.split()
     if len(words) < 3 or words[1] not in CHANGES:
-        raise RunnerError(f"{where}: control <id> kernel|firmware|bootfs|cmdline+ <value>... [because <regex>]")
+        raise RunnerError(f"{where}: control <id> kernel|firmware|bootfs|card|cmdline+ <value>... [because <regex>]")
     c = Control()
     i = 1
     while i < len(words):
         kind = words[i]
         if kind not in CHANGES or i + 1 >= len(words):
-            raise RunnerError(f"{where}: control: expected kernel|firmware|bootfs|cmdline+ <value>, got {kind!r}")
+            raise RunnerError(f"{where}: control: expected kernel|firmware|bootfs|card|cmdline+ <value>, got {kind!r}")
         if kind == "cmdline+":
             j = i + 1
             while j < len(words) and words[j] not in CONTROL_WORDS:
@@ -148,6 +158,8 @@ def parse_control(rest, where):
         else:
             setattr(c, kind, words[i + 1])
             i += 2
+    if c.card and c.card not in (*kaos_card.CHANGES, kaos_card.SPOILT):
+        raise RunnerError(f"{where}: control: no change {c.card!r} of a card")
     if sep:
         c.because_text = because.strip()
         c.because = _regex(c.because_text, where)
@@ -231,10 +243,23 @@ def parse_qtest(path, config=None):
             if not rest.isdigit() or int(rest) == 0:
                 raise RunnerError(f"{where}: disk needs a number of KiB, got {rest!r}")
             q.disk = int(rest)
+        elif word == "uboot":
+            q.uboot = rest.split()
+            if len(q.uboot) not in (0, 2):
+                raise RunnerError(f"{where}: uboot [<board.toml> <script>]")
+        elif word == "board-env":
+            q.board_env.append(rest)
+        elif word == "firmware-memory":
+            q.firmware_memory = rest
         else:
             raise RunnerError(f"{where}: unknown directive {word!r}")
     if not q.configs:
         raise RunnerError(f"{path}: no configs")
+    cards = q.board_env or q.firmware_memory or any(c.card for c in q.controls.values())
+    if q.uboot is None and cards:
+        raise RunnerError(f"{path}: board-env, firmware-memory and control's card need uboot")
+    if q.uboot is not None and (q.initrd_offset or q.disk or not q.bootfs):
+        raise RunnerError(f"{path}: uboot needs a bootfs, and has neither disk nor initrd-offset")
     return q
 
 
@@ -249,6 +274,8 @@ def apply_control(q, cid):
         q.firmware = None if c.firmware == "opensbi" else c.firmware
     if c.bootfs:
         q.bootfs = c.bootfs
+    if c.card:
+        q.card_changes.append(c.card)
     return c
 
 
@@ -458,17 +485,54 @@ def make_disk(path, kib):
     return ["-drive", f"if=none,id=t0,format=raw,file={path}", "-device", "virtio-blk-device,drive=t0"]
 
 
+def dump_tree(cmd, path):
+    """QEMU's own devicetree for this command, as bytes; `path` is where it writes it."""
+    at = cmd.index("-machine") + 1
+    dump = cmd[:at] + [f"{cmd[at]},dumpdtb={path}"] + cmd[at + 1:]
+    r = subprocess.run(dump, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+    if r.returncode != 0 or not path.exists():
+        raise RunnerError(f"no devicetree from QEMU: {r.stderr.strip()}")
+    return path.read_bytes()
+
+
+def mem_bytes(text):
+    return int(text[:-1]) << {"M": 20, "G": 30}[text[-1]]
+
+
+def start_from_card(cmd, args, cfg, q, kernel, bootfs, cmdline, workdir):
+    """The command with U-Boot in the kernel's place, and a card with the kernel, the boot image and
+    the command line (LLD-12.3 §8.1)."""
+    if not args.mkimage:
+        raise RunnerError(f"{q.path}: uboot needs --mkimage")
+    if not kaos_card.UBOOT.is_file():
+        raise RunnerError(f"no {kaos_card.UBOOT}: run tools/get-uboot")
+    cmd = list(cmd)
+    for option in ("-initrd", "-append"):
+        if option in cmd:
+            i = cmd.index(option)
+            del cmd[i:i + 2]
+    cmd[cmd.index("-kernel") + 1] = str(kaos_card.UBOOT)
+    dumped = dump_tree(cmd, workdir / "qemu.dtb")
+    board, script = [ROOT / p for p in q.uboot] or (None, None)
+    try:
+        card = kaos_card.make_card(args.mkimage, workdir, kernel=kernel, bootfs=bootfs,
+                                   tree=kaos_card.card_tree(dumped), args=" ".join(cmdline), env=q.board_env,
+                                   board=board, script=script, changes=q.card_changes)
+        if q.firmware_memory:
+            tree = workdir / "firmware.dtb"
+            tree.write_bytes(kaos_card.firmware_tree(dumped, q.firmware_memory, mem_bytes(cfg.mem)))
+            cmd += ["-dtb", str(tree)]
+    except kaos_card.CardError as e:
+        raise RunnerError(f"{q.path}: {e}")
+    return cmd + ["-drive", f"if=none,id=card,format=raw,file={card}", "-device", "virtio-blk-device,drive=card"]
+
+
 def move_initrd(cmd, bootfs, offset, workdir):
     """The command with the image `offset` bytes past where QEMU would put it, as a careless boot
     loader might: QEMU's own devicetree with /chosen's two initrd properties raised, and the
     image put there by a loader device."""
     dtb = Path(workdir) / "moved.dtb"
-    at = cmd.index("-machine") + 1
-    dump = cmd[:at] + [f"{cmd[at]},dumpdtb={dtb}"] + cmd[at + 1:]
-    r = subprocess.run(dump, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
-    if r.returncode != 0 or not dtb.exists():
-        raise RunnerError(f"no devicetree from QEMU: {r.stderr.strip()}")
-    blob = bytearray(dtb.read_bytes())
+    blob = bytearray(dump_tree(cmd, dtb))
 
     def u32(o):
         return int.from_bytes(blob[o:o + 4], "big")
@@ -608,6 +672,8 @@ def describe(path):
     for m in dict.fromkeys([q.bootfs, *(c.bootfs for c in q.controls.values())]):
         if m:
             print(f"bootfs {m}")
+    if q.uboot is not None:
+        print("uboot yes")
     print(f"timeout {int(q.timeout)}")
 
 
@@ -626,6 +692,7 @@ def main():
     ap.add_argument("--log")
     ap.add_argument("--extra", default="")
     ap.add_argument("--workdir")
+    ap.add_argument("--mkimage")
     ap.add_argument("--replay")
     ap.add_argument("--describe")
     args = ap.parse_args()
@@ -677,6 +744,8 @@ def main():
             if not bootfs:
                 raise RunnerError(f"{q.path}: initrd-offset without bootfs")
             cmd = move_initrd(cmd, bootfs, q.initrd_offset, workdir)
+        if q.uboot is not None:
+            cmd = start_from_card(cmd, args, cfg, q, image, bootfs, cmdline, workdir)
         if q.disk:
             cmd += make_disk(workdir / "blk.img", q.disk)
         (workdir / "qemu.cmd").write_text(shlex.join(cmd) + "\n")
