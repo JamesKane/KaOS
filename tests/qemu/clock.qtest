@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `clock.qemu` (LLD-05.8 §4.10): the product's own driver table and its driver for QEMU's clock give
+# the system the time. The control reads the half that the other one is to latch first: the
+# first seconds of 1970, or none, as 0 means that the time is not known.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/clock.manifest
+extra     -rtc base=2026-01-02T03:04:05
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^application/x-vnd.kaos-test-vfs: scenario clock-qemu: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time
+control   high-first bootfs tests/qemu/manifests/clock-high-first.manifest because FAIL line [0-9]+: (seconds >= kStart .*, [0-9]|now\(\) < until, 0)$

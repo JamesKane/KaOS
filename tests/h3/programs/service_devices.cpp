@@ -422,6 +422,19 @@ void clock_set()
 	}
 }
 
+// QEMU's own clock, which the test has set to 2026-01-02 03:04:05.
+void clock_qemu()
+{
+	constexpr uint64_t kStart = 1'767'323'045;
+	running({"/soc/rtc@101000"});
+	uint64_t seconds = 0;
+	for (const uint64_t until = now() + 5 * kSecond; seconds == 0; pause_ms(5)) {
+		seconds = __atomic_load_n(&self().support->utc_seconds, __ATOMIC_ACQUIRE);
+		NEED(now() < until, 0);
+	}
+	NEED(seconds >= kStart && seconds < kStart + 60, seconds);
+}
+
 } // namespace
 
 const Scenario kDeviceScenarios[] = {{"restart-driver", restart},
@@ -444,6 +457,7 @@ const Scenario kDeviceScenarios[] = {{"restart-driver", restart},
                                      {"peer", peer},
                                      {"events", events},
                                      {"clock-set", clock_set},
+                                     {"clock-qemu", clock_qemu},
                                      {nullptr, nullptr}};
 
 } // namespace scenario

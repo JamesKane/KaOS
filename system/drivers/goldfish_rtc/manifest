@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The clock of QEMU's `virt` machine (LLD-05.8 §4.10). Its interrupt is an alarm, which nobody sets.
+driver goldfish_rtc
+	image     system/add-ons/drivers/goldfish_rtc
+	match     compatible google,goldfish-rtc
+	provides  time
+	ignore    interrupts
