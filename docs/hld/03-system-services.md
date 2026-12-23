@@ -3,7 +3,8 @@
 
 > **Status:** Accepted (2026-12-21); paths follow HLD-10-D7, launch and
 > loading follow LLD-03.1 and LLD-03.3, faults LLD-10.2, since 2026-12-22; §4.2, §4.4 to §4.11, D3 and
-> §7 to §10 follow LLD-03.2 and LLD-03.4 to 03.7 since 2026-12-23. **Implements:** G-1, G-3, G-4, KD-1, KD-7, KD-8,
+> §7 to §10 follow LLD-03.2 and LLD-03.4 to 03.7, and §4.2 LLD-05.1 and 05.4, since 2026-12-23.
+> **Implements:** G-1, G-3, G-4, KD-1, KD-7, KD-8,
 > KD-12, KD-13, KD-16. **Depends on:** [00-charter](../00-charter.md),
 > [01-architecture](../01-architecture.md) §3, §4, §8, [HLD-02](02-kernel.md).
 > **Used by:** HLD-04 to HLD-11.
@@ -110,9 +111,9 @@ deadline; a missed deadline is logged and the service is restarted under its pol
 
 | Step | Service | Given | Ready when |
 |---|---|---|---|
-| 1 | `syslog_daemon` | The log ring (read-only), a console `Window` if the board has one | It has drained the ring |
+| 1 | `syslog_daemon` | The log ring (read-only). The console driver writes the ring to the serial port (LLD-05.4 §4.5) | It has drained the ring |
 | 2 | `loader` (§4.3) | `MINT_EXEC`, a read-only directory capability on the boot file system | It can serve loads |
-| 3 | `device_manager` | `HARDWARE` and the root lease, the devicetree as `Memory` | The boot volume's block device is published ([HLD-05](05-drivers.md)) |
+| 3 | `device_manager` | `HARDWARE` and the root lease, the devicetree as `Memory` | Every disk that can come is published, or 8 s are over; the `vfs` finds the boot volume (LLD-05.1 §4.4) |
 | 4 | `vfs` and the boot volume's fs server | The block device's capability | The boot volume is mounted: `/system`, `/apps`, `/home`, `/var` ([HLD-06](06-storage.md)) |
 | 5 | `debug_server` | `INSPECT` and `DEBUG` on every domain it is told of | It takes faults (§4.9) |
 | 6 | `registrar` | The domain factory, the boot volume's capabilities, the policy store | The roster and MIME database are loaded |

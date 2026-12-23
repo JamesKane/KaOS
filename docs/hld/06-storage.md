@@ -2,7 +2,7 @@
 # HLD-06 — Storage
 
 > **Status:** Accepted, version 2 (2026-12-21); paths follow HLD-10-D7, and
-> `EXECUTE` added, 2026-12-22. Version 2 adds fragmentation, case-blind
+> `EXECUTE` added, 2026-12-22; §4.2 follows LLD-05.5 since 2026-12-23. Version 2 adds fragmentation, case-blind
 > queries and copies that would lose attributes (R-06.13 to R-06.15, HLD-06-D14 to D16).
 > **Implements:** G-1, G-5, G-7; KD-7, KD-8, KD-9,
 > KD-12, KD-14, KD-16. **Depends on:** [01-architecture](../01-architecture.md),
@@ -130,8 +130,8 @@ endpoint for its clients and a capability to report to the vfs.
 ### 4.2 The block protocol
 
 A block device is served over **queue pairs** in the ring layout of Athanor 02 §2. A
-client opens a **session** by a call to the driver's endpoint; the session names an LBA
-range, so a partition is a session, not a separate server (§4.3).
+client opens a **session** by a call on a badge, and the badge has an LBA range, so a partition is a badge,
+not a separate server (§4.3). LLD-05.5 has the details.
 
 | Operation | Meaning |
 |---|---|
@@ -162,6 +162,9 @@ range, so a partition is a session, not a separate server (§4.3).
   thread waits on) and **async** (write-back, scrub, read-ahead). The driver serves sync
   first and shares between sessions by deficit round robin. SD cards have one queue and
   gain most from this. Nothing more elaborate is built until a board shows the need.
+- **The driver's death.** The pool goes with the driver, so a client keeps the data of a write until its
+  completion, and submits what was open again. If the driver's restart may have lost the device's cache
+  (`CACHE_KEPT` is not set), all writes since the last good flush count as lost (LLD-05.5 §4.7).
 
 ### 4.3 Partitions and volume discovery
 
@@ -631,7 +634,7 @@ and watches per session each have a limit, and a client past a limit is refused
 
 | Interface | To | Form |
 |---|---|---|
-| Block protocol | fs servers, vfs | Session call + queue pairs (LLD-06.1) |
+| Block protocol | fs servers, vfs | Session call + queue pairs (LLD-05.5) |
 | vfs protocol | Storage Kit, libroot, launcher, registrar, Tracker | Calls: `cross`, `up`, `mount`, `unmount`, `volumes`, `fs_info`, `watch_mounts` (LLD-06.2) |
 | fs session protocol | Storage Kit, libroot | Calls for control, rings for data (LLD-06.2) |
 | `Paged` file memory | Any client that maps | `Memory` capability from `open`/`mmap` |
@@ -764,7 +767,7 @@ measured there and set §9 of the architecture's budget.
 
 | LLD | Must settle |
 |---|---|
-| **LLD-06.1 Block protocol** | Session call, ring slot layouts, the buffer pool and its slot rules for non-coherent devices, `INFO` fields, error codes, scheduling classes, range-restricted sessions |
+| **LLD-06.1 Block protocol** (= LLD-05.5) | Session call, ring slot layouts, the buffer pool and its slot rules for non-coherent devices, `INFO` fields, error codes, scheduling classes, range-restricted sessions |
 | **LLD-06.2 vfs and fs session protocol** | Every call and ring operation with its arguments and statuses; fids, rights and floors; `walk` results; export and redeem; mount crossing; restart and reconnection after a server crash; limits |
 | **LLD-06.3 KFS on-disk format** | Superblock, block pointer, tree node and every item layout; feature flags; checksum fields; inline data and attribute sizes; index key encoding per type, with case folding; the reserved snapshot fields |
 | **LLD-06.4 KFS transactions and allocation** | Transaction life cycle, commit steps and their ordering, deferred frees, allocation groups, reservation arithmetic, metadata duplication, orphan handling, scrub, the defragmenter's choice of files and its thresholds, `kfs_check` |

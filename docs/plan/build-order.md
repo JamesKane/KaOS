@@ -192,7 +192,7 @@ ticked.
 | [x] | P2.llds.load | LLDs Accepted: the startup block (03.1), the loader service (03.3) | M | P0.exit | Charter §6, HLD-03 |
 | [x] | P2.llds.start | LLDs Accepted: the rest of the HLD-03 set (`init`, registrar, policy, priorities, crash report) | L | P2.llds.load | Charter §6, HLD-03 |
 | [ ] | P2.llds.boards | LLDs Accepted: SD images (12.3), the board harness (12.4) | M | P0.exit | Charter §6, HLD-12 |
-| [ ] | P2.llds.drivers | LLDs Accepted: the HLD-05 set for P2 | L | P0.exit | Charter §6, HLD-05 |
+| [x] | P2.llds.drivers | LLDs Accepted: the HLD-05 set for P2 | L | P0.exit | Charter §6, HLD-05 |
 | [ ] | P2.llds.messaging | LLDs Accepted: the HLD-04 set but the transport; the C++ ABI (11.1) | L | P0.exit | Charter §6, HLD-04, HLD-11 |
 | [ ] | P2.llds.transport | LLD Accepted: the libbe transport, with spike M-1's results | M | P2.m1 | HLD-04 §4.12 |
 | [ ] | P2.llds.storage | LLDs Accepted: the HLD-06 set, 12.5 | L | P0.exit | Charter §6, HLD-06 |
@@ -215,8 +215,8 @@ ticked.
 | [x] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds.start, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
 | [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.m1, P2.toolchain | HLD-04 |
 | [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
-| [ ] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05 |
-| [ ] | P2.drivers | Console, virtio block and net drivers | L | P2.devices, P2.toolchain | HLD-05 |
+| [ ] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05, LLD-05.1 to 05.3 |
+| [ ] | P2.drivers | Console, virtio block, net and rng drivers, `goldfish_rtc` | L | P2.devices, P2.toolchain | HLD-05, LLD-05.4 to 05.6 |
 | [ ] | P2.storage | VFS, KFS, the bootfs server, the Storage Kit | XL | P2.llds.storage, P2.drivers, P2.messaging, P2.memops, P2.toolchain | HLD-06 |
 | [ ] | P2.registrar | The registrar, its MIME database, launcher-built namespaces | L | P2.llds.start, P2.init, P2.storage, P2.messaging | HLD-03 |
 | [ ] | P2.defrag | KFS's online defragmenter, with the ageing test | M | P2.storage | LLD-06.4, HLD-06-D14 |
@@ -225,8 +225,8 @@ ticked.
 | [ ] | P2.boardkit | The board harness and the SD image's FAT boot part | M | P2.llds.boards | LLD-12.3, LLD-12.4 |
 | [ ] | P2.sdroot | The SD image's KFS root partition (`mkfs.kfs`) | S | P2.boardkit, P2.storage | LLD-12.3, HLD-12 |
 | [ ] | P2.k1 | The kernel on the Orange Pi RV2: non-coherent streams, PLIC, 8 harts | L | P1.exit, P2.boardkit, P2.k1drivers | HLD-01, HLD-02 §6 |
-| [ ] | P2.k1drivers | The RV2's drivers: clocks and supplies, pinctrl, the UART's quirks, SDHCI, `k1_emac`, `k1_pdma`, `k1_twsi`, the P1 PMIC | XL | P2.devices, P2.hw, P2.reach, P2.boardkit | HLD-05 §6.2, LLD-05.8 |
-| [ ] | P2.board | S3, S4 on the RV2; S1 hardware leg on the K1; S6 and S8 board legs | M | P2.k1, P2.spikes, P2.hw, P2.reach, P2.devices, P2.k1drivers | HLD-02 §7.1 |
+| [ ] | P2.k1drivers | The RV2's drivers: clocks and supplies, pinctrl, `k1_gpio`, the UART's quirks, SDHCI, `k1_emac`, `k1_twsi`, the P1 PMIC, `k1_wdt` | XL | P2.devices, P2.hw, P2.reach, P2.boardkit | HLD-05 §6.2, LLD-05.8 |
+| [ ] | P2.board | S3, S4 on the RV2; S1 hardware leg on the K1; S6 board leg | M | P2.k1, P2.spikes, P2.hw, P2.reach, P2.devices, P2.k1drivers | HLD-02 §7.1 |
 | [ ] | P2.serial | A serial shell on the RV2 | M | P2.k1, P2.shell, P2.k1drivers, P2.sdroot | Charter §9 |
 | [ ] | P2.exit | **P2 exit** | gate | P2.clone, P2.board, P2.serial, P2.defrag, P2.attrarchive, P2.deadline, P2.budgets, P2.stop, P2.timelines | Charter §9 |
 
@@ -234,7 +234,7 @@ ticked.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | P3.llds | P3 LLDs Accepted: LLD-G1 to G6 and G8 (theme data); display and input protocols (LLD-05.7); the display drivers' LLDs (virtio-gpu, K1 DPU and HDMI); USB (LLD-05.10); LLD-11.3 (add-on ABI); LLD-11.5 (standard commands) | XL | P0.exit | HLD-07 §9, HLD-11 §9 |
+| [ ] | P3.llds | P3 LLDs Accepted: LLD-G1 to G6 and G8 (theme data); display and input protocols (LLD-05.7); the display drivers' LLDs (virtio-gpu, K1 DPU and HDMI); the PCIe bus manager (LLD-05.9); USB (LLD-05.10); LLD-11.3 (add-on ABI); LLD-11.5 (standard commands) | XL | P0.exit | HLD-07 §9, HLD-11 §9 |
 | [ ] | P3.sg1 | Spike SG-1: Blend2D against ThorVG on the RV2 (Q-4) | M | P2.k1 | HLD-07 |
 | [ ] | P3.display | Display drivers: virtio-gpu; K1 DPU and HDMI | L | P2.devices, P3.llds, P2.drivers, P2.k1, P2.hw | HLD-07, HLD-05 |
 | [ ] | P3.appserver | app_server: window protocol, composition, KRender | XL | P3.sg1, P3.display, P2.messaging, P2.timelines | HLD-07 |
@@ -242,7 +242,8 @@ ticked.
 | [ ] | P3.themeengine | The theme engine, shared by the decorator and the Kit: the versioned role schema, the canonical theme record and its fuzzed reader, derived depth, named symbols | L | P3.appserver, P3.llds | LLD-G8, HLD-07-D18 |
 | [ ] | P3.text | Fonts, `BFont`, text layout | L | P3.appserver, P2.storage | LLD-G4 |
 | [ ] | P3.input | input_server and input drivers; keymaps with their shortcut layer | L | P2.devices, P3.llds, P2.drivers, P3.usb, P2.k1drivers | LLD-G5, HLD-07-D21 |
-| [ ] | P3.usb | The USB stack: DWC3/xHCI, EHCI, HID | XL | P2.k1drivers, P3.llds | LLD-05.10, HLD-07 §6 |
+| [ ] | P3.pcie | The PCIe bus manager, QEMU's generic bridge, the K1's host bridge | L | P2.drivers, P2.k1drivers, P3.llds | LLD-05.9, HLD-05 §4.3 |
+| [ ] | P3.usb | The USB stack: DWC3/xHCI, EHCI, HID | XL | P2.k1drivers, P3.llds, P3.pcie | LLD-05.10, HLD-07 §6 |
 | [ ] | P3.kit | The Interface Kit, with the standard commands, theme roles and symbols | XL | P3.appserver, P3.text, P3.themeengine | HLD-07, HLD-11, LLD-11.5 |
 | [ ] | P3.wm | Window management: looks, workspaces, menu-bar modes, the interim plain theme | L | P3.kit | LLD-G6, KD-20, KD-22 |
 | [ ] | P3.winmem | The usable area and strip reservation, window memory, tile presets and edge-drag tiling | M | P3.wm, P2.storage | LLD-G6, HLD-07-D16, D17 |
@@ -433,3 +434,9 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-136 | open | P2.init | `debug_server`'s part with the registrar: `CRASHED` and `ANSWER`, parked teams, `ATTACH`, `DETACH`, `crash.attach`, and a team's processor time in `TEAM` (LLD-03.7 §3.1, §4.6) | P2.registrar |
 | D-137 | open | P2.spikes | S9's models M7 and M8 with F7–F10 (the interposer), and F13 (`ON_CORE` ignored by an FP read): they check code that `P2.stop` builds (LLD-02.7 §8) | P2.stop |
 | D-138 | open | P2.hw | `FW_REG`, a register that only the firmware may touch (LLD-02.6 §4.11.1), if Q-01.2 is answered with a need for it | P4.k3 |
+| D-139 | open | P2.llds.drivers | Drivers from a volume: a second driver table after the `vfs` is up, and who may add to it (Q-LLD-05.1.1, Q-05.4) | P3.usb |
+| D-140 | open | P2.llds.drivers | Turning a device off: `Supply` objects held by the `device_manager`, the calls 33 to 35, power domains, a reset from outside as proof (LLD-05.1 §4.3, LLD-05.8 §3.2, §4.6) | P3.display |
+| D-141 | open | P2.llds.drivers | S8's board leg on the RV2: a device behind a clock and a power domain (LLD-02.6 §8.4) | P3.display |
+| D-142 | open | P2.llds.drivers | The RV2's MAC address from the EEPROM on I2C bus 2: a driver `at24` with `NVMEM` (LLD-05.6 §4.7, LLD-05.8 §3.3) | P4.net |
+| D-143 | open | P2.llds.drivers | Large frames, pieces, hashes, time stamps, moderation and several ring sets of the network protocol (LLD-05.6 §1) | P4.net |
+| D-144 | open | P2.llds.drivers | LLD-12.3 must say: the RV2's devicetree with the watchdog's node, and a boot script that stops both watchdogs and the EMAC (LLD-05.8 §4.11, §10) | P2.llds.boards |

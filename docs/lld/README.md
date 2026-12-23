@@ -56,6 +56,13 @@ Written in batches; [the build order](../plan/build-order.md) has a row for each
 | [03.5](03.5-policy-and-manifest.md) | Manifests, policy, consent | P2.registrar | Accepted |
 | [03.6](03.6-priorities.md) | BeOS priorities, scheduling contexts, real-time shares | P2.libroot, P2.registrar | Accepted |
 | [03.7](03.7-crash-reports-and-log.md) | `debug_server`, crash reports, the system log | P2.init, P2.stop | Accepted |
+| [05.1](05.1-device-manager.md) | The `device_manager`: graph, feeds, starting and restarting drivers, `/dev` nodes | P2.devices | Accepted |
+| [05.2](05.2-libdriver.md) | `libdriver`: registers, DMA, a driver's life, the host model | P2.devices | Accepted |
+| [05.3](05.3-driver-manifest.md) | The driver manifest and the boot image's driver table | P2.devices | Accepted |
+| [05.4](05.4-generic-device-protocol.md) | The generic device protocol, serial ports, the console | P2.drivers | Accepted |
+| [05.5](05.5-block-protocol.md) | The block protocol (also LLD-06.1) | P2.drivers, P2.storage | Accepted |
+| [05.6](05.6-network-device-protocol.md) | The network device protocol (also LLD-09.3) | P2.drivers, P2.k1drivers | Accepted |
+| [05.8](05.8-providers-and-k1-supplies.md) | Providers; the K1's clocks, pins, GPIO, I2C, PMIC and watchdog | P2.k1drivers | Accepted |
 | [10.1](10.1-libroot-os-layer.md) | libroot's OS layer: origins of the functions, `errno`, descriptors, files, memory, threads | P2.toolchain, P2.libroot | Accepted |
 | [10.2](10.2-signals.md) | Signals: the control signal, the signal and fault threads, frames, `EINTR` | P2.libroot | Accepted |
 | [10.3](10.3-spawn.md) | `posix_spawn`, children, `waitpid`, process groups | P2.libroot | Accepted |

@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-02 — Kernel
 
-> **Status:** Accepted (2026-12-21); libsys-host per LLD-12.2 since 2026-12-22.
+> **Status:** Accepted (2026-12-21); libsys-host per LLD-12.2 since 2026-12-22; S8's board leg
+> is in P3 since 2026-12-23 (LLD-05.1).
 > **Implements:** G-2, G-3, G-7, KD-1, KD-3, KD-5, KD-7,
 > KD-16. **Depends on:** [00-charter](../00-charter.md), [01-architecture](../01-architecture.md),
 > [HLD-01](01-boot-and-platform.md), Athanor draft 4 (all files; cited `Ath-NN §n`).
@@ -315,7 +316,7 @@ Athanor's evidence came from Swift on the host and from arm64 hardware. KaOS re-
 | S2 pins | Host model check of the C++ `lib/object`, including D8's overflow scenarios | New language; the kernel runs this code | P0 exit |
 | S5 clone | Host model check, including the two-domain and shrink-under-clone additions (Ath-Q19) | Not yet shown multi-space | Before `mem_clone_cow` (P2) |
 | S6 quarantine | Host leg; board leg on a K1 device with no IOMMU (EMAC or PCIe NVMe) | The K1 makes every driver Direct | P2 |
-| S8 supplies | Host leg; **board leg on the K1** (a device behind a clock and a power domain) | Athanor's board leg never ran | P2 |
+| S8 supplies | Host leg; **board leg on the K1** (a device behind a clock and a power domain) | Athanor's board leg never ran | P2; board leg P3.display, with the first power domain's driver |
 | S9 debug | Host leg against the built stop model | Ath-10 §8: S9 does not model the built stop | P2 |
 | S3 call, S4 locks | On the RV2's 8 harts | RISC-V cross-core line cost differs (Ath-07 §9) | P2 |
 | S7 sizing | Arithmetic only, at 2, 8 and 16 GiB and Sv39's ceiling | Cheap | P0 |

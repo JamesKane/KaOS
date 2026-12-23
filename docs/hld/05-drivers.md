@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-05 — Drivers and devices
 
-> **Status:** Accepted (2026-12-21); paths follow HLD-10-D7 since 2026-12-22. **Implements:** G-2, G-3, G-7, KD-2, KD-4, KD-6,
+> **Status:** Accepted (2026-12-21); paths follow HLD-10-D7 since 2026-12-22; §2 to §4, §6, D7, §9
+> and §10 follow LLD-05.1 to 05.6 and 05.8 since 2026-12-23. **Implements:** G-2, G-3, G-7, KD-2, KD-4, KD-6,
 > KD-16, KD-19. **Depends on:** [00-charter.md](../00-charter.md),
 > [01-architecture.md](../01-architecture.md) §6–§7, Athanor 05 (`Ath-05`),
 > [HLD-01](01-boot-and-platform.md), [HLD-02](02-kernel.md).
@@ -31,7 +32,7 @@ and input servers ([HLD-07](07-graphics.md)), the media graph ([HLD-08](08-media
 | R-05.3 | A driver never computes a bus address; the kernel returns device addresses and refuses pages outside the device's reach | Ath-05 §5 |
 | R-05.4 | A driver works unchanged on coherent and non-coherent buses; cache maintenance is in `libdriver`, chosen by the platform report | KD-2, Charter risk 3 |
 | R-05.5 | Every device whose DMA is not confined by an IOMMU is listed (`K.49`), and the user can see the list | Arch §1 principle 8 |
-| R-05.6 | A device is powered, clocked and out of reset before its driver touches it, and stays so while any lease bound to its supplies is held | Ath-05 §1, `K.50` |
+| R-05.6 | A device is powered, clocked and out of reset before its driver touches it, and stays so while any lease bound to its supplies is held. In P2 nothing that a device was given is turned off but by its own driver; the kernel's `Supply` objects come with the first power domain (P3.display) | Ath-05 §1, `K.50` |
 | R-05.7 | A crashed driver is restarted; its device's DMA frames are quarantined until the device is proven stopped | Ath-05 §5 |
 | R-05.8 | Clients reach a device through a class protocol on an endpoint, with bulk data on rings; never through raw registers | Arch §5.1 |
 | R-05.9 | Kit code and BeOS-style `/dev` paths reach devices through the device namespace | G-1 |
@@ -61,7 +62,7 @@ takes the idea of a device tree of nodes with attributes, moved to user space.
 ```
  init ──starts──► device_manager  (root Lease, HARDWARE, devicetree Memory)
                     ├─ dt bus manager ─── Parts for platform devices
-                    ├─ supply registry ── Supply objects; providers are drivers
+                    ├─ feeds ──────────── what a device takes from providers, which are drivers
                     ├─ pcie bus manager ─ Parts per PCI function (ECAM window)
                     ├─ device namespace ─ /dev, served to vfs
                     └─ driver supervisor  start, watch, restart, quarantine proof
@@ -75,15 +76,16 @@ takes the idea of a device tree of nodes with attributes, moved to user space.
 | Component | Domain | Holds |
 |---|---|---|
 | `device_manager` | one | Root lease, the devicetree as `Memory`, `HARDWARE`, the bus authority (`DMA_DIRECT` right, §4.6) |
-| Supply provider driver (K1 APBC/APMU/MPMU, K3 clock units, P1 PMIC) | one per provider | Its lease, `MANAGE` on the supplies it provides |
+| Supply provider driver (K1 APBC/APMU/MPMU, K3 clock units, P1 PMIC) | one per provider | Its lease |
 | Device driver | one per driver instance, or one per driver family where devices share state (§4.4) | Child leases (parts), lines, streams, its client endpoint |
 | USB host controller driver | one per controller | Its part, plus the USB bus manager and class drivers for devices behind it (D3) |
 
 ### 4.2 The device_manager
 
-**Start.** `init` starts it first among servers, handing it the root lease (Athanor
-`ROOT`), the devicetree blob the kernel received (as a read-only `Memory`, [HLD-01](01-boot-and-platform.md)),
-and a namespace containing the driver images (`/system/add-ons/drivers`).
+**Start.** `init` starts it third, after the log and the loader (LLD-03.2 §3.2), with the authority
+`HARDWARE`, with which it makes the root lease (Athanor `ROOT`), the devicetree blob the kernel received
+(as a read-only `Memory`, [HLD-01](01-boot-and-platform.md)), and the boot image, which has the first drivers.
+It is **ready** when every disk that can come has come, or after 8 s; the `vfs` finds the boot volume.
 
 **The device graph.** The manager parses the devicetree with a small FDT library (shared
 with the kernel's boot parser, `lib/fdt`) into a graph of **device nodes**. Each node
@@ -94,26 +96,27 @@ are kept but not probed.
 
 **Parts.** For each node the manager divides its lease into a `Part` (Ath-05 §6): the
 node's MMIO ranges, its wired interrupts, its DMA identity, its **reach** (from
-`dma-ranges`, narrowed to what the board record says), its coherence, and its supplies.
+`dma-ranges`, narrowed to what the board record says), and its coherence. Enabled nodes that
+share a page of registers and a driver are one part.
 The kernel checks that parts do not overlap (`Conflict`) and lie inside the parent
 (`OutOfRange`).
 
-**Matching.** Each driver image carries a **driver manifest** (an ELF resource, KD-13)
-listing the compatible strings, PCI vendor/device/class triples or USB class triples it
-binds, its device class protocol, and its needs (a contiguous pool, a real-time context).
+**Matching.** Each driver has a **driver manifest** (LLD-05.3); those of the boot image's drivers are one
+table in it, and a driver on a volume will carry the same layout as a resource. It lists
+the compatible strings, PCI vendor/device/class triples or USB class triples it
+binds, its device class protocol, and its needs (DMA, a real-time context).
 The manager keeps a table from match keys to drivers; the most specific match wins
 (exact compatible before fallback compatible, as devicetree defines the order).
 
 **Probe ordering.** A node is probed when all its suppliers are **ready**:
 
 1. its parent bus is ready;
-2. every supply it names (clock, reset, power domain, regulator) has a provider that has
-   published that supply;
+2. every supply it names (clock, reset, power domain, regulator) has a provider that runs;
 3. every phandle dependency named by the driver manifest (a PHY, a syscon such as the
    K1's APMU, a GPIO line, an I2C bus) has a published provider.
 
-The manager computes this from the graph, so devicetree order does not matter. A node
-whose supplier never appears is reported after boot settles (a 10 s quiet period), not
+The manager computes this from the graph, so devicetree order does not matter. A devicetree
+is static, so a node whose supplier can never come is known and reported at once, and nothing is
 retried in a loop. This is the same idea as Linux's `fw_devlink` and FreeBSD's
 `EARLY_DRIVER_MODULE` passes, done once from the graph (designer's judgement; neither
 source is copied).
@@ -132,7 +135,7 @@ source is copied).
 A driver is an ELF program linked with `libdriver`. Its life cycle:
 
 ```
-started(part, supplies, namespace) → attach() → publish nodes → serve
+started(part, namespace) → prove the device stopped → attach() → publish nodes → serve
    on lease Quiescing: suspend()/detach(), save state, lease DONE
    on supply end: same as lease end
    on crash: supervisor restarts (§4.9)
@@ -141,7 +144,8 @@ started(part, supplies, namespace) → attach() → publish nodes → serve
 **One domain per driver instance** is the default. **One domain per driver family**
 is allowed when instances share hardware state that cannot be split (the K1's two
 EHCI hosts sharing one PHY block; a PMIC's regulators, RTC and power key) — the manifest
-says so. Class drivers behind a USB host controller live in its domain (D3).
+says so. It is the rule when their registers share a page, as the K1's nine UARTs do: a lease covers whole
+pages. Class drivers behind a USB host controller live in its domain (D3).
 
 **Threads.** A driver has one **interrupt thread per line** at a `Fixed` priority above
 normal work, and request threads that serve its endpoint. `libdriver` gives a default
@@ -161,15 +165,15 @@ code builds against the kernel (`libsys`) or a host model (§7).
 | Cache maintenance | `sync_for_device(range)`, `sync_for_cpu(range)` around every transfer, no-ops on coherent streams | `Zicbom` `cbo.clean` (to device) and `cbo.flush` (before a device write and before the CPU reads what it wrote) by cache block, **never `cbo.inval`** (LLD-01.3 §4.5); the block size from the support page; executed in user mode where the kernel enables it (`senvcfg.CBCFE`), else `lease STREAM_SYNC`, one kernel call per batch (Athanor `R.11`, LLD-02.1) |
 | Device fence | `dma_fence()` before a doorbell write | `fence ow, ow` / `fence w, o` sequence named by the support page (Athanor `R.10`) |
 | Rings | Athanor ring library (`lib/ring`) for software clients; device rings keep the device's layout (Athanor 02 §7) | |
-| Supplies | `supply.enable()` is implicit at start; a driver asks for **rate** changes through the provider's protocol (a clock rate for SD speed modes) | |
+| Supplies | Clocks, resets and voltages are on before the driver starts: the device_manager has its providers do it; a driver asks for **rate** changes through the provider's protocol (a clock rate for SD speed modes) | |
 | Timers | `sleep_for`, `poll_until(cond, timeout)` on the support-page clock | Spinning only for documented short waits (µs); longer waits sleep |
-| Logging | Structured log lines to the system log through `libroot` | |
+| Logging | Structured log lines to the system log through `logclient`; drivers do not use `libroot` | |
 
 **Non-coherent DMA is the common case.** Every DMA master on the K1 and K3 is behind a
 `dma-noncoherent` bus (K1 specs 03, 06, 07, 08, 09, 15, 20; K3 03, 08, 17). Descriptor
-rings live in **uncached** memory where the platform allows a per-page attribute
-(`Svpbmt` `NC`, from the kernel's attribute pool, Athanor 04 §5), and in cached memory
-with explicit maintenance otherwise. Data buffers stay cached with maintenance. QEMU
+rings live in **uncached** memory (`Svpbmt` `NC`, from the kernel's attribute pool, Athanor 04 §5), which
+all targets have. There is no way with cached rings: two descriptors in one cache block would have two
+owners. Data buffers stay cached with maintenance. QEMU
 models coherent DMA, so host tests run the cache calls against a **checking model** that
 records which ranges were cleaned or flushed and fails a test that reads or hands
 over a range out of order (§7).
@@ -186,32 +190,34 @@ over a range out of order (§7).
 - The list is published as a node in the device namespace (`/dev/system/trusted`),
   readable by the registrar and shown in the **Devices** preferences panel and in a
   Deskbar warning the first time a newly installed driver is trusted ([HLD-03](03-system-services.md)).
-- **Quarantine** (Ath-05 §5, S6's rule): when a Direct driver dies, the supervisor
-  samples the stream, ends the device's reset supply (or uses the device's own reset),
-  then calls `supply_done`; only that proof releases the frames. A device whose reset is
-  not controllable leaves its frames quarantined and counted until reboot.
+- **Quarantine** (Ath-05 §5, S6's rule): when a Direct driver dies, its frames stay on loan. **The next
+  instance of the driver** proves the stop before anything else: `STOP_BEGIN`, the device's own reset,
+  `STOP_PROVED` (LLD-05.2 §4.6); only that proof releases the frames. This runs at every start, also the
+  first. A device that cannot be stopped so leaves its frames quarantined and counted until reboot. A reset
+  from outside, by a provider, can be added when a board's reset line is known to stop a transfer.
 - **Interrupts with MSI and no IOMMU** are unconfined (Athanor D17): such a device can
   forge any vector. The list says so per device.
 
 ### 4.7 The device namespace and the device protocol
 
-The device_manager serves `/dev` to the VFS ([HLD-06](06-storage.md)). A driver
+The `vfs` makes the directory `/dev` from the device_manager's list of nodes ([HLD-06](06-storage.md),
+LLD-05.1 §3.3); the manager does not speak the file protocol. A driver
 **publishes** a node by name and class (`disk/sdhci/0/raw`, `net/emac/0`,
 `input/hid/1`, `audio/hda/0`, `ports/serial/0`); the manager records the driver's
 endpoint and the node's attributes (class, vendor, model, serial, removable).
 
-Opening a node resolves to the driver's endpoint and mints a **badge** per open: the
+Opening a node ends at the manager, which mints a **badge** on the driver's endpoint per open: the
 caller gets a session, the driver learns of a crashed client by `BADGE_GONE` (Athanor
 03 §2). The **generic device protocol** carries BeOS's hooks:
 
 | BeOS hook | Message | Bulk |
 |---|---|---|
-| `open(name, flags)` | The open itself (VFS → device_manager → driver) | — |
+| `open(name, flags)` | The open itself (VFS → device_manager); the driver is not asked | — |
 | `close` / `free` | Badge closed | — |
-| `read(pos, len)` / `write(pos, len)` | `READ`/`WRITE` with offset and length into the session's data region | Session ring (Athanor 02 §4) |
-| `readv` / `writev` | Several entries on the ring | Ring |
-| `control(op, args)` | `CONTROL` with a 32-bit op, up to 256 bytes inline, capabilities allowed | — |
-| `select(event)` | Session `Signal` bits: readable, writable, error | — |
+| `read(pos, len)` / `write(pos, len)` | `READ`/`WRITE` with offset and length into the session's data region | Inline, or a shared region of 64 KiB; no ring |
+| `readv` / `writev` | One call for each piece | The same |
+| `control(op, args)` | `CONTROL` with a 32-bit op, up to 216 bytes inline, up to 3 capabilities | — |
+| `select(event)` | A bell that a call arms when it answers `WOULD_BLOCK` | — |
 
 The generic protocol is for character-like devices and POSIX file descriptors on
 `/dev`. Device **classes** have typed protocols (§4.8) that kits and servers use
@@ -221,16 +227,16 @@ directly; the generic `read`/`write` maps onto them where meaningful (a raw disk
 
 | Class | Protocol shape | Primary client | Notes |
 |---|---|---|---|
-| **Block** | Queue pair per client: requests `READ`, `WRITE`, `FLUSH`, `DISCARD`, `WRITE_FUA`; data in a shared buffer region; geometry and limits by call | fs servers ([HLD-06](06-storage.md)) | Ordering: a `FLUSH` completes only when every earlier write is durable; KFS depends on it |
+| **Block** | Queue pair per client: requests `READ`, `WRITE` with a flag `FUA`, `FLUSH`, `DISCARD`, `WRITE_ZEROES`; data in a shared buffer region; geometry and limits by call | fs servers ([HLD-06](06-storage.md)) | Ordering: a `FLUSH` covers every write *completed* before it was submitted (HLD-06 §4.2); KFS depends on it |
 | **Network** | TX, TX-completion, RX-free and RX rings; packet buffers in a sealed pool the driver makes within the device's reach, attached to its stream and mapped by the net_server; link state on a signal | net_server ([HLD-09](09-networking.md) §4.5) | Checksum and segmentation offload declared as features |
 | **Input / HID** | Event ring of typed events with timestamps (key, pointer relative/absolute, touch, buttons); HID report descriptors parsed in the driver | input_server ([HLD-07](07-graphics.md)) | USB HID, virtio-input, GPIO keys, the P1 power key |
 | **Audio** | Per stream: a period ring over a DMA buffer, a timeline signal advanced per period, format negotiation by call | media_server ([HLD-08](08-media.md)) | Deadline context for the stream thread |
 | **Display** | Modes and connectors by call; scanout of a client-provided sealed buffer; vblank as a `Line`-backed timeline | app_server ([HLD-07](07-graphics.md)) | Software composition first (KD-10) |
 | **GPU** | Later; slices per Athanor 05 §7 | app_server | Charter risk 2 |
 | **Serial** | Generic protocol; `CONTROL` ops for baud, parity, flow control | Device Kit `BSerialPort`, terminal | ns16550 family |
-| **GPIO** | Lines by index: direction, value, edge events on a signal | Drivers (card detect, PHY reset, Wi-Fi power) | K1: 128 lines on one interrupt (spec 02) |
-| **I2C / SPI** | Transfer lists by call; small transfers inline | PMIC, codec, sensors | K1 TWSI (spec 04) |
-| **Clock / reset / power domain / regulator** | Supply providers (§4.10) plus rate and voltage calls | device_manager, drivers | |
+| **GPIO** | The provider protocol (LLD-05.8), no node under `/dev`. Lines by index: direction, value, edge events on a signal | Drivers (card detect, PHY reset, Wi-Fi power) | K1: 128 lines on one interrupt (spec 02) |
+| **I2C / SPI** | The provider protocol, no node. Transfers by call; small transfers inline | PMIC, codec, sensors | K1 TWSI (spec 04) |
+| **Clock / reset / power domain / regulator** | The provider protocol (§4.10, LLD-05.8), with rate and voltage calls; no node | device_manager, drivers | |
 | **RNG** | `READ` only | `random` server / libroot | K1 RNG not credited as entropy yet (spec 18) |
 | **Thermal / sensors** | Readings and trip-point events | power policy | |
 
@@ -253,16 +259,22 @@ Each class protocol is an LLD (§9). Messages are fixed-layout C structs in
 ### 4.10 Supplies and power
 
 **Providers are drivers.** A clock and reset unit (K1 MPMU/APBC/APMU, K3 APBS/MPMU/APBC/
-APMU/DCIU), the power-domain controller and the P1 PMIC's regulators are drivers that
-register `Supply` objects with the device_manager. Each devicetree consumer edge
-(`clocks = <&ccu X>`) becomes a lease bound to that supply (`supply_bind`).
+APMU/DCIU), the power-domain controller and the P1 PMIC's regulators are drivers. All that one
+device takes from one provider is a **feed**; the device_manager has the provider turn it on before the
+device's driver starts (LLD-05.1 §4.3, LLD-05.8). A provider may crash and come back under its consumers:
+the registers keep their values, and it is told what it had fed.
+
+**In P2 a feed that is on stays on**, and there are no `Supply` objects: nothing has to be turned off under
+way. They come with the first device that has a power domain (P3.display), held by the device_manager, one for
+a device and a provider: the RV2's SD host has six edges, and a lease takes four supplies. What follows under
+**Order** holds from then on.
 
 **Order.** Parents are fixed at creation (Athanor `K.50`): a gate clock's supply names its
 parent PLL's; a device's power domain names the regulator behind it. Ending a supply ends
 its dependents first, then its leases, then lets the provider cut it.
 
 **Reset sequencing.** A driver's start sequence is clock on, reset deassert, delay per
-spec; libdriver does it from the part's supply list, in the order the spec gives, so
+spec; the providers do it when the device_manager turns a feed on, so
 drivers do not repeat it.
 
 **Firmware-mediated registers.** On the K3, S-mode cannot touch the APMU page
@@ -312,6 +324,7 @@ supply the power policy holds.
 | virtio-gpu (2D) | `virtio_gpu` (display class) | FreeBSD `dev/virtio/gpu` |
 | virtio-input | `virtio_input` (input class) | Virtio 1.2 specification |
 | virtio-sound | `virtio_sound` (audio class) | Virtio 1.2 specification |
+| goldfish RTC | `goldfish_rtc` (time only) | FreeBSD `dev/goldfish/goldfish_rtc.c` |
 | virtio-rng, virtio-console | `virtio_rng`, `virtio_console` | FreeBSD `dev/virtio/{random,console}` |
 | PCIe generic ECAM host | bus manager | FreeBSD `dev/pci/pci_host_generic*.c` |
 | xHCI (`qemu-xhci`), USB HID, mass storage | `xhci` + class libraries | FreeBSD `dev/usb/controller/xhci.c`, `generic_xhci*.c` |
@@ -335,7 +348,7 @@ Order follows the K1 spec's bring-up order (README): 01, 02, 11, 04, 06, 03, 05,
 | 06 | EMAC + YT8531 PHY | `k1_emac` (network class), MDIO, PHY library | Spec (SpacemiT-specific MAC); FreeBSD `dev/mii/` for PHY handling |
 | 03 | SD/MMC (SDHCI deltas) | `sdhci` + K1 glue, MMC/SD stack | FreeBSD `dev/sdhci/sdhci.c`, `sdhci_fdt_spacemit.c` (BSD-2-Clause), `dev/mmc/` |
 | 05, 16 | P1 PMIC: regulators, RTC, power off, power key, ADC | `p1_pmic` (supply provider, RTC, input) | Spec |
-| 10 | Watchdog reset | `k1_wdt`; system reset uses SBI SRST first | Spec |
+| 10 | Watchdog reset | `k1_wdt`; it resets the board, since the firmware's reset hangs there. Its node is added to KaOS's copy of the devicetree (LLD-05.8 §4.11) | Spec |
 | 15 | QSPI + SPI-NOR, PDMA | `k1_qspi`, `k1_pdma` | Spec; FreeBSD `dev/flash/` for SPI-NOR commands |
 | 13, 14 | Thermal sensor, CPU DVFS | `k1_thermal`; DVFS as a supply | Spec |
 | 08 | USB 3 (DWC3 in host mode) + hub power | `xhci` with DWC3 glue | FreeBSD `dev/usb/controller/dwc3/`, `xhci.c` |
@@ -394,7 +407,7 @@ some PCIe ports have an IOMMU bypass bit that must be set while the IOMMU is off
 | **HLD-05-D4** | **Probe order from the dependency graph**, waiting rather than failing | Devicetree order with retries (deferred probe) | Deterministic, no retry loops, a clear report of what never appeared |
 | **HLD-05-D5** | **Cache maintenance in libdriver, from the stream's coherence**, with a checking model in host tests | Every driver does its own | Charter risk 3; drivers stay unchanged between coherent QEMU and non-coherent boards |
 | **HLD-05-D6** | **Typed class protocols, plus a generic hook protocol for `/dev`** | Only `ioctl`-style control | Kits and servers get stable interfaces; BeOS-style paths still work |
-| **HLD-05-D7** | **Supply providers are ordinary drivers** registering `Supply` objects | Clocks in the kernel; clocks in the device_manager | Keeps SoC knowledge out of the kernel (`K.46`) and out of the manager |
+| **HLD-05-D7** | **Supply providers are ordinary drivers**; the device_manager holds the `Supply` objects, from P3.display on | Clocks in the kernel; clocks in the device_manager | Keeps SoC knowledge out of the kernel (`K.46`) and out of the manager |
 | **HLD-05-D8** | **Restart limit: 3 restarts in 60 s**, then disable and report | Unlimited restarts | A driver that crashes on attach would otherwise loop |
 | **HLD-05-D9** | **virtio first**, then the K1 in spec order, then the K3 | Board first | C-7; virtio covers every device class behind one transport |
 
@@ -404,12 +417,12 @@ some PCIe ports have an IOMMU bypass bit that must be set while the IOMMU is off
 |---|---|
 | LLD-05.1 device_manager | Graph structures, matching rules, probe state machine, supervisor, quarantine proof flow, namespace protocol |
 | LLD-05.2 libdriver | `Platform` concept, MMIO register DSL, DMA buffer and pool API, cache-maintenance rules, host model |
-| LLD-05.3 Driver manifest | Resource layout, match keys, needs |
+| LLD-05.3 Driver manifest | Text, the boot image's table, match keys, needs |
 | LLD-05.4 Generic device protocol | Message layouts for open/read/write/control/select |
-| LLD-05.5 Block protocol | Request ring layout, ordering and flush semantics, error reporting |
-| LLD-05.6 Network device protocol | Shared with [HLD-09](09-networking.md) §9 |
+| LLD-05.5 Block protocol (also LLD-06.1) | Request ring layout, ordering and flush semantics, error reporting |
+| LLD-05.6 Network device protocol | Also LLD-09.3 ([HLD-09](09-networking.md) §9) |
 | LLD-05.7 Input, audio, display protocols | Shared with HLD-07 and HLD-08 |
-| LLD-05.8 Supply providers for the K1 | Mapping of K1 spec 01/12 to `Supply` graphs; rate and voltage calls |
+| LLD-05.8 Providers, and the K1's clocks and supplies | The provider protocol; K1 specs 01, 02, 04, 05, 10 mapped to it |
 | LLD-05.9 PCIe bus manager | BAR allocation, bridge windows, MSI/MSI-X allocation, hotplug (later) |
 | LLD-05.10 USB stack | xHCI/EHCI drivers, enumeration, class library interfaces |
 
@@ -419,7 +432,7 @@ some PCIe ports have an IOMMU bypass bit that must be set while the IOMMU is off
 |---|---|
 | Q-05.1 | Can user mode run `Zicbom` instructions on the K1 and K3 (does the kernel set `senvcfg.CBCFE`/`CBIE` per domain), or must each batch call the kernel? Depends on how firmware sets `menvcfg` (*board check*) |
 | Q-05.2 | Is `Svpbmt`'s `NC` attribute honoured for descriptor rings on the K1, or is cached memory with explicit maintenance faster there? Measure |
-| Q-05.3 | Should the K1's GPIO block (128 lines, one interrupt) be one driver domain that every GPIO consumer calls, or a library in each consumer? Latency of card-detect and PHY reset decides |
+| Q-05.3 | **Answered** (2026-12-23, LLD-05.8 §4.8): one driver. Should the K1's GPIO block (128 lines, one interrupt) be one driver domain that every GPIO consumer calls, or a library in each consumer? Latency of card-detect and PHY reset decides |
 | Q-05.4 | How does the user approve a newly trusted (Direct) driver — once per driver, per device, or never asked on a fixed board? [HLD-03](03-system-services.md) policy |
 | Q-05.5 | Does the K3's RISC-V IOMMU work with the vendor firmware's settings, and which PCIe ports sit behind it (K3 spec 13 open question)? |
 | Q-05.6 | A user-space USB class driver per Haiku's `BUSBDevice`: worth the protocol in P4, or later? |

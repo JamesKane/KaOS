@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 # HLD-09 — Networking
 
-> **Status:** Accepted (2026-12-21); paths follow HLD-10-D7 since 2026-12-22. **Implements:** G-1, G-3, G-6, G-7, KD-7, KD-8,
+> **Status:** Accepted (2026-12-21); paths follow HLD-10-D7 since 2026-12-22; §4.5 follows
+> LLD-05.6 since 2026-12-23. **Implements:** G-1, G-3, G-6, G-7, KD-7, KD-8,
 > KD-12, KD-16, KD-17; answers architecture Q-2. **Depends on:**
 > [01-architecture.md](../01-architecture.md) §5, §8; [HLD-03](03-system-services.md)
 > (manifests, launch); [HLD-04](04-messaging.md); [HLD-05](05-drivers.md) §4.8
@@ -158,8 +159,8 @@ The network device class of [HLD-05](05-drivers.md) §4.8, shaped after netmap
   reach (the K1 EMAC reaches below 4 GiB, its USB below 2 GiB): a sealed `Memory` of
   2 KiB buffers (default 2048 buffers, 4 MiB), attached to the driver's `Stream`, mapped
   read-write by net_server. Buffer ownership passes by index on the rings, and each side
-  writes a buffer only while it owns it (`R.1` at buffer granularity, enforced by the
-  protocol, not the MMU).
+  writes a buffer only while it owns it (`R.1` at buffer granularity, not enforced by the MMU). The driver
+  checks who has a buffer, and a client that breaks the rule loses its session (LLD-05.6 §4.1).
 - **Cache maintenance** for non-coherent buses is the driver's (libdriver, HLD-05 §4.5);
   net_server never sees it.
 - **Doorbells**: one per direction, rung only when a ring crosses its peer's threshold
