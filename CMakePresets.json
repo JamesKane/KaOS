@@ -34,6 +34,12 @@
       "cacheVariables": {"KAOS_SUBBUILDS": "host;kernel-rv64;user-p1;images"}
     },
     {
+      "name": "llvm-kaos",
+      "inherits": "base",
+      "displayName": "Clang and LLD for KaOS programs, into the toolchain cache",
+      "cacheVariables": {"KAOS_SUBBUILDS": "llvm-kaos"}
+    },
+    {
       "name": "qemu-plic",
       "inherits": "qemu",
       "displayName": "Everything; QEMU tests on the PLIC machine",
@@ -56,6 +62,7 @@
     {"name": "host-asan", "configurePreset": "host-asan"},
     {"name": "host-tsan", "configurePreset": "host-tsan"},
     {"name": "qemu", "configurePreset": "qemu"},
+    {"name": "llvm-kaos", "configurePreset": "llvm-kaos"},
     {"name": "qemu-plic", "configurePreset": "qemu-plic"},
     {"name": "qemu-aia", "configurePreset": "qemu-aia"},
     {"name": "release", "configurePreset": "release"}

@@ -198,7 +198,8 @@ ticked.
 | [ ] | P2.llds.storage | LLDs Accepted: the HLD-06 set, 12.5 | L | P0.exit | Charter §6, HLD-06 |
 | [ ] | P2.llds.libroot | LLDs Accepted: libroot (10.1 to 10.4) | L | P0.exit | Charter §6, HLD-10 |
 | [ ] | P2.m1 | Spike M-1 on the RV2: the libbe transport's measurement plan | M | P2.k1, M8.done | HLD-04 |
-| [ ] | P2.toolchain | The `riscv64-unknown-kaos` toolchain, stages 0–1: the triple, crt, the `llvm-kaos`, `sysroot` and `system` sub-builds, `runtime_loader` | XL | P2.llds.tools, P2.llds.load | HLD-10, HLD-12, LLD-10.5 |
+| [x] | P2.llvm | Clang and LLD for `riscv64-unknown-kaos`: the patch series but LLVM libc's part, `tools/llvm-kaos` and its cache | M | P2.llds.tools | HLD-10, LLD-10.5 §4.1, §4.2 |
+| [ ] | P2.toolchain | The sysroot, stages 0–1: crt, LLVM libc's patch, the `sysroot` and `system` sub-builds, `lib/elf`, `runtime_loader` | L | P2.llvm, P2.llds.load, P2.llds.libroot | HLD-10, HLD-12, LLD-10.5 |
 | [ ] | P2.hw | Hardware objects' P2 half: spec, division, `Part`, `DMA_DIRECT` with `K.49` and quarantine, `Supply`, `LINE_MASK`/`MODERATE` | L | P1.exit, P2.spikes | LLD-02.6, HLD-02 §4.1 |
 | [ ] | P2.reach | `Contiguous` with reach, the contiguous pool, `WITHIN_REACH`, the attribute pool (`WC`, `Uncached`) | M | P1.exit | LLD-02.4 |
 | [ ] | P2.memops | `mem SCAN`, `DISCARD`, `SUPPLY` with `MOVE`, `sv::clear_ad` | M | P1.exit | HLD-02 §4.3, LLD-02.4 |
@@ -398,3 +399,5 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-102 | open | P2.llds.tools | HLD-03 §4.4.2's namespace table has no `/apps` row: may a confined application see the other installed applications? (the owner's choice) | P2.llds.start |
 | D-103 | open | P2.llds.load | What the loader needs of LLD-06.2 (Q-LLD-03.3.2): `REDEEM` by a badge's koid, `data_version`, `UNSTABLE`, the `vfs` handing the loader its sessions, `EXECUTE` | P2.llds.storage |
 | D-104 | open | P2.llds.load | Measure the launch time and BLAKE3 on the RV2 (Q-LLD-03.1.2, Q-LLD-03.3.3, Q-LLD-03.3.5) | P2.serial |
+| D-105 | open | P2.llvm | Patches 0006 and 0007 (compiler-rt, libc++) are compiled for KaOS and tested with the sysroot; 0007 has only been preprocessed, 0006 not run | P2.toolchain |
+| D-106 | open | P2.llvm | Patch 0005 (LLVM Support without `fork`) is compiled for KaOS; no build of it exists yet | P5.port |

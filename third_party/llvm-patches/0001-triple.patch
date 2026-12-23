@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The KaOS Authors <authors@kaos.invalid>
+Date: Tue, 22 Dec 2026 20:38:33 -0600
+Subject: [PATCH] [TargetParser] Add the KaOS operating system
+
+KaOS is an operating system for 64-bit RISC-V. Its triple is
+riscv64-unknown-kaos.
+---
+ llvm/include/llvm/TargetParser/Triple.h       | 6 +++++-
+ llvm/include/llvm/TargetParser/TripleName.def | 1 +
+ llvm/unittests/TargetParser/TripleTest.cpp    | 9 +++++++++
+ 3 files changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/llvm/include/llvm/TargetParser/Triple.h b/llvm/include/llvm/TargetParser/Triple.h
+index c5af23252..72fbf001e 100644
+--- a/llvm/include/llvm/TargetParser/Triple.h
++++ b/llvm/include/llvm/TargetParser/Triple.h
+@@ -349,7 +349,8 @@ public:
+     Firmware,
+     QURT,
+     H2,
+-    LastOSType = H2
++    KaOS,
++    LastOSType = KaOS
+   };
+   enum EnvironmentType {
+     UnknownEnvironment,
+@@ -951,6 +952,9 @@ public:
+ 
+   bool isOSManagarm() const { return getOS() == Triple::Managarm; }
+ 
++  /// Tests whether the OS is KaOS.
++  bool isOSKaOS() const { return getOS() == Triple::KaOS; }
++
+   bool isOSFirmware() const { return getOS() == Triple::Firmware; }
+ 
+   bool isShaderStageEnvironment() const {
+diff --git a/llvm/include/llvm/TargetParser/TripleName.def b/llvm/include/llvm/TargetParser/TripleName.def
+index bbc03b318..e0c6a55ea 100644
+--- a/llvm/include/llvm/TargetParser/TripleName.def
++++ b/llvm/include/llvm/TargetParser/TripleName.def
+@@ -81,6 +81,7 @@ TRIPLE_OS(ChipStar, "chipstar")
+ TRIPLE_OS(Firmware, "firmware")
+ TRIPLE_OS(QURT, "qurt")
+ TRIPLE_OS(H2, "h2")
++TRIPLE_OS(KaOS, "kaos")
+ 
+ #undef TRIPLE_OS
+ #undef TRIPLE_OS_ALIAS
+diff --git a/llvm/unittests/TargetParser/TripleTest.cpp b/llvm/unittests/TargetParser/TripleTest.cpp
+index cfe3bc6ab..19d5c9d29 100644
+--- a/llvm/unittests/TargetParser/TripleTest.cpp
++++ b/llvm/unittests/TargetParser/TripleTest.cpp
+@@ -589,6 +589,15 @@ TEST(TripleTest, ParsedIDs) {
+   EXPECT_EQ(Triple::Fuchsia, T.getOS());
+   EXPECT_EQ(Triple::UnknownEnvironment, T.getEnvironment());
+ 
++  T = Triple("riscv64-unknown-kaos");
++  EXPECT_EQ(Triple::riscv64, T.getArch());
++  EXPECT_EQ(Triple::UnknownVendor, T.getVendor());
++  EXPECT_EQ(Triple::KaOS, T.getOS());
++  EXPECT_EQ(Triple::UnknownEnvironment, T.getEnvironment());
++  EXPECT_TRUE(T.isOSKaOS());
++  EXPECT_TRUE(T.isOSBinFormatELF());
++  EXPECT_EQ("riscv64-unknown-kaos", Triple::normalize("riscv64-kaos"));
++
+   T = Triple("x86_64-unknown-hermit");
+   EXPECT_EQ(Triple::x86_64, T.getArch());
+   EXPECT_EQ(Triple::UnknownVendor, T.getVendor());

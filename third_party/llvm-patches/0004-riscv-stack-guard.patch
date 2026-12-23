@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The KaOS Authors <authors@kaos.invalid>
+Date: Tue, 22 Dec 2026 20:38:34 -0600
+Subject: [PATCH] [RISCV] Use the thread control block's stack guard on KaOS
+
+The guard is at tp - 16, as on Fuchsia.
+---
+ llvm/lib/Target/RISCV/RISCVISelLowering.cpp       | 3 ++-
+ llvm/lib/Target/RISCV/RISCVSubtarget.h            | 1 +
+ llvm/test/CodeGen/RISCV/stack-protector-target.ll | 1 +
+ 3 files changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/llvm/lib/Target/RISCV/RISCVISelLowering.cpp b/llvm/lib/Target/RISCV/RISCVISelLowering.cpp
+index 6c8150aa6..2a56ccc47 100644
+--- a/llvm/lib/Target/RISCV/RISCVISelLowering.cpp
++++ b/llvm/lib/Target/RISCV/RISCVISelLowering.cpp
+@@ -27548,7 +27548,8 @@ Value *RISCVTargetLowering::getIRStackGuard(
+     IRBuilderBase &IRB, const LibcallLoweringInfo &Libcalls) const {
+   // Fuchsia provides a fixed TLS slot for the stack cookie.
+   // <zircon/tls.h> defines ZX_TLS_STACK_GUARD_OFFSET with this value.
+-  if (Subtarget.isTargetFuchsia())
++  // KaOS keeps the cookie in the same slot of its thread control block.
++  if (Subtarget.isTargetFuchsia() || Subtarget.isTargetKaOS())
+     return useTpOffset(IRB, -0x10);
+ 
+   // Android provides a fixed TLS slot for the stack cookie. See the definition
+diff --git a/llvm/lib/Target/RISCV/RISCVSubtarget.h b/llvm/lib/Target/RISCV/RISCVSubtarget.h
+index c782445b4..11588e35f 100644
+--- a/llvm/lib/Target/RISCV/RISCVSubtarget.h
++++ b/llvm/lib/Target/RISCV/RISCVSubtarget.h
+@@ -389,6 +389,7 @@ public:
+ 
+   bool isTargetAndroid() const { return getTargetTriple().isAndroid(); }
+   bool isTargetFuchsia() const { return getTargetTriple().isOSFuchsia(); }
++  bool isTargetKaOS() const { return getTargetTriple().isOSKaOS(); }
+ 
+   bool useConstantPoolForLargeInts() const;
+ 
+diff --git a/llvm/test/CodeGen/RISCV/stack-protector-target.ll b/llvm/test/CodeGen/RISCV/stack-protector-target.ll
+index b01b044db..9a2c62202 100644
+--- a/llvm/test/CodeGen/RISCV/stack-protector-target.ll
++++ b/llvm/test/CodeGen/RISCV/stack-protector-target.ll
+@@ -4,6 +4,7 @@
+ ;
+ ; RUN: llc -mtriple=riscv64-linux < %s | FileCheck --check-prefix=LINUX-RISCV64 %s
+ ; RUN: llc -mtriple=riscv64-fuchsia < %s | FileCheck --check-prefix=FUCHSIA-RISCV64 %s
++; RUN: llc -mtriple=riscv64-unknown-kaos < %s | FileCheck --check-prefix=FUCHSIA-RISCV64 %s
+ ; RUN: llc -mtriple=riscv64-android < %s | FileCheck --check-prefix=ANDROID-RISCV64 %s
+ ; RUN: llc -mtriple=riscv64-openbsd < %s | FileCheck --check-prefix=OPENBSD-RISCV64 %s
+ 

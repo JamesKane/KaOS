@@ -1,0 +1,771 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The KaOS Authors <authors@kaos.invalid>
+Date: Tue, 22 Dec 2026 20:47:30 -0600
+Subject: [PATCH] [clang][Driver] Add the KaOS toolchain
+
+KaOS programs are linked by LLD against libc++, libc++abi, libunwind,
+compiler-rt and libroot, which is the C library. Every image is position
+independent, keeps its text on pages of its own, and is bound at load.
+
+The start files carry an ABI note. The driver gives it the extensions of
+the effective -march, which the loader compares with the processor's.
+---
+ .../clang/Basic/DiagnosticDriverKinds.td      |   6 +
+ clang/lib/Driver/CMakeLists.txt               |   1 +
+ clang/lib/Driver/Driver.cpp                   |   4 +
+ clang/lib/Driver/ToolChains/Arch/RISCV.cpp    |   4 +
+ clang/lib/Driver/ToolChains/KaOS.cpp          | 361 ++++++++++++++++++
+ clang/lib/Driver/ToolChains/KaOS.h            | 114 ++++++
+ .../Inputs/basic_kaos_tree/headers/app/.keep  |   0
+ .../basic_kaos_tree/headers/c++/v1/.keep      |   0
+ .../basic_kaos_tree/headers/kernel/.keep      |   0
+ .../basic_kaos_tree/headers/posix/.keep       |   0
+ .../basic_kaos_tree/headers/support/.keep     |   0
+ .../basic_kaos_tree/lib/clang_rt.crtbegin.o   |   0
+ .../basic_kaos_tree/lib/clang_rt.crtend.o     |   0
+ .../Driver/Inputs/basic_kaos_tree/lib/crt1.o  |   0
+ .../Driver/Inputs/basic_kaos_tree/lib/crtS.o  |   0
+ .../lib/libclang_rt.builtins.a                |   0
+ clang/test/Driver/kaos.cpp                    | 131 +++++++
+ 17 files changed, 621 insertions(+)
+ create mode 100644 clang/lib/Driver/ToolChains/KaOS.cpp
+ create mode 100644 clang/lib/Driver/ToolChains/KaOS.h
+ create mode 100644 clang/test/Driver/Inputs/basic_kaos_tree/headers/app/.keep
+ create mode 100644 clang/test/Driver/Inputs/basic_kaos_tree/headers/c++/v1/.keep
+ create mode 100644 clang/test/Driver/Inputs/basic_kaos_tree/headers/kernel/.keep
+ create mode 100644 clang/test/Driver/Inputs/basic_kaos_tree/headers/posix/.keep
+ create mode 100644 clang/test/Driver/Inputs/basic_kaos_tree/headers/support/.keep
+ create mode 100644 clang/test/Driver/Inputs/basic_kaos_tree/lib/clang_rt.crtbegin.o
+ create mode 100644 clang/test/Driver/Inputs/basic_kaos_tree/lib/clang_rt.crtend.o
+ create mode 100644 clang/test/Driver/Inputs/basic_kaos_tree/lib/crt1.o
+ create mode 100644 clang/test/Driver/Inputs/basic_kaos_tree/lib/crtS.o
+ create mode 100644 clang/test/Driver/Inputs/basic_kaos_tree/lib/libclang_rt.builtins.a
+ create mode 100644 clang/test/Driver/kaos.cpp
+
+diff --git a/clang/include/clang/Basic/DiagnosticDriverKinds.td b/clang/include/clang/Basic/DiagnosticDriverKinds.td
+index ae3eecc60..30807734c 100644
+--- a/clang/include/clang/Basic/DiagnosticDriverKinds.td
++++ b/clang/include/clang/Basic/DiagnosticDriverKinds.td
+@@ -787,6 +787,12 @@ def warn_drv_darwin_sdk_invalid_settings : Warning<
+   InGroup<DiagGroup<"darwin-sdk-settings">>;
+ 
+ def err_missing_sysroot : Error<"no such sysroot directory: '%0'">;
++def err_drv_kaos_unsupported_arch : Error<
++  "unsupported architecture '%0': KaOS supports riscv64 only">;
++def warn_drv_kaos_isa_not_in_note : Warning<
++  "extension '%0' cannot be recorded in the image's ABI note; the image will "
++  "be loaded on processors that lack it">,
++  InGroup<DiagGroup<"kaos-isa-note">>;
+ def err_drv_darwin_sdk_missing_arclite : Error<
+   "SDK does not contain 'libarclite' at the path '%0'; try increasing the minimum deployment target">;
+ 
+diff --git a/clang/lib/Driver/CMakeLists.txt b/clang/lib/Driver/CMakeLists.txt
+index 506536cdc..b8af81911 100644
+--- a/clang/lib/Driver/CMakeLists.txt
++++ b/clang/lib/Driver/CMakeLists.txt
+@@ -74,6 +74,7 @@ add_clang_library(clangDriver
+   ToolChains/Hexagon.cpp
+   ToolChains/HLSL.cpp
+   ToolChains/Hurd.cpp
++  ToolChains/KaOS.cpp
+   ToolChains/LFILinux.cpp
+   ToolChains/Linux.cpp
+   ToolChains/Managarm.cpp
+diff --git a/clang/lib/Driver/Driver.cpp b/clang/lib/Driver/Driver.cpp
+index e606cdc4c..3c2b0ac17 100644
+--- a/clang/lib/Driver/Driver.cpp
++++ b/clang/lib/Driver/Driver.cpp
+@@ -28,6 +28,7 @@
+ #include "ToolChains/Haiku.h"
+ #include "ToolChains/Hexagon.h"
+ #include "ToolChains/Hurd.h"
++#include "ToolChains/KaOS.h"
+ #include "ToolChains/LFILinux.h"
+ #include "ToolChains/Lanai.h"
+ #include "ToolChains/Linux.h"
+@@ -7161,6 +7162,9 @@ const ToolChain &Driver::getToolChain(const ArgList &Args,
+     case llvm::Triple::Fuchsia:
+       TC = std::make_unique<toolchains::Fuchsia>(*this, Target, Args);
+       break;
++    case llvm::Triple::KaOS:
++      TC = std::make_unique<toolchains::KaOS>(*this, Target, Args);
++      break;
+     case llvm::Triple::Managarm:
+       TC = std::make_unique<toolchains::Managarm>(*this, Target, Args);
+       break;
+diff --git a/clang/lib/Driver/ToolChains/Arch/RISCV.cpp b/clang/lib/Driver/ToolChains/Arch/RISCV.cpp
+index c90d771e8..caf9ac12b 100644
+--- a/clang/lib/Driver/ToolChains/Arch/RISCV.cpp
++++ b/clang/lib/Driver/ToolChains/Arch/RISCV.cpp
+@@ -356,6 +356,8 @@ std::string riscv::getRISCVArch(const llvm::opt::ArgList &Args,
+         return "rv64imafdcv_zba_zbb_zbs";
+       if (Triple.isOSFuchsia())
+         return "rva22u64_v";
++      if (Triple.isOSKaOS())
++        return "rv64gc_zba_zbb";
+       return "rv64imafdc";
+     }
+   }
+@@ -377,6 +379,8 @@ std::string riscv::getRISCVArch(const llvm::opt::ArgList &Args,
+     return "rv64imafdcv_zba_zbb_zbs";
+   if (Triple.isOSFuchsia())
+     return "rva22u64_v";
++  if (Triple.isOSKaOS())
++    return "rv64gc_zba_zbb";
+   return "rv64imafdc";
+ }
+ 
+diff --git a/clang/lib/Driver/ToolChains/KaOS.cpp b/clang/lib/Driver/ToolChains/KaOS.cpp
+new file mode 100644
+index 000000000..812dead5a
+--- /dev/null
++++ b/clang/lib/Driver/ToolChains/KaOS.cpp
+@@ -0,0 +1,361 @@
++//===--- KaOS.cpp - KaOS ToolChain Implementation ---------------*- C++ -*-===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#include "KaOS.h"
++#include "Arch/RISCV.h"
++#include "clang/Driver/CommonArgs.h"
++#include "clang/Driver/Compilation.h"
++#include "clang/Driver/Driver.h"
++#include "clang/Driver/SanitizerArgs.h"
++#include "clang/Options/Options.h"
++#include "llvm/ADT/StringSwitch.h"
++#include "llvm/Option/ArgList.h"
++#include "llvm/Support/Path.h"
++#include "llvm/Support/VirtualFileSystem.h"
++#include "llvm/TargetParser/RISCVISAInfo.h"
++
++using namespace clang::driver;
++using namespace clang::driver::toolchains;
++using namespace clang::driver::tools;
++using namespace clang;
++using namespace llvm::opt;
++
++void kaos::Linker::ConstructJob(Compilation &C, const JobAction &JA,
++                                const InputInfo &Output,
++                                const InputInfoList &Inputs,
++                                const ArgList &Args,
++                                const char *LinkingOutput) const {
++  const auto &TC = static_cast<const toolchains::KaOS &>(getToolChain());
++  const Driver &D = TC.getDriver();
++  const std::string &Triple = TC.getTriple().getTriple();
++  ArgStringList CmdArgs;
++
++  // These mean nothing to a link, and are no reason for a warning.
++  Args.ClaimAllArgs(options::OPT_g_Group);
++  Args.ClaimAllArgs(options::OPT_emit_llvm);
++  Args.ClaimAllArgs(options::OPT_w);
++  Args.ClaimAllArgs(options::OPT_pthread);
++
++  const bool Relocatable = Args.hasArg(options::OPT_r);
++  const bool Shared = Args.hasArg(options::OPT_shared);
++  const bool StaticPIE = Args.hasArg(options::OPT_static_pie);
++
++  // KaOS loads position-independent images only.
++  if (const Arg *A = Args.getLastArg(options::OPT_static))
++    D.Diag(diag::err_drv_unsupported_opt_for_target)
++        << A->getSpelling() << Triple;
++  if (const Arg *A = Args.getLastArg(options::OPT_pie, options::OPT_no_pie))
++    if (A->getOption().matches(options::OPT_no_pie))
++      D.Diag(diag::err_drv_unsupported_opt_for_target)
++          << A->getSpelling() << Triple;
++
++  std::string Exec;
++  const Arg *UseLD = Args.getLastArg(options::OPT_fuse_ld_EQ);
++  if (UseLD &&
++      !llvm::is_contained({"", "ld", "lld"}, StringRef(UseLD->getValue()))) {
++    D.Diag(diag::err_drv_unsupported_opt_for_target)
++        << UseLD->getAsString(Args) << Triple;
++    Exec = TC.GetProgramPath("ld.lld");
++  } else {
++    Exec = TC.GetLinkerPath();
++  }
++
++  const bool WantStartFiles =
++      !Relocatable &&
++      !Args.hasArg(options::OPT_nostdlib, options::OPT_nostartfiles);
++  const bool WantLibs =
++      !Relocatable &&
++      !Args.hasArg(options::OPT_nostdlib, options::OPT_nodefaultlibs);
++  const std::string SysRoot =
++      WantStartFiles || WantLibs ? TC.requireSysRoot() : TC.computeSysRoot();
++  CmdArgs.push_back(Args.MakeArgString("--sysroot=" + SysRoot));
++
++  if (Relocatable) {
++    CmdArgs.push_back("-r");
++  } else {
++    CmdArgs.push_back(Shared ? "-shared" : "-pie");
++    CmdArgs.push_back("-X");
++    CmdArgs.push_back("--eh-frame-hdr");
++    CmdArgs.push_back("--hash-style=gnu");
++    CmdArgs.push_back("--build-id=sha1");
++    // Text pages hold only code, since they are mapped from the file; the GOT
++    // is read-only once relocated; a library's data may grow, so it is never
++    // copied into the executable.
++    for (const char *Z : {"relro", "now", "separate-code", "nocopyreloc",
++                          "max-page-size=4096"}) {
++      CmdArgs.push_back("-z");
++      CmdArgs.push_back(Z);
++    }
++    CmdArgs.push_back("--pack-dyn-relocs=relr");
++    CmdArgs.push_back("--no-undefined");
++    if (StaticPIE) {
++      CmdArgs.push_back("--no-dynamic-linker");
++      CmdArgs.push_back("-Bstatic");
++    } else if (!Shared) {
++      CmdArgs.push_back("-dynamic-linker");
++      CmdArgs.push_back("/system/lib/runtime_loader");
++    }
++    // The ABI note in the start files takes this value.
++    if (WantStartFiles)
++      CmdArgs.push_back(Args.MakeArgString(
++          "--defsym=__kaos_isa_need=0x" +
++          llvm::utohexstr(TC.getISANeed(Args), /*LowerCase=*/true)));
++    if (Args.hasArg(options::OPT_rdynamic))
++      CmdArgs.push_back("--export-dynamic");
++  }
++  if (Args.hasArg(options::OPT_mno_relax))
++    CmdArgs.push_back("--no-relax");
++  if (Args.hasArg(options::OPT_s))
++    CmdArgs.push_back("-s");
++
++  CmdArgs.push_back("-o");
++  CmdArgs.push_back(Output.getFilename());
++
++  if (WantStartFiles) {
++    CmdArgs.push_back(
++        Args.MakeArgString(TC.GetFilePath(Shared ? "crtS.o" : "crt1.o")));
++    CmdArgs.push_back(
++        TC.getCompilerRTArgString(Args, "crtbegin", ToolChain::FT_Object));
++  }
++
++  Args.addAllArgs(CmdArgs, {options::OPT_L, options::OPT_u, options::OPT_T,
++                            options::OPT_t});
++  TC.AddFilePathLibArgs(Args, CmdArgs);
++
++  if (auto LTO = TC.getLTOMode(Args); LTO != LTOK_None)
++    addLTOOptions(TC, Args, CmdArgs, Output, Inputs, LTO == LTOK_Thin);
++  addLinkerCompressDebugSectionsOption(TC, Args, CmdArgs);
++  AddLinkerInputs(TC, Inputs, Args, CmdArgs, JA);
++
++  // Read before the test below, so that -nostdlib leaves them claimed.
++  const bool NoLibc = Args.hasArg(options::OPT_nolibc);
++  const bool CXXStdlib = D.CCCIsCXX() && TC.ShouldLinkCXXStdlib(Args);
++  if (WantLibs) {
++    addSanitizerRuntimes(TC, Args, CmdArgs);
++    TC.addProfileRTLibs(Args, CmdArgs);
++    if (CXXStdlib)
++      TC.AddCXXStdlibLibArgs(Args, CmdArgs);
++    if (TC.GetUnwindLibType(Args) == ToolChain::UNW_CompilerRT) {
++      // C code rarely unwinds, but may be built with -fexceptions.
++      if (!CXXStdlib) {
++        CmdArgs.push_back("--push-state");
++        CmdArgs.push_back("--as-needed");
++      }
++      CmdArgs.push_back("-lunwind");
++      if (!CXXStdlib)
++        CmdArgs.push_back("--pop-state");
++    }
++    // libroot is the C library, the threads library and the Kernel Kit.
++    if (!NoLibc)
++      CmdArgs.push_back("-lroot");
++    CmdArgs.push_back(TC.getCompilerRTArgString(Args, "builtins"));
++  }
++
++  if (WantStartFiles)
++    CmdArgs.push_back(
++        TC.getCompilerRTArgString(Args, "crtend", ToolChain::FT_Object));
++
++  C.addCommand(std::make_unique<Command>(
++      JA, *this, ResponseFileSupport::AtFileCurCP(), Args.MakeArgString(Exec),
++      CmdArgs, Inputs, Output));
++}
++
++KaOS::KaOS(const Driver &D, const llvm::Triple &Triple, const ArgList &Args)
++    : ToolChain(D, Triple, Args) {
++  if (Triple.getArch() != llvm::Triple::riscv64)
++    D.Diag(diag::err_drv_kaos_unsupported_arch) << Triple.getArchName();
++
++  if (const Arg *A = Args.getLastArg(options::OPT_stdlib_EQ))
++    if (StringRef(A->getValue()) != "libc++")
++      D.Diag(diag::err_drv_invalid_stdlib_name) << A->getAsString(Args);
++  if (const Arg *A = Args.getLastArg(options::OPT_rtlib_EQ))
++    if (!llvm::is_contained({"compiler-rt", "platform"},
++                            StringRef(A->getValue())))
++      D.Diag(diag::err_drv_unsupported_rtlib_for_platform)
++          << A->getValue() << "KaOS";
++  if (const Arg *A = Args.getLastArg(options::OPT_unwindlib_EQ))
++    if (!llvm::is_contained({"libunwind", "platform", "none"},
++                            StringRef(A->getValue())))
++      D.Diag(diag::err_drv_unsupported_unwind_for_platform)
++          << A->getValue() << "KaOS";
++
++  getProgramPaths().push_back(D.Dir);
++
++  SmallString<128> Lib(computeSysRoot());
++  llvm::sys::path::append(Lib, "lib");
++  getFilePaths().push_back(std::string(Lib));
++  // compiler-rt is built with the sysroot, not with the compiler.
++  getLibraryPaths().push_back(std::string(Lib));
++}
++
++Tool *KaOS::buildLinker() const { return new tools::kaos::Linker(*this); }
++
++std::string KaOS::computeSysRoot() const {
++  const Driver &D = getDriver();
++  if (!D.SysRoot.empty())
++    return D.SysRoot;
++#ifdef __KAOS__
++  return "/system/develop";
++#else
++  SmallString<128> P(D.Dir);
++  llvm::sys::path::append(P, "..", "sysroots", "kaos");
++  return std::string(P);
++#endif
++}
++
++std::string KaOS::requireSysRoot() const {
++  std::string SysRoot = computeSysRoot();
++  if (!ReportedSysRoot && !getVFS().exists(SysRoot)) {
++    ReportedSysRoot = true;
++    getDriver().Diag(diag::err_missing_sysroot) << SysRoot;
++  }
++  return SysRoot;
++}
++
++ToolChain::UnwindLibType KaOS::GetUnwindLibType(const ArgList &Args) const {
++  // "none" is for building libunwind itself.
++  if (const Arg *A = Args.getLastArg(options::OPT_unwindlib_EQ))
++    if (StringRef(A->getValue()) == "none")
++      return ToolChain::UNW_None;
++  return ToolChain::UNW_CompilerRT;
++}
++
++SanitizerMask
++KaOS::getSupportedSanitizers(BoundArch BA,
++                             Action::OffloadKind DeviceOffloadKind) const {
++  // A shadow call stack needs gp, which KaOS programs do not set.
++  return ToolChain::getSupportedSanitizers(BA, DeviceOffloadKind) &
++         ~SanitizerKind::ShadowCallStack;
++}
++
++void KaOS::addClangTargetOptions(const ArgList &DriverArgs,
++                                 ArgStringList &CC1Args, BoundArch BA,
++                                 Action::OffloadKind) const {
++  // medany: programs are loaded far above the first 2 GiB.
++  if (!DriverArgs.hasArg(options::OPT_mcmodel_EQ))
++    CC1Args.push_back("-mcmodel=medium");
++}
++
++void KaOS::AddClangSystemIncludeArgs(const ArgList &DriverArgs,
++                                     ArgStringList &CC1Args) const {
++  if (DriverArgs.hasArg(options::OPT_nostdinc))
++    return;
++
++  if (!DriverArgs.hasArg(options::OPT_nobuiltininc)) {
++    SmallString<128> P(getDriver().ResourceDir);
++    llvm::sys::path::append(P, "include");
++    addSystemInclude(DriverArgs, CC1Args, P);
++  }
++
++  if (DriverArgs.hasArg(options::OPT_nostdlibinc))
++    return;
++
++  SmallString<128> Headers(requireSysRoot());
++  llvm::sys::path::append(Headers, "headers");
++  addSystemInclude(DriverArgs, CC1Args, Headers);
++  // The C library, then the kits, whose headers are included without their
++  // directory: <String.h> is headers/support/String.h.
++  for (const char *Dir :
++       {"posix", "app", "device", "game", "interface", "kernel", "locale",
++        "mail", "media", "net", "storage", "support", "translation"}) {
++    SmallString<128> P(Headers);
++    llvm::sys::path::append(P, Dir);
++    if (getVFS().exists(P))
++      addSystemInclude(DriverArgs, CC1Args, P);
++  }
++}
++
++void KaOS::AddClangCXXStdlibIncludeArgs(const ArgList &DriverArgs,
++                                        ArgStringList &CC1Args) const {
++  if (DriverArgs.hasArg(options::OPT_nostdinc, options::OPT_nostdlibinc,
++                        options::OPT_nostdincxx))
++    return;
++  // libc++ wraps the C headers, so it comes before them and before Clang's.
++  SmallString<128> P(computeSysRoot());
++  llvm::sys::path::append(P, "headers", "c++", "v1");
++  addSystemInclude(DriverArgs, CC1Args, P);
++}
++
++void KaOS::AddCXXStdlibLibArgs(const ArgList &Args,
++                               ArgStringList &CmdArgs) const {
++  CmdArgs.push_back("-lc++");
++  if (Args.hasArg(options::OPT_fexperimental_library))
++    CmdArgs.push_back("-lc++experimental");
++  CmdArgs.push_back("-lc++abi");
++}
++
++/// The bit of an extension in the ABI note and in the kernel's support page
++/// (KAOS_ISA_* in <kaos/abi/support.h>), or -1.
++static int getISABit(StringRef Ext) {
++  return llvm::StringSwitch<int>(Ext)
++      .Case("zba", 1)
++      .Case("zbb", 2)
++      .Case("zbs", 3)
++      .Case("v", 4)
++      .Case("zicbom", 5)
++      .Case("zicboz", 6)
++      .Case("zicbop", 7)
++      .Case("zicond", 8)
++      .Case("zihintpause", 9)
++      .Case("zawrs", 10)
++      .Case("zfh", 11)
++      .Case("zvfh", 12)
++      .Case("zvbb", 13)
++      .Case("zkt", 14)
++      .Case("zfa", 15)
++      .Case("zacas", 16)
++      .Case("zalasr", 17)
++      .Case("zkr", 18)
++      .Case("zbc", 19)
++      .Case("zvkt", 20)
++      .Default(-1);
++}
++
++/// An extension that needs no bit: it is part of RV64GC, or of another
++/// extension that has one.
++static bool isImpliedISA(StringRef Ext, const llvm::RISCVISAInfo &ISA) {
++  if (llvm::is_contained({"i", "m", "a", "f", "d", "c", "zicsr", "zifencei",
++                          "zmmul", "zaamo", "zalrsc", "zca", "zcd", "zicntr"},
++                         Ext))
++    return true;
++  if (Ext == "b") // zba, zbb and zbs, which are listed as well
++    return true;
++  if (Ext == "zfhmin")
++    return ISA.hasExtension("zfh");
++  if (Ext == "zvfhmin")
++    return ISA.hasExtension("zvfh");
++  if (Ext == "zvkb")
++    return ISA.hasExtension("zvbb");
++  // V has vectors of at least 128 bits. A longer minimum is one that the note
++  // cannot state.
++  if (Ext.starts_with("zve") ||
++      llvm::is_contained({"zvl32b", "zvl64b", "zvl128b"}, Ext))
++    return ISA.hasExtension("v");
++  return false;
++}
++
++uint64_t KaOS::getISANeed(const ArgList &Args) const {
++  uint64_t Need = 1; // RV64GC
++  auto ISA = llvm::RISCVISAInfo::parseArchString(
++      riscv::getRISCVArch(Args, getTriple()),
++      /*EnableExperimentalExtension=*/true);
++  if (!ISA) {
++    // Compiling reports a bad -march. A link may be alone, so report it here.
++    getDriver().Diag(diag::err_drv_invalid_riscv_arch_name)
++        << riscv::getRISCVArch(Args, getTriple())
++        << llvm::toString(ISA.takeError());
++    return Need;
++  }
++  for (const auto &Ext : (*ISA)->getExtensions()) {
++    if (int Bit = getISABit(Ext.first); Bit >= 0)
++      Need |= uint64_t(1) << Bit;
++    else if (!isImpliedISA(Ext.first, **ISA))
++      getDriver().Diag(diag::warn_drv_kaos_isa_not_in_note) << Ext.first;
++  }
++  return Need;
++}
+diff --git a/clang/lib/Driver/ToolChains/KaOS.h b/clang/lib/Driver/ToolChains/KaOS.h
+new file mode 100644
+index 000000000..655a0df26
+--- /dev/null
++++ b/clang/lib/Driver/ToolChains/KaOS.h
+@@ -0,0 +1,114 @@
++//===--- KaOS.h - KaOS ToolChain Implementation -----------------*- C++ -*-===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++
++#ifndef LLVM_CLANG_LIB_DRIVER_TOOLCHAINS_KAOS_H
++#define LLVM_CLANG_LIB_DRIVER_TOOLCHAINS_KAOS_H
++
++#include "clang/Basic/LangOptions.h"
++#include "clang/Driver/Tool.h"
++#include "clang/Driver/ToolChain.h"
++
++namespace clang {
++namespace driver {
++namespace tools {
++namespace kaos {
++class LLVM_LIBRARY_VISIBILITY Linker final : public Tool {
++public:
++  Linker(const ToolChain &TC) : Tool("kaos::Linker", "ld.lld", TC) {}
++
++  bool hasIntegratedCPP() const override { return false; }
++  bool isLinkJob() const override { return true; }
++
++  void ConstructJob(Compilation &C, const JobAction &JA,
++                    const InputInfo &Output, const InputInfoList &Inputs,
++                    const llvm::opt::ArgList &TCArgs,
++                    const char *LinkingOutput) const override;
++};
++} // end namespace kaos
++} // end namespace tools
++
++namespace toolchains {
++
++/// KaOS has one linker (LLD), one C++ library (libc++), one runtime library
++/// (compiler-rt) and one unwinder (libunwind). Every image is position
++/// independent.
++class LLVM_LIBRARY_VISIBILITY KaOS : public ToolChain {
++public:
++  KaOS(const Driver &D, const llvm::Triple &Triple,
++       const llvm::opt::ArgList &Args);
++
++  bool HasNativeLLVMSupport() const override { return true; }
++  bool IsMathErrnoDefault() const override { return false; }
++  bool isPICDefault() const override { return false; }
++  bool isPIEDefault(const llvm::opt::ArgList &Args) const override {
++    return true;
++  }
++  bool isPICDefaultForced() const override { return false; }
++  UnwindTableLevel
++  getDefaultUnwindTableLevel(const llvm::opt::ArgList &Args) const override {
++    return UnwindTableLevel::Asynchronous;
++  }
++  LangOptions::StackProtectorMode
++  GetDefaultStackProtectorLevel(bool KernelOrKext) const override {
++    return LangOptions::SSPStrong;
++  }
++
++  RuntimeLibType GetDefaultRuntimeLibType() const override {
++    return ToolChain::RLT_CompilerRT;
++  }
++  RuntimeLibType
++  GetRuntimeLibType(const llvm::opt::ArgList &Args) const override {
++    return ToolChain::RLT_CompilerRT;
++  }
++  CXXStdlibType GetDefaultCXXStdlibType() const override {
++    return ToolChain::CST_Libcxx;
++  }
++  CXXStdlibType
++  GetCXXStdlibType(const llvm::opt::ArgList &Args) const override {
++    return ToolChain::CST_Libcxx;
++  }
++  UnwindLibType GetUnwindLibType(const llvm::opt::ArgList &Args) const override;
++  const char *getDefaultLinker() const override { return "ld.lld"; }
++
++  SanitizerMask
++  getSupportedSanitizers(BoundArch BA,
++                         Action::OffloadKind DeviceOffloadKind) const override;
++
++  std::string computeSysRoot() const override;
++  /// The sysroot. Reports an error, once, if it is not there.
++  std::string requireSysRoot() const;
++
++  void
++  addClangTargetOptions(const llvm::opt::ArgList &DriverArgs,
++                        llvm::opt::ArgStringList &CC1Args, BoundArch BA,
++                        Action::OffloadKind DeviceOffloadKind) const override;
++  void
++  AddClangSystemIncludeArgs(const llvm::opt::ArgList &DriverArgs,
++                            llvm::opt::ArgStringList &CC1Args) const override;
++  void AddClangCXXStdlibIncludeArgs(
++      const llvm::opt::ArgList &DriverArgs,
++      llvm::opt::ArgStringList &CC1Args) const override;
++  void AddCXXStdlibLibArgs(const llvm::opt::ArgList &Args,
++                           llvm::opt::ArgStringList &CmdArgs) const override;
++
++  /// The extensions that the code of this link needs, as the bits of the ABI
++  /// note. Warns about an extension that has no bit.
++  uint64_t getISANeed(const llvm::opt::ArgList &Args) const;
++
++protected:
++  Tool *buildLinker() const override;
++
++private:
++  mutable bool ReportedSysRoot = false;
++};
++
++} // end namespace toolchains
++} // end namespace driver
++} // end namespace clang
++
++#endif // LLVM_CLANG_LIB_DRIVER_TOOLCHAINS_KAOS_H
+diff --git a/clang/test/Driver/Inputs/basic_kaos_tree/headers/app/.keep b/clang/test/Driver/Inputs/basic_kaos_tree/headers/app/.keep
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/clang/test/Driver/Inputs/basic_kaos_tree/headers/c++/v1/.keep b/clang/test/Driver/Inputs/basic_kaos_tree/headers/c++/v1/.keep
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/clang/test/Driver/Inputs/basic_kaos_tree/headers/kernel/.keep b/clang/test/Driver/Inputs/basic_kaos_tree/headers/kernel/.keep
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/clang/test/Driver/Inputs/basic_kaos_tree/headers/posix/.keep b/clang/test/Driver/Inputs/basic_kaos_tree/headers/posix/.keep
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/clang/test/Driver/Inputs/basic_kaos_tree/headers/support/.keep b/clang/test/Driver/Inputs/basic_kaos_tree/headers/support/.keep
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/clang/test/Driver/Inputs/basic_kaos_tree/lib/clang_rt.crtbegin.o b/clang/test/Driver/Inputs/basic_kaos_tree/lib/clang_rt.crtbegin.o
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/clang/test/Driver/Inputs/basic_kaos_tree/lib/clang_rt.crtend.o b/clang/test/Driver/Inputs/basic_kaos_tree/lib/clang_rt.crtend.o
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/clang/test/Driver/Inputs/basic_kaos_tree/lib/crt1.o b/clang/test/Driver/Inputs/basic_kaos_tree/lib/crt1.o
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/clang/test/Driver/Inputs/basic_kaos_tree/lib/crtS.o b/clang/test/Driver/Inputs/basic_kaos_tree/lib/crtS.o
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/clang/test/Driver/Inputs/basic_kaos_tree/lib/libclang_rt.builtins.a b/clang/test/Driver/Inputs/basic_kaos_tree/lib/libclang_rt.builtins.a
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/clang/test/Driver/kaos.cpp b/clang/test/Driver/kaos.cpp
+new file mode 100644
+index 000000000..e032642f3
+--- /dev/null
++++ b/clang/test/Driver/kaos.cpp
+@@ -0,0 +1,131 @@
++// UNSUPPORTED: system-windows
++
++// The driver for KaOS. Every line of a link is checked in order.
++
++// DEFINE: %{kaos} = %clangxx -### --target=riscv64-unknown-kaos \
++// DEFINE:   --sysroot=%S/Inputs/basic_kaos_tree -resource-dir=%S/Inputs/resource_dir
++
++// RUN: %{kaos} %s -o a 2>&1 | FileCheck %s --check-prefixes=CC1,EXE
++// RUN: %clangxx -### --target=riscv64-kaos \
++// RUN:   --sysroot=%S/Inputs/basic_kaos_tree -resource-dir=%S/Inputs/resource_dir \
++// RUN:   %s -o a 2>&1 | FileCheck %s --check-prefixes=CC1,EXE
++// CC1: "-cc1" "-triple" "riscv64-unknown-kaos"
++// CC1-SAME: "-pic-level" "2" "-pic-is-pie"
++// CC1-SAME: "-funwind-tables=2"
++// CC1-SAME: "-target-feature" "+zba" "-target-feature" "+zbb"
++// CC1-SAME: "-target-abi" "lp64d"
++// CC1-SAME: "-resource-dir" "[[RES:[^"]+]]"
++// CC1-SAME: "-isysroot" "[[SYSROOT:[^"]+]]"
++// CC1-SAME: "-internal-isystem" "[[SYSROOT]]/headers/c++/v1"
++// CC1-SAME: "-internal-isystem" "[[RES]]/include"
++// CC1-SAME: "-internal-isystem" "[[SYSROOT]]/headers"
++// CC1-SAME: "-internal-isystem" "[[SYSROOT]]/headers/posix"
++// CC1-SAME: "-internal-isystem" "[[SYSROOT]]/headers/app"
++// CC1-SAME: "-internal-isystem" "[[SYSROOT]]/headers/kernel"
++// CC1-SAME: "-internal-isystem" "[[SYSROOT]]/headers/support"
++// CC1-SAME: "-stack-protector" "2"
++// EXE: "{{[^"]*}}ld.lld" "--sysroot=[[SYSROOT:[^"]+]]" "-pie" "-X" "--eh-frame-hdr"
++// EXE-SAME: "--hash-style=gnu" "--build-id=sha1" "-z" "relro" "-z" "now"
++// EXE-SAME: "-z" "separate-code" "-z" "nocopyreloc" "-z" "max-page-size=4096"
++// EXE-SAME: "--pack-dyn-relocs=relr" "--no-undefined"
++// EXE-SAME: "-dynamic-linker" "/system/lib/runtime_loader"
++// EXE-SAME: "--defsym=__kaos_isa_need=0x7" "-o" "a"
++// EXE-SAME: "[[SYSROOT]]/lib/crt1.o" "[[SYSROOT]]/lib/clang_rt.crtbegin.o"
++// EXE-SAME: "-L[[SYSROOT]]/lib" "{{[^"]*}}.o"
++// EXE-SAME: "-lc++" "-lc++abi" "-lunwind" "-lroot"
++// EXE-SAME: "[[SYSROOT]]/lib/libclang_rt.builtins.a" "[[SYSROOT]]/lib/clang_rt.crtend.o"{{$}}
++
++// RUN: %{kaos} -c %s 2>&1 | FileCheck %s --check-prefix=MEDANY
++// MEDANY: "-mcmodel=medium"
++// RUN: %{kaos} -c -mcmodel=medlow %s 2>&1 | FileCheck %s --check-prefix=MEDLOW
++// MEDLOW-NOT: "-mcmodel=medium"
++// MEDLOW: "-mcmodel=small"
++
++// RUN: %{kaos} -shared -fPIC %s -o a.so 2>&1 | FileCheck %s --check-prefix=SHARED
++// SHARED: "-pic-level" "2"
++// SHARED: ld.lld" "--sysroot={{[^"]*}}" "-shared"
++// SHARED-NOT: "-pie"
++// SHARED-NOT: "-dynamic-linker"
++// SHARED-SAME: "{{[^"]*}}/lib/crtS.o" "{{[^"]*}}/lib/clang_rt.crtbegin.o"
++// SHARED-SAME: "{{[^"]*}}/lib/clang_rt.crtend.o"{{$}}
++
++// C does not get the C++ libraries.
++// RUN: %clang -### --target=riscv64-unknown-kaos -x c %s -o a \
++// RUN:   --sysroot=%S/Inputs/basic_kaos_tree 2>&1 | FileCheck %s --check-prefix=C
++// C-NOT: "{{[^"]*}}/headers/c++/v1"
++// C: ld.lld"
++// C-NOT: "-lc++"
++// C-SAME: "--push-state" "--as-needed" "-lunwind" "--pop-state" "-lroot"
++
++// RUN: %{kaos} -static-pie %s 2>&1 | FileCheck %s --check-prefix=STATIC-PIE
++// STATIC-PIE: ld.lld" {{.*}}"-pie" {{.*}}"--no-dynamic-linker" "-Bstatic"
++// STATIC-PIE-NOT: "-dynamic-linker"
++// STATIC-PIE-SAME: "{{[^"]*}}/lib/crt1.o"
++
++// RUN: %{kaos} -r %s 2>&1 | FileCheck %s --check-prefix=REL
++// REL: ld.lld" "--sysroot={{[^"]*}}" "-r" "-o"
++// REL-NOT: "-pie"
++// REL-NOT: "{{[^"]*}}crt{{[^"]*}}.o"
++// REL-NOT: "-l{{[^"]*}}"
++
++// RUN: %{kaos} -nostdlib %s 2>&1 | FileCheck %s --check-prefix=NOSTDLIB
++// NOSTDLIB: ld.lld" {{.*}}"-z" "separate-code"
++// NOSTDLIB-NOT: "{{[^"]*}}crt{{[^"]*}}.o"
++// NOSTDLIB-NOT: "-l{{[^"]*}}"
++// NOSTDLIB-NOT: __kaos_isa_need
++// RUN: %{kaos} -nostartfiles %s 2>&1 | FileCheck %s --check-prefix=NOSTART
++// NOSTART-NOT: "{{[^"]*}}crt{{[^"]*}}.o"
++// NOSTART: "-lroot"
++// RUN: %{kaos} -nodefaultlibs %s 2>&1 | FileCheck %s --check-prefix=NODEFAULT
++// NODEFAULT: "{{[^"]*}}/lib/crt1.o"
++// NODEFAULT-NOT: "-l{{[^"]*}}"
++// RUN: %{kaos} -nolibc %s 2>&1 | FileCheck %s --check-prefix=NOLIBC
++// NOLIBC: "-lunwind"
++// NOLIBC-NOT: "-lroot"
++// NOLIBC-SAME: "{{[^"]*}}libclang_rt.builtins.a"
++// RUN: %{kaos} --unwindlib=none %s 2>&1 | FileCheck %s --check-prefix=NOUNWIND
++// NOUNWIND-NOT: "-lunwind"
++
++// The extensions that the note records, and those it cannot.
++// RUN: %{kaos} -march=rv64gcv_zba_zbb_zbs %s 2>&1 | FileCheck %s --check-prefix=ISA-V
++// ISA-V-NOT: warning:
++// ISA-V: "--defsym=__kaos_isa_need=0x1f"
++// RUN: %{kaos} -march=rv64gc %s 2>&1 | FileCheck %s --check-prefix=ISA-GC
++// ISA-GC-NOT: warning:
++// ISA-GC: "--defsym=__kaos_isa_need=0x1"
++// RUN: %{kaos} -march=rv64gc_zbkb %s 2>&1 | FileCheck %s --check-prefix=ISA-NOBIT
++// ISA-NOBIT: warning: extension 'zbkb' cannot be recorded in the image's ABI note
++// RUN: %{kaos} -march=rv64gcv_zvl256b %s 2>&1 | FileCheck %s --check-prefix=ISA-VLEN
++// ISA-VLEN: warning: extension 'zvl256b' cannot be recorded
++
++// What KaOS does not have.
++// RUN: not %{kaos} -static %s 2>&1 | FileCheck %s --check-prefix=NO-STATIC
++// NO-STATIC: error: unsupported option '-static' for target 'riscv64-unknown-kaos'
++// RUN: not %{kaos} -no-pie %s 2>&1 | FileCheck %s --check-prefix=NO-NOPIE
++// NO-NOPIE: error: unsupported option '-no-pie' for target 'riscv64-unknown-kaos'
++// RUN: not %{kaos} -fuse-ld=bfd %s 2>&1 | FileCheck %s --check-prefix=NO-BFD
++// NO-BFD: error: unsupported option '-fuse-ld=bfd' for target 'riscv64-unknown-kaos'
++// RUN: not %{kaos} -stdlib=libstdc++ %s 2>&1 | FileCheck %s --check-prefix=NO-STDCXX
++// NO-STDCXX: error: invalid library name in argument '-stdlib=libstdc++'
++// RUN: not %{kaos} -rtlib=libgcc %s 2>&1 | FileCheck %s --check-prefix=NO-LIBGCC
++// NO-LIBGCC: error: unsupported runtime library 'libgcc' for platform 'KaOS'
++// RUN: not %{kaos} --unwindlib=libgcc %s 2>&1 | FileCheck %s --check-prefix=NO-GCCUNW
++// NO-GCCUNW: error: unsupported unwind library 'libgcc' for platform 'KaOS'
++// RUN: not %{kaos} -fsanitize=shadow-call-stack %s 2>&1 | FileCheck %s --check-prefix=NO-SCS
++// NO-SCS: error: unsupported option '-fsanitize=shadow-call-stack' for target 'riscv64-unknown-kaos'
++// RUN: not %clang -### --target=riscv32-unknown-kaos -c %s 2>&1 | FileCheck %s --check-prefix=NO-RV32
++// NO-RV32: error: unsupported architecture 'riscv32': KaOS supports riscv64 only
++
++// A missing sysroot is named, once.
++// RUN: not %clangxx -### --target=riscv64-unknown-kaos --sysroot=%S/no-such-tree %s 2>&1 \
++// RUN:   | FileCheck %s --check-prefix=NO-SYSROOT
++// NO-SYSROOT: error: no such sysroot directory: '{{.*}}no-such-tree'
++// NO-SYSROOT-NOT: error:
++// The default is beside the compiler.
++// RUN: not %clang -### --target=riscv64-unknown-kaos --sysroot= -ccc-install-dir %S/Inputs/bin -c %s 2>&1 \
++// RUN:   | FileCheck %s --check-prefix=DEFAULT-SYSROOT
++// DEFAULT-SYSROOT: Inputs/bin/../sysroots/kaos'
++// Without system headers and libraries none is needed.
++// RUN: %clang -### --target=riscv64-unknown-kaos --sysroot=%S/no-such-tree -nostdlibinc -nostdlib %s 2>&1 \
++// RUN:   | FileCheck %s --check-prefix=BARE
++// BARE-NOT: error:

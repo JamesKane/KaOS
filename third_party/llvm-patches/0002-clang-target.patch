@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The KaOS Authors <authors@kaos.invalid>
+Date: Tue, 22 Dec 2026 20:38:33 -0600
+Subject: [PATCH] [clang] Add the KaOS target
+
+It defines __KAOS__ and none of the Unix macros. The driver gives the
+header paths.
+---
+ clang/lib/Basic/Targets.cpp         |  2 ++
+ clang/lib/Basic/Targets/OSTargets.h | 16 ++++++++++++++++
+ clang/lib/Lex/InitHeaderSearch.cpp  |  1 +
+ clang/test/Preprocessor/init-kaos.c | 23 +++++++++++++++++++++++
+ 4 files changed, 42 insertions(+)
+ create mode 100644 clang/test/Preprocessor/init-kaos.c
+
+diff --git a/clang/lib/Basic/Targets.cpp b/clang/lib/Basic/Targets.cpp
+index 8c01cfca8..b920c0e0c 100644
+--- a/clang/lib/Basic/Targets.cpp
++++ b/clang/lib/Basic/Targets.cpp
+@@ -474,6 +474,8 @@ std::unique_ptr<TargetInfo> AllocateTarget(const llvm::Triple &Triple,
+     case llvm::Triple::Haiku:
+       return std::make_unique<HaikuTargetInfo<RISCV64TargetInfo>>(Triple,
+                                                                   Opts);
++    case llvm::Triple::KaOS:
++      return std::make_unique<KaOSTargetInfo<RISCV64TargetInfo>>(Triple, Opts);
+     case llvm::Triple::Linux:
+       switch (Triple.getEnvironment()) {
+       default:
+diff --git a/clang/lib/Basic/Targets/OSTargets.h b/clang/lib/Basic/Targets/OSTargets.h
+index 7c4666606..ba40216be 100644
+--- a/clang/lib/Basic/Targets/OSTargets.h
++++ b/clang/lib/Basic/Targets/OSTargets.h
+@@ -319,6 +319,22 @@ public:
+   }
+ };
+ 
++// KaOS target
++template <typename Target>
++class LLVM_LIBRARY_VISIBILITY KaOSTargetInfo : public OSTargetInfo<Target> {
++protected:
++  void getOSDefines(const LangOptions &Opts, const llvm::Triple &Triple,
++                    MacroBuilder &Builder) const override {
++    // KaOS has much of POSIX but is not a Unix: "unix" is left undefined.
++    Builder.defineMacro("__KAOS__");
++    if (Opts.POSIXThreads)
++      Builder.defineMacro("_REENTRANT");
++  }
++
++public:
++  using OSTargetInfo<Target>::OSTargetInfo;
++};
++
+ // Hurd target
+ template <typename Target>
+ class LLVM_LIBRARY_VISIBILITY HurdTargetInfo : public OSTargetInfo<Target> {
+diff --git a/clang/lib/Lex/InitHeaderSearch.cpp b/clang/lib/Lex/InitHeaderSearch.cpp
+index e894086b6..3e8564e0d 100644
+--- a/clang/lib/Lex/InitHeaderSearch.cpp
++++ b/clang/lib/Lex/InitHeaderSearch.cpp
+@@ -219,6 +219,7 @@ bool InitHeaderSearch::ShouldAddDefaultIncludePaths(
+   case llvm::Triple::Fuchsia:
+   case llvm::Triple::Haiku:
+   case llvm::Triple::Hurd:
++  case llvm::Triple::KaOS:
+   case llvm::Triple::Linux:
+   case llvm::Triple::LiteOS:
+   case llvm::Triple::Managarm:
+diff --git a/clang/test/Preprocessor/init-kaos.c b/clang/test/Preprocessor/init-kaos.c
+new file mode 100644
+index 000000000..8da43ee45
+--- /dev/null
++++ b/clang/test/Preprocessor/init-kaos.c
+@@ -0,0 +1,23 @@
++// RUN: %clang_cc1 -E -dM -triple=riscv64-unknown-kaos < /dev/null \
++// RUN:   | FileCheck -match-full-lines %s
++// RUN: %clang_cc1 -E -dM -triple=riscv64-unknown-kaos -pthread < /dev/null \
++// RUN:   | FileCheck -match-full-lines -check-prefix=THREADS %s
++// RUN: %clang_cc1 -x c++ -std=gnu++23 -E -dM -triple=riscv64-unknown-kaos \
++// RUN:   < /dev/null | FileCheck -match-full-lines -check-prefix=ABSENT %s
++// RUN: %clang_cc1 -std=gnu23 -E -dM -triple=riscv64-unknown-kaos < /dev/null \
++// RUN:   | FileCheck -match-full-lines -check-prefix=ABSENT %s
++
++// CHECK-DAG: #define __ELF__ 1
++// CHECK-DAG: #define __KAOS__ 1
++// CHECK-DAG: #define __riscv_xlen 64
++
++// THREADS-DAG: #define _REENTRANT 1
++
++// KaOS is not a Unix, and C++ does not get glibc's extensions.
++// ABSENT-NOT: #define {{(__)?unix(__)?|_GNU_SOURCE|_REENTRANT}} 1
++
++// No path outside a sysroot is searched by the frontend alone.
++// RUN: %clang_cc1 -triple riscv64-unknown-kaos -v -fsyntax-only %s 2>&1 \
++// RUN:   | FileCheck -check-prefix=PATHS %s
++// PATHS-NOT: /usr/
++// PATHS: End of search list.

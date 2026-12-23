@@ -55,6 +55,14 @@ kaos_add_check(check-spdx
   COMMAND ${Python3_EXECUTABLE} ${check_dir}/check-spdx
   CONTROL ${Python3_EXECUTABLE} ${check_dir}/check-spdx --root ${CMAKE_SOURCE_DIR}/tools/fixtures/check-spdx
   CONTROL_REASON "licence is not BSD-2-Clause")
+# The KaOS toolchain's patches apply to the pinned LLVM (LLD-10.5 §4.1, §8 `patches.apply`).
+if(KAOS_LLVM_SRC)
+  kaos_add_check(check-llvm-patches
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/llvm-kaos check --src ${KAOS_LLVM_SRC}
+    CONTROL ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/llvm-kaos check --src ${KAOS_LLVM_SRC}
+            --patches ${CMAKE_SOURCE_DIR}/tools/fixtures/llvm-patches
+    CONTROL_REASON "0002-wrong-context.patch does not apply")
+endif()
 set(regime_cc "")
 set(tidy_cc "")
 if("host" IN_LIST KAOS_SUBBUILDS)
@@ -127,6 +135,14 @@ macro(kaos_subbuild name)
     "endif()\n")
 endmacro()
 
+# Clang and LLD for KaOS programs (LLD-10.5 §4.1). The script keeps them in a cache outside the
+# tree, so this is quick but for the first time.
+if("llvm-kaos" IN_LIST KAOS_SUBBUILDS)
+  add_custom_target(llvm-kaos ALL
+    COMMAND ${CMAKE_COMMAND} -E env "KAOS_LLVM_ROOT=${KAOS_LLVM_ROOT}"
+            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/llvm-kaos build --src ${KAOS_LLVM_SRC}
+    USES_TERMINAL VERBATIM)
+endif()
 if("host" IN_LIST KAOS_SUBBUILDS)
   kaos_subbuild(host TOOLCHAIN toolchain-host.cmake ARGS -DKAOS_HOST_SANITIZE=${sanitize})
   set(host_dep host)

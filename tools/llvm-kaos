@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# llvm-kaos (LLD-10.5 §4.1): the Clang and LLD that build KaOS programs. They are the pinned LLVM
+# with the patches of third_party/llvm-patches, built once and kept in a cache outside the tree.
+#
+#   llvm-kaos build           build it unless the cache has it; print where it is
+#   llvm-kaos path            print where it is; exit 1 if it is not built
+#   llvm-kaos check           the whole series applies to KAOS_LLVM_SRC, which is only read
+#   llvm-kaos source <dir>    a patched copy of the source in a new directory, for the runtimes
+#
+# KAOS_LLVM_SRC (or --src) is a checkout of `llvm-tag`. It is never changed: a build works on a
+# copy. KAOS_LLVM_ROOT (default /usr) has the compiler that builds it. KAOS_TOOLCHAIN_CACHE is the
+# cache, default ~/.cache/kaos/toolchain. KAOS_LLVM_JOBS bounds the compile jobs, default three
+# quarters of the cores.
+#
+# A cache entry's name is a hash of what the compiler is made from: the tag, the patches that touch
+# the compiler, the CMake arguments and the host. Patches to the runtimes alone (libc++,
+# compiler-rt, LLVM libc) are not in it, or each change to them would rebuild Clang. An entry gets
+# its name, and `ok` inside it, only after its tests have passed.
+# Exit 0 done, 1 failed, 2 cannot run.
+
+import argparse
+import fcntl
+import hashlib
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PATCHES = ROOT / "third_party" / "llvm-patches"
+COMPILER_DIRS = ("cmake", "llvm", "clang", "lld", "third-party")
+
+TOOLS = ["clang", "clang-resource-headers", "lld", "llvm-ar", "llvm-ranlib", "llvm-nm",
+         "llvm-objcopy", "llvm-strip", "llvm-objdump", "llvm-readobj",
+         "llvm-symbolizer"]
+CMAKE_ARGS = [
+    "-DLLVM_ENABLE_PROJECTS=clang;lld",
+    "-DLLVM_TARGETS_TO_BUILD=RISCV",
+    "-DLLVM_DEFAULT_TARGET_TRIPLE=riscv64-unknown-kaos",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DLLVM_ENABLE_ASSERTIONS=ON",
+    "-DLLVM_PARALLEL_LINK_JOBS=2",
+    "-DLLVM_INSTALL_TOOLCHAIN_ONLY=ON",
+    "-DCLANG_ENABLE_STATIC_ANALYZER=OFF",
+    "-DLLVM_INCLUDE_BENCHMARKS=OFF",
+    "-DLLVM_INCLUDE_EXAMPLES=OFF",
+    "-DLLVM_USE_LINKER=lld",
+    "-DLLVM_DISTRIBUTION_COMPONENTS=" + ";".join(TOOLS),
+]
+# What the tests of the series need besides the tools.
+TEST_TARGETS = ["FileCheck", "not", "count", "llvm-config", "llc", "TargetParserTests"]
+LIT_TESTS = ["clang/test/Driver/kaos.cpp", "clang/test/Preprocessor/init-kaos.c",
+             "llvm/test/CodeGen/RISCV/stack-protector-target.ll"]
+
+
+class Failed(Exception):
+    pass
+
+
+def run(cmd, log=None, **kw):
+    """Run it; on failure say so, with the end of its log."""
+    cmd = [str(c) for c in cmd]
+    if log is None:
+        r = subprocess.run(cmd, **kw)
+    else:
+        with open(log, "ab") as f:
+            r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, **kw)
+    if r.returncode != 0:
+        tail = ""
+        if log is not None:
+            lines = Path(log).read_text(encoding="utf-8", errors="replace").splitlines()
+            at = next((i for i, x in enumerate(lines) if x.startswith("FAILED:") or "error:" in x),
+                      len(lines))
+            tail = "\n" + "\n".join(lines[max(0, min(at, len(lines) - 30)):][:30]) + f"\n(log: {log})"
+        raise Failed(f"{' '.join(cmd[:4])} … exited {r.returncode}{tail}")
+
+
+def series(where):
+    names = [x.split("#", 1)[0].strip() for x in (where / "series").read_text().splitlines()]
+    names = [x for x in names if x]
+    present = {p.name for p in where.glob("*.patch")}
+    if set(names) != present:
+        raise Failed(f"{where}/series and the directory differ: {sorted(set(names) ^ present)}")
+    return [where / x for x in names]
+
+
+def touches_compiler(patch):
+    files = re.findall(rb"^diff --git a/(\S+) b/(\S+)$", patch.read_bytes(), re.M)
+    if not files:
+        raise Failed(f"{patch.name}: no `diff --git` line")
+    return any(f.decode().split("/", 1)[0] in COMPILER_DIRS for pair in files for f in pair)
+
+
+def pins():
+    lines = (ROOT / "tools/versions.txt").read_text().splitlines()
+    return dict(x.split(None, 1) for x in lines if x.strip() and not x.startswith("#"))
+
+
+def key():
+    h = hashlib.sha256()
+
+    def add(b):  # each part with its length, so that no two lists hash alike
+        h.update(len(b).to_bytes(8, "little") + b)
+
+    add(pins()["llvm-tag"].strip().encode())
+    for p in series(PATCHES):
+        if touches_compiler(p):
+            add(p.read_bytes())
+    for a in CMAKE_ARGS:
+        add(a.encode())
+    add(f"{platform.system()}-{platform.machine()}".encode())
+    return h.hexdigest()[:32]
+
+
+def source_dir(a):
+    src = a.src or os.environ.get("KAOS_LLVM_SRC")
+    tag = pins()["llvm-tag"].strip()
+    if not src:
+        raise Failed(f"KAOS_LLVM_SRC is not set. Check out LLVM at {tag} and set it to that directory")
+    src = Path(src).resolve()
+    text = (src / "cmake/Modules/LLVMVersion.cmake").read_text()
+    have = ".".join(re.search(rf"LLVM_VERSION_{x} (\d+)", text)[1] for x in ("MAJOR", "MINOR", "PATCH"))
+    if f"llvmorg-{have}" != tag:
+        raise Failed(f"{src} is LLVM {have}, not {tag}")
+    if (src / ".git").exists():  # a changed tree must not be cached under the tag's name
+        r = subprocess.run(["git", "-C", src, "status", "--porcelain", "-uno"],
+                           capture_output=True, text=True)
+        if r.returncode != 0 or r.stdout.strip():
+            raise Failed(f"{src} has changes of its own:\n{r.stdout[:500]}{r.stderr[:500]}")
+    return src
+
+
+def git_apply(tree, patches, *opts):
+    """`git apply` for the whole series at once. Git allows no fuzz. The ceiling stops it from
+    taking a repository around `tree` for its own, where it would skip every file and succeed."""
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(Path(tree).resolve().parent))
+    for v in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(v, None)
+    r = subprocess.run(["git", "apply", *opts, *map(str, patches)], cwd=tree, env=env,
+                       capture_output=True, text=True)
+    return r.returncode == 0, r.stderr.strip()
+
+
+def check_series(tree, patches):
+    ok, _ = git_apply(tree, patches, "--check")
+    if ok:
+        return
+    for n in range(1, len(patches) + 1):  # name the first that fails, given those before it
+        ok, why = git_apply(tree, patches[:n], "--check")
+        if not ok:
+            raise Failed(f"{patches[n - 1].name} does not apply:\n{why}")
+    raise Failed("the series does not apply")
+
+
+def patched_copy(src, to):
+    patches = series(PATCHES)
+    check_series(src, patches)
+    to.mkdir(parents=True)
+    names = [p for p in sorted(src.iterdir()) if p.name != ".git"]
+    run(["cp", "-a", "--reflink=auto", *names, to])
+    ok, why = git_apply(to, patches)
+    if not ok or not (to / "clang/lib/Driver/ToolChains/KaOS.cpp").exists():
+        raise Failed(f"the series passed its check and then did not apply to {to}: {why}")
+
+
+def cache_dir():
+    return Path(os.environ.get("KAOS_TOOLCHAIN_CACHE") or Path.home() / ".cache/kaos/toolchain")
+
+
+def build(a):
+    cache, k = cache_dir(), key()
+    to = cache / k
+    if (to / "ok").exists():
+        return to
+    src = source_dir(a)
+    cache.mkdir(parents=True, exist_ok=True)
+    with open(cache / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # a second build of the same tree waits, then finds it
+        if (to / "ok").exists():
+            return to
+        start = time.monotonic()
+        work, tmp, log = cache / f"{k}.work", cache / f"{k}.tmp", cache / f"{k}.log"
+        for d in (work, tmp, to):  # left by a build that stopped: none has `ok`
+            shutil.rmtree(d, ignore_errors=True)
+        log.unlink(missing_ok=True)
+        print(f"llvm-kaos: building {to}\nllvm-kaos: log {log}", file=sys.stderr, flush=True)
+        patched_copy(src, work / "src")
+        root = Path(os.environ.get("KAOS_LLVM_ROOT", "/usr"))
+        jobs = os.environ.get("KAOS_LLVM_JOBS") or str(max(1, (os.cpu_count() or 4) * 3 // 4))
+        b = work / "build"
+        run(["cmake", "-G", "Ninja", "-S", work / "src/llvm", "-B", b,
+             f"-DCMAKE_C_COMPILER={root}/bin/clang", f"-DCMAKE_CXX_COMPILER={root}/bin/clang++",
+             f"-DCMAKE_INSTALL_PREFIX={tmp}", *CMAKE_ARGS], log)
+        run(["nice", "-n", "10", "ninja", "-C", b, "-j", jobs, "distribution", *TEST_TARGETS], log)
+        run([b / "unittests/TargetParser/TargetParserTests", "--gtest_filter=TripleTest.*",
+             "--gtest_brief=1"], log)
+        run([b / "bin/llvm-lit", "-v", *(work / "src" / t for t in LIT_TESTS)], log)
+        run(["ninja", "-C", b, "install-distribution"], log)
+        link = tmp / "bin/llvm-readelf"  # CMake asks for it; LLVM does not install it by itself
+        if not link.exists():
+            link.symlink_to("llvm-readobj")
+        tmp.rename(to)
+        (to / "ok").write_text(f"{pins()['llvm-tag'].strip()}\n"
+                               + "".join(p.name + "\n" for p in series(PATCHES) if touches_compiler(p)))
+        shutil.rmtree(work)
+        print(f"llvm-kaos: built in {time.monotonic() - start:.0f} s", file=sys.stderr)
+    return to
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="llvm-kaos")
+    ap.add_argument("command", choices=("build", "path", "check", "source"))
+    ap.add_argument("dir", nargs="?", type=Path)
+    ap.add_argument("--src", help="the LLVM checkout; default KAOS_LLVM_SRC")
+    ap.add_argument("--patches", type=Path, default=PATCHES,
+                    help="check: another series (the control: tools/fixtures/llvm-patches)")
+    a = ap.parse_args()
+    try:
+        if a.command == "build":
+            print(build(a))
+        elif a.command == "path":
+            to = cache_dir() / key()
+            if not (to / "ok").exists():
+                raise Failed("not built; run `tools/llvm-kaos build`")
+            print(to)
+        elif a.command == "check":
+            patches = series(a.patches.resolve())
+            check_series(source_dir(a), patches)
+            print(f"llvm-kaos: {len(patches)} patches apply to {pins()['llvm-tag'].strip()}")
+        else:
+            if a.dir is None or a.dir.exists():
+                raise Failed("source needs a directory that does not exist yet")
+            patched_copy(source_dir(a), a.dir.resolve())
+    except Failed as e:
+        print(f"llvm-kaos: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"llvm-kaos: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

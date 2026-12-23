@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The KaOS Authors <authors@kaos.invalid>
+Date: Tue, 22 Dec 2026 20:38:34 -0600
+Subject: [PATCH] [Support] Do without fork on KaOS
+
+KaOS starts programs with posix_spawn and has no fork. The two requests
+that need fork, a detached process and a memory limit, fail with a
+message.
+---
+ llvm/lib/Support/Unix/Path.inc    |  3 +++
+ llvm/lib/Support/Unix/Program.inc | 11 +++++++++++
+ 2 files changed, 14 insertions(+)
+
+diff --git a/llvm/lib/Support/Unix/Path.inc b/llvm/lib/Support/Unix/Path.inc
+index d01967330..1d24e2b45 100644
+--- a/llvm/lib/Support/Unix/Path.inc
++++ b/llvm/lib/Support/Unix/Path.inc
+@@ -519,6 +519,9 @@ static bool is_local_impl(struct STATVFS &Vfs) {
+ #elif defined(__Fuchsia__)
+   // Fuchsia doesn't yet support remote filesystem mounts.
+   return true;
++#elif defined(__KAOS__)
++  // KaOS has no remote file systems.
++  return true;
+ #elif defined(__EMSCRIPTEN__)
+   // Emscripten doesn't currently support remote filesystem mounts.
+   return true;
+diff --git a/llvm/lib/Support/Unix/Program.inc b/llvm/lib/Support/Unix/Program.inc
+index 489ca03b3..64c0a02bc 100644
+--- a/llvm/lib/Support/Unix/Program.inc
++++ b/llvm/lib/Support/Unix/Program.inc
+@@ -87,6 +87,7 @@ ErrorOr<std::string> sys::findProgramByName(StringRef Name,
+   return errc::no_such_file_or_directory;
+ }
+ 
++#ifndef __KAOS__
+ static bool RedirectIO(std::optional<StringRef> Path, int FD, std::string *ErrMsg) {
+   if (!Path) // Noop
+     return false;
+@@ -114,6 +115,7 @@ static bool RedirectIO(std::optional<StringRef> Path, int FD, std::string *ErrMs
+   close(InFD); // Close the original FD
+   return false;
+ }
++#endif // !__KAOS__
+ 
+ #ifdef HAVE_POSIX_SPAWN
+ static bool RedirectIO_PS(const std::string *Path, int FD, std::string *ErrMsg,
+@@ -136,6 +138,7 @@ static bool RedirectIO_PS(const std::string *Path, int FD, std::string *ErrMsg,
+ 
+ static void TimeOutHandler(int Sig) {}
+ 
++#ifndef __KAOS__
+ static void SetMemoryLimits(unsigned size) {
+   struct rlimit r;
+   __typeof__(r.rlim_cur) limit = (__typeof__(r.rlim_cur))(size)*1048576;
+@@ -151,6 +154,7 @@ static void SetMemoryLimits(unsigned size) {
+   setrlimit(RLIMIT_RSS, &r);
+ #endif
+ }
++#endif // !__KAOS__
+ 
+ static std::vector<const char *>
+ toNullTerminatedCStringArray(ArrayRef<StringRef> Strings, StringSaver &Saver) {
+@@ -256,6 +260,12 @@ static bool Execute(ProcessInfo &PI, StringRef Program,
+   }
+ #endif // HAVE_POSIX_SPAWN
+ 
++#ifdef __KAOS__
++  // KaOS has no fork. What posix_spawn cannot do here is not available.
++  if (ErrMsg)
++    *ErrMsg = "Cannot start a detached or memory-limited process on this system";
++  return false;
++#else
+   // Create a child process.
+   int child = fork();
+   switch (child) {
+@@ -329,6 +339,7 @@ static bool Execute(ProcessInfo &PI, StringRef Program,
+   PI.Process = child;
+ 
+   return true;
++#endif // __KAOS__
+ }
+ 
+ namespace llvm {

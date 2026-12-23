@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The KaOS Authors <authors@kaos.invalid>
+Date: Tue, 22 Dec 2026 20:38:34 -0600
+Subject: [PATCH] [compiler-rt] Build crtbegin.o and crtend.o for KaOS
+
+---
+ compiler-rt/cmake/builtin-config-ix.cmake | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/compiler-rt/cmake/builtin-config-ix.cmake b/compiler-rt/cmake/builtin-config-ix.cmake
+index 528268da7..e67d1fc0a 100644
+--- a/compiler-rt/cmake/builtin-config-ix.cmake
++++ b/compiler-rt/cmake/builtin-config-ix.cmake
+@@ -297,7 +297,7 @@ else()
+   endforeach()
+ endif()
+ 
+-if(OS_NAME MATCHES "Linux|SerenityOS" AND NOT LLVM_USE_SANITIZER AND NOT
++if(OS_NAME MATCHES "Linux|SerenityOS|KaOS" AND NOT LLVM_USE_SANITIZER AND NOT
+    COMPILER_RT_GPU_BUILD)
+   set(COMPILER_RT_HAS_CRT TRUE)
+ else()
