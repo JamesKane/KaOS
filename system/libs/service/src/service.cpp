@@ -58,7 +58,8 @@ bool open(const void* block, const kaos_support_page* support)
 	g_self.init = g_self.named("init");
 	g_self.control = g_self.named("control");
 	g_self.endpoint = g_self.named("service");
-	return g_self.init != 0 && g_self.control != 0;
+	// A driver has the device_manager in place of `init`.
+	return g_self.control != 0 && (g_self.init != 0 || g_self.named("manager") != 0);
 }
 
 } // namespace

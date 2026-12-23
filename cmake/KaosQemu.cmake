@@ -13,6 +13,16 @@ include_guard(GLOBAL)
 find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
 get_filename_component(KAOS_QEMU_SRC_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
+# <build>/<name>: the table of these drivers (LLD-05.3 §4.3), for the images' manifests.
+function(kaos_driver_table name)
+  set(table ${CMAKE_BINARY_DIR}/${name})
+  set(mkimage ${KAOS_BUILD_ROOT}/host/mkimage)
+  add_custom_command(OUTPUT ${table} COMMAND ${mkimage} drivers --out ${table} ${ARGN}
+    DEPENDS ${ARGN} ${mkimage} COMMENT "Building ${table}" VERBATIM)
+  add_custom_target(${name} ALL DEPENDS ${table})
+  set_property(GLOBAL APPEND PROPERTY KAOS_DRIVER_TABLES ${table})
+endfunction()
+
 function(kaos_bootfs_image manifest dir)
   get_filename_component(stem ${manifest} NAME_WE)
   if(TARGET bootfs-${stem})
@@ -20,10 +30,11 @@ function(kaos_bootfs_image manifest dir)
   endif()
   set(img ${dir}/bootfs-${stem}.img)
   set(mkimage ${KAOS_BUILD_ROOT}/host/mkimage)
+  get_property(tables GLOBAL PROPERTY KAOS_DRIVER_TABLES) # any image may have one
   add_custom_command(OUTPUT ${img}
     COMMAND ${mkimage} bootfs --manifest ${manifest} --root ${KAOS_BUILD_ROOT}/user-p1 --out ${img}
             --depfile ${img}.d
-    DEPENDS ${manifest} ${mkimage} DEPFILE ${img}.d
+    DEPENDS ${manifest} ${mkimage} ${tables} DEPFILE ${img}.d
     COMMENT "Building ${img}" VERBATIM)
   add_custom_target(bootfs-${stem} ALL DEPENDS ${img})
 endfunction()

@@ -72,13 +72,14 @@ set_tests_properties(mkimage.table-key PROPERTIES PASS_REGULAR_EXPRESSION "line 
 set_tests_properties(mkimage.table-image PROPERTIES
   PASS_REGULAR_EXPRESSION "line 4: system/b is not a program of the image")
 
-# kaos_fuzz(<name> <flaw define> <what the control says> SOURCES INCLUDES): smoke and control in
+# kaos_fuzz(<name> <flaw define> <what the control says> SOURCES INCLUDES [DEFINES] [SEEDS]): smoke and control in
 # every run, `full` in the nightly one.
 function(kaos_fuzz name flaw says)
-  cmake_parse_arguments(F "" "" "SOURCES;INCLUDES" ${ARGN})
+  cmake_parse_arguments(F "" "" "SOURCES;INCLUDES;DEFINES;SEEDS" ${ARGN})
   foreach(variant ${name}_fuzz ${name}_fuzz_flaw)
     add_executable(${variant} ${F_SOURCES})
     target_include_directories(${variant} PRIVATE ${F_INCLUDES})
+    target_compile_definitions(${variant} PRIVATE ${F_DEFINES})
     target_compile_options(${variant} PRIVATE ${fuzz_flags})
     target_link_options(${variant} PRIVATE ${fuzz_flags})
   endforeach()
@@ -99,7 +100,7 @@ function(kaos_fuzz name flaw says)
     endif()
     add_test(NAME ${name}_fuzz.${t}
       COMMAND ${fuzz_launch} $<TARGET_FILE:${exe}> ${fuzz_args} ${cap} -runs=${runs} -seed=1
-              -artifact_prefix=${corpus}/ ${corpus} ${S}/tests/data/fuzz/${name})
+              -artifact_prefix=${corpus}/ ${corpus} ${S}/tests/data/fuzz/${name} ${F_SEEDS})
   endforeach()
   set_tests_properties(${name}_fuzz.smoke PROPERTIES LABELS "fuzz;h1")
   set_tests_properties(${name}_fuzz.full PROPERTIES LABELS "fuzz-full" RESOURCE_LOCK kaos_model_full)

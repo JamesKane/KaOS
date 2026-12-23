@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# QEMU's disk, for the tests devices-*.
+driver disk
+	image     system/test/virtio
+	match     virtio 2
+	class     block
+	dma       yes

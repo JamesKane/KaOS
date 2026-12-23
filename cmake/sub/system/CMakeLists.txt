@@ -18,3 +18,10 @@ include(${KAOS_SRC}/cmake/KaosCommon.cmake)
 enable_testing()
 add_subdirectory(${KAOS_SRC}/system/servers ${CMAKE_BINARY_DIR}/servers)
 add_subdirectory(${KAOS_SRC}/tests/qemu/kaos ${CMAKE_BINARY_DIR}/tests)
+
+# driver.order and driver.regs.static (LLD-05.2 §8).
+set(check ${Python3_EXECUTABLE} ${KAOS_SRC}/tools/check/check-driver-code
+  --work ${CMAKE_BINARY_DIR}/driver-code)
+set(cxx --cxx ${KAOS_TOOLCHAIN}/bin/clang++ --sysroot=${KAOS_SYSROOT})
+kaos_add_check(check-driver-code COMMAND ${check} ${cxx} CONTROL ${check} --control ${cxx}
+  CONTROL_REASON "FAIL read_register is 'ld; lw', want 'ld; lw; fence i, ir'")

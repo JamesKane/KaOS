@@ -55,11 +55,18 @@ target_link_libraries(missing PRIVATE -Wl,--no-as-needed nothing)
 include(${KAOS_SRC}/system/servers/sources.cmake)
 set(P ${KAOS_SRC}/tests/h3/programs)
 add_executable(service ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.cpp
-  ${P}/service_servers.cpp ${L}/launch/src/launch.cpp ${L}/imageload/src/client.cpp
+  ${P}/service_servers.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp
+  ${L}/deviceclient/src/deviceclient.cpp ${L}/launch/src/launch.cpp ${L}/imageload/src/client.cpp
   ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
   ${L}/debugclient/src/debugclient.cpp ${KAOS_SERVICE_SOURCES} ${KAOS_SRC}/lib/bootfs/src/boot.cpp
   ${KAOS_SRC}/lib/bootfs/src/tables.cpp)
-target_include_directories(service PRIVATE ${KAOS_SERVICE_INCLUDES} ${L}/launch/include
+target_include_directories(service PRIVATE ${KAOS_SERVICE_INCLUDES} ${L}/launch/include ${L}/deviceclient/include
   ${KAOS_SRC}/kernel/include ${KAOS_SRC}/lib/bootfs/include ${KAOS_SRC}/lib/sync/include)
 target_compile_options(service PRIVATE -fno-exceptions -fno-rtti)
 target_link_options(service PRIVATE -Wl,--gc-sections -Wl,--as-needed)
+
+# A driver over libdriver, for QEMU's disk and random numbers; the control does not stop its device.
+include(${KAOS_SRC}/system/drivers/driver.cmake)
+kaos_driver(virtio-test ${P}/virtio.cpp)
+kaos_driver(virtio-test-no-stop ${P}/virtio.cpp)
+target_compile_definitions(virtio-test-no-stop PRIVATE KAOS_DRIVER_FLAW_NO_STOP)

@@ -832,11 +832,29 @@ void HostMachine::line_mask(std::uint32_t line)
 	rec_.add(current_, Kind::line_mask, line);
 }
 
+void HostMachine::wire(std::uint32_t line, bool up, bool level)
+{
+	const Guard g(*this);
+	if (up) {
+		intc_.raise_wired(line, level);
+	} else {
+		intc_.lower_wired(line);
+	}
+	for (std::uint32_t c = 0; port_ && c < cores_.size(); c++) {
+		port_->kick(c);
+	}
+}
+
 void HostMachine::line_unmask(std::uint32_t line)
 {
 	const Guard g(*this);
 	intc_.unmask(line);
 	rec_.add(current_, Kind::line_unmask, line);
+	for (std::uint32_t c = 0; port_ && c < cores_.size(); c++) {
+		if (c != current_ && intc_.deliverable(c)) {
+			port_->kick(c); // it was up already, and is another core's
+		}
+	}
 }
 
 void HostMachine::line_route(std::uint32_t line, std::uint32_t core)

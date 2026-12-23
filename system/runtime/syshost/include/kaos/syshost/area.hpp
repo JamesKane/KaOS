@@ -60,6 +60,9 @@ inline constexpr u32 kStubBytes = 256;
 // Calls that only the runtime makes, answered by the port and not by the kernel: the koid of what a
 // handle's calls synchronise on (§4.10).
 inline constexpr u64 kCallSyncKey = 0x4B4F'0001;
+// A register (§4.9): its address, size, value and 1 to write. r1: the value read. Status 1: nothing
+// is mapped there.
+inline constexpr u64 kCallMmio = 0x4B4F'0002;
 
 // The tests' controls that are in the program's process.
 enum Flaw : u32 {

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `devices.proof` and `devices.trusted` (LLD-05.1 §8): a disk that takes two seconds for what it has
+# to do, and whose driver ends at once. Its pages are in quarantine until the next driver has stopped
+# it. The control's driver says that it has, and finds that a page of its own is written, or the
+# kernel or another program does.
+configs   virt-plic-1 virt-plic-4
+kernel    debug
+bootfs    tests/qemu/manifests/devices-proof.manifest
+extra     -drive if=none,id=slow,driver=null-co,size=64M,read-zeroes=on,throttling.iops-total=16
+extra     -device virtio-blk-device,drive=slow
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^application/x-vnd.kaos-test-vfs: scenario proof: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time
+control   no-stop bootfs tests/qemu/manifests/devices-proof-control.manifest because a page that was free is written|PANIC|signal 11

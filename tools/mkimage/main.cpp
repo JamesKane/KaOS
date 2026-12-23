@@ -7,13 +7,17 @@
 //   mkimage bootfs --manifest <file> --root <dir> --out <image> [--depfile <file>]
 //   mkimage bootfs --verify <image>
 //   mkimage bootfs --list <image>
+//   mkimage drivers --out <table> <manifest>...
 // Exit 0 done, 1 refused, 2 bad usage.
 #include "writer.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <fstream>
+#include <kaos/drivertable/drivertable.hpp>
 #include <kaos/servicetable/servicetable.hpp>
+#include <memory>
 #include <span>
 #include <string>
 
@@ -32,7 +36,8 @@ int usage()
 	std::fputs(
 	    "usage: mkimage bootfs --manifest <file> --root <dir> --out <image> [--depfile <file>]\n"
 	    "       mkimage bootfs --verify <image>\n"
-	    "       mkimage bootfs --list <image>\n",
+	    "       mkimage bootfs --list <image>\n"
+	    "       mkimage drivers --out <table> <manifest>...\n",
 	    stderr);
 	return 2;
 }
@@ -92,6 +97,69 @@ std::string check_services(const std::vector<u8>& image)
 	return "";
 }
 
+// The driver table (LLD-05.3 §4), if the image has one: each driver is a program of the image.
+std::string check_drivers(const std::vector<u8>& image)
+{
+	namespace table = kaos::drivertable;
+	constexpr const char* kName = "system/boot/drivers";
+	Bootfs b;
+	if (Bootfs::open(image, b) != BootfsError::Ok) {
+		return "";
+	}
+	const auto at = b.find(kName);
+	if (!at) {
+		return "";
+	}
+	const Bytes data = b.data(*at);
+	std::vector<std::uint64_t> aligned((data.size() + 7) / 8);
+	std::memcpy(aligned.data(), data.data(), data.size());
+	table::DriverTable t;
+	if (const char* e =
+	        table::DriverTable::open(std::as_bytes(std::span(aligned)).first(data.size()), t);
+	    e != nullptr) {
+		return std::string(kName) + ": " + e;
+	}
+	for (u32 i = 0; i < t.count(); i++) {
+		const auto file = b.find(t.image(i));
+		if (!file || (b.entry(*file).flags & KAOS_BOOTFS_EXEC) == 0) {
+			return std::string(kName) + ": " + t.image(i) + " is not a program of the image";
+		}
+	}
+	return "";
+}
+
+int drivers(std::span<char*> args) // --out <table> <manifest>...
+{
+	namespace table = kaos::drivertable;
+	if (args.size() < 2 || std::string_view(args[0]) != "--out") {
+		return usage();
+	}
+	const auto b = std::make_unique<table::Builder>();
+	const auto refuse_at = [](const table::Error& e) {
+		return refuse(std::string(e.file.data(), e.file.size()) +
+		              (e.line != 0 ? ", line " + std::to_string(e.line) : "") + ": " + e.text);
+	};
+	table::Error error;
+	for (const char* file : args.subspan(2)) {
+		std::vector<u8> text;
+		if (const std::string e = read_file(file, text); !e.empty()) {
+			return refuse(e);
+		}
+		if (!table::parse({reinterpret_cast<const char*>(text.data()), text.size()}, file, *b,
+		                  error)) {
+			return refuse_at(error);
+		}
+	}
+	std::vector<std::uint64_t> out(KAOS_DRIVERS_SIZE_MAX / 8);
+	const u32 size = b->finish(std::as_writable_bytes(std::span(out)), error);
+	if (size == 0) {
+		return refuse_at(error);
+	}
+	return save(args[1], {reinterpret_cast<const u8*>(out.data()), size})
+	           ? 0
+			   : refuse(std::string("cannot write ") + args[1]);
+}
+
 int make(const std::string& manifest, const std::string& root, const std::string& to,
          const std::string& depfile)
 {
@@ -106,6 +174,9 @@ int make(const std::string& manifest, const std::string& root, const std::string
 		return refuse(manifest + ": " + e);
 	}
 	if (const std::string e = check_services(b.image); !e.empty()) {
+		return refuse(manifest + ": " + e);
+	}
+	if (const std::string e = check_drivers(b.image); !e.empty()) {
 		return refuse(manifest + ": " + e);
 	}
 	if (!save(to, b.image)) {
@@ -150,6 +221,9 @@ int list(const std::vector<u8>& image)
 
 int run(std::span<char*> args)
 {
+	if (args.size() >= 2 && std::string_view(args[1]) == "drivers") {
+		return drivers(args.subspan(2));
+	}
 	if (args.size() < 4 || std::string_view(args[1]) != "bootfs" || args.size() % 2 != 0) {
 		return usage();
 	}

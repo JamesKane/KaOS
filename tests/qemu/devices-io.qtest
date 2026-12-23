@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `driver.qemu` (LLD-05.2 §8): a disk and random numbers through libdriver, the device_manager and
+# init. The disk (65543: its transport's page) is a device that the caches do not see: its rings are
+# uncached, and its buffers are lent with cache operations.
+configs   virt-plic-1 virt-plic-4 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/devices-io.manifest
+extra     -device virtio-rng-device
+disk      64
+cmdline   kaos.test.only=init
+cmdline   kaos.test.noncoherent=65543
+timeout   60
+expect    error .*: disk: rings uncached, buffers lent$
+expect    ^init: device_manager is ready after
+expect    ^application/x-vnd.kaos-test-vfs: scenario virtio-io: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time

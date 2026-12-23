@@ -938,6 +938,7 @@ endforeach()
 
 # ---- P2.init: the service table, the supervisor, the servers' own parts ----
 include(${CMAKE_CURRENT_LIST_DIR}/services.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/devices.cmake)
 
 # ---- P2.libsys: tier H3 (LLD-12.2) ----
 include(${CMAKE_CURRENT_LIST_DIR}/h3.cmake)

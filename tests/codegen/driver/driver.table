@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# The data of check-driver-code (LLD-05.2 §8), over tests/codegen/driver/driver.cpp.
+#
+#   order <function> = <instructions>
+#       The fences, accesses to registers and operations on the cache in the function, in their
+#       order, compiled for KaOS at -O2. The first load is that of the window's address, which is loaded
+#       again after a fence.
+#   wrong <n> = <regular expression>
+#       With -DWRONG=<n> the compiler stops, and says this.
+
+order read_register = ld; lw; fence i, ir
+order read_wide = ld; ld; fence i, ir
+order write_register = fence w, o; ld; sw
+order read_unordered = ld; lw
+order update_register = ld; lw; fence i, ir; fence w, o; ld; sw
+order lend_block = cbo.clean; fence iorw, iorw
+order take_block = fence iorw, iorw; cbo.flush; fence rw, rw
+order lend_whole = cbo.clean; fence iorw, iorw
+order lend_to_write = cbo.flush; fence iorw, iorw
+order take_whole = fence iorw, iorw; cbo.flush; fence rw, rw
+order take_coherent = fence i, ir
+order publish = fence w, w
+order consume = fence r, r
+
+wrong 1 = constraints not satisfied|no matching member function
+wrong 2 = a register outside the window
+wrong 3 = it cannot be read back
+wrong 4 = no matching member function
+wrong 5 = no matching member function
+wrong 6 = no matching member function|no viable conversion
+wrong 7 = it does not fit the field
+wrong 8 = no member named 'bytes'
+wrong 9 = deleted constructor
+wrong 10 = rvalue|expects an rvalue|not viable

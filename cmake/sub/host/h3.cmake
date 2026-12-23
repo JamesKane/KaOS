@@ -72,7 +72,7 @@ kaos_host_program(init SOURCES ${KAOS_INIT_SOURCES} INCLUDES ${KAOS_INIT_INCLUDE
   LIBS kaos_bootfs kaos_elf kaos_fdt)
 foreach(s IN LISTS KAOS_SERVERS)
   kaos_host_server(${s} SOURCES ${KAOS_SERVER_${s}} ${KAOS_SERVICE_SOURCES}
-    INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf)
+    INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt)
 endforeach()
 # runtime_loader's: its page says that the program is in the startup block (LLD-12.2 §4.2).
 add_custom_command(OUTPUT ${KAOS_HOST_STUBS}/runtime_loader
@@ -85,8 +85,9 @@ set(L ${S}/system/libs)
 set(service SOURCES ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.cpp
     ${P}/service_servers.cpp ${L}/launch/src/launch.cpp ${L}/imageload/src/client.cpp
     ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
-    ${L}/debugclient/src/debugclient.cpp ${KAOS_SERVICE_SOURCES}
-  INCLUDES ${KAOS_SERVICE_INCLUDES} ${L}/launch/include ${S}/lib/sync/include LIBS kaos_bootfs)
+    ${L}/debugclient/src/debugclient.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp
+    ${L}/deviceclient/src/deviceclient.cpp ${KAOS_SERVICE_SOURCES}
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${L}/deviceclient/include ${S}/lib/sync/include LIBS kaos_bootfs)
 kaos_host_server(service ${service})
 kaos_host_server(service-undo ${service} DEFINES KAOS_KCALL_HOOK)
 kaos_host_server(debug_server-dies SOURCES ${KAOS_SERVER_debug_server} ${KAOS_SERVICE_SOURCES}
@@ -134,6 +135,54 @@ foreach(c IN ITEMS
   endif()
   add_dependencies(h3_init prog_${name}-${what})
   kaos_h3_control(h3_init ${what} ${suite} ${case} "FAIL |no end after")
+endforeach()
+
+# ---- The device_manager and libdriver (LLD-05.1, LLD-05.2) ----
+set(fake SOURCES ${P}/fake.cpp ${L}/driver/src/device.cpp ${L}/driver/src/loop.cpp
+    ${L}/driver/src/provider_server.cpp ${L}/driver/src/sys_platform.cpp
+    ${L}/logclient/src/logclient.cpp ${KAOS_SERVICE_SOURCES}
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${L}/driver/include ${S}/lib/sync/include
+  LIBS kaos_bootfs kaos_fdt DEFINES KAOS_KCALL_HOOK)
+kaos_host_server(fake ${fake})
+kaos_add_h3(h3_devices SOURCES ${S}/tests/h3/devices_test.cpp ${L}/drivertable/src/table.cpp
+    ${L}/drivertable/src/parse.cpp
+  PROGRAMS init ${KAOS_SERVERS} service fake
+  DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
+target_include_directories(h3_devices PRIVATE ${L}/servicetable/include ${L}/devices/include ${L}/drivertable/include
+  ${S}/tests/host ${KAOS_SERVICE_INCLUDES})
+foreach(c IN ITEMS
+    "device_manager|no-count|KAOS_DEVICES_FLAW_NO_COUNT|manager|restart"
+    "device_manager|gone-not-ready|KAOS_DEVICES_FLAW_GONE_NOT_READY|manager|restart"
+    "device_manager|no-feed|KAOS_DEVICES_FLAW_NO_FEED|manager|refeed"
+    "device_manager|kills-called|KAOS_DEVICES_FLAW_KILLS_CALLED|manager|hang_below"
+    "device_manager|no-ready-max|KAOS_DEVICES_FLAW_NO_READY_MAX|manager|ready"
+    "device_manager|classes|KAOS_DEVICES_FLAW_CLASSES|manager|classes"
+    "device_manager|no-adopt|KAOS_DEVICES_FLAW_NO_ADOPT|manager|adopt"
+    "device_manager|names|KAOS_DEVICES_FLAW_NAMES|manager|names"
+    "device_manager|stop-all|KAOS_DEVICES_FLAW_STOP_ALL|manager|stop"
+    "fake|waits|KAOS_DRIVER_FLAW_WAITS|manager|slow_provider"
+    "fake|stale|KAOS_DRIVER_FLAW_STALE|manager|stale"
+    "fake|access|KAOS_DRIVER_FLAW_ACCESS|manager|badge"
+    "fake|cached-ring|KAOS_DRIVER_FLAW_CACHED_RING|driver|shared"
+    "fake|no-stop|KAOS_DRIVER_FLAW_NO_STOP|driver|life"
+    "fake|proved-anyway|KAOS_DRIVER_FLAW_PROVED_ANYWAY|driver|quiet"
+    "fake|no-second-try|KAOS_DRIVER_FLAW_NO_SECOND_TRY|driver|peer"
+    "fake|events-lost|KAOS_DRIVER_FLAW_EVENTS_LOST|provider|events")
+  string(REPLACE "|" ";" c "${c}")
+  list(GET c 0 name)
+  list(GET c 1 what)
+  list(GET c 2 define)
+  list(GET c 3 suite)
+  list(GET c 4 case)
+  if(name STREQUAL "fake")
+    kaos_host_server(fake-${what} ${fake} ${define})
+  else()
+    kaos_host_server(${name}-${what} SOURCES ${KAOS_SERVER_${name}} ${KAOS_SERVICE_SOURCES}
+      INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
+      DEFINES ${define})
+  endif()
+  add_dependencies(h3_devices prog_${name}-${what})
+  kaos_h3_control(h3_devices ${what} ${suite} ${case} "FAIL |no end after")
 endforeach()
 
 # ---- What KaOS code may take from the host (§4.6) ----

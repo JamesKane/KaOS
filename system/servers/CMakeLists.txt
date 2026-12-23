@@ -7,9 +7,10 @@ set(CMAKE_SKIP_RPATH ON)
 function(kaos_server name out)
   add_executable(${out} ${KAOS_SERVER_${name}} ${KAOS_SERVICE_SOURCES}
     ${KAOS_SRC}/lib/bootfs/src/boot.cpp ${KAOS_SRC}/lib/bootfs/src/tables.cpp
-    ${KAOS_SRC}/lib/elf/src/elf.cpp)
+    ${KAOS_SRC}/lib/elf/src/elf.cpp ${KAOS_SRC}/lib/fdt/src/fdt.cpp)
   target_include_directories(${out} PRIVATE ${KAOS_SERVICE_INCLUDES} ${KAOS_SRC}/kernel/include
-    ${KAOS_SRC}/lib/bootfs/include ${KAOS_SRC}/lib/elf/include ${KAOS_SRC}/lib/sync/include)
+    ${KAOS_SRC}/lib/bootfs/include ${KAOS_SRC}/lib/elf/include ${KAOS_SRC}/lib/fdt/include
+    ${KAOS_SRC}/lib/sync/include)
   target_compile_options(${out} PRIVATE -Wall -Wextra -Werror -O2 -fno-exceptions -fno-rtti
     -ffile-prefix-map=${KAOS_SRC}=/kaos)
   target_link_options(${out} PRIVATE -Wl,--gc-sections -Wl,--as-needed)

@@ -72,6 +72,9 @@ void DmaModel::maybe_evict()
 		if (bl.state == State::CpuDirty && rng_ % 1'000'000 < evict_ppm_) { // written back early
 			bl.state = State::Clean;
 			bl.cpu_copy = true;
+		} else if (bl.state != State::DeviceWrote && (rng_ >> 32) % 1'000'000 < evict_ppm_) {
+			bl.cpu_copy =
+			    true; // fetched ahead, though nobody asked: what a device then writes is stale
 		}
 	}
 }

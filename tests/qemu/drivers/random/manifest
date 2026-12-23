@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# QEMU's random numbers, for the tests devices-*.
+driver random
+	image     system/test/virtio
+	match     virtio 4
+	class     random
+	dma       yes

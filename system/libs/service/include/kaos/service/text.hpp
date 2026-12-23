@@ -19,6 +19,7 @@ class Text
 	const char* data() const { return at_; }
 	size_t size() const { return size_; }
 	bool full() const { return size_ == most_; }
+	size_t room() const { return most_ - size_; }
 	kstd::StrView view() const { return {at_, size_}; }
 	void cut(size_t size) { size_ = size < size_ ? size : size_; }
 	// The last `keep` bytes stay free until this says otherwise.

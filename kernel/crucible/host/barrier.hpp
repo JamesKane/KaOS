@@ -41,10 +41,6 @@ inline void io_read_fence()
 {
 	std::atomic_signal_fence(std::memory_order_seq_cst);
 }
-inline void io_full_fence()
-{
-	std::atomic_thread_fence(std::memory_order_seq_cst);
-}
 
 namespace cache {
 
@@ -60,6 +56,13 @@ const CacheFacts& facts();
 void set_facts(const CacheFacts& f);
 
 } // namespace cache
+
+// On RV64 it orders all that dma_fence does.
+inline void io_full_fence()
+{
+	std::atomic_thread_fence(std::memory_order_seq_cst);
+	cache::record(cache::Op::DmaFence, 0);
+}
 
 inline void sync_icache_local()
 {

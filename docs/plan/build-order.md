@@ -215,7 +215,7 @@ ticked.
 | [x] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds.start, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
 | [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.m1, P2.toolchain | HLD-04 |
 | [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
-| [ ] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05, LLD-05.1 to 05.3 |
+| [x] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05, LLD-05.1 to 05.3 |
 | [ ] | P2.drivers | Console, virtio block, net and rng drivers, `goldfish_rtc` | L | P2.devices, P2.toolchain | HLD-05, LLD-05.4 to 05.6 |
 | [ ] | P2.storage | VFS, KFS, the bootfs server, the Storage Kit | XL | P2.llds.storage, P2.drivers, P2.messaging, P2.memops, P2.toolchain | HLD-06 |
 | [ ] | P2.registrar | The registrar, its MIME database, launcher-built namespaces | L | P2.llds.start, P2.init, P2.storage, P2.messaging | HLD-03 |
@@ -373,7 +373,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-75 | closed | M7.done | The QEMU test "Faults": a client faulting with a fault endpoint bound, verdict `RESUME` (LLD-02.2 §8) | M10.debug |
 | D-76 | closed | M7.done | The QEMU test "Deaths"' kill of the server mid-call (LLD-02.2 §8); needs the reap | M11.death |
 | D-77 | closed | M8.rings | `ring.peer-kill`: the consumer's domain killed while the producer sleeps (LLD-02.9 §8) | M11.death |
-| D-78 | open | M2.barriers | The host "Cache model" test over libdriver and the kernel's `Stream` code (LLD-01.3 §8.4) | P2.devices |
+| D-78 | closed | M2.barriers | The host "Cache model" test over libdriver and the kernel's `Stream` code (LLD-01.3 §8.4). Done: `driver.cache` and `driver.cache_kernel` (H1), with four controls | P2.devices |
 | D-79 | open | M2.trap | FP and vector register writes bumping the save serial (LLD-01.2 §4.9) | P2.stop |
 | D-80 | open | M10.debug | `qemu.dbg.suspend-resume` (libroot `suspend_thread`/`resume_thread`) and `qemu.dbg.signal-frame` (`sigreturn`) (LLD-02.7 §8) | P2.libroot |
 | D-81 | open | P2.storage | Storage tests that need the registrar's MIME database and launcher-built namespaces (HLD-06 §7) | P2.registrar |
@@ -419,12 +419,12 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-121 | open | P2.toolchain | Link test: the unmodified objects of HLD-10's listed programs find every symbol in libroot (LLD-10.1 §8) | P5.port |
 | D-122 | open | P2.llds.start | The file panel's protocol, in `registrar_ui` (LLD-03.4 §1, LLD-03.5 §4.7) | P3.llds |
 | D-123 | open | P2.llds.start | A call that sets a domain's frame and object budget (LLD-02.1, LLD-03.2 §4.7) | P2.budgets |
-| D-124 | open | P2.llds.start | The authority `FIXED_HIGH` and the ceiling below it in `check_config` (LLD-03.6 §4.1): today any program can starve the system from priority 191 | P2.budgets |
+| D-124 | open | P2.llds.start | The authority `FIXED_HIGH` and the ceiling below it in `check_config` (LLD-03.6 §4.1): today any program can starve the system from priority 191; the `device_manager` then gives it to its drivers | P2.budgets |
 | D-125 | open | P2.llds.start | Group fairness: one scheduling entity for each context on each core, and no fresh start for a chain of short-lived threads (LLD-03.6 §4.7, Q-LLD-02.5.5) | P2.deadline |
 | D-126 | closed | P2.llds.start | `-fno-omit-frame-pointer` as the KaOS default in Clang (LLD-10.5 §2.1, LLD-03.7 §4.3) | P2.init |
 | D-127 | closed | P2.llds.start | The kernel panics with `INIT_ENDED` when the first domain ends (LLD-03.2 §4.1) | P2.init |
 | D-128 | open | P2.llds.start | The service table's part on the volume: `EXTEND`, `TAKE_START`, the service starter (LLD-03.2 §4.5) | P2.registrar |
-| D-129 | open | P2.llds.start | `RESET` and `POWER_OFF` on the `device_manager`'s control signal (LLD-03.2 §4.8) | P2.devices |
+| D-129 | closed | P2.llds.start | `RESET` and `POWER_OFF` on the `device_manager`'s control signal (LLD-03.2 §4.8). Done: `manager.power` (H3) | P2.devices |
 | D-130 | open | P2.llds.start | Reset by the watchdog and power-off by the PMIC on the RV2, for D-129 (LLD-03.2 §4.8) | P2.k1drivers |
 | D-131 | open | P2.llds.start | What LLD-04.x must give the registrar: the badge a message came on, a messenger over a given endpoint (Q-LLD-03.4.2) | P2.llds.messaging |
 | D-132 | open | P2.llds.start | What LLD-06.2 must give: a `KAOS_BADGE_INIT` badge as a session, the system namespace, an export of one file, the directory of a ref (Q-LLD-03.4.2) | P2.llds.storage |
@@ -441,3 +441,6 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-143 | open | P2.llds.drivers | Large frames, pieces, hashes, time stamps, moderation and several ring sets of the network protocol (LLD-05.6 §1) | P4.net |
 | D-144 | open | P2.llds.drivers | LLD-12.3 must say: the RV2's devicetree with the watchdog's node, and a boot script that stops both watchdogs and the EMAC (LLD-05.8 §4.11, §10) | P2.llds.boards |
 | D-145 | open | P2.reach | On the RV2, which has caches: uncached and write-combined memory after its frames were cached and dirty, a device that writes it without maintenance, frames given back to the direct map; the K1's `Low` zone and 64 MiB pool with a device of 2 GiB reach (LLD-02.4 §4.4, §4.6) | P2.board |
+| D-146 | open | P2.devices | The product's `system/boot/drivers` from the manifests of the real drivers, `device_manager` in a normal boot with it, and `drivertable.tree` (LLD-05.3 §4, §8) | P2.drivers |
+| D-147 | open | P2.devices | A line thread at 176 in libdriver, for the drivers that must answer soon (LLD-05.2 §4.5) | P2.drivers |
+| D-148 | open | P2.devices | `provider.peer` for fields: one outside the mask is refused (LLD-05.8 §4.5, §8) | P2.k1drivers |

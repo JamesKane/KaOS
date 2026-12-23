@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 #include <kaos/servicetable/servicetable.hpp>
+#include <kaos/servicetable/words.hpp>
 
 namespace kaos::servicetable {
 
 namespace {
 
 using kstd::StrView;
+using words::next_word;
+using words::number;
+using words::trimmed;
 
 struct Word {
 	StrView name;
@@ -72,63 +76,6 @@ template <uint32_t N> const Word* find(const Word (&words)[N], StrView name)
 		}
 	}
 	return nullptr;
-}
-
-bool blank(char c)
-{
-	return c == ' ' || c == '\t' || c == '\r';
-}
-
-// The next word of `rest`, which loses it; empty at the end.
-StrView next_word(StrView& rest)
-{
-	size_t from = 0;
-	while (from < rest.size() && blank(rest[from])) {
-		from++;
-	}
-	size_t to = from;
-	while (to < rest.size() && !blank(rest[to])) {
-		to++;
-	}
-	const StrView word = rest.substr(from, to - from);
-	rest = rest.substr(to);
-	return word;
-}
-
-// Without the comment, if one begins at a word's start, and the blanks at both ends.
-StrView trimmed(StrView line)
-{
-	size_t end = line.size();
-	for (size_t i = 0; i < line.size(); i++) {
-		if (line[i] == '#' && (i == 0 || blank(line[i - 1]))) {
-			end = i;
-			break;
-		}
-	}
-	size_t from = 0;
-	while (from < end && blank(line[from])) {
-		from++;
-	}
-	while (end > from && blank(line[end - 1])) {
-		end--;
-	}
-	return line.substr(from, end - from);
-}
-
-bool number(StrView s, uint64_t most, uint64_t& out)
-{
-	uint64_t v = 0;
-	if (s.empty()) {
-		return false;
-	}
-	for (const char c : s) {
-		if (c < '0' || c > '9' || v > (most - uint64_t(c - '0')) / 10) {
-			return false;
-		}
-		v = v * 10 + uint64_t(c - '0');
-	}
-	out = v;
-	return true;
 }
 
 // `12`, `12K`, `12M`, `12G` or `12%`.

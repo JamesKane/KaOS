@@ -1,0 +1,12 @@
+# text: the first byte is not a table's
+driver k1_emac
+	image system/add-ons/drivers/k1_emac
+	match compatible spacemit,k1-emac
+	class network
+	dma yes
+	syscon spacemit,apmu
+	ignore nvmem-cells
+driver virtio_blk
+	image system/add-ons/drivers/virtio_blk
+	match virtio 2
+	attach 5

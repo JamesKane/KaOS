@@ -18,6 +18,15 @@ service loader
 	authority  mint_exec fixed_high
 	grant      bootfs
 	faults     init
+service device_manager
+	image      system/servers/device_manager
+	signature  application/x-vnd.kaos-device_manager
+	policy     critical
+	needs      syslog_daemon loader
+	authority  hardware fixed_high realtime
+	grant      bootfs devicetree platform-report log-ring
+	faults     init
+	stop       20
 service debug_server
 	image      system/servers/debug_server
 	signature  application/x-vnd.kaos-debug_server

@@ -55,6 +55,7 @@ struct Scenario {
 	const char* name;
 	void (*run)();
 };
-extern const Scenario kInitScenarios[], kLaunchScenarios[], kServerScenarios[]; // up to a null name
+extern const Scenario kInitScenarios[], kLaunchScenarios[], kServerScenarios[], kDeviceScenarios[],
+    kVirtioScenarios[]; // up to a null name
 
 } // namespace scenario

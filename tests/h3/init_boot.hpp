@@ -93,8 +93,8 @@ class Boot : public SysHost
 	// `other`: a program's name, and the one that takes its place (program()). `damaged`: one more
 	// file of the image, whose digest is wrong.
 	explicit Boot(const std::string& table, const std::vector<std::string>& other = {},
-	              bool no_reset = false, const std::string& damaged = {})
-	    : SysHost(options(table, other, damaged))
+	              bool no_reset = false, const std::string& damaged = {}, const Options& more = {})
+	    : SysHost(options(table, other, damaged, more))
 	{
 		const_cast<HostKernel&>(kernel()).srst_broken = no_reset;
 		std::filesystem::remove(table_file()); // it is in the image
@@ -107,7 +107,7 @@ class Boot : public SysHost
 		return KAOS_HOST_STUBS "/services-" + std::to_string(getpid());
 	}
 	static Options options(const std::string& table, const std::vector<std::string>& other,
-	                       const std::string& damaged)
+	                       const std::string& damaged, const Options& more)
 	{
 		// Which program runs is its path's last part (LLD-12.2 §4.2), so another has another path.
 		std::string text = table;
@@ -122,7 +122,7 @@ class Boot : public SysHost
 			}
 			return other[1];
 		};
-		Options o;
+		Options o = more; // whose files come after these
 		o.echo = env("KAOS_H3_ECHO") != nullptr;
 		o.wall_limit = env("KAOS_H3_FLAW") != nullptr ? 10'000'000'000 : 60'000'000'000;
 		o.bootfs = {"file system/init " + name("system/", "init") + " exec init",
@@ -140,6 +140,7 @@ class Boot : public SysHost
 			                       .append(n)
 			                       .append(" exec"));
 		}
+		o.bootfs.insert(o.bootfs.end(), more.bootfs.begin(), more.bootfs.end());
 		if (!damaged.empty()) {
 			o.bootfs.push_back("file " + damaged + " service exec");
 			o.flaws.damaged = damaged;

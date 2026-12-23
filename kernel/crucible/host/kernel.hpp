@@ -699,6 +699,13 @@ class HostKernel
 		       mem::Meta::unpack(World::load(&records_[p - base_].link, sync::Order::relaxed))
 		               .pool_of() == mem::Pool::Attr;
 	}
+	uint32_t loans(mem::Pfn p) const // to devices
+	{
+		return p >= base_ && p < end_
+		           ? mem::Meta::unpack(World::load(&records_[p - base_].link, sync::Order::relaxed))
+		                 .dma_loans
+				   : 0;
+	}
 	uint32_t converted = 0; // blocks, by run_convert
 	void frame_free(uint64_t pfn)
 	{
@@ -850,6 +857,11 @@ class HostKernel
 	// Every device that a dead driver left running stops, and what it had comes back.
 	void stop_devices()
 	{
+		devices_stopped();
+		reclaim_all();
+	}
+	void devices_stopped() // the proof alone: on a core
+	{
 		using Q = hwlife::Quarantine<core::hw::GraphWorld<World>>;
 		for (const hwlife::QRecord& r : core::hw::Graph<World>::state.records) {
 			if (r.used != 0) {
@@ -857,7 +869,6 @@ class HostKernel
 				(void)Hw::proved(device, Q::begin(core::hw::Graph<World>::ledger(), device));
 			}
 		}
-		reclaim_all();
 	}
 
 	// The cores in parallel until `done`; outside this, one thread is all of them.

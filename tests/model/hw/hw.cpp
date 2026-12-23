@@ -27,6 +27,9 @@ const CacheFacts& facts()
 void flush(const void*, u64)
 {
 }
+void record(Op, std::uintptr_t)
+{
+}
 } // namespace kaos::crucible::cache
 
 namespace {

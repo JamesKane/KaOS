@@ -38,16 +38,34 @@ struct HostFlaws {
 	std::uint32_t max_maps = 0;  // the agent's mapping limit
 };
 
+// A machine's devices, for the drivers of a test (§4.9). Called on a core's thread with nothing
+// held, from several at once; it may call SysHost's dma_* and raise, no others. It outlives the
+// drivers, as hardware does.
+class Board
+{
+  public:
+	Board() = default;
+	Board(const Board&) = delete;
+	Board& operator=(const Board&) = delete;
+	virtual ~Board() = default;
+	virtual std::uint64_t read(std::uint64_t pa, std::uint32_t size) = 0;
+	virtual void write(std::uint64_t pa, std::uint32_t size, std::uint64_t value) = 0;
+};
+
 struct Options {
 	std::uint32_t cores = 4;
 	std::uint64_t ram = std::uint64_t{512} << 20;
 	ClockMode clock = ClockMode::Warp;
 	std::optional<std::uint64_t> chaos; // §4.11: a seed
 	enum Foreign : std::uint8_t { Fail, Deliver } foreign_faults = Fail;
-	std::vector<std::string> bootfs;   // lines of a manifest (LLD-01.7 §4.7), over the stubs
-	Nanos wall_limit = 20'000'000'000; // host time; then the test ends with a dump
-	bool echo = false;                 // the log to stdout, as it comes
-	std::string stop_first;            // the program that waits for a debugger
+	std::vector<std::string> bootfs;      // lines of a manifest (LLD-01.7 §4.7), over the stubs
+	Nanos wall_limit = 20'000'000'000;    // host time; then the test ends with a dump
+	bool echo = false;                    // the log to stdout, as it comes
+	std::string stop_first;               // the program that waits for a debugger
+	std::vector<std::uint8_t> devicetree; // for `init`, instead of the machine's own
+	Board* board = nullptr;
+	bool svpbmt = false;                           // there is uncached memory
+	std::uint64_t noncoherent = ~std::uint64_t{0}; // the device the caches do not see
 	HostFlaws flaws;
 };
 
@@ -108,6 +126,14 @@ class SysHost
 	std::uint64_t pte(Team t, std::uint64_t va) const; // the kernel's, 0: none; the domain has run
 	// Clears D in it, as the scan of LLD-02.4 §4.14 will, and flushes.
 	void clean(Team t, std::uint64_t va);
+	// ---- The board's side of the machine (§4.9) ----
+	// Copies from or to memory at a device's address, as its DMA does. A write to a page that is
+	// not on loan to a device is a failure of the test, and is not done.
+	void dma_read(std::uint64_t address, void* to, std::size_t bytes);
+	void dma_write(std::uint64_t address, const void* from, std::size_t bytes);
+	void raise(std::uint32_t source, bool level = true); // 1 to 63
+	void lower(std::uint32_t source);
+
 	std::uint32_t gave_up() const;   // ticks that parked a thread outside KaOS code
 	std::uint32_t processes() const; // that there are
 	// Each (call, operation, status) the kernel answered.

@@ -208,6 +208,7 @@ class HostMachine
 	IntcModel& intc() { return intc_; }
 	DmaModel& dma() { return dma_; }
 	FaultPlan& faults() { return faults_; }
+	void wire(std::uint32_t line, bool up, bool level); // a device's, from any thread
 	void add_device_window(PhysAddr base, std::uint64_t len) { windows_.push_back({base, len}); }
 
 	// ---- Observations ----

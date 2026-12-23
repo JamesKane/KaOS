@@ -93,6 +93,11 @@ class Blob
 	u32 memreserve_count() const { return rsv_size_ / 16; }
 	bool memreserve_entry(u32 i, u64& addr, u64& size) const;
 
+	// Each property of `node`, in the order they stand, until `fn(name, name_offset, value)`
+	// returns false. The offset is the name's in the strings block, which name_at() reads.
+	template <typename Fn> Error each_prop(u32 node, Fn&& fn) const;
+	Error name_at(u32 name_offset, kstd::StrView& out) const { return prop_name(name_offset, out); }
+
 	u32 total_size() const { return size_; }
 	u32 version() const { return version_; }
 	const u8* data() const { return base_; }
@@ -144,6 +149,30 @@ bool string_at(Prop p, u32 i, kstd::StrView& out);
 bool as_string(Prop p, kstd::StrView& out);
 
 // ---- walk() ------------------------------------------------------------------------------
+
+template <typename Fn> Error Blob::each_prop(u32 node, Fn&& fn) const
+{
+	Token t{};
+	if (Error e = token(node, t); e != Error::Ok) {
+		return e;
+	}
+	for (u32 off = t.next; token(off, t) == Error::Ok; off = t.next) {
+		if (t.kind == FDT_NOP) {
+			continue;
+		}
+		kstd::StrView name;
+		if (t.kind != FDT_PROP) {
+			return Error::Ok;
+		}
+		if (Error e = prop_name(t.name_off, name); e != Error::Ok) {
+			return e;
+		}
+		if (!fn(name, t.name_off, Prop{.data = base_ + struct_off_ + t.value_off, .len = t.len})) {
+			return Error::Ok;
+		}
+	}
+	return Error::Truncated;
+}
 
 template <typename Fn> Error Blob::walk(Fn&& fn) const
 {

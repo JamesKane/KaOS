@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The drivers of P2 (LLD-05.8 §4.12, LLD-05.4 to 05.6), for graph_test: each comes with its own
+# manifest when it is written.
+driver k1_ccu
+	image     system/add-ons/drivers/k1_ccu
+	match     compatible spacemit,k1-pll
+	match     compatible spacemit,k1-syscon-mpmu
+	match     compatible spacemit,k1-syscon-apbc
+	match     compatible spacemit,k1-syscon-apmu
+	provides  clocks resets domains fields
+	family    yes
+driver k1_pinctrl
+	image     system/add-ons/drivers/k1_pinctrl
+	match     compatible spacemit,k1-pinctrl
+	provides  pins
+	syscon    spacemit,apbc
+driver k1_gpio
+	image     system/add-ons/drivers/k1_gpio
+	match     compatible spacemit,k1-gpio
+	provides  gpio
+driver k1_twsi
+	image     system/add-ons/drivers/k1_twsi
+	match     compatible spacemit,k1-i2c
+	provides  i2c
+	ignore    vcc-supply
+driver p1_pmic
+	image     system/add-ons/drivers/p1_pmic
+	match     compatible spacemit,p1
+	provides  regulators time power-off reset
+	ignore    interrupts
+driver uart16550
+	image     system/add-ons/drivers/uart16550
+	match     compatible ns16550a
+	match     compatible spacemit,k1-uart
+	class     serial
+driver sdhci
+	image     system/add-ons/drivers/sdhci
+	match     compatible spacemit,k1-sdhci
+	class     block
+	dma       yes
+driver k1_emac
+	image     system/add-ons/drivers/k1_emac
+	match     compatible spacemit,k1-emac
+	class     network
+	dma       yes
+	syscon    spacemit,apmu
+	ignore    nvmem-cells
+driver virtio_blk
+	image     system/add-ons/drivers/virtio_blk
+	match     virtio 2
+	class     block
+	dma       yes
+driver virtio_net
+	image     system/add-ons/drivers/virtio_net
+	match     virtio 1
+	class     network
+	dma       yes
+driver goldfish_rtc
+	image     system/add-ons/drivers/goldfish_rtc
+	match     compatible google,goldfish-rtc
+	provides  time

@@ -1,0 +1,41 @@
+0 k1_twsi: stuck, no driver for what it needs, /soc/system-controller@d4015000
+	/soc/i2c@d4011000 n 1 match 0 reg d4011000+38 line 37/0
+	part d4011000+1 wires 37+1
+	feed 0 from nobody /soc/system-controller@d4015000
+		0 clock 0 4a (clocks 0)
+		1 clock 0 51 (clocks 1)
+		2 reset 0 24 (resets 0)
+	feed 1 from nobody /soc/pinctrl@d401e000/i2c1-1-cfg
+		0 pins 0 /soc/pinctrl@d401e000/i2c1-1-cfg 1 (pinctrl-0 0)
+1 k1_twsi: stuck, no driver for what it needs, /soc/system-controller@d4015000
+	/soc/i2c@d4012000 n 2 match 0 reg d4012000+38 line 38/0
+	part d4012000+1 wires 38+1
+	feed 2 from nobody /soc/system-controller@d4015000
+		0 clock 0 4b (clocks 0)
+		1 clock 0 52 (clocks 1)
+		2 reset 0 25 (resets 0)
+	feed 3 from nobody /soc/pinctrl@d401e000/i2c2-1-cfg
+		0 pins 0 /soc/pinctrl@d401e000/i2c2-1-cfg 1 (pinctrl-0 0)
+2 k1_twsi: stuck, no driver for what it needs, /soc/system-controller@d4015000
+	/soc/i2c@d4018800 n 5 match 0 reg d4018800+38 line 70/0
+	part d4018000+1 wires 70+1
+	feed 4 from nobody /soc/system-controller@d4015000
+		0 clock 0 4e (clocks 0)
+		1 clock 0 55 (clocks 1)
+		2 reset 0 28 (resets 0)
+	feed 5 from nobody /soc/pinctrl@d401e000/i2c6-1-cfg
+		0 pins 0 /soc/pinctrl@d401e000/i2c6-1-cfg 1 (pinctrl-0 0)
+3 k1_twsi: stuck, no driver for what it needs, /soc/system-controller@d4015000
+	/soc/i2c@d401d800 n 6 match 0 reg d401d800+38 line 19/0
+	part d401d000+1 wires 19+1
+	feed 6 from nobody /soc/system-controller@d4015000
+		0 clock 0 4f (clocks 0)
+		1 clock 0 56 (clocks 1)
+		2 reset 0 29 (resets 0)
+	feed 7 from nobody /soc/pinctrl@d401e000/i2c8-cfg
+		0 pins 0 /soc/pinctrl@d401e000/i2c8-cfg 1 (pinctrl-0 0)
+4 p1_pmic: stuck, what it needs cannot start, /soc/i2c@d401d800
+	/soc/i2c@d401d800/pmic@41 n 0 match 0
+	part
+	feed 8 from 3 /soc/i2c@d401d800
+		0 i2c 0 41 (reg 0)

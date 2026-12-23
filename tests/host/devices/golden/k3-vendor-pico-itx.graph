@@ -1,0 +1,92 @@
+0 uart16550: stuck, no driver for what it needs, /soc/system-controller@d4015000
+	/soc/serial@d4017000 n 0 match 1 reg d4017000+100 line 42/0
+	part d4017000+1 wires 42+1
+	feed 0 from nobody /soc/system-controller@d4015000
+		0 clock 0 0 (clocks 0)
+		1 clock 0 a (clocks 1)
+		2 reset 0 0 (resets 0)
+	feed 1 from nobody /soc/system-controller@d4050000
+		0 clock 0 19 (clocks 2)
+		1 clock 0 1b (clocks 3)
+	feed 2 from nobody /soc/pinctrl@d401e000/uart0-0-cfg
+		0 pins 0 /soc/pinctrl@d401e000/uart0-0-cfg 1 (pinctrl-0 0)
+1 uart16550: stuck, no driver for what it needs, /soc/system-controller@d4015000
+	/soc/serial@d401f000 n 10 match 1 reg d401f000+100 line 281/0
+	part d401f000+1 wires 281+1
+	feed 3 from nobody /soc/system-controller@d4015000
+		0 clock 0 9 (clocks 0)
+		1 clock 0 13 (clocks 1)
+		2 reset 0 9 (resets 0)
+	feed 4 from nobody /soc/system-controller@d4050000
+		0 clock 0 19 (clocks 2)
+		1 clock 0 1b (clocks 3)
+	feed 5 from nobody /soc/pinctrl@d401e000/uart10-0-cfg
+		0 pins 0 /soc/pinctrl@d401e000/uart10-0-cfg 1 (pinctrl-0 0)
+2 k1_twsi: stuck, no driver for what it needs, /soc/system-controller@d4015000
+	/soc/i2c@d4011000 n 1 match 0 reg d4011000+38 line 37/0
+	part d4011000+1 wires 37+1
+	feed 6 from nobody /soc/system-controller@d4015000
+		0 clock 0 4a (clocks 0)
+		1 clock 0 51 (clocks 1)
+		2 reset 0 24 (resets 0)
+	feed 7 from nobody /soc/power-management@0/power-controller
+		0 domain 0 5 (power-domains 0)
+	feed 8 from nobody /soc/pinctrl@d401e000/i2c1-3-cfg
+		0 pins 0 /soc/pinctrl@d401e000/i2c1-3-cfg 1 (pinctrl-0 0)
+	feed 9 from nobody /soc/pinctrl@d401e000/fusb301-cfg
+		0 pins 0 /soc/pinctrl@d401e000/fusb301-cfg 1 (pinctrl-0 0)
+3 k1_twsi: stuck, no driver for what it needs, /soc/system-controller@d4015000
+	/soc/i2c@d4012000 n 2 match 0 reg d4012000+38 line 38/0
+	part d4012000+1 wires 38+1
+	feed 10 from nobody /soc/system-controller@d4015000
+		0 clock 0 4b (clocks 0)
+		1 clock 0 52 (clocks 1)
+		2 reset 0 25 (resets 0)
+	feed 11 from nobody /soc/power-management@0/power-controller
+		0 domain 0 5 (power-domains 0)
+	feed 12 from nobody /soc/pinctrl@d401e000/i2c2-1-cfg
+		0 pins 0 /soc/pinctrl@d401e000/i2c2-1-cfg 1 (pinctrl-0 0)
+4 k1_twsi: stuck, no driver for what it needs, /soc/system-controller@f0610000
+	/soc/i2c@f0614000 n 3 match 0 reg f0614000+38 line 39/0
+	part f0614000+1 wires 39+1
+	feed 13 from nobody /soc/system-controller@f0610000
+		0 clock 0 5 (clocks 0)
+		1 clock 0 6 (clocks 1)
+		2 reset 0 2 (resets 0)
+	feed 14 from nobody /soc/power-management@0/power-controller
+		0 domain 0 5 (power-domains 0)
+	feed 15 from nobody /soc/pinctrl@d401e000/i2c3-1-cfg
+		0 pins 0 /soc/pinctrl@d401e000/i2c3-1-cfg 1 (pinctrl-0 0)
+	feed 16 from nobody /soc/gpio@d4019000
+		0 gpio 0 3 1f 20000 (interrupts 0)
+5 k1_twsi: stuck, no driver for what it needs, /soc/system-controller@d4015000
+	/soc/i2c@d401d800 n 7 match 0 reg d401d800+38 line 19/0
+	part d401d000+1 wires 19+1
+	feed 17 from nobody /soc/system-controller@d4015000
+		0 clock 0 4f (clocks 0)
+		1 clock 0 56 (clocks 1)
+		2 reset 0 29 (resets 0)
+	feed 18 from nobody /soc/power-management@0/power-controller
+		0 domain 0 5 (power-domains 0)
+6 uart16550: stuck, no driver for what it needs, /soc/system-controller@c0881f00
+	/soc/serial@c0881000 n 11 match 1 reg c0881000+100 line 251/0
+	part c0881000+1 wires 251+1
+	feed 19 from nobody /soc/system-controller@c0881f00
+		0 clock 0 0 (clocks 0)
+		1 clock 0 6 (clocks 1)
+		2 reset 0 0 (resets 0)
+	feed 20 from nobody /soc/system-controller@d4050000
+		0 clock 0 19 (clocks 2)
+	feed 21 from nobody /soc/pinctrl@d401e000/ruart0-2-cfg
+		0 pins 0 /soc/pinctrl@d401e000/ruart0-2-cfg 1 (pinctrl-0 0)
+7 k1_twsi: stuck, no driver for what it needs, /soc/system-controller@c0886f00
+	/soc/ri2c@c0886100 n 9 match 0 reg c0886100+38 line 273/0
+	part c0886000+1 wires 273+1
+	feed 22 from nobody /soc/system-controller@c0886f00
+		0 clock 0 1 (clocks 0)
+		1 clock 0 4 (clocks 1)
+		2 reset 0 1 (resets 0)
+	feed 23 from nobody /soc/power-management@0/power-controller
+		0 domain 0 5 (power-domains 0)
+	feed 24 from nobody /soc/pinctrl@d401e000/ri2c1-1-cfg
+		0 pins 0 /soc/pinctrl@d401e000/ri2c1-1-cfg 1 (pinctrl-0 0)

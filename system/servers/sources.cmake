@@ -5,9 +5,15 @@
 # the sub-builds have in their own ways.
 set(L ${KAOS_SRC}/system/libs)
 set(KAOS_SERVICE_SOURCES ${L}/service/src/service.cpp ${KAOS_SRC}/system/runtime/startup/src/startup.cpp)
-set(KAOS_SERVICE_INCLUDES ${L}/crash/include ${L}/debugclient/include ${L}/imageload/include
+set(KAOS_SERVICE_INCLUDES ${L}/crash/include ${L}/debugclient/include ${L}/devicegraph/include
+  ${L}/devices/include ${L}/drivertable/include ${L}/launch/include ${L}/imageload/include
   ${L}/logclient/include ${L}/service/include ${KAOS_SRC}/system/runtime/startup/include)
-set(KAOS_SERVERS loader syslog_daemon debug_server)
+set(M ${KAOS_SRC}/system/servers/device_manager)
+set(KAOS_SERVERS loader syslog_daemon debug_server device_manager)
+set(KAOS_SERVER_device_manager ${M}/main.cpp ${M}/jobs.cpp ${M}/nodes.cpp
+  ${L}/devicegraph/src/graph.cpp ${L}/drivertable/src/table.cpp ${L}/launch/src/launch.cpp
+  ${L}/imageload/src/client.cpp ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
+  ${L}/debugclient/src/debugclient.cpp)
 set(KAOS_SERVER_loader ${KAOS_SRC}/system/servers/loader/loader.cpp
   ${L}/imageload/src/boot.cpp ${L}/imageload/src/error_text.cpp)
 set(KAOS_SERVER_syslog_daemon ${KAOS_SRC}/system/servers/syslog_daemon/syslog_daemon.cpp)

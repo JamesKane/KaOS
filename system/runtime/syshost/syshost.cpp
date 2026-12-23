@@ -125,6 +125,30 @@ void wake(const void* word, bool shared)
 	(void)syscall(SYS_futex, word, shared ? FUTEX_WAKE : FUTEX_WAKE_PRIVATE, 0x7FFFFFFF, nullptr,
 	              nullptr, 0);
 }
+// The device's side: the program does not synchronise with it by anything a sanitizer sees.
+[[clang::disable_sanitizer_instrumentation]] void raw_copy(void* to, const void* from, size_t n)
+{
+	auto* const t = static_cast<volatile std::byte*>(to);
+	const auto* const f = static_cast<const volatile std::byte*>(from);
+	for (size_t i = 0; i < n;) { // a word of a ring is written at once
+		if ((reinterpret_cast<uint64_t>(t + i) | reinterpret_cast<uint64_t>(f + i)) % 8 == 0 &&
+		    n - i >= 8) {
+			*reinterpret_cast<volatile uint64_t*>(t + i) =
+			    *reinterpret_cast<const volatile uint64_t*>(f + i);
+			i += 8;
+		} else if ((reinterpret_cast<uint64_t>(t + i) | reinterpret_cast<uint64_t>(f + i)) % 2 ==
+		               0 &&
+		           n - i >= 2) {
+			*reinterpret_cast<volatile uint16_t*>(t + i) =
+			    *reinterpret_cast<const volatile uint16_t*>(f + i);
+			i += 2;
+		} else {
+			t[i] = f[i];
+			i++;
+		}
+	}
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+}
 template <class T> T look(const T& word)
 {
 	static_assert(sizeof(T) == 4);
@@ -234,6 +258,11 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 		m_->set_user_port(this);
 		k_ = std::make_unique<HostKernel>(*m_, opt_.cores, kObjects);
 		k_->side = this;
+		k_->svpbmt = opt_.svpbmt;
+		k_->noncoherent = opt_.noncoherent;
+		// The caches' blocks, for the kernel alone.
+		crucible::cache::set_facts(
+		    {.cbom_block = uint16_t(opt_.noncoherent != ~uint64_t{0} ? 64 : 0)});
 		k_->on_call = [](uint32_t c, ThreadSlot& t, Frame& f) {
 			HostKernel::Calls::dispatch(c, t, f);
 		};
@@ -643,6 +672,31 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 			}
 		}
 	}
+	void dma(uint64_t at, std::byte* to, const std::byte* from, size_t n)
+	{
+		while (n != 0) {
+			const uint64_t in = at % kPageBytes, part = std::min<uint64_t>(kPageBytes - in, n);
+			if (at < kRamBase || at >= kRamBase + clock_at_) {
+				fail("a device reaches for memory that is not there");
+				return;
+			}
+			std::byte* const here = m_->phys(at, part);
+			if (from != nullptr) {
+				if (k_->loans(uint32_t(at / kPageBytes)) == 0) {
+					fail("a device wrote to a page that is not on loan to it");
+					return;
+				}
+				raw_copy(here, from, part);
+				from += part;
+			} else {
+				raw_copy(to, here, part);
+				to += part;
+			}
+			at += part;
+			n -= part;
+		}
+	}
+	void line(uint32_t source, bool up, bool level) { m_->wire(source, up, level); }
 	uint32_t process_count() const { return process_count_; }
 	auto statuses() const
 	{
@@ -667,6 +721,9 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 		// The reclaim threads have the rest.
 		const uint64_t end = host_now() + 5'000'000'000;
 		while (k_->frames_out.load() > frames_ && host_now() < end) {
+			if (opt_.board != nullptr) { // it is off now: what its devices had comes back
+				on_kernel([&] { k_->devices_stopped(); });
+			}
 			std::this_thread::sleep_for(std::chrono::microseconds(200));
 		}
 		if (const uint64_t n = k_->frames_out.load(); n > frames_) {
@@ -788,8 +845,11 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 		s.cores_online = opt_.cores;
 		s.isa_common = KAOS_ISA_RV64GC;
 		s.platform_flags =
-		    uint64_t{KAOS_PLAT_SV48} | KAOS_PLAT_USER_RDTIME | KAOS_PLAT_DMA_COHERENT;
+		    uint64_t{KAOS_PLAT_SV48} | KAOS_PLAT_USER_RDTIME |
+		    (opt_.noncoherent != ~uint64_t{0} ? 0U : uint32_t{KAOS_PLAT_DMA_COHERENT}) |
+		    (opt_.svpbmt ? uint32_t{KAOS_PLAT_SVPBMT} : 0U);
 		s.dma_fence = KAOS_DMA_FENCE_COHERENT;
+		s.cbom_block_size = opt_.noncoherent != ~uint64_t{0} ? 64 : 0;
 		s.entropy_credited = 1;
 		s.core_class_count = 1;
 		s.core_class[0].isa = s.isa_common;
@@ -1008,7 +1068,8 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 			               .credited_entropy = 1,
 			               .cores_started = opt_.cores,
 			               .harts_seen = opt_.cores});
-			const ObjRef tree = memory_of_bytes(m_->dtb());
+			const ObjRef tree = opt_.devicetree.empty() ? memory_of_bytes(m_->dtb())
+			                                            : memory_of_bytes(opt_.devicetree);
 			const ObjRef facts = memory_of_bytes(std::span(
 			    reinterpret_cast<const std::byte*>(&report.pages()), sizeof(boot::ReportPages)));
 			const ObjRef seed = fresh(1, 0);
@@ -1336,6 +1397,13 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 			hand(t);
 			return std::nullopt;
 		}
+		if (s.entry == Entry::Syscall && s.a[0] == kCallMmio) {
+			s.r[0] = mmio(*t.proc, s.a[1], uint32_t(s.a[2]), s.a[3], s.a[4] != 0, s.r[1]) ? 0 : 1;
+			s.resume = Resume::Return;
+			t.running = true;
+			hand(t);
+			return std::nullopt;
+		}
 		t.pc = s.pc;
 		t.sp = s.sp;
 		f.pc = s.pc;
@@ -1410,6 +1478,34 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 			return 0;
 		}
 		return HostKernel::sync_koid(*pin.obj);
+	}
+
+	// A register access; false: no register is mapped there for it.
+	bool mmio(Proc& p, uint64_t va, uint32_t size, uint64_t value, bool write, uint64_t& out)
+	{
+		uint64_t pa = 0;
+		bool code = false;
+		{
+			const std::scoped_lock l(p.fill);
+			const int prot =
+			    in_window(va) ? allowed(p, va, pa, code, write ? Access::Write : Access::Read) : 0;
+			if (prot == 0 || (write && prot != kHostReadWrite)) {
+				return false;
+			}
+		}
+		if (pa >= kRamBase && pa < kRamBase + opt_.ram) {
+			die(p.name + " takes memory for registers");
+		}
+		if (opt_.board == nullptr) {
+			die(p.name + " has registers, and the test no board");
+		}
+		pa += va % kPageBytes;
+		if (write) {
+			opt_.board->write(pa, size, value);
+		} else {
+			out = opt_.board->read(pa, size);
+		}
+		return true;
 	}
 
 	// ---- The window (§4.4) ---------------------------------------------------------------------
@@ -1983,6 +2079,22 @@ std::uint64_t SysHost::pte(Team t, std::uint64_t va) const
 void SysHost::clean(Team t, std::uint64_t va)
 {
 	impl_->clean(t, va);
+}
+void SysHost::dma_read(std::uint64_t address, void* to, std::size_t bytes)
+{
+	impl_->dma(address, static_cast<std::byte*>(to), nullptr, bytes);
+}
+void SysHost::dma_write(std::uint64_t address, const void* from, std::size_t bytes)
+{
+	impl_->dma(address, nullptr, static_cast<const std::byte*>(from), bytes);
+}
+void SysHost::raise(std::uint32_t source, bool level)
+{
+	impl_->line(source, true, level);
+}
+void SysHost::lower(std::uint32_t source)
+{
+	impl_->line(source, false, true);
 }
 std::uint32_t SysHost::gave_up() const
 {

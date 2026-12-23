@@ -768,6 +768,42 @@ extern "C" KAOS_RT kaos_sysret kaos_host_call(uint64_t num, uint64_t a0, uint64_
 	return r;
 }
 
+namespace kaos::syshost::rt {
+namespace {
+KAOS_RT u64 mmio(u64 at, u32 size, u64 value, u64 write)
+{
+	Slot* const s = t_slot;
+	if (s == nullptr) {
+		die("a register access on a thread that is the host's");
+	}
+	for (;;) {
+		const u64 a[6] = {at, size, value, write, 0, 0};
+		const kaos_sysret r =
+		    enter_kernel(s, kCallMmio, a, reinterpret_cast<u64>(__builtin_return_address(0)),
+			             reinterpret_cast<u64>(__builtin_frame_address(0)) + 16);
+		if (r.status == 0) {
+			return r.r1;
+		}
+		// What RV64 does there: the kernel sees the fault.
+		if (write != 0) {
+			*reinterpret_cast<volatile u8*>(at) = u8(value);
+		} else {
+			(void)*reinterpret_cast<volatile u8*>(at);
+		}
+	}
+}
+} // namespace
+} // namespace kaos::syshost::rt
+
+extern "C" KAOS_RT uint64_t kaos_host_mmio_read(uint64_t at, uint32_t size)
+{
+	return rt::mmio(at, size, 0, 0);
+}
+extern "C" KAOS_RT void kaos_host_mmio_write(uint64_t at, uint32_t size, uint64_t value)
+{
+	(void)rt::mmio(at, size, value, 1);
+}
+
 extern "C" KAOS_RT uint64_t kaos_host_ticks()
 {
 	const auto* c = reinterpret_cast<const ClockPage*>(kClockVa);

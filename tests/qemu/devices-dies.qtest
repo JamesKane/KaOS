@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `devices.manager-dies` (LLD-05.1 §8): the device_manager is ended twice while the disk is read;
+# `init` starts it again, the disk works, and no page is lost.
+configs   virt-plic-1 virt-plic-4
+kernel    debug
+bootfs    tests/qemu/manifests/devices-dies.manifest
+disk      64
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^application/x-vnd.kaos-test-debug_server: scenario end-manager: ok$
+expect    ^application/x-vnd.kaos-test-vfs: scenario load: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time
