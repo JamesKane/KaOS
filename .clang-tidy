@@ -41,7 +41,7 @@ CheckOptions:
   # `x & 1` and `1 << n` are not the signed bit-twiddling the check is for
   bugprone-signed-bitwise.IgnorePositiveIntegerLiterals: true
   # names the linker script, the toolchain's stack protector or the section scheme define
-  bugprone-reserved-identifier.AllowedIdentifiers: '^__(image|text|rodata|data|bss|ex_table|ex_guard|ktest)_(start|end)$;^__stack_chk_(guard|fail)$;^__(start|stop)_kaos_[a-z_]+$;^__kaos_rld_[a-z_]+$;^__tls_get_addr$;^__(asan|tsan)_default_options$'
+  bugprone-reserved-identifier.AllowedIdentifiers: '^__(image|text|rodata|data|bss|ex_table|ex_guard|ktest)_(start|end)$;^__stack_chk_(guard|fail)$;^__(start|stop)_kaos_[a-z_]+$;^__kaos_rld_[a-z_]+$;^__tls_get_addr$;^__kaos_startup$;^__(asan|tsan)_default_options$'
 CustomChecks:
   - Name: kaos-atomic-explicit-order
     Query: |

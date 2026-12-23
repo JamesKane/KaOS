@@ -358,7 +358,7 @@ void others()
 	      std::memcmp(k[0], k[1], 32) != 0);
 	CHECK(setenv("A_NAME", "1", 0) == 0 && setenv("A_NAME", "2", 0) == 0 &&
 	      is(getenv("A_NAME"), "1") && unsetenv("A_NAME") == 0 && getenv("A_NAME") == nullptr &&
-	      is(getenv("EMPTY"), ""));
+	      setenv("EMPTY", "", 1) == 0 && is(getenv("EMPTY"), ""));
 	CHECK(sysconf(_SC_PAGESIZE) == 4096 && sysconf(_SC_NPROCESSORS_ONLN) >= 1 && getpid() > 0);
 	errno = 0;
 	CHECK(isatty(1) == 0 && errno == ENOTTY);

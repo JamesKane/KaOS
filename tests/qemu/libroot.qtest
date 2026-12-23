@@ -10,8 +10,9 @@ bootfs    tests/qemu/manifests/libroot.manifest
 cmdline   kaos.test.only=init
 timeout   90
 expect    ^libroot: selftest=ok$
-expect    ^launcher: libroot ended 0$
+expect    ^init: libroot ended with code 0$
 forbid    ^PANIC
 forbid    selftest=FAIL
+forbid    ^init: \S+ ended (by signal|with code [1-9])
 control   forgetful bootfs tests/qemu/manifests/libroot-flaws.manifest because ^libroot: wrong: a page is not what the model says
 control   status bootfs tests/qemu/manifests/libroot-flaws.manifest because ^libroot: wrong: a status has no error number of its own

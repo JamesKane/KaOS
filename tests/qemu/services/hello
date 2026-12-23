@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The first C and C++ programs, one after the other.
+service hello-c
+	image      system/test/hello-c
+	signature  application/x-vnd.kaos-test-hello-c
+	policy     once
+	endpoint   none
+	faults     init
+	authority  log
+	ready      3600
+	arg        one
+	arg        two words
+service hello-cxx
+	image      system/test/hello-cxx
+	signature  application/x-vnd.kaos-test-hello-cxx
+	policy     once
+	endpoint   none
+	faults     init
+	authority  log
+	ready      3600
+	needs      hello-c

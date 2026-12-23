@@ -2,11 +2,17 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026, The KaOS Authors
 #
-# host-run (LLD-12.2 §5.3): runs a program of the host build on the real kernel core, in real time,
-# with its log on the terminal. `init` itself comes with P2.init (D-113); until then the program is the
-# first one, with the boot image of tests/qemu/manifests/<program>.manifest if there is one.
+# host-run (LLD-12.2 §5.3): runs programs of the host build on the real kernel core, in real time,
+# with the log on the terminal.
 #
-#   tools/host-run [--tree host-test|host-asan|host-tsan] [--gdb <program>] <program>
+#   tools/host-run [options] init                  `init` with the services of system/boot/services
+#   tools/host-run [options] <program> [<arg>...]  the same, and a program that `init` starts then;
+#                                                  it is over when the program ends
+#   tools/host-run [options] <first program>       one that the kernel starts itself, with the boot
+#                                                  image of tests/qemu/manifests/<program>.manifest
+#
+#   --tree host-test|host-asan|host-tsan    --gdb <program>: stop this one at its first thread
+#   --services <file>: another service table
 import argparse
 import os
 import subprocess
@@ -14,31 +20,81 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+ELF = "type=application/x-vnd.kaos-elf-executable"
+PROGRAM = """service {name}
+\timage      system/test/{name}
+\tsignature  application/x-vnd.kaos-host-{name}
+\tpolicy     once
+\tendpoint   none
+\tneeds      {needs}
+\tauthority  log
+\tready      3600
+"""
+
+
+def is_first(build, program):
+    """A first program's stub has a fixed address; `init` starts one that the loader takes."""
+    stub = build / "stubs" / program
+    return stub.exists() and int.from_bytes(stub.read_bytes()[16:18], "little") == 2
+
+
+def with_init(build, services, program, args):
+    table = services.read_text()
+    names = [x.split()[1] for x in table.splitlines() if x.startswith("service ")]
+    images = [x.split()[1] for x in table.splitlines() if x.strip().startswith("image ")]
+    if program != "init":
+        table += PROGRAM.format(name=program, needs=" ".join(names))
+        table += "".join(f"\targ        {a}\n" for a in args)
+        images.append(f"system/test/{program}")
+    file = build / "stubs" / f"services-run-{program}"
+    file.write_text(table)
+    return [f"file system/init init exec init {ELF}",
+            f"file system/boot/services {file.name} config type=text/plain",
+            f"file system/runtime_loader runtime_loader exec {ELF}",
+            *(f"file {i} {i.split('/')[-1]} exec {ELF}" for i in dict.fromkeys(images))]
 
 
 def main():
-    p = argparse.ArgumentParser(description="Run a KaOS program on this machine.")
+    p = argparse.ArgumentParser(description="Run KaOS programs on this machine.")
     p.add_argument("--tree", default="host-test", choices=["host-test", "host-asan", "host-tsan"])
     p.add_argument("--gdb", metavar="PROGRAM", help="stop this one at its first thread")
+    p.add_argument("--services", type=Path, default=ROOT / "system/boot/services",
+                   help="the service table (system/boot/services)")
     p.add_argument("program")
+    p.add_argument("args", nargs=argparse.REMAINDER)
     a = p.parse_args()
     build = ROOT / "build" / a.tree / "host"
     if not (build / "build.ninja").exists():
         print(f"host-run: no build tree {build}", file=sys.stderr)
         return 1
+
+    def ninja(*targets):
+        return subprocess.run(["ninja", "-C", build, *targets],
+                              stdout=subprocess.DEVNULL).returncode == 0
+
+    if not ninja("host_run", f"prog_{a.program}"):
+        print(f"host-run: {a.program} does not build for the host", file=sys.stderr)
+        return 1
+    options = ["--stop", a.gdb] if a.gdb else []
     manifest = ROOT / "tests/qemu/manifests" / f"{a.program}.manifest"
-    if manifest.exists():
+    if a.program == "init" or not is_first(build, a.program):
+        lines = with_init(build, a.services, a.program, a.args)
+        if a.program != "init":
+            options += ["--until", f"init: {a.program} ended "]
+    elif a.args:
+        print(f"host-run: {a.program} is started by the kernel, which gives it no arguments",
+              file=sys.stderr)
+        return 1
+    elif manifest.exists():
         lines = [x.replace(" files/", " ") for x in manifest.read_text().splitlines()
                  if x.startswith("file ")]
     else:
-        lines = [f"file system/init {a.program} exec init type=application/x-vnd.kaos-elf-executable"]
-    programs = [f"prog_{x.split()[2]}" for x in lines]
-    if subprocess.run(["ninja", "-C", build, "host_run", *programs],
-                      stdout=subprocess.DEVNULL).returncode != 0:
-        print(f"host-run: {a.program} does not build for the host", file=sys.stderr)
+        lines = [f"file system/init {a.program} exec init {ELF}"]
+    programs = {f"prog_{x.split()[2]}" for x in lines} - {"prog_runtime_loader"}
+    if not ninja("stub_runtime_loader", *(x for x in programs if "services-" not in x)):
+        print("host-run: the boot image's programs do not build for the host", file=sys.stderr)
         return 1
-    stop = ["--stop", a.gdb] if a.gdb else []
-    os.execv(build / "host_run", ["host_run", *stop, *lines])
+    os.execv(build / "host_run", ["host_run", *options, *lines])
 
 
 if __name__ == "__main__":

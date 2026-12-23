@@ -185,6 +185,9 @@ template <class P> class Reap
 			return Did::Some;
 		}
 		Threads::give_back(d);
+		if constexpr (requires { P::reaped(d); }) {
+			P::reaped(d); // the first program's end is the system's (LLD-03.2 §4.1)
+		}
 		if (Threads::K::domain_reaped != nullptr) {
 			Threads::K::domain_reaped(d.header);
 		} else {

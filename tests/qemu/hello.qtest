@@ -1,23 +1,23 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026, The KaOS Authors
 #
-# The first programs with a libroot (LLD-10.5 §8): a C and a C++ program, started through
-# runtime_loader by a launcher that also plays the loader service.
+# The first programs with a libroot (LLD-10.5 §8): a C and a C++ program, which `init`
+# starts from its table, and whose loader it is.
 # The control: a library without the tables that the unwinder needs to pass its frames.
 configs   virt-plic-1 virt-aia-8
 kernel    debug
 bootfs    tests/qemu/manifests/hello.manifest
 cmdline   kaos.test.only=init
 timeout   60
-expect    ^hello-c: 3 arguments, KAOS_TEST=yes, sqrt\(2\)=1\.414214$
+expect    ^hello-c: 3 arguments, no KAOS_TEST, sqrt\(2\)=1\.414214$
 expect    ^hello-c: argv\[2\]=two words$
 expect    ^hello-c: stderr: No such file or directory$
 expect    ^hello-c: atexit$
-expect    ^launcher: hello-c ended 0$
+expect    ^init: hello-c ended with code 0$
 expect    ^hello-cxx: selftest=ok$
 expect    ^hello2: destroyed$
-expect    ^launcher: hello-cxx ended 0$
-expect    ^launcher: programs=2 selftest=ok$
+expect    ^init: hello-cxx ended with code 0$
 forbid    ^PANIC
 forbid    selftest=FAIL
+forbid    ^init: \S+ ended (by signal|with code [1-9])
 control   unwound bootfs tests/qemu/manifests/hello-unwound.manifest because ^libc\+\+abi: terminating

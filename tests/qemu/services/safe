@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `init.safe` (LLD-03.2 §8): a critical service that ends at once.
+service vfs
+	image      system/test/service
+	signature  application/x-vnd.kaos-test-vfs
+	policy     critical
+	faults     init
+	authority  log
+	arg        exit=7
+service app
+	image      system/test/service
+	signature  application/x-vnd.kaos-test-app
+	policy     restart
+	profile    normal
+	faults     init
+	authority  log
+	arg        ready
+	arg        wait

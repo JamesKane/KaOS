@@ -1,0 +1,82 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026, The KaOS Authors */
+/* What `init` answers, and what it raises (LLD-03.2 §3.3, §3.4). The tag is the operation; words
+ * are in the message page. */
+#ifndef KAOS_SERVICE_PROTOCOL_H
+#define KAOS_SERVICE_PROTOCOL_H
+
+enum {
+	KAOS_INIT_VERSION = 1,
+
+	KAOS_INIT_PROBE = 1,
+	KAOS_INIT_READY = 2,
+	KAOS_INIT_LOOKUP = 3,
+	KAOS_INIT_CREATE_DOMAIN = 4,
+	KAOS_INIT_CLAIM_DOMAIN = 5,
+	KAOS_INIT_EXTEND = 6,       /* P2.registrar */
+	KAOS_INIT_TAKE_START = 7,   /* P2.registrar */
+	KAOS_INIT_START_FAILED = 8, /* P2.registrar */
+	KAOS_INIT_SHUTDOWN = 9,
+	KAOS_INIT_SERVICE = 10,
+	KAOS_INIT_SERVICE_DOMAIN = 11,
+	KAOS_INIT_LIST_DOMAINS = 12,
+	KAOS_INIT_FACTORY_BADGE = 13,
+
+	/* Reply tags (§6). */
+	KAOS_INIT_DONE = 0,
+	KAOS_INIT_BAD_REQUEST = 1,
+	KAOS_INIT_NOT_ALLOWED = 2,
+	KAOS_INIT_NOT_FOUND = 3,
+	KAOS_INIT_NOT_READY = 4,
+	KAOS_INIT_NO_MEMORY = 5,
+	KAOS_INIT_BAD_TABLE = 6,
+
+	KAOS_INIT_STRING_MAX = 224,
+	KAOS_INIT_LIST_MAX = 30,
+	KAOS_INIT_PROFILE_NORMAL = 0,
+	KAOS_INIT_PROFILE_SAFE = 1,
+	KAOS_INIT_POWER_OFF = 0, /* SHUTDOWN's word */
+	KAOS_INIT_REBOOT = 1,
+
+	/* The factory's classes (§4.7). */
+	KAOS_CLASS_APPLICATION = 0,
+	KAOS_CLASS_TOOL = 1,
+	KAOS_CLASS_BACKGROUND = 2,
+	KAOS_CLASS_HELPER = 3,
+
+	/* SERVICE's word 0 (§4.2). */
+	KAOS_SERVICE_WAITING = 0,
+	KAOS_SERVICE_STARTING = 1,
+	KAOS_SERVICE_UP = 2,
+	KAOS_SERVICE_READY = 3,
+	KAOS_SERVICE_STOPPING = 4,
+	KAOS_SERVICE_ENDED = 5,
+	KAOS_SERVICE_DONE = 6,
+
+	/* The control signal (§3.4). */
+	KAOS_CONTROL_STOP = 1 << 0,
+	KAOS_CONTROL_SERVICES = 1 << 1,
+	KAOS_CONTROL_START = 1 << 2,
+	KAOS_CONTROL_MEMORY_LOW = 1 << 3,
+	KAOS_CONTROL_MEMORY_OK = 1 << 4,
+	KAOS_CONTROL_POWER_OFF = 1 << 5,
+	KAOS_CONTROL_RESET = 1 << 6,
+
+	/* The kind of a badge that `init` minted, in bits 56 to 58. */
+	KAOS_BADGE_INIT_SERVICE = 0,
+	KAOS_BADGE_INIT_LOADER = 1,
+	KAOS_BADGE_INIT_FAULTS = 2,
+	KAOS_BADGE_INIT_FACTORY = 3,
+	KAOS_BADGE_INIT_KIND_SHIFT = 56,
+	KAOS_BADGE_INIT_KIND_MASK = 7,
+
+	/* Every server's first two operations (§4.3). */
+	KAOS_SERVER_PROBE = 1,
+	KAOS_SERVER_SESSION = 2,
+};
+
+/* Bit 63 of a badge's value: `init` minted it. No server's own values have it. */
+#define KAOS_BADGE_INIT 0x8000000000000000ull
+#define KAOS_BADGE_INIT_HOLDER 0x0000FFFFFFFFFFFFull
+
+#endif /* KAOS_SERVICE_PROTOCOL_H */

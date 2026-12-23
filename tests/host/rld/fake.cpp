@@ -182,6 +182,11 @@ void set_thread_pointer(void* tp)
 	t_pointer = tp;
 }
 
+const void* debugger_list()
+{
+	return nullptr;
+}
+
 uint64_t stack_guard()
 {
 	return 0xabcdef00;

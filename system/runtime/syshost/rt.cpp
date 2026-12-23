@@ -215,7 +215,7 @@ KAOS_RT void hand_over(Slot* s)
 // A key for each koid: addresses of the program's own that nothing else uses.
 constexpr u64 kKeyBytes = u64{64} << 20;
 constinit u64 g_keys = 0;
-constexpr u32 kKnown = 1 << 14;
+constexpr u32 kKnown = 1 << 17; // a handle that is closed keeps its place
 struct Known {
 	u64 handle, key;
 };
@@ -251,7 +251,7 @@ KAOS_RT void acquire(u32 row, u64 key)
 }
 KAOS_RT Known* known(u64 handle)
 {
-	for (u32 i = u32(handle * 0x9E37'79B9'7F4A'7C15 >> 50), n = 0; n < kKnown; i++, n++) {
+	for (u32 i = u32(handle * 0x9E37'79B9'7F4A'7C15 >> 47), n = 0; n < kKnown; i++, n++) {
 		Known* k = &g_known[i % kKnown];
 		u64 seen = __atomic_load_n(&k->handle, __ATOMIC_ACQUIRE);
 		if (seen == 0 && __atomic_compare_exchange_n(&k->handle, &seen, handle, false,

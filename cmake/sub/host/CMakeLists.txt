@@ -888,5 +888,8 @@ foreach(c "scope;KAOS_RLD_FLAW_DEPTH_FIRST;rld_scope;order;the program sees c's 
   set_tests_properties(rld_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${says}")
 endforeach()
 
+# ---- P2.init: the service table, the supervisor, the servers' own parts ----
+include(${CMAKE_CURRENT_LIST_DIR}/services.cmake)
+
 # ---- P2.libsys: tier H3 (LLD-12.2) ----
 include(${CMAKE_CURRENT_LIST_DIR}/h3.cmake)

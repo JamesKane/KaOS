@@ -179,4 +179,12 @@ struct kaos_status_page {
 };
 KAOS_ABI_SIZE(struct kaos_status_page, 1040);
 
+#if defined(__KAOS__)
+#ifdef __cplusplus
+extern "C"
+#endif
+    /* libroot's, for the system's servers and libraries: the block this team was started with */
+    const void* __kaos_startup(void);
+#endif
+
 #endif /* KAOS_STARTUP_H */

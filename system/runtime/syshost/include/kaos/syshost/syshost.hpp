@@ -32,6 +32,7 @@ struct HostFlaws {
 	bool reap_late = false;
 	bool dead_ignored = false;
 	bool no_finish = false;
+	std::string damaged;         // a file of the boot image: its last byte is another
 	std::uint32_t program = 0;   // syshost::Flaw
 	std::uint32_t edges_off = 0; // the rows of §4.10's table
 	std::uint32_t max_maps = 0;  // the agent's mapping limit

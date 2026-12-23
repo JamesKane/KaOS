@@ -212,7 +212,7 @@ ticked.
 | [ ] | P2.clone | `mem_clone_cow` | M | P2.s5, M9.streams | LLD-02.4 |
 | [ ] | P2.spikes | S6, S8, S9 host legs | M | M9.done, M10.done | HLD-02 §7.1 |
 | [x] | P2.libsys | libsys-host: servers run on the host | L | P2.llds.tools, P2.llds.load, M8.done, M6.done, M7.done, M10.done, M11.done | LLD-12.2 |
-| [ ] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds.start, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
+| [x] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds.start, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
 | [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.m1, P2.toolchain | HLD-04 |
 | [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
 | [ ] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05 |
@@ -408,10 +408,10 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-111 | open | P2.llds.libroot | Writable private file mappings by `CLONE_COW` in place of a copy (LLD-10.1 §4.6) | P2.clone |
 | D-112 | closed | P2.llds.libroot | Patch 0009, Scudo for KaOS; libc++'s localization on LLVM libc (LLD-10.1 §4.1, Q-LLD-10.1.2) | P2.toolchain |
 | D-113 | open | P2.libsys | The fake programs `fake_block`, `fake_console` and `fake_display`, and `kaos_host_io.h` with the hold on the clock (LLD-12.2 §4.9): their protocols have no LLD yet | P2.drivers |
-| D-114 | open | P2.libsys | `@startup` stubs: the program named in the startup block (LLD-12.2 §4.2); `tools/host-run` starts `init`, with arguments and a console (§5.3) | P2.init |
+| D-114 | closed | P2.libsys | `@startup` stubs: the program named in the startup block (LLD-12.2 §4.2); `tools/host-run` starts `init`, with arguments and a console (§5.3) | P2.init |
 | D-115 | open | P2.libsys | libroot's POSIX functions under other names on the host, by one forced header, and `check-host-symbols` over libroot (LLD-12.2 §4.6) | P2.libroot |
 | D-116 | open | P2.toolchain | libroot's tests of LLD-10.1 §8 that are not there yet: `fd.*`, `path.walk`, `thread.life`, `clock` over 4 harts, FreeBSD's and LLVM libc's own tests, `strerror` over every code (Q-LLD-10.1.1) | P2.libroot |
-| D-117 | open | P2.toolchain | The launch library's full `Request`, `prepare` and `start`, mounts and descriptors, and the `launch.*` and `spawn.fds` tests (LLD-03.1 §5.1, §8); the QEMU tests' `launcher` program gives way to `init` | P2.init |
+| D-117 | closed | P2.toolchain | The launch library's full `Request`, `prepare` and `start`, mounts and descriptors, and the `launch.*` and `spawn.fds` tests (LLD-03.1 §5.1, §8); the QEMU tests' `launcher` program gives way to `init` | P2.init |
 | D-118 | open | P2.toolchain | `runtime_loader` finds libraries through directories held with `EXECUTE`, not only among the boot files; `KAOS_LIBRARY_PATH` (LLD-10.5 §4.6) | P2.storage |
 | D-119 | open | P2.toolchain | A scheduling context per priority in use; Scudo, `munmap` and `madvise` give single pages back with `mem DISCARD` (LLD-10.1 §4.6, §4.7) | P2.libroot |
 | D-120 | open | P2.toolchain | Nightly: two builds in different directories give identical sysroots (LLD-10.5 §8); `check-licences` over `third_party/MANIFEST` (HLD-12 §4.4) | P2.exit |
@@ -419,9 +419,9 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-122 | open | P2.llds.start | The file panel's protocol, in `registrar_ui` (LLD-03.4 §1, LLD-03.5 §4.7) | P3.llds |
 | D-123 | open | P2.llds.start | A call that sets a domain's frame and object budget (LLD-02.1, LLD-03.2 §4.7) | P2.budgets |
 | D-124 | open | P2.llds.start | The authority `FIXED_HIGH` and the ceiling below it in `check_config` (LLD-03.6 §4.1): today any program can starve the system from priority 191 | P2.budgets |
-| D-125 | open | P2.llds.start | Group fairness: one scheduling entity for each context on each core (LLD-03.6 §4.7, Q-LLD-02.5.5) | P2.deadline |
-| D-126 | open | P2.llds.start | `-fno-omit-frame-pointer` as the KaOS default in Clang (LLD-10.5 §2.1, LLD-03.7 §4.3) | P2.init |
-| D-127 | open | P2.llds.start | The kernel panics with `INIT_ENDED` when the first domain ends (LLD-03.2 §4.1) | P2.init |
+| D-125 | open | P2.llds.start | Group fairness: one scheduling entity for each context on each core, and no fresh start for a chain of short-lived threads (LLD-03.6 §4.7, Q-LLD-02.5.5) | P2.deadline |
+| D-126 | closed | P2.llds.start | `-fno-omit-frame-pointer` as the KaOS default in Clang (LLD-10.5 §2.1, LLD-03.7 §4.3) | P2.init |
+| D-127 | closed | P2.llds.start | The kernel panics with `INIT_ENDED` when the first domain ends (LLD-03.2 §4.1) | P2.init |
 | D-128 | open | P2.llds.start | The service table's part on the volume: `EXTEND`, `TAKE_START`, the service starter (LLD-03.2 §4.5) | P2.registrar |
 | D-129 | open | P2.llds.start | `RESET` and `POWER_OFF` on the `device_manager`'s control signal (LLD-03.2 §4.8) | P2.devices |
 | D-130 | open | P2.llds.start | Reset by the watchdog and power-off by the PMIC on the RV2, for D-129 (LLD-03.2 §4.8) | P2.k1drivers |
@@ -429,3 +429,5 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-132 | open | P2.llds.start | What LLD-06.2 must give: a `KAOS_BADGE_INIT` badge as a session, the system namespace, an export of one file, the directory of a ref (Q-LLD-03.4.2) | P2.llds.storage |
 | D-133 | open | P2.llds.start | Live attach for a debugger, on the interposer (LLD-03.7 §4.6) | P2.stop |
 | D-134 | open | P2.llds.start | Measure frame pointers on the X60; above 2 %, only the system keeps them (Q-LLD-03.7.1) | P2.serial |
+| D-135 | open | P2.init | What the system's servers need a volume for: crash reports and `/var/log` as files, with rotation, and the tests `crash.vfs`, `log.block`, `log.rotate`, `log.restart`, `log.early` (LLD-03.7 §4.5, §4.9, §8); the loader's volumes, its two keys, shares and eviction, with their tests, and `launch.swap` (LLD-03.3 §4, §8, LLD-03.1 §8) | P2.storage |
+| D-136 | open | P2.init | `debug_server`'s part with the registrar: `CRASHED` and `ANSWER`, parked teams, `ATTACH`, `DETACH`, `crash.attach`, and a team's processor time in `TEAM` (LLD-03.7 §3.1, §4.6) | P2.registrar |

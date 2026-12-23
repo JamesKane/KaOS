@@ -23,7 +23,8 @@ struct kaos_dtv {
 };
 
 struct kaos_tcb {
-	uint64_t reserved0[8];                   /* tp - 128 */
+	uint64_t reserved0[7];                   /* tp - 128 */
+	const void* debug;                       /* tp - 72: struct r_debug, for the crash report */
 	uint32_t flags;                          /* tp - 64 */
 	uint32_t reserved1;                      /* tp - 60 */
 	const struct kaos_support_page* support; /* tp - 56 */
@@ -36,6 +37,7 @@ struct kaos_tcb {
 };
 #if UINTPTR_MAX == UINT64_MAX
 KAOS_ABI_SIZE(struct kaos_tcb, 128);
+KAOS_ABI_OFFSET(struct kaos_tcb, debug, 128 - 72);
 KAOS_ABI_OFFSET(struct kaos_tcb, flags, 128 - 64);
 KAOS_ABI_OFFSET(struct kaos_tcb, support, 128 - 56);
 KAOS_ABI_OFFSET(struct kaos_tcb, koid, 128 - 48);

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # A program with a function that is chosen at the start.
-file system/init                 files/launcher                         exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/init                 files/kaos-init                        exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/boot/services       services/ifunc                          config type=text/plain
 file system/runtime_loader       ../sysroot/root/lib/runtime_loader     exec type=application/x-vnd.kaos-elf-executable
 file system/lib/libroot.so.1     ../sysroot/root/lib/libroot.so.1       exec type=application/x-vnd.kaos-elf-executable
-file system/test/run/ifunc       ../system/files/ifunc                  exec type=application/x-vnd.kaos-elf-executable
+file system/test/ifunc       ../system/files/ifunc                  exec type=application/x-vnd.kaos-elf-executable

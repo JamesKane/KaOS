@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026, The KaOS Authors
 #
-# Programs for the QEMU tests that have a libroot (LLD-10.5 §8); `launcher` starts them. Their
+# Programs for the QEMU tests that have a libroot (LLD-10.5 §8); `init` starts them. Their
 # manifests name them by their path from user-p1's tree, ../system/files.
 set(files ${CMAKE_BINARY_DIR}/files)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${files})
@@ -39,3 +39,27 @@ foreach(t libroot libroot-status)
   target_include_directories(${t} PRIVATE ${KAOS_SRC}/system/runtime/libroot/os)
 endforeach()
 target_compile_definitions(libroot-status PRIVATE KAOS_ROOT_FLAW_STATUS=1)
+
+# Ends in the way that its argument names. Its frames are those that the report shows.
+add_executable(crash crash.cpp)
+target_compile_options(crash PRIVATE -fno-optimize-sibling-calls)
+target_include_directories(crash PRIVATE ${KAOS_SRC}/system/runtime/startup/include)
+target_link_options(crash PRIVATE -Wl,--as-needed) # no libc++ in its image
+
+# `launch.fail`: it needs a library that the image does not have.
+add_library(nothing SHARED hello1.cpp)
+add_executable(missing hello-c.c)
+target_link_libraries(missing PRIVATE -Wl,--no-as-needed nothing)
+
+# The program of the host tests' service tables (LLD-12.2), which does what its arguments say.
+include(${KAOS_SRC}/system/servers/sources.cmake)
+set(P ${KAOS_SRC}/tests/h3/programs)
+add_executable(service ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.cpp
+  ${P}/service_servers.cpp ${L}/launch/src/launch.cpp ${L}/imageload/src/client.cpp
+  ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
+  ${L}/debugclient/src/debugclient.cpp ${KAOS_SERVICE_SOURCES} ${KAOS_SRC}/lib/bootfs/src/boot.cpp
+  ${KAOS_SRC}/lib/bootfs/src/tables.cpp)
+target_include_directories(service PRIVATE ${KAOS_SERVICE_INCLUDES} ${L}/launch/include
+  ${KAOS_SRC}/kernel/include ${KAOS_SRC}/lib/bootfs/include ${KAOS_SRC}/lib/sync/include)
+target_compile_options(service PRIVATE -fno-exceptions -fno-rtti)
+target_link_options(service PRIVATE -Wl,--gc-sections -Wl,--as-needed)

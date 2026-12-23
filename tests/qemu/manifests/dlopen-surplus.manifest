@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # dlopen.manifest with a loader that keeps no room for later static data.
-file system/init                 files/launcher                         exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/init                 files/kaos-init                        exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/boot/services       services/dlopen                         config type=text/plain
 file system/runtime_loader       ../sysroot/flaws/runtime_loader_surplus exec type=application/x-vnd.kaos-elf-executable
 file system/lib/libroot.so.1     ../sysroot/root/lib/libroot.so.1       exec type=application/x-vnd.kaos-elf-executable
 file system/lib/libc++.so.1      ../sysroot/root/lib/libc++.so.1        exec type=application/x-vnd.kaos-elf-executable
@@ -8,4 +9,4 @@ file system/lib/libc++abi.so.1   ../sysroot/root/lib/libc++abi.so.1     exec typ
 file system/lib/libunwind.so.1   ../sysroot/root/lib/libunwind.so.1     exec type=application/x-vnd.kaos-elf-executable
 file system/lib/libaddon.so      ../system/files/libaddon.so            exec type=application/x-vnd.kaos-elf-executable
 file system/lib/libaddon-static.so ../system/files/libaddon-static.so     exec type=application/x-vnd.kaos-elf-executable
-file system/test/run/dlopen      ../system/files/dlopen                 exec type=application/x-vnd.kaos-elf-executable
+file system/test/dlopen      ../system/files/dlopen                 exec type=application/x-vnd.kaos-elf-executable

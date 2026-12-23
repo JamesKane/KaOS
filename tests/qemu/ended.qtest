@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `init.ended` (LLD-03.2 §4.1, §8): the first program ends, and with it the system: a panic that
+# says so, with the code. The control's kernel does not look.
+configs   virt-plic-1 virt-plic-4
+kernel    debug
+bootfs    tests/qemu/manifests/ended.manifest
+cmdline   kaos.test.only=init
+timeout   20
+expect    ^ended: selftest=ok$
+expect    ^PANIC INIT_ENDED core [0-9]+: init has ended with code 7$   within 10
+count     1 ^PANIC
+control   unseen kernel flaw cmdline+ kaos.test.ended=ignored because PANIC INIT_ENDED .*not seen

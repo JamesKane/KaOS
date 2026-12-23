@@ -26,6 +26,7 @@
 #include <kaos/abi/version.h>
 #include <kaos/bootfs/bootfs.hpp>
 #include <kaos/bootfs/elf.hpp>
+#include <kaos/startup.h>
 #include <kaos/syshost/syshost.hpp>
 #include <linux/futex.h>
 #include <mutex>
@@ -832,12 +833,27 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 			    !e.empty()) {
 				die("the boot image: " + e);
 			}
+			damage();
 			image_.image.resize(bootfs::round_up_page(image_.image.size()));
 			image_pages_ = image_.image.size() / kPageBytes;
 			image_ref_ = memory_of_bytes(image_.image);
 		});
 	}
 
+	void damage()
+	{
+		bootfs::Bootfs fs;
+		if (opt_.flaws.damaged.empty() ||
+		    bootfs::Bootfs::open(image_.image, fs) != bootfs::BootfsError::Ok) {
+			return;
+		}
+		const auto file = fs.find({opt_.flaws.damaged.data(), opt_.flaws.damaged.size()});
+		if (!file) {
+			die("no such file to damage: " + opt_.flaws.damaged);
+		}
+		const bootfs::Bytes b = fs.data(*file);
+		image_.image[size_t(b.data() - image_.image.data()) + b.size() - 1] ^= 1;
+	}
 	void count_memory() // four times a second
 	{
 		const uint64_t now = P::now_ns(), all = opt_.ram / kPageBytes;
@@ -1144,6 +1160,34 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 		return all;
 	}
 
+	// The last part of the executable's path in the startup block at `block` (LLD-03.1 §3.1). The
+	// block is sealed memory, all of it mapped with the call that mapped it.
+	std::string program_of(uint32_t core, uint64_t block)
+	{
+		const auto read = [&](uint64_t va, void* to, uint64_t n) {
+			for (uint64_t i = 0; i < n; i++) {
+				const host::Walk w = m_->walk_tables(m_->core(core).root, va + i);
+				if (!w.ok || (w.pte & crucible::PTE_U) == 0) {
+					die("runtime_loader's stub was started without a startup block");
+				}
+				static_cast<char*>(to)[i] = *reinterpret_cast<const char*>(m_->phys(w.pa));
+			}
+		};
+		kaos_startup_header h{};
+		read(block, &h, sizeof h);
+		if (h.magic != KAOS_STARTUP_MAGIC || h.exe_path == 0) {
+			die("runtime_loader's stub was started without a startup block");
+		}
+		std::string path;
+		for (char c = 1; path.size() < 4096; path += c) {
+			read(block + h.exe_path + path.size(), &c, 1);
+			if (c == 0) {
+				break;
+			}
+		}
+		return path.substr(path.rfind('/') + 1);
+	}
+
 	// The thread's first run. A trap: the kernel has first to bring in its code.
 	std::optional<Trap> bind(uint32_t core, Frame& f, std::shared_ptr<Thread>& out)
 	{
@@ -1163,8 +1207,8 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 			}
 			p = std::make_shared<Proc>();
 			p->name = head + 8;
-			if (p->name == "@startup") {
-				die("a stub for runtime_loader: P2.init brings the startup block");
+			if (p->name == "@startup") { // runtime_loader's: the program is in the startup block
+				p->name = program_of(core, f.x[reg(10)]);
 			}
 			p->d = &d;
 			p->koid = d.header.koid;
@@ -1669,7 +1713,7 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 			if (opt_.flaws.reap_late) {
 				const std::scoped_lock l(ends_mu_);
 				late_.emplace_back([this, p] {
-					std::this_thread::sleep_for(std::chrono::milliseconds(20));
+					std::this_thread::sleep_for(std::chrono::milliseconds(200));
 					reap(*p);
 				});
 			} else {

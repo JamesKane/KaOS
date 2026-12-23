@@ -9,7 +9,8 @@ bootfs    tests/qemu/manifests/ifunc.manifest
 cmdline   kaos.test.only=init
 timeout   60
 expect    ^ifunc: vector=yes selftest=ok$
-expect    ^launcher: ifunc ended 0$
+expect    ^init: ifunc ended with code 0$
 forbid    ^PANIC
 forbid    selftest=FAIL
-control   early bootfs tests/qemu/manifests/ifunc-early.manifest because ^launcher: ifunc ended [1-9]
+forbid    ^init: \S+ ended (by signal|with code [1-9])
+control   early bootfs tests/qemu/manifests/ifunc-early.manifest because ^init: ifunc ended (by signal|with code [1-9])

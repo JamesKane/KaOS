@@ -9,11 +9,14 @@ independent, keeps its text on pages of its own, and is bound at load.
 
 The start files carry an ABI note. The driver gives it the extensions of
 the effective -march, which the loader compares with the processor's.
+
+Frame pointers are kept by default: the crash reports walk them.
 ---
  .../clang/Basic/DiagnosticDriverKinds.td      |   6 +
  clang/lib/Driver/CMakeLists.txt               |   1 +
  clang/lib/Driver/Driver.cpp                   |   4 +
  clang/lib/Driver/ToolChains/Arch/RISCV.cpp    |   4 +
+ clang/lib/Driver/ToolChains/CommonArgs.cpp    |   3 +-
  clang/lib/Driver/ToolChains/KaOS.cpp          | 361 ++++++++++++++++++
  clang/lib/Driver/ToolChains/KaOS.h            | 114 ++++++
  .../Inputs/basic_kaos_tree/headers/app/.keep  |   0
@@ -26,8 +29,8 @@ the effective -march, which the loader compares with the processor's.
  .../Driver/Inputs/basic_kaos_tree/lib/crt1.o  |   0
  .../Driver/Inputs/basic_kaos_tree/lib/crtS.o  |   0
  .../lib/libclang_rt.builtins.a                |   0
- clang/test/Driver/kaos.cpp                    | 131 +++++++
- 17 files changed, 621 insertions(+)
+ clang/test/Driver/kaos.cpp                    | 137 +++++++
+ 18 files changed, 629 insertions(+), 1 deletion(-)
  create mode 100644 clang/lib/Driver/ToolChains/KaOS.cpp
  create mode 100644 clang/lib/Driver/ToolChains/KaOS.h
  create mode 100644 clang/test/Driver/Inputs/basic_kaos_tree/headers/app/.keep
@@ -115,6 +118,20 @@ index c90d771e8..caf9ac12b 100644
    return "rv64imafdc";
  }
  
+diff --git a/clang/lib/Driver/ToolChains/CommonArgs.cpp b/clang/lib/Driver/ToolChains/CommonArgs.cpp
+index 08c06951c..11d0742fc 100644
+--- a/clang/lib/Driver/ToolChains/CommonArgs.cpp
++++ b/clang/lib/Driver/ToolChains/CommonArgs.cpp
+@@ -89,7 +89,8 @@ static bool useFramePointerForTargetByDefault(const llvm::opt::ArgList &Args,
+   if (Args.hasArg(options::OPT_pg) && !Args.hasArg(options::OPT_mfentry))
+     return true;
+ 
+-  if (Triple.isAndroid())
++  // KaOS's crash reports walk the frame pointers.
++  if (Triple.isAndroid() || Triple.isOSKaOS())
+     return true;
+ 
+   switch (Triple.getArch()) {
 diff --git a/clang/lib/Driver/ToolChains/KaOS.cpp b/clang/lib/Driver/ToolChains/KaOS.cpp
 new file mode 100644
 index 000000000..812dead5a
@@ -634,10 +651,10 @@ new file mode 100644
 index 000000000..e69de29bb
 diff --git a/clang/test/Driver/kaos.cpp b/clang/test/Driver/kaos.cpp
 new file mode 100644
-index 000000000..e032642f3
+index 000000000..690d61399
 --- /dev/null
 +++ b/clang/test/Driver/kaos.cpp
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,137 @@
 +// UNSUPPORTED: system-windows
 +
 +// The driver for KaOS. Every line of a link is checked in order.
@@ -725,6 +742,12 @@ index 000000000..e032642f3
 +// NOLIBC-SAME: "{{[^"]*}}libclang_rt.builtins.a"
 +// RUN: %{kaos} --unwindlib=none %s 2>&1 | FileCheck %s --check-prefix=NOUNWIND
 +// NOUNWIND-NOT: "-lunwind"
++
++// Backtraces need frame pointers, with optimisation too.
++// RUN: %{kaos} -O2 -c %s 2>&1 | FileCheck %s --check-prefix=FP
++// FP: "-mframe-pointer=all"
++// RUN: %{kaos} -O2 -fomit-frame-pointer -c %s 2>&1 | FileCheck %s --check-prefix=NO-FP
++// NO-FP-NOT: "-mframe-pointer={{(non-leaf|all)[^"]*}}"
 +
 +// The extensions that the note records, and those it cannot.
 +// RUN: %{kaos} -march=rv64gcv_zba_zbb_zbs %s 2>&1 | FileCheck %s --check-prefix=ISA-V

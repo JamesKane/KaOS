@@ -19,6 +19,7 @@ enum class PanicReason : std::uint32_t {
 	Boot = 5,
 	Invariant = 6,
 	UserRequest = 7,
+	InitEnded = 8,
 };
 constexpr const char* panic_reason_name(PanicReason r)
 {
@@ -37,6 +38,8 @@ constexpr const char* panic_reason_name(PanicReason r)
 		return "INVARIANT";
 	case PanicReason::UserRequest:
 		return "USER_REQUEST";
+	case PanicReason::InitEnded:
+		return "INIT_ENDED";
 	}
 	return "?";
 }

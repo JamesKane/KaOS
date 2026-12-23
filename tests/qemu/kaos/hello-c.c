@@ -24,8 +24,8 @@ int main(int argc, char** argv)
 		return 2;
 	}
 	memset(text, 'x', 100000);
-	snprintf(text, 100, "%d arguments, KAOS_TEST=%s, sqrt(2)=%.6f", argc,
-	         test != NULL ? test : "(none)", sqrt((double)(argc - 1)));
+	snprintf(text, 100, "%d arguments, %s KAOS_TEST, sqrt(2)=%.6f", argc, test != NULL ? "a" : "no",
+	         sqrt((double)(argc - 1)));
 	printf("hello-c: %s\n", text);
 	for (i = 0; i < argc; i++) {
 		printf("hello-c: argv[%d]=%s\n", i, argv[i]);

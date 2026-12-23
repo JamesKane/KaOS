@@ -1,0 +1,15 @@
+service a
+ image a
+ signature a/a
+ needs b
+service b
+ image b
+ signature a/b
+ needs a
+ policy critical
+ limit 3%
+ ready 4
+ arg x y
+ profile safe
+ grant bootfs
+ endpoint keep

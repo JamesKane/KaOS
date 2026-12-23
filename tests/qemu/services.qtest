@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The scenarios of the host tests (tests/h3/init_test.cpp) on the emulated machine, with the real
+# servers and runtime_loader; then `init.shutdown` (LLD-03.2 §8): the registrar turns the system off.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/services.manifest
+cmdline   kaos.test.only=init
+timeout   90
+expect    ^init: debug_server is ready after
+expect    ^application/x-vnd.kaos-test-t: scenario rights: ok$
+expect    ^application/x-vnd.kaos-test-t: scenario launch-rights: ok$
+expect    ^application/x-vnd.kaos-test-t: scenario launch-random: ok$
+expect    ^application/x-vnd.kaos-test-t: scenario launch-sealed: ok$
+expect    ^application/x-vnd.kaos-test-t: scenario loader: ok$
+expect    ^application/x-vnd.kaos-test-t: scenario log-identity: ok$
+expect    ^application/x-vnd.kaos-test-t: scenario badges: ok$
+expect    ^application/x-vnd.kaos-test-t: scenario storm: ok$
+expect    ^init: registrar is ready after
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time
+forbid    ^init: (syslog_daemon|loader|debug_server|other|registrar) ended

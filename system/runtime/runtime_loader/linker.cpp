@@ -1128,6 +1128,7 @@ bool Linker::create_area(KaosTlsArea& out)
 	t->support = sys::support();
 	t->dtv = v;
 	t->stack_guard = sys::stack_guard();
+	t->debug = sys::debugger_list();
 	t->self = tp;
 	Area* const a = area_of(tp);
 	a->memory = memory;

@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The servers of P2.init, and programs that end badly, all at once (LLD-03.7 §8).
+service syslog_daemon
+	image      system/servers/syslog_daemon
+	signature  application/x-vnd.kaos-syslog_daemon
+	policy     restart
+	authority  log fixed_high
+	grant      log-ring
+	endpoint   keep
+	faults     init
+service loader
+	image      system/servers/loader
+	signature  application/x-vnd.kaos-loader
+	policy     critical
+	needs      syslog_daemon
+	authority  mint_exec fixed_high
+	grant      bootfs
+	faults     init
+service debug_server
+	image      system/servers/debug_server
+	signature  application/x-vnd.kaos-debug_server
+	policy     restart
+	needs      syslog_daemon loader
+	authority  fixed_high
+	endpoint   keep
+	faults     init
+service crash-null
+	image      system/test/crash
+	signature  application/x-vnd.kaos-test-crash-null
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     debug_server
+	authority  log
+	ready      3600
+	arg        null
+service crash-jump
+	image      system/test/crash
+	signature  application/x-vnd.kaos-test-crash-jump
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     debug_server
+	authority  log
+	ready      3600
+	arg        jump
+service crash-abort
+	image      system/test/crash
+	signature  application/x-vnd.kaos-test-crash-abort
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     debug_server
+	authority  log
+	ready      3600
+	arg        abort
+service crash-debugger
+	image      system/test/crash
+	signature  application/x-vnd.kaos-test-crash-debugger
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     debug_server
+	authority  log
+	ready      3600
+	arg        debugger
+service crash-trap
+	image      system/test/crash
+	signature  application/x-vnd.kaos-test-crash-trap
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     debug_server
+	authority  log
+	ready      3600
+	arg        trap
+service crash-illegal
+	image      system/test/crash
+	signature  application/x-vnd.kaos-test-crash-illegal
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     debug_server
+	authority  log
+	ready      3600
+	arg        illegal
+service crash-early
+	image      system/test/crash
+	signature  application/x-vnd.kaos-test-crash-early
+	policy     restart
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     init
+	authority  log
+	ready      3600
+	arg        null
+service last
+	image      system/test/crash
+	signature  application/x-vnd.kaos-test-last
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     init
+	authority  log
+	ready      3600
+	arg        wait

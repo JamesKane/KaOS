@@ -42,7 +42,7 @@ static inline struct kaos_sysret kaos_syscall(uint64_t num, uint64_t a0, uint64_
 
 /*
  * Calls 16, 17 and 19 only (the short frame): ra, s0-s11, t0-t6 and a5-a7 may come back as zero.
- * A function using it must not need a frame pointer across it; Clang then saves s0 itself.
+ * s0 may be the frame pointer (LLD-10.5 §2.1), which no clobber can name: it is kept on the stack.
  */
 static inline struct kaos_sysret kaos_syscall_short(uint64_t num, uint64_t a0, uint64_t a1,
                                                     uint64_t a2, uint64_t a3, uint64_t a4)
@@ -54,11 +54,12 @@ static inline struct kaos_sysret kaos_syscall_short(uint64_t num, uint64_t a0, u
 	register uint64_t x14 __asm__("a4") = a4;
 	register uint64_t x17 __asm__("a7") = num;
 	struct kaos_sysret r = {0, 0, 0, 0, 0};
-	__asm__ volatile("ecall"
+	__asm__ volatile("addi sp, sp, -16\n\tsd s0, 0(sp)\n\tecall\n\t"
+	                 "ld s0, 0(sp)\n\taddi sp, sp, 16"
 	                 : "+r"(x10), "+r"(x11), "+r"(x12), "+r"(x13), "+r"(x14), "+r"(x17)
 	                 :
-	                 : "ra", "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10",
-	                   "s11", "t0", "t1", "t2", "t3", "t4", "t5", "t6", "a5", "a6", "memory");
+	                 : "ra", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+	                   "t0", "t1", "t2", "t3", "t4", "t5", "t6", "a5", "a6", "memory");
 	r.status = x10;
 	r.r1 = x11;
 	r.r2 = x12;

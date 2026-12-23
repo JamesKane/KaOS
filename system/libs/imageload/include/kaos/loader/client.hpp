@@ -5,7 +5,7 @@
 // makes system calls only.
 #pragma once
 
-#include <kaos/abi/support.h>
+#include <kaos/caller.hpp>
 #include <kaos/loader/protocol.h>
 #include <kaos/startup.h>
 
@@ -23,10 +23,7 @@ struct Image {
 };
 
 // runtime_loader has these before there is a control block to find them in.
-struct Caller {
-	uint64_t* words = nullptr; // the calling thread's message page
-	const kaos_support_page* support = nullptr;
-};
+using kaos::Caller;
 
 struct ErrorDetail {
 	uint64_t word[2]{};
@@ -38,6 +35,10 @@ uint32_t load(kaos_handle_t loader, const Caller& me, uint64_t volume, kaos_hand
 uint32_t load_boot(kaos_handle_t loader, const Caller& me, const char* name, uint32_t flags,
                    Image& out, ErrorDetail& detail);
 uint32_t release(kaos_handle_t loader, const Caller& me, uint64_t id);
+// A session for the new team `team`, a user of its executable's image `exe` as well, which the
+// caller must be using. `flags` are KAOS_LOAD_SESSION_*, no more than the caller's.
+uint32_t open_session(kaos_handle_t loader, const Caller& me, uint32_t flags, kaos_koid_t team,
+                      uint64_t exe, kaos_handle_t& badge);
 const char* error_text(uint32_t error);
 
 } // namespace kaos::loader

@@ -8,6 +8,7 @@ bootfs    tests/qemu/manifests/ifunc.manifest
 cmdline   kaos.test.only=init
 timeout   60
 expect    ^ifunc: vector=no selftest=ok$
-expect    ^launcher: ifunc ended 0$
+expect    ^init: ifunc ended with code 0$
 forbid    ^PANIC
 forbid    selftest=FAIL
+forbid    ^init: \S+ ended (by signal|with code [1-9])

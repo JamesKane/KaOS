@@ -357,6 +357,11 @@ void end_threads()
 
 void enter(Core& c, const Cause& cause, Frame& f)
 {
+	// With an IMSIC the other cores' last interrupts of the self-tests before may come late. It has
+	// been dispatched, and is no step of this one.
+	if (cause.kind == TrapKind::External) {
+		exit_to_user(c, *KernelPlatform::current(0), ExitKind::Full);
+	}
 	if (g_timer_phase != 0) {
 		timer_step(c, cause, f);
 	}

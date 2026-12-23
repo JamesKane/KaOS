@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `launch.fail` (LLD-03.1 §4.3, §8): why a program did not start reaches its launcher.
+configs   virt-plic-1
+kernel    debug
+bootfs    tests/qemu/manifests/launch-fail.manifest
+cmdline   kaos.test.only=init
+timeout   30
+settle    1
+expect    ^init: 3 services
+forbid    ^PANIC
+forbid    ^hello-c.*selftest=ok
+count     1 ^init: missing-library: it did not start: .*libnothing\.so
+count     1 ^init: missing-symbol: it did not start: .*(hello|_Z)
+count     3 ^init: (missing-library|missing-symbol|no-program) (ended with code 127|was not started)$

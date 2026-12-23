@@ -6,6 +6,7 @@
 // trap path.
 #pragma once
 
+#include "first.hpp"
 #include "intc.hpp"
 #include "kspace.hpp"
 #include "objects.hpp"
@@ -57,6 +58,7 @@ struct KernelPlatform {
 	static FrameTables tables() { return {}; }
 	static KernelTlb& tlb() { return g_tlb; }
 	static bool unmap_all(core::object::DomainSlot& d);
+	static void reaped(const core::object::DomainSlot& d) { first_program_reaped(d); }
 	static const u64* support_words(const sv::Space& s, u64 va); // null: `va` is not in that page
 	static void step_abandon(ThreadSlot& t);
 

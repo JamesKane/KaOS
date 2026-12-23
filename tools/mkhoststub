@@ -5,25 +5,58 @@
 # mkhoststub (LLD-12.2 §4.2): the RV64 program that stands for a host program in a boot image or a
 # test: one text page with the marker and the name, which libsys-host reads at the first thread's pc.
 #
-#   mkhoststub <name> <window base> <output>
+#   mkhoststub <name> <window base> <output>    at a fixed address, as the kernel loads `init`
+#   mkhoststub <name> pie <output>              as the loader service takes it (LLD-10.5 §4.5): the
+#                                               ABI note, and a dynamic table without a symbol
 import struct
 import sys
 from pathlib import Path
 
 PAGE = 4096
+MARK = b"KHOSTPG1"
+LOAD, DYNAMIC, NOTE = 1, 2, 4
+R, X = 4, 1
+ABI_VERSION = 0x10000
+
+
+def ehdr(kind, entry, phdrs):
+    return struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", kind, 243, 1, entry, 64, 0, 5,
+                       64, 56, phdrs, 0, 0, 0)
+
+
+def phdr(kind, flags, offset, vaddr, size, align):
+    return struct.pack("<IIQQQQQQ", kind, flags, offset, vaddr, vaddr, size, size, align)
+
+
+def fixed(base, page):
+    at = base + 0x10000
+    return (ehdr(2, at, 1) + phdr(LOAD, R | X, PAGE, at, PAGE, PAGE)).ljust(PAGE, b"\0") + page
+
+
+def pie(page):
+    note = struct.pack("<III8sIIQI12x", 5, 32, 1, b"KaOS", 1, ABI_VERSION, 0, 0)
+    note_at = 0x200
+    hash_at, symbols_at, strings_at, dynamic_at = 0x300, 0x340, 0x360, 0x380
+    # One bucket without a symbol; the first symbol, which every table has, is null.
+    table = struct.pack("<IIIIQI", 1, 1, 1, 0, 0, 0)
+    dynamic = b"".join(struct.pack("<QQ", t, v) for t, v in [
+        (5, strings_at), (10, 1), (6, symbols_at), (11, 24), (0x6ffffef5, hash_at), (0, 0)])
+    head = bytearray(PAGE)
+    for at, data in [(0, ehdr(3, PAGE, 4)),
+                     (64, phdr(LOAD, R, 0, 0, PAGE, PAGE) + phdr(LOAD, R | X, PAGE, PAGE, PAGE, PAGE)
+                      + phdr(NOTE, R, note_at, note_at, len(note), 4)
+                      + phdr(DYNAMIC, R, dynamic_at, dynamic_at, len(dynamic), 8)),
+                     (note_at, note), (hash_at, table), (dynamic_at, dynamic)]:
+        head[at:at + len(data)] = data
+    return bytes(head) + page
 
 
 def main():
     if len(sys.argv) != 4 or not 0 < len(sys.argv[1].encode()) < 240:
-        print("mkhoststub <name> <window base> <output>", file=sys.stderr)
+        print("mkhoststub <name> <window base>|pie <output>", file=sys.stderr)
         return 2
-    name, base, out = sys.argv[1].encode(), int(sys.argv[2], 0), Path(sys.argv[3])
-    at = base + 0x10000
-    ehdr = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 2, 243, 1, at, 64, 0, 5,
-                       64, 56, 1, 0, 0, 0)
-    phdr = struct.pack("<IIQQQQQQ", 1, 5, PAGE, at, at, PAGE, PAGE, PAGE)  # PT_LOAD, R and X
-    page = (b"KHOSTPG1" + name).ljust(PAGE, b"\0")
-    out.write_bytes((ehdr + phdr).ljust(PAGE, b"\0") + page)
+    page = (MARK + sys.argv[1].encode()).ljust(PAGE, b"\0")
+    Path(sys.argv[3]).write_bytes(pie(page) if sys.argv[2] == "pie" else fixed(int(sys.argv[2], 0), page))
     return 0
 
 

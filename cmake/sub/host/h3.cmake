@@ -15,6 +15,7 @@ target_link_libraries(kaos_syshost_program PUBLIC kaos_syshost_rt)
 # In a test.
 add_library(kaos_syshost STATIC ${H}/syshost.cpp)
 target_link_libraries(kaos_syshost PUBLIC kaos_syshost_rt kaos_core_host kaos_bootfs_writer kaos_boot_facts)
+target_include_directories(kaos_syshost PRIVATE ${S}/system/runtime/startup/include)
 target_compile_definitions(kaos_syshost PRIVATE
   KAOS_HOST_PROGRAMS="${KAOS_HOST_PROGRAMS}" KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
 
@@ -64,6 +65,77 @@ elseif(KAOS_HOST_SANITIZE MATCHES "address")
   kaos_h3_control(h3_port no-finish ends finish "a leak that was not reported")
 endif()
 
+# ---- `init` and its servers (LLD-03.2, LLD-03.3, LLD-03.7), from their own sources ----
+include(${S}/system/servers/init/sources.cmake)
+include(${S}/system/servers/sources.cmake)
+kaos_host_program(init SOURCES ${KAOS_INIT_SOURCES} INCLUDES ${KAOS_INIT_INCLUDES}
+  LIBS kaos_bootfs kaos_elf kaos_fdt)
+foreach(s IN LISTS KAOS_SERVERS)
+  kaos_host_server(${s} SOURCES ${KAOS_SERVER_${s}} ${KAOS_SERVICE_SOURCES}
+    INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf)
+endforeach()
+# runtime_loader's: its page says that the program is in the startup block (LLD-12.2 §4.2).
+add_custom_command(OUTPUT ${KAOS_HOST_STUBS}/runtime_loader
+  COMMAND ${Python3_EXECUTABLE} ${S}/tools/mkhoststub @startup pie ${KAOS_HOST_STUBS}/runtime_loader
+  DEPENDS ${S}/tools/mkhoststub VERBATIM)
+add_custom_target(stub_runtime_loader DEPENDS ${KAOS_HOST_STUBS}/runtime_loader)
+# A program of the tests' tables, whose arguments say what it does; it launches itself too.
+set(P ${S}/tests/h3/programs)
+set(L ${S}/system/libs)
+set(service SOURCES ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.cpp
+    ${P}/service_servers.cpp ${L}/launch/src/launch.cpp ${L}/imageload/src/client.cpp
+    ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
+    ${L}/debugclient/src/debugclient.cpp ${KAOS_SERVICE_SOURCES}
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${L}/launch/include ${S}/lib/sync/include LIBS kaos_bootfs)
+kaos_host_server(service ${service})
+kaos_host_server(service-undo ${service} DEFINES KAOS_KCALL_HOOK)
+kaos_host_server(debug_server-dies SOURCES ${KAOS_SERVER_debug_server} ${KAOS_SERVICE_SOURCES}
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf
+  DEFINES KAOS_DEBUG_TEST_DIES)
+add_dependencies(prog_init stub_runtime_loader)
+kaos_add_h3(h3_init SOURCES ${S}/tests/h3/init_test.cpp
+  PROGRAMS init ${KAOS_SERVERS} service service-undo debug_server-dies
+  DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
+
+# Its controls: a program built with a flaw takes the place of the right one.
+foreach(c IN ITEMS
+    "init|keep|KAOS_INIT_FLAW_KEEP|init|keep"
+    "init|stand-in|KAOS_INIT_FLAW_NO_STAND_IN|init|stand_in"
+    "init|authorities|KAOS_INIT_FLAW_AUTHORITIES|init|factory"
+    "init|no-probe|KAOS_INIT_FLAW_NO_PROBE|init|power"
+    "init|stop-order|KAOS_INIT_FLAW_STOP_ORDER|init|shutdown"
+    "service|grant|KAOS_LAUNCH_FLAW_GRANT|launch|rights"
+    "service|record|KAOS_LAUNCH_FLAW_RECORD|launch|rights"
+    "service|seed|KAOS_LAUNCH_FLAW_SEED|launch|random"
+    "service|seal|KAOS_LAUNCH_FLAW_SEAL|launch|sealed"
+    "init|count|KAOS_INIT_FLAW_COUNT_LOST|init|safe"
+    "service|no-unmap|KAOS_LAUNCH_FLAW_NO_UNMAP KAOS_KCALL_HOOK|launch|undo"
+    "loader|digest|KAOS_LOADER_FLAW_DIGEST|servers|damaged"
+    "loader|length|KAOS_LOADER_FLAW_LENGTH|servers|loader"
+    "syslog_daemon|no-proof|KAOS_LOG_FLAW_NO_PROOF|servers|log"
+    "syslog_daemon|read|KAOS_LOG_FLAW_READ|servers|log"
+    "debug_server|gone|KAOS_DEBUG_FLAW_GONE|servers|debug")
+  string(REPLACE "|" ";" c "${c}")
+  list(GET c 0 name)
+  list(GET c 1 what)
+  list(GET c 2 defines)
+  list(GET c 3 suite)
+  list(GET c 4 case)
+  string(REPLACE " " ";" defines "${defines}")
+  if(name STREQUAL "init")
+    kaos_host_program(init-${what} SOURCES ${KAOS_INIT_SOURCES} INCLUDES ${KAOS_INIT_INCLUDES}
+      LIBS kaos_bootfs kaos_elf kaos_fdt DEFINES ${defines})
+  elseif(name STREQUAL "service")
+    kaos_host_server(service-${what} ${service} DEFINES ${defines})
+  else()
+    kaos_host_server(${name}-${what} SOURCES ${KAOS_SERVER_${name}} ${KAOS_SERVICE_SOURCES}
+      INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf
+      DEFINES ${defines})
+  endif()
+  add_dependencies(h3_init prog_${name}-${what})
+  kaos_h3_control(h3_init ${what} ${suite} ${case} "FAIL |no end after")
+endforeach()
+
 # ---- What KaOS code may take from the host (§4.6) ----
 get_property(programs GLOBAL PROPERTY KAOS_HOST_PROGRAM_LIST)
 set(objects "")
@@ -72,7 +144,8 @@ foreach(p IN LISTS programs)
 endforeach()
 add_test(NAME check_host_symbols COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-host-symbols
   --nm ${CMAKE_NM} --allow mallopt ${objects} $<TARGET_OBJECTS:p1_host>
-  $<TARGET_OBJECTS:kaos_bootfs> COMMAND_EXPAND_LISTS)
+  $<TARGET_OBJECTS:kaos_bootfs> $<TARGET_OBJECTS:kaos_elf> $<TARGET_OBJECTS:kaos_fdt>
+  COMMAND_EXPAND_LISTS)
 # Its control: a test's own object, which has threads and files.
 add_test(NAME check_host_symbols.control COMMAND ${Python3_EXECUTABLE}
   ${S}/tools/check/check-host-symbols --nm ${CMAKE_NM} $<TARGET_OBJECTS:h3_port> COMMAND_EXPAND_LISTS)

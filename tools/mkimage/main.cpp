@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <exception>
 #include <fstream>
+#include <kaos/servicetable/servicetable.hpp>
 #include <span>
 #include <string>
 
@@ -59,6 +60,38 @@ std::string escaped(const std::string& path) // for a make-style dependency file
 	return out;
 }
 
+// `init`'s table (LLD-03.2 §3.1), if the image has one: a bad one does not build. "" when it is
+// good.
+std::string check_services(const std::vector<u8>& image)
+{
+	namespace table = kaos::servicetable;
+	constexpr const char* kName = "system/boot/services";
+	Bootfs b;
+	if (Bootfs::open(image, b) != BootfsError::Ok) {
+		return ""; // a test's, spoiled on purpose (`corrupt`)
+	}
+	const auto at = b.find(kName);
+	if (!at) {
+		return "";
+	}
+	const Bytes text = b.data(*at);
+	static table::Entry entries[table::kServicesMax];
+	u32 count = 0;
+	table::Error error;
+	if (!table::parse({reinterpret_cast<const char*>(text.data()), text.size()},
+	                  table::Origin::Boot, entries, count, error)) {
+		return std::string(kName) + ", line " + std::to_string(error.line) + ": " + error.text;
+	}
+	for (const table::Entry& e : std::span(entries, count)) {
+		const auto file = b.find(e.image);
+		if (!file || (b.entry(*file).flags & KAOS_BOOTFS_EXEC) == 0) {
+			return std::string(kName) + ", line " + std::to_string(e.line) + ": " +
+			       std::string(e.image.data(), e.image.size()) + " is not a program of the image";
+		}
+	}
+	return "";
+}
+
 int make(const std::string& manifest, const std::string& root, const std::string& to,
          const std::string& depfile)
 {
@@ -70,6 +103,9 @@ int make(const std::string& manifest, const std::string& root, const std::string
 	if (const std::string e =
 	        build({reinterpret_cast<const char*>(text.data()), text.size()}, root, b);
 	    !e.empty()) {
+		return refuse(manifest + ": " + e);
+	}
+	if (const std::string e = check_services(b.image); !e.empty()) {
 		return refuse(manifest + ": " + e);
 	}
 	if (!save(to, b.image)) {

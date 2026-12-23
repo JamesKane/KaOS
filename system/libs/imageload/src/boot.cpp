@@ -51,14 +51,17 @@ bool BootImages::open(kaos_handle_t memory, bootfs::Bytes mapped, const kaos_sup
 
 bool BootImages::verified(uint32_t index)
 {
-	if (index < kVerifiedMax && (good_[index / 64] >> (index % 64) & 1) != 0) {
+	if (index < kVerifiedMax &&
+	    (__atomic_load_n(&good_[index / 64], __ATOMIC_RELAXED) >> (index % 64) & 1) != 0) {
 		return true;
 	}
+#ifndef KAOS_LOADER_FLAW_DIGEST
 	if (!fs_.digest_ok(index)) {
 		return false;
 	}
+#endif
 	if (index < kVerifiedMax) {
-		good_[index / 64] |= uint64_t{1} << (index % 64);
+		__atomic_fetch_or(&good_[index / 64], uint64_t{1} << (index % 64), __ATOMIC_RELAXED);
 	}
 	return true;
 }
@@ -140,7 +143,12 @@ uint64_t BootImages::serve(uint64_t* words, uint64_t meta, uint64_t& reply_meta,
 	ErrorDetail detail;
 	uint32_t error = KAOS_LOADER_BAD_REQUEST;
 	image = {};
-	if (count >= 2 && length <= KAOS_LOAD_NAME_MAX && 2 + (length + 7) / 8 == count) {
+#ifdef KAOS_LOADER_FLAW_LENGTH
+	const bool good = count != 0;
+#else
+	const bool good = count >= 2 && length <= KAOS_LOAD_NAME_MAX && 2 + (length + 7) / 8 == count;
+#endif
+	if (good) {
 		error = load({reinterpret_cast<const char*>(&words[2]), length},
 		             static_cast<uint32_t>(words[0]), image, detail);
 	}

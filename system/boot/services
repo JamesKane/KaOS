@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The service table of the boot image (LLD-03.2 §3.1): the services there are so far.
+service syslog_daemon
+	image      system/servers/syslog_daemon
+	signature  application/x-vnd.kaos-syslog_daemon
+	policy     restart
+	authority  log fixed_high
+	grant      log-ring
+	endpoint   keep
+	faults     init
+service loader
+	image      system/servers/loader
+	signature  application/x-vnd.kaos-loader
+	policy     critical
+	needs      syslog_daemon
+	authority  mint_exec fixed_high
+	grant      bootfs
+	faults     init
+service debug_server
+	image      system/servers/debug_server
+	signature  application/x-vnd.kaos-debug_server
+	policy     restart
+	needs      syslog_daemon loader
+	authority  fixed_high
+	endpoint   keep
+	faults     init

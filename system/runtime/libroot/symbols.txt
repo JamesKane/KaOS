@@ -189,6 +189,7 @@ abort at_quick_exit atexit exit quick_exit _Exit
 clearenv environ getenv putenv setenv unsetenv
 
 [kaos start]
+__kaos_startup
 __cxa_atexit __cxa_finalize __cxa_thread_atexit_impl __libroot_start_main __stack_chk_fail
 
 # Scudo, through its C wrappers.

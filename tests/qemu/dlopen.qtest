@@ -10,7 +10,8 @@ bootfs    tests/qemu/manifests/dlopen.manifest
 cmdline   kaos.test.only=init
 timeout   60
 expect    ^dlopen: loads=enough selftest=ok$
-expect    ^launcher: dlopen ended 0$
+expect    ^init: dlopen ended with code 0$
 forbid    ^PANIC
 forbid    selftest=FAIL
+forbid    ^init: \S+ ended (by signal|with code [1-9])
 control   surplus bootfs tests/qemu/manifests/dlopen-surplus.manifest because ^dlopen: wrong: libaddon-static\.so: 

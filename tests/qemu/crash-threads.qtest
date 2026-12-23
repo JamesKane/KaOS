@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `crash.threads` (LLD-03.7 §8): threads that make threads on eight cores while debug_server stops
+# them all. The control looks for them once.
+configs   virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/crash-threads.manifest
+cmdline   kaos.test.only=init
+timeout   30
+expect    ^syslog> \S+ error debug_server: signal: SEGV 11$
+expect    ^syslog> \S+ error debug_server: report of team [0-9]+: [0-9]+ bytes, [1-9][0-9]+ threads \(0 not stopped\), 2 images; there is no volume to keep it on$
+forbid    ^PANIC
+forbid    [1-9][0-9]* not stopped
+control   onepass bootfs tests/qemu/manifests/crash-onepass.manifest because [1-9][0-9]* not stopped

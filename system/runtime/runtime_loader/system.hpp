@@ -33,6 +33,7 @@ void call(uint64_t function);
 void* thread_pointer();
 void set_thread_pointer(void* tp);
 uint64_t stack_guard();
+const void* debugger_list(); // struct r_debug, or null
 const kaos_support_page* support();
 
 // Both may be taken again by the thread that has them. Init before Table.

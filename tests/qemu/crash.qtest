@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `crash.report` and `crash.init` (LLD-03.7 §8), with the servers of P2.init: each
+# way to crash gets its report, its signal and its exit code; the team whose faults are `init`'s
+# gets `init`'s report and starts again. All at once, so the lines are counted and not in order.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/crash.manifest
+cmdline   kaos.test.only=init
+timeout   60
+settle    1
+expect    ^init: debug_server is ready after
+expect    ^crash: selftest=ok$
+forbid    ^PANIC
+forbid    [1-9][0-9]* not stopped
+count     6 ^syslog> \S+ error debug_server: == crash$
+count     2 ^syslog> \S+ error debug_server: signal: SEGV 11$
+count     1 ^syslog> \S+ error debug_server: signal: ABRT 6$
+count     2 ^syslog> \S+ error debug_server: signal: TRAP 5$
+count     1 ^syslog> \S+ error debug_server: signal: ILL 4$
+count     1 ^syslog> \S+ error debug_server: fault: UNMAPPED write address 0x0000000000000018 pc 0x[0-9a-f]{16}$
+count     1 ^syslog> \S+ error debug_server: fault: PERMISSION fetch address 0x([0-9a-f]{16}) pc 0x\1$
+count     1 ^syslog> \S+ error debug_server: message: "abort\(\) called"$
+count     1 ^syslog> \S+ error debug_server: message: "a \\x22quoted\\x22 line\\x0aand another"$
+count     6 ^syslog> \S+ error debug_server: report of team [0-9]+: [0-9]+ bytes, 1 threads \(0 not stopped\), 2 images; there is no volume to keep it on$
+count     2 ^init: crash-(null|jump) ended by signal 11$
+count     1 ^init: crash-abort ended by signal 6$
+count     1 ^init: crash-illegal ended by signal 4$
+count     2 ^init: crash-(trap|debugger) ended by signal 5$
+count     3 ^init: crash-early starts again in [124] s$

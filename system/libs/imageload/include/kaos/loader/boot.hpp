@@ -11,6 +11,7 @@
 
 namespace kaos::loader {
 
+// After open(), any thread may use it: a file is hashed twice at worst.
 class BootImages
 {
   public:

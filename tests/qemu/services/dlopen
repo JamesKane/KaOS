@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# dlopen's own test, alone.
+service dlopen
+	image      system/test/dlopen
+	signature  application/x-vnd.kaos-test-dlopen
+	policy     once
+	endpoint   none
+	faults     init
+	authority  log
+	ready      3600

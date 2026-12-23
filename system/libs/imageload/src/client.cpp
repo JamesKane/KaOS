@@ -127,4 +127,25 @@ uint32_t release(kaos_handle_t loader, const Caller& me, uint64_t id)
 	return r.status != KAOS_OK ? uint32_t{KAOS_LOADER_IO} : static_cast<uint32_t>(r.r1);
 }
 
+uint32_t open_session(kaos_handle_t loader, const Caller& me, uint32_t flags, kaos_koid_t team,
+                      uint64_t exe, kaos_handle_t& badge)
+{
+	badge = 0;
+	me.words[0] = flags;
+	me.words[1] = team;
+	me.words[2] = exe;
+	const kaos_sysret r =
+	    kaos_syscall_short(KAOS_SYS_IPC_CALL, loader, KAOS_LOADER_SESSION, kaos_meta(3, 0), 0, 0);
+	if (r.status != KAOS_OK) {
+		return KAOS_LOADER_IO;
+	}
+	if (r.r1 == 0) {
+		if (kaos_meta_recv_caps(r.r2) != 1) {
+			return KAOS_LOADER_BAD_REQUEST;
+		}
+		badge = me.words[kaos_meta_words(r.r2) - 1];
+	}
+	return static_cast<uint32_t>(r.r1);
+}
+
 } // namespace kaos::loader

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `launch.fail` (LLD-03.1 §8): a library that is not there, one without the symbol, no program.
+service missing-library
+	image      system/test/missing
+	signature  application/x-vnd.kaos-test-missing-library
+	policy     once
+	endpoint   none
+	faults     init
+	authority  log
+service missing-symbol
+	image      system/test/hello-cxx
+	signature  application/x-vnd.kaos-test-missing-symbol
+	policy     once
+	endpoint   none
+	faults     init
+	authority  log
+service no-program
+	image      system/lib/libhello2.so
+	signature  application/x-vnd.kaos-test-no-program
+	policy     once
+	endpoint   none
+	faults     init
+	authority  log

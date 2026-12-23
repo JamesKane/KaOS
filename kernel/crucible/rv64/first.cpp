@@ -13,6 +13,7 @@
 #include "kspace.hpp"
 #include "ktest_kernel.hpp"
 #include "kthreads.hpp"
+#include "panic.hpp"
 
 #include <kaos/abi/calls.h>
 #include <kaos/abi/rights.h>
@@ -43,6 +44,7 @@ constexpr u64 kStackPages = KAOS_INIT_STACK_SIZE / PAGE_SIZE;
 
 constinit object::CapTable g_table; // the kernel's: the program's Domain, for good (LLD-02.3 §4.4)
 constinit ThreadSlot* g_thread = nullptr;
+constinit u64 g_koid = 0; // the first program's domain; 0: there is none
 
 void must(Status s, const char* what)
 {
@@ -223,6 +225,7 @@ void first_program_prepare(const boot::BootFacts& f, boot::Report& report, u64 l
 	         kDomainRights, g_table, core_koids(), mine),
 	     "first program: no domain");
 	core::object::DomainSlot& d = core::object::domain_of(named(g_table, mine));
+	g_koid = d.header.koid;
 	Loaded pages;
 	load(d, image, pages);
 
@@ -285,6 +288,9 @@ void first_program_prepare(const boot::BootFacts& f, boot::Report& report, u64 l
 	if (test_option(f, "kaos.test.starve=", v, sizeof(v))) {
 		g_trap_flaw = 14;
 	}
+	if (test_option(f, "kaos.test.ended=", v, sizeof(v))) {
+		g_trap_flaw = 15;
+	}
 	if (test_option(f, "kaos.test.short=", v, sizeof(v))) {
 		g_trap_flaw = 2; // so must this one: a call's return leaves s1 as the kernel had it
 	}
@@ -333,6 +339,20 @@ void first_program_start()
 		kpanic("INIT_INVALID", entry ? u64(image.found) : u64(image.loadable));
 	}
 	(void)KernelSched::start(*g_thread);
+}
+
+void first_program_reaped(const core::object::DomainSlot& d)
+{
+	if (d.header.koid != g_koid) {
+		return;
+	}
+#if KAOS_TRAP_FLAWS
+	if (g_trap_flaw == 15) { // init.ended's control
+		return;
+	}
+#endif
+	panic(PanicReason::InitEnded, {}, nullptr, "init has ended with code %lld",
+	      static_cast<long long>(d.exit_code));
 }
 
 } // namespace kaos::crucible

@@ -11,3 +11,4 @@ tests/data/dtb/k3-vendor-pico-itx.dtb        MIT
 tests/data/dtb/rv2-uboot-control.dtb         BSD-2-Clause
 tests/data/fuzz/fdt/struct-last-open.dtb     BSD-2-Clause
 tests/data/fuzz/fdt/regress-string-list.dtb  MIT
+tests/data/fuzz/crash/circle                 BSD-2-Clause

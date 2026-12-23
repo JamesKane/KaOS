@@ -357,6 +357,11 @@ uint64_t sys::stack_guard()
 	return g_stack_guard;
 }
 
+const void* sys::debugger_list()
+{
+	return &g_debug;
+}
+
 const kaos_support_page* sys::support()
 {
 	return g_support;

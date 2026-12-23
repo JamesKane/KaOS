@@ -85,8 +85,22 @@ class Line
 	u32 n_ = 0;
 };
 
+extern const kaos_start_info* g_start;
+
 [[noreturn]] inline void exit(u64 code)
 {
+#if defined(__riscv)
+	// The end of the first program is the kernel's panic INIT_ENDED: its first thread waits
+	// instead.
+	const u64 here = reinterpret_cast<u64>(&code);
+	if (g_start != nullptr && g_start->bootfs != 0 &&
+	    here - g_start->stack_base < g_start->stack_size) {
+		const u32 word = 0;
+		for (;;) {
+			(void)call(KAOS_SYS_ADDR_WAIT, reinterpret_cast<u64>(&word), 0, 0);
+		}
+	}
+#endif
 	(void)call(KAOS_SYS_THREAD_EXIT, code);
 	__builtin_trap();
 }
@@ -95,7 +109,6 @@ inline constexpr u64 kPage = KAOS_PAGE_SIZE;
 inline constexpr u32 kReadWrite = u32{KAOS_PROT_READ} | KAOS_PROT_WRITE;
 
 extern const char* const kProgram; // each program's own: what its lines start with
-extern const kaos_start_info* g_start;
 extern const kaos_support_page* g_support;
 extern u32 g_bad;
 

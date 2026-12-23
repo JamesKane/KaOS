@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `init.safe` (LLD-03.2 §4.6, §8): a critical service that ends three times gives the safe profile,
+# and three times more there the text on the console.
+configs   virt-plic-1
+kernel    debug
+bootfs    tests/qemu/manifests/safe.manifest
+cmdline   kaos.test.only=init
+timeout   30
+expect    ^init: 2 services, normal profile$
+expect    ^init: vfs failed three times: the safe profile begins$
+expect    ^init: vfs failed three times in the safe profile$
+expect    ^init: KaOS cannot start: vfs: it ended with code 7$
+forbid    ^PANIC
+forbid    ^init: vfs starts again in 2 s$
+count     6 ^init: vfs ended with code 7$
+control   count bootfs tests/qemu/manifests/safe-count.manifest because forbid

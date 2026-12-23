@@ -17,6 +17,7 @@ enum {
 	KAOS_LOAD_DIGEST = 1 << 0,
 	KAOS_LOAD_RESOURCES = 1 << 1,
 	KAOS_LOAD_NAME_MAX = 224,
+	KAOS_LOAD_SESSION_BOOT = 1 << 0, /* SESSION: it may use LOAD_BOOT */
 
 	/* A load's reply: words 0 to 7, then three for each segment, then the capabilities. */
 	KAOS_LOAD_REPLY_SEGMENTS = 8,

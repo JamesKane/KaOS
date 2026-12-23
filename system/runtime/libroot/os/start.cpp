@@ -5,6 +5,7 @@
 #include "root.hpp"
 
 #include <dlfcn.h>
+#include <kaos/crash.h>
 #include <kaos/rld.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -19,8 +20,19 @@ constinit Team g_team;
 
 namespace {
 
-// What a killed-by-signal team ends with, as a shell shows it.
-constexpr int kAborted = 128 + SIGABRT;
+// A crash that names itself (LLD-03.7 §3.3): debug_server reports it, or the kernel ends the team.
+// Should anything resume the thread, the team ends here with the same code.
+[[noreturn]] void crash(uint64_t magic, const char* text, uint64_t size, int signal)
+{
+	register uint64_t a0 __asm__("a0") = to_word(text);
+	register uint64_t a1 __asm__("a1") = size;
+	register uint64_t a7 __asm__("a7") = magic;
+	__asm__ volatile("ebreak" : "+r"(a0) : "r"(a1), "r"(a7) : "memory");
+	for (;;) {
+		(void)call(KAOS_SYS_DOMAIN_KILL, g_team.domain, KAOS_EXIT_SIGNALED + signal);
+		(void)call(KAOS_SYS_THREAD_EXIT, 0);
+	}
+}
 
 struct Handler {
 	void (*with_argument)(void*); // __cxa_atexit's
@@ -146,7 +158,7 @@ void* __dso_handle = nullptr; // libroot's own; no destructor of its is register
 {
 	static constexpr char kText[] = "abort() called\n";
 	kaos_root_log(kText, sizeof kText - 1);
-	kaos_root_exit(kAborted);
+	crash(KAOS_ABORT_MAGIC, kText, sizeof kText - 2, SIGABRT);
 }
 
 [[noreturn]] void abort(void)
@@ -158,7 +170,13 @@ void* __dso_handle = nullptr; // libroot's own; no destructor of its is register
 {
 	static constexpr char kText[] = "stack overflow: a function's stack guard was changed\n";
 	kaos_root_log(kText, sizeof kText - 1);
-	kaos_root_exit(kAborted);
+	crash(KAOS_ABORT_MAGIC, kText, sizeof kText - 2, SIGABRT);
+}
+
+// For the system's own servers and libraries: the startup block (LLD-03.1), as it came.
+const void* __kaos_startup(void)
+{
+	return &g_team.startup.header();
 }
 
 int __cxa_atexit(void (*destructor)(void*), void* object, void* dso)
