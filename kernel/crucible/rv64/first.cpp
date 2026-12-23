@@ -165,6 +165,7 @@ bool in_place(core::object::DomainSlot& d, const BootImage& image)
 	return false;
 }
 
+// Boot memory (Pool::Kernel), which has no list to go back to (LLD-02.4 §2.3): not dropped either.
 Made devicetree(const boot::BootFacts& f)
 {
 	Made m;
@@ -300,7 +301,7 @@ void first_program_prepare(const boot::BootFacts& f, boot::Report& report, u64 l
 	info.platform_report = give(d, facts, kReadRights);
 	info.log_ring = give(d, log_memory(log_pa), kReadRights); // its maker's reference stays
 	info.entropy = give(d, seed, kReadRights | KAOS_RIGHT_MAP_WRITE);
-	for (const Made& m : {stack, msg, start, tree, facts, seed, Made{image.memory}}) {
+	for (const Made& m : {stack, msg, start, facts, seed, Made{image.memory}}) {
 		m.drop();
 	}
 #if KAOS_DEBUG

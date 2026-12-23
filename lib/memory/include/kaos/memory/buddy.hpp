@@ -371,6 +371,7 @@ template <FrameWorld W> void retag_block(const Node& n, Pfn p, bool attr)
 template <FrameWorld W> void free_block(Node& n, Pfn p, u8 order)
 {
 	const u32 z = u32(meta<W>(p).pool_of());
+	KAOS_WORLD_ASSERT(W, z < kZones); // boot memory (Pool::Kernel) has no lists
 	const u64 frames = u64{1} << order;
 	for (u64 i = 0; i < frames; i++) {
 		set_meta<W>(Pfn(p + i), {kNoPfn, 0, FrameState::Free, pool_byte(Pool(z), kNotHead)});
