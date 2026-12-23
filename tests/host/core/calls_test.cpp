@@ -179,8 +179,9 @@ std::map<std::pair<uint64_t, int>, std::set<uint64_t>> statuses()
 	for (std::ifstream in(dir + "/call-statuses.txt"); std::getline(in, line);) {
 		std::istringstream w(line.substr(0, line.find('#')));
 		std::string call, s;
-		if (!(w >> call)) {
-			continue;
+		if (!(w >> call) || line.find(" waits ") != std::string::npos ||
+		    line.find(" never") != std::string::npos) {
+			continue; // not built, or without a result
 		}
 		const size_t dot = call.find('.');
 		int op = -1;
