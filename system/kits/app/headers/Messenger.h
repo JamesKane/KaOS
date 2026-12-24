@@ -60,6 +60,15 @@ class B_PUBLIC B_ABI_PLAIN BMessenger
 	                     bigtime_t delivery_timeout = B_INFINITE_TIMEOUT,
 	                     bigtime_t reply_timeout = B_INFINITE_TIMEOUT) const;
 
+	/*
+	 * A copy that lets another team script the handler too: get and set its properties, and send it
+	 * what the user would. Any other messenger that leaves the team is for messages alone.
+	 */
+	BMessenger ForScripting() const;
+	/* To another team: a ring of its own from the first message on. It is opened anyway if it pays.
+	 */
+	void SetConnection(bool keep) const;
+
 	bool operator==(const BMessenger& other) const; /* the same handler */
 	uint32 HashValue() const;
 

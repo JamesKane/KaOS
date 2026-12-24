@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Pairs of teams, each with somebody who introduces them.
+service ask-broker
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-ask-broker
+	policy     restart
+	endpoint   keep
+	faults     init
+	authority  log
+	arg        broker
+service ask-server
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-ask-server
+	policy     once
+	endpoint   none
+	needs      ask-broker
+	faults     init
+	authority  log
+	ready      3600
+	arg        ask-server
+	arg        1
+service ask-client
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-ask-client
+	policy     once
+	endpoint   none
+	needs      ask-broker
+	faults     init
+	authority  log
+	ready      3600
+	arg        ask-client
+	arg        1
+service grant-broker
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-grant-broker
+	policy     restart
+	endpoint   keep
+	faults     init
+	authority  log
+	arg        broker
+service grant-server
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-grant-server
+	policy     once
+	endpoint   none
+	needs      grant-broker
+	faults     init
+	authority  log
+	ready      3600
+	arg        grant-server
+	arg        0
+service grant-client
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-grant-client
+	policy     once
+	endpoint   none
+	needs      grant-broker
+	faults     init
+	authority  log
+	ready      3600
+	arg        grant-client
+	arg        0
+service many-broker
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-many-broker
+	policy     restart
+	endpoint   keep
+	faults     init
+	authority  log
+	arg        broker
+service many-server
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-many-server
+	policy     once
+	endpoint   none
+	needs      many-broker
+	faults     init
+	authority  log
+	ready      3600
+	arg        many-server
+	arg        0
+service many-client
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-many-client
+	policy     once
+	endpoint   none
+	needs      many-broker
+	faults     init
+	authority  log
+	ready      3600
+	arg        many-client
+	arg        0
+service done
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-done
+	policy     once
+	endpoint   none
+	needs      ask-server ask-client grant-server grant-client many-server many-client
+	faults     init
+	authority  log
+	ready      3600
+	arg        done

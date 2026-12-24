@@ -25,7 +25,23 @@ BMessage*& next_of(const BMessage& message)
 
 } // namespace
 
-status_t Queue::append(BMessage* message)
+namespace {
+
+constexpr uint64 kQueuedBytes = uint64{16} << 20; // LLD-04.2 §4.6
+#ifdef KAOS_BE_FLAW_ANY_BYTES
+constexpr bool kCountsBytes = false;
+#else
+constexpr bool kCountsBytes = true;
+#endif
+
+} // namespace
+
+bool Queue::room() const
+{
+	return __atomic_load_n(&remote, __ATOMIC_RELAXED) < capacity &&
+	       (!kCountsBytes || __atomic_load_n(&remote_bytes, __ATOMIC_RELAXED) < kQueuedBytes);
+}
+status_t Queue::append(BMessage* message, bool taken)
 {
 	MessageData*& data = MessageAccess::data(*message);
 	if (data == nullptr) {
@@ -43,7 +59,7 @@ status_t Queue::append(BMessage* message)
 		if (closed_) {
 			return B_BAD_PORT_ID;
 		}
-		if (counts && remote >= capacity) {
+		if (counts && !taken && !room()) {
 			return B_WOULD_BLOCK;
 		}
 		if (d != nullptr && d->tag) {
@@ -53,7 +69,10 @@ status_t Queue::append(BMessage* message)
 		(tail_ == nullptr ? head_ : next_of(*tail_)) = message;
 		tail_ = message;
 		count++;
-		remote += counts ? 1 : 0;
+		if (counts) { // room() looks without the lock
+			__atomic_store_n(&remote, remote + 1, __ATOMIC_RELAXED);
+			__atomic_store_n(&remote_bytes, remote_bytes + d->bytes, __ATOMIC_RELAXED);
+		}
 		if (kDebug && capacity != 0 && count > capacity && count >= 2 * told_) {
 			passed = told_ = count;
 		}
@@ -80,7 +99,10 @@ void Queue::unlink(BMessage* before, BMessage* message)
 	}
 	count--;
 	if (const Delivered* const d = delivery_of(*message)) {
-		remote -= d->counted || kLooperFlaws.local_bound ? 1 : 0;
+		if (d->counted || kLooperFlaws.local_bound) {
+			__atomic_store_n(&remote, remote - 1, __ATOMIC_RELAXED);
+			__atomic_store_n(&remote_bytes, remote_bytes - d->bytes, __ATOMIC_RELAXED);
+		}
 		if (d->tag) {
 			d->tag->queued.store(false, std::memory_order_relaxed);
 		}
@@ -156,7 +178,9 @@ std::atomic<uint64> g_sources_looked;
 
 void Sources::add(std::unique_ptr<Source> source)
 {
-	source->bit = uint8(given_++ % kSourceBits);
+	if (source->bit == Source::kNoBit) {
+		source->bit = uint8(given_++ % kSourceBits);
+	}
 	source->active = true;
 	active_.push_back(source.get());
 	by_bit_[source->bit].push_back(source.get());
@@ -178,6 +202,16 @@ void Sources::remove(Source* source)
 	std::erase(by_bit_[source->bit], source);
 	source->close();
 	std::erase_if(all_, [&](const auto& s) { return s.get() == source; });
+}
+bool Sources::take_one_back(bigtime_t before)
+{
+	const auto quiet = [](const auto& s) { return s->quiet_since(); };
+	const auto first = std::ranges::min_element(all_, {}, quiet);
+	if (first == all_.end() || (*first)->quiet_since() >= before || !(*first)->take_back()) {
+		return false;
+	}
+	remove(first->get());
+	return true;
 }
 void Sources::gone(Source* source)
 {

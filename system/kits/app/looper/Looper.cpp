@@ -11,6 +11,16 @@
 
 namespace BPrivate {
 
+namespace {
+
+#ifndef KAOS_BE_SOURCES_SOFT // a test's: fewer
+#define KAOS_BE_SOURCES_SOFT 1024
+#endif
+constexpr size_t kSourcesSoft = KAOS_BE_SOURCES_SOFT; // LLD-04.2 §4.9
+constexpr bigtime_t kReclaim = 2'000'000;
+
+} // namespace
+
 // ---- The loop -----------------------------------------------------------------------------------
 
 void LooperAccess::drain(LooperData& d)
@@ -25,17 +35,19 @@ void LooperAccess::drain(LooperData& d)
 	}
 	for (auto& s : fresh) {
 		d.sources.add(std::move(s));
+		if (d.sources.size() > kSourcesSoft) {
+			(void)d.sources.take_one_back(system_time() - kReclaim);
+		}
 	}
 	for (Source* const s : gone) {
 		d.sources.gone(s);
 	}
 	// The queue shows what is there, but a fast peer does not keep the looper from its work, and
 	// a full one leaves the rest where it is: the senders wait there.
-	for (uint32 n = 0;
-	     n < kDrainMax && d.sources.active() && core.queue.remote < core.queue.capacity; n++) {
+	for (uint32 n = 0; n < kDrainMax && d.sources.active() && core.queue.room(); n++) {
 		BMessage* message = nullptr;
 		d.sources.take_one(message);
-		if (message != nullptr && core.queue.append(message) != B_OK) {
+		if (message != nullptr && core.queue.append(message, true) != B_OK) {
 			delete message;
 		}
 	}
@@ -216,6 +228,7 @@ BLooper::~BLooper()
 		core->looper.store(nullptr, std::memory_order_release);
 	}
 	core->queue.close();
+	revoke_grants(*core, 0, 0, 0, true);
 	for (auto& s : core->new_sources) {
 		s->close();
 	}

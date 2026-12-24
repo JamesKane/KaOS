@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# A stand-in for the registrar, and two teams that know it.
+service broker
+	image      system/test/teams
+	signature  application/x-vnd.kaos-test-broker
+	policy     restart
+	endpoint   keep
+	faults     init
+	authority  log
+	arg        broker
+service server
+	image      system/test/teams
+	signature  application/x-vnd.kaos-test-server
+	policy     once
+	endpoint   none
+	needs      broker
+	faults     init
+	authority  log
+	ready      3600
+	arg        server
+service client
+	image      system/test/teams
+	signature  application/x-vnd.kaos-test-client
+	policy     once
+	endpoint   none
+	needs      broker
+	faults     init
+	authority  log
+	ready      3600
+	arg        client
+service mourner
+	image      system/test/teams
+	signature  application/x-vnd.kaos-test-mourner
+	policy     once
+	endpoint   none
+	needs      broker
+	faults     init
+	authority  log
+	ready      3600
+	arg        mourner
+service done
+	image      system/test/teams
+	signature  application/x-vnd.kaos-test-done
+	policy     once
+	endpoint   none
+	needs      server client mourner
+	faults     init
+	authority  log
+	ready      3600
+	arg        done

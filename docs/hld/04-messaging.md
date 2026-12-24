@@ -172,7 +172,7 @@ them in a **capability vector**:
 | Path | Largest message |
 |---|---|
 | Cold call | 256 bytes flat, less 8 for each capability: 248 with a return address |
-| Ring, in the arena | A quarter of the arena: 4 KiB with the default 16 KiB arena |
+| Ring, in the arena | A quarter of the arena: 2 KiB with the default 8 KiB arena (changed 2026-12-24) |
 | Ring, out of line | Up to 64 MiB: the sender puts the flat bytes in a sealed `Memory` and deposits it (`LARGE`) |
 | Anything larger | Send an area (`B_HANDLE_TYPE`) and its size |
 
@@ -226,7 +226,7 @@ so the sender waits for the dispatcher, never for the looper's current handler.
 kernel, and only when a side sleeps.
 
 ```
-sender:    make region S (sealed Memory: header, SQ tail, slots, arena of 16 KiB; CQ head)
+sender:    make region S (sealed Memory: header, SQ tail, slots, arena of 8 KiB; CQ head)
            make doorbell D_s on its own Signal bit for "space or replies"
 sender  -> ipc_call(badge, CONNECT { sizes, flags }, caps: [S read-only, D_s, a badge on the sender])
 dispatcher: check sizes against the looper's limits and the team's budget
@@ -240,7 +240,8 @@ dispatcher -> reply(ok, caps: [R read-only, D_r, a badge for the connection])
   a byte ring that the sender reuses as the looper's `head` advances (messages are taken
   in order, so freed space is always the oldest).
 - The CQ carries replies and credits back (§4.6).
-- Default sizes: 64 SQ slots, 16 KiB arena, 64 CQ slots: and 4 KiB for replies: 28 KiB per connection.
+- Default sizes: 64 SQ slots, 8 KiB arena, 64 CQ slots, and 4 KiB for replies: 20 KiB per connection, about 30 with
+  the kernel's objects. (Changed 2026-12-24 from 16 KiB: 500 connections took more than §4.12's 16 MiB.)
   A looper may ask for more on its endpoint (the app_server's and media_server's do).
 - The dead-peer rules of §4.8 rely on `BADGE_GONE` only, in both directions.
 
@@ -439,7 +440,7 @@ road to other teams, so a program without libbe has ports for itself.
 | Kernel objects | One `Thread`, one `Signal`, one `Wait_Set` (and a share of the team's `Sched_Context`) |
 | Stack | 256 KiB reserved as `Zero` memory, typically 8–16 KiB touched |
 | Queue and handler tables | Under 4 KiB |
-| Each connection to it | About 24 KiB of sealed memory, split between the two teams |
+| Each connection to it | 20 KiB of sealed memory, split between the two teams |
 
 A window is a looper, so Tracker with 50 windows costs roughly 50 threads and 1–2 MiB.
 Athanor's built arenas hold 511 objects of a kind for the whole machine, which a desktop
@@ -572,7 +573,7 @@ QEMU's TCG does not reorder memory, so ordering bugs show only on the boards (§
 | HLD-04-D1 | **A new flat format, versioned, aligned, little-endian, with capability fields** | BeOS R5's or Haiku's format | Must be validated from a hostile peer and read on RV64 without misaligned loads; must carry capabilities |
 | HLD-04-D2 | **A badge binds its looper and handler**, and says whether commands are accepted by it | Tokens in the message, as BeOS | A messenger must not be retargeted within a team (R-04.3) |
 | HLD-04-D3 | **Cold calls first, rings when hot** | Always a ring; always a call | Most pairs exchange a few messages; streams need no system calls |
-| HLD-04-D4 | **Synchronous replies on the connection's completion ring if there is a connection, else as the reply of one bounded call** (changed 2026-12-23) | Always a connection (version 2) | 28 KiB and seven kernel objects for one question |
+| HLD-04-D4 | **Synchronous replies on the connection's completion ring if there is a connection, else as the reply of one bounded call** (changed 2026-12-23) | Always a connection (version 2) | 20 KiB and seven kernel objects for one question |
 | HLD-04-D5 | **A per-team timer thread for `BMessageRunner`** | The registrar, as BeOS | No round trip per tick; no state to rebuild after a registrar restart |
 | HLD-04-D6 | **Benaphores on `addr_wait` are the native lock**; semaphores and ports are libroot objects | Kernel semaphores and ports | KD-7; the uncontended path makes no system call |
 | HLD-04-D7 | **One connection per (sending team, looper)**, lazily made, idle-closed; measured by M-1 | One ring per team pair with a dispatcher hop | Lowest latency to a window; memory bounded by laziness |

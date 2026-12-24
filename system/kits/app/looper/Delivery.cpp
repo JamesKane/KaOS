@@ -349,9 +349,10 @@ status_t BMessage::FindMessenger(const char* name, int32 index, BMessenger* mess
 	}
 	*messenger = BMessenger();
 	if (status == B_OK) {
-		const Ref<Cap> cap = data->cap(*field, uint32(index));
-		if (auto* const target = dynamic_cast<Target*>(cap.get())) {
-			*messenger = MessengerAccess::messenger(Ref<Target>::share(target));
+		try {
+			*messenger = MessengerAccess::messenger(target_over(data->cap(*field, uint32(index))));
+		} catch (const std::bad_alloc&) {
+			return B_NO_MEMORY;
 		}
 	}
 	return status;

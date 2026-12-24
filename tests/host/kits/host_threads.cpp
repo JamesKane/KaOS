@@ -3,8 +3,7 @@
 //
 // Threads of the Kernel Kit over the host's, and what looper/system.hpp asks for: signals and waits
 // on the host's futex.
-#include "../../../system/kits/app/looper/system.hpp"
-#include "../../../system/kits/app/message/caps.hpp"
+#include "../../../system/kits/app/looper/core.hpp"
 #include "../sync/host_sys.hpp"
 
 #include <algorithm>
@@ -171,6 +170,20 @@ void close_handle(kaos_handle_t signal)
 {
 	g_signals--;
 	delete reinterpret_cast<Signal*>(signal);
+}
+
+// There is no other team.
+status_t grant_badge(LooperCore&, uint32, uint64, uint32, kaos_handle_t&)
+{
+	return B_NOT_SUPPORTED;
+}
+void revoke_grants(LooperCore&, uint32, uint64, uint32, bool)
+{
+}
+Ref<Target>
+target_over(Ref<Cap> cap) // NOLINT(performance-unnecessary-value-param): as libbe has it
+{
+	return Ref<Target>::share(dynamic_cast<Target*>(cap.get()));
 }
 
 constinit void (*g_report)(const char*) = nullptr;

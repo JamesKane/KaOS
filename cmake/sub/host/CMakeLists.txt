@@ -889,6 +889,12 @@ endif()
 
 # ---- libbe's messages (LLD-04.1 §8); the test has the kernel's calls on handles ----
 include(${S}/system/kits/sources.cmake)
+# LLD-04.2 §8's conn.close and conn.wait on libbe's transport.
+kaos_add_model(model_transport SOURCES ${S}/tests/model/kits/transport.cpp LIBS kaos_ring
+  FLAWS conn.close.flaw.no-fence conn.close.flaw.no-look conn.wait.flaw.not-handed-on
+        conn.wait.flaw.looked-early conn.wait-space-first.flaw.seen-late
+        conn.wait-space-first.flaw.space-untold TIMEOUT 300)
+target_include_directories(model_transport PRIVATE ${S}/system/kits ${KAOS_KIT_HEADERS} ${S}/kernel/include)
 function(kaos_message_kit target) # and flaws
   add_library(${target} STATIC ${KAOS_BE_MESSAGE_SOURCES})
   target_include_directories(${target} PUBLIC ${KAOS_KIT_HEADERS} ${S}/kernel/include)

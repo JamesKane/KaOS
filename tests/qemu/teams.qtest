@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# msg.domains (LLD-04.3 §8), conn.port (LLD-04.2 §8): teams register with one that stands in for the
+# registrar, watch it, write to its port; each side dies.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/teams.manifest
+cmdline   kaos.test.only=init
+timeout   120
+expect    ^teams: all have ended$
+count     3 ^teams: \S+: selftest=ok$
+forbid    ^PANIC
+forbid    selftest=FAIL
+forbid    ^teams: .*wrong
+forbid    ^init: \S+ ended (by signal|with code [1-9])
+control   port-late bootfs tests/qemu/manifests/teams-port-late.manifest because ^teams: client: wrong: write\(g_port

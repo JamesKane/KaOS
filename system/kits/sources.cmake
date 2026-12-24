@@ -18,6 +18,11 @@ set(KAOS_BE_SUPPORT_SOURCES ${K}/support/Archivable.cpp ${K}/support/Locker.cpp)
 set(KAOS_BE_LOOPER_SOURCES ${K}/app/looper/Application.cpp ${K}/app/looper/Delivery.cpp ${K}/app/looper/Handler.cpp
   ${K}/app/looper/Invoker.cpp ${K}/app/looper/Looper.cpp ${K}/app/looper/MessageRunner.cpp
   ${K}/app/looper/Messenger.cpp ${K}/app/looper/core.cpp ${K}/app/looper/waiting.cpp ${K}/support/List.cpp)
+# The road to other teams (LLD-04.2), on the kernel's own calls.
+set(KAOS_BE_TRANSPORT_SOURCES ${K}/app/transport/dispatcher.cpp ${K}/app/transport/grants.cpp
+  ${K}/app/transport/incoming.cpp ${K}/app/transport/kernel.cpp ${K}/app/transport/outgoing.cpp
+  ${K}/app/transport/way.cpp)
 # libbe, for KaOS.
 set(KAOS_BE_SOURCES ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT_SOURCES} ${KAOS_BE_LOOPER_SOURCES}
+  ${KAOS_BE_TRANSPORT_SOURCES} ${K}/app/transport/page.cpp ${K}/app/transport/ports.cpp
   ${K}/app/looper/system.cpp ${K}/app/message/handles.cpp)

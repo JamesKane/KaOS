@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# teams.manifest with a libbe that does not look at a waiting write's deadline.
+file system/init                 files/kaos-init                        exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/boot/services       services/teams                          config type=text/plain
+file system/runtime_loader       ../sysroot/root/lib/runtime_loader     exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libroot.so.1     ../sysroot/root/lib/libroot.so.1       exec type=application/x-vnd.kaos-elf-executable
+file system/test/teams          ../system/files/teams                 exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libc++.so.1      ../sysroot/root/lib/libc++.so.1        exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libc++abi.so.1   ../sysroot/root/lib/libc++abi.so.1     exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libunwind.so.1   ../sysroot/root/lib/libunwind.so.1     exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libbe.so.1       ../system/kits/flaws/port-late/libbe.so.1        exec type=application/x-vnd.kaos-elf-executable

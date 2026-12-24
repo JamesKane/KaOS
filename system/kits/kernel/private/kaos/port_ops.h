@@ -26,9 +26,11 @@ typedef struct port_remote_ops {
 	port_id (*find)(const char* name); /* null: nobody to ask */
 } port_remote_ops;
 
+/* NOLINTBEGIN(bugprone-reserved-identifier): names of the system's own */
 void __kaos_set_port_ops(const port_remote_ops* ops);
 /* Another team's message. B_WOULD_BLOCK: no room; with `keeps`, room() is called when there is. */
 status_t __kaos_port_arrive(port_id id, int32 code, const void* bytes, size_t size, bool keeps);
+/* NOLINTEND(bugprone-reserved-identifier) */
 
 #ifdef __cplusplus
 }

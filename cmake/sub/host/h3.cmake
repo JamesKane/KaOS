@@ -233,6 +233,38 @@ foreach(c IN ITEMS
   kaos_h3_control(h3_devices ${what} ${suite} ${case} "FAIL |no end after")
 endforeach()
 
+# ---- libbe between teams (LLD-04.2): its sources over a small Kernel Kit ----
+set(messages SOURCES ${P}/messages.cpp ${P}/kernel_kit.cpp ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT_SOURCES}
+    ${KAOS_BE_LOOPER_SOURCES} ${KAOS_BE_TRANSPORT_SOURCES} ${S}/system/kits/app/message/handles.cpp
+  INCLUDES ${KAOS_KIT_HEADERS} ${S}/lib/sync/include LIBS kaos_ring DEFINES KAOS_BE_COUNTS=1 KAOS_BE_DEBUG=1)
+kaos_host_program(messages ${messages})
+kaos_host_program(messages-soft ${messages} KAOS_BE_SOURCES_SOFT=1)
+kaos_add_h3(h3_messages SOURCES ${S}/tests/h3/messages_test.cpp PROGRAMS messages messages-soft)
+foreach(c IN ITEMS
+    "no_probe|conn|order|a message overtook another"
+    "cold_past_lock|conn|order_contended|a message overtook another"
+    "drop_at_gone|conn|last_words|last words were lost"
+    "route_unheld|conn|last_words|last words were lost"
+    "unbounded|conn|hung_peer|no end after"
+    "answers_deposited|conn|hostile_asker|raw.tail - raw.head|who asks holds the looper up"
+    "checked_first|conn|fuzz_sender|ended by itself|heap-buffer-overflow"
+    "any_handles|conn|caps|a team's table can be filled by others"
+    "any_bytes|conn|capacity|the queue has more than its capacity"
+    "token_trusted|grant|all|the message chose its handler"
+    "keys_allowed|grant|all|a command by a return address"
+    "badge_kept|grant|all|grants are left")
+  string(REPLACE "|" ";" c "${c}")
+  list(POP_FRONT c name suite case)
+  list(JOIN c "|" regex)
+  set(define KAOS_BE_FLAW_TRANSPORT=${name})
+  if(name STREQUAL "any_bytes")
+    set(define KAOS_BE_FLAW_ANY_BYTES)
+  endif()
+  kaos_host_program(messages-${name} ${messages} ${define})
+  add_dependencies(h3_messages prog_messages-${name})
+  kaos_h3_control(h3_messages ${name} ${suite} ${case} "${regex}")
+endforeach()
+
 # ---- What KaOS code may take from the host (§4.6) ----
 get_property(programs GLOBAL PROPERTY KAOS_HOST_PROGRAM_LIST)
 set(objects "")
@@ -240,7 +272,7 @@ foreach(p IN LISTS programs)
   list(APPEND objects $<TARGET_OBJECTS:${p}>)
 endforeach()
 add_test(NAME check_host_symbols COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-host-symbols
-  --nm ${CMAKE_NM} --allow mallopt ${objects} $<TARGET_OBJECTS:p1_host>
+  --nm ${CMAKE_NM} --allow mallopt --allow strlcpy --allow dlsym ${objects} $<TARGET_OBJECTS:p1_host>
   $<TARGET_OBJECTS:kaos_bootfs> $<TARGET_OBJECTS:kaos_elf> $<TARGET_OBJECTS:kaos_fdt>
   COMMAND_EXPAND_LISTS)
 # Its control: a test's own object, which has threads and files.

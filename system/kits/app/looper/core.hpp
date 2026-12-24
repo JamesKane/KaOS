@@ -7,6 +7,7 @@
 #pragma once
 
 #include "../message/message_data.hpp"
+#include "../private/kaos/messenger.h"
 #include "sleeping.hpp"
 #include "system.hpp"
 #include "wait_table.hpp"
@@ -93,8 +94,6 @@ struct RunnerTag final : Counted {
 
 class Target;
 
-enum class Origin : uint8 { none, local, grant, system };
-
 // Where a message came from (§3.2). Without one it was never sent. A message that is deleted with
 // a debt pays with B_NO_REPLY.
 struct Delivered final : Delivery {
@@ -108,6 +107,7 @@ struct Delivered final : Delivery {
 	bool is_reply = false;
 	bool was_waited_for = false; // so a second answer is one too many
 	bool counted = false;        // against the queue's capacity
+	uint32 bytes = 0;            // so many of them
 	bool dropped = false;
 	std::unique_ptr<ReplyPath> debt;
 	Ref<Target> back;
@@ -126,8 +126,10 @@ class Queue
   public:
 	~Queue() { clear(); }
 
-	// B_BAD_PORT_ID: it is closed. The queue has the message only if the answer is B_OK.
-	status_t append(BMessage* message);
+	// B_BAD_PORT_ID: it is closed. The queue has the message only if the answer is B_OK. `taken`:
+	// from a ring, when there was room; it cannot go back.
+	status_t append(BMessage* message, bool taken = false);
+	bool room() const;              // for another message from another team
 	BMessage* take();               // the first; for the looper
 	bool remove(BMessage* message); // for the program, which can answer it anywhere
 	BMessage* at(int32 index) const;
@@ -138,6 +140,7 @@ class Queue
 	mutable BLocker lock;
 	uint32 count = 0;
 	uint32 remote = 0;        // of them, against the capacity
+	uint64 remote_bytes = 0;  // and theirs
 	uint32 capacity = 0;      // 0: no limit, nobody is told
 	uint32 asleep = 0;        // the looper sleeps, or is about to
 	kaos_handle_t signal = 0; // to wake it with
@@ -169,8 +172,12 @@ class Source
 	virtual bool arm() = 0;                   // true: it will raise its bit; false: look again
 	virtual void disarm() = 0;
 	virtual void close() = 0;
+	// When it last had something, if it can be taken back from who does not use it (LLD-04.2 §4.9).
+	virtual bigtime_t quiet_since() const { return B_INFINITE_TIMEOUT; }
+	virtual bool take_back() { return false; } // true: nothing was lost, and close() is next
 
-	uint8 bit = 0; // the looper's to give, before the first take()
+	static constexpr uint8 kNoBit = 0xFF;
+	uint8 bit = kNoBit; // the looper's to give, if it has none from next_bit
 	bool active = true;
 };
 
@@ -186,7 +193,9 @@ class Sources
 	void gone(Source* source); // its peer died: what it sent is still taken
 	void rang(uint64 bits);
 	bool active() const { return !active_.empty(); }
-	bool any() const { return !all_.empty(); }
+	size_t size() const { return all_.size(); }
+	// Closes the one that was silent for longest, if that is since before `before`.
+	bool take_one_back(bigtime_t before);
 	// The next one's next message, or null.
 	void take_one(BMessage*& message);
 	void arm_again(); // a control: every one, before each sleep
@@ -230,7 +239,9 @@ struct LooperCore final : Counted {
 	status_t post(std::unique_ptr<BMessage> message);
 
 	const uint64 serial;
-	std::atomic<BLooper*> looper; // null: gone. Changes under the lock.
+	std::atomic<uint32> connections = 0; // from other teams
+	std::atomic<uint32> next_bit = 0;    // for a bell that is made before the looper has its source
+	std::atomic<BLooper*> looper;        // null: gone. Changes under the lock.
 	char name[B_OS_NAME_LENGTH] = {};
 	FairLock fair;
 	WaitLooper wait; // owner and thread
@@ -276,6 +287,12 @@ struct SendOptions {
 	Ref<RunnerTag> tag;
 };
 
+// What a messenger that leaves the team lets through (§4.2, §4.10).
+enum GrantFlags : uint32 {
+	kScript = 1 << 0, // commands too
+	kTell = 1 << 1,   // the looper hears of its end
+};
+
 // What a BMessenger points to. It never changes.
 class Target : public Cap
 {
@@ -286,6 +303,7 @@ class Target : public Cap
 	virtual team_id team() const = 0;
 	virtual bool same(const Target& other) const = 0;
 	virtual uint32 hash() const = 0;
+	virtual void set_connection(bool) {}
 	virtual status_t send(const BMessage& message, SendOptions&& options) = 0;
 	virtual status_t ask(const BMessage& message, SendOptions&& options, BMessage& reply,
 	                     bigtime_t answer_timeout) = 0;
@@ -294,7 +312,18 @@ class Target : public Cap
 class LocalTarget final : public Target
 {
   public:
-	LocalTarget(Ref<LooperCore> core, uint32 token) : core_(std::move(core)), token_(token) {}
+	LocalTarget(Ref<LooperCore> core, uint32 token, uint64 cookie = 0, uint32 flags = 0)
+	    : core_(std::move(core)), token_(token), flags_(flags), cookie_(cookie)
+	{
+	}
+	// The same handler, for somebody else.
+	Ref<Target> with(uint64 cookie, uint32 flags) const
+	{
+		return Ref<Target>::adopt(new LocalTarget(core_, token_, cookie, flags));
+	}
+	uint64 cookie() const { return cookie_; }
+	uint32 flags() const { return flags_; }
+	void revoke() const; // every badge that left with this one's grant
 
 	LooperCore& core() const { return *core_; }
 	uint32 token() const { return token_; }
@@ -313,7 +342,18 @@ class LocalTarget final : public Target
   private:
 	Ref<LooperCore> core_;
 	uint32 token_;
+	uint32 flags_; // of its grant, once it leaves the team
+	uint64 cookie_;
 };
+
+// ---- What the transport does for them (LLD-04.2) ------------------------------------------------
+
+// A badge for one handler, and the end of all, or of one kind. The looper's lock is not needed.
+status_t grant_badge(LooperCore& core, uint32 token, uint64 cookie, uint32 flags,
+                     kaos_handle_t& badge);
+void revoke_grants(LooperCore& core, uint32 token, uint64 cookie, uint32 flags, bool all_of_it);
+// The target behind a capability that came with a message; null: it is none.
+Ref<Target> target_over(Ref<Cap> cap);
 
 // Libbe's own way into a BMessenger.
 struct MessengerAccess {

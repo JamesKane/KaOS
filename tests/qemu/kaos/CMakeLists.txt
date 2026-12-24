@@ -49,6 +49,18 @@ target_compile_options(bemessage-hidden PRIVATE -fvisibility=hidden) # the contr
 add_executable(loopers loopers.cpp)
 target_link_libraries(loopers PRIVATE be)
 
+# Teams that send each other messages. The second is the host tests' program, with libbe's sources
+# in it: it speaks the transport's protocol by hand too.
+include(${KAOS_SRC}/system/kits/sources.cmake)
+set(BE_PRIVATE ${KAOS_SRC}/system/kits/app/private ${KAOS_SRC}/system/kits/kernel/private
+  ${KAOS_SRC}/system/runtime/startup/include ${KAOS_SRC}/system/libs/service/include)
+add_executable(teams teams.cpp)
+target_include_directories(teams PRIVATE ${BE_PRIVATE})
+target_link_libraries(teams PRIVATE be)
+add_executable(messages team_kit.cpp ${KAOS_SRC}/tests/h3/programs/messages.cpp ${KAOS_BE_SOURCES})
+target_compile_definitions(messages PRIVATE KAOS_BE_COUNTS=1)
+target_include_directories(messages PRIVATE ${BE_PRIVATE} ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/ring/include)
+
 # Ends in the way that its argument names. Its frames are those that the report shows.
 add_executable(crash crash.cpp)
 target_compile_options(crash PRIVATE -fno-optimize-sibling-calls)

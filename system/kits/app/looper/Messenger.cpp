@@ -45,9 +45,14 @@ uint32 LocalTarget::hash() const
 {
 	return uint32(core_->serial * 0x9E37'79B1U) ^ token_;
 }
-status_t LocalTarget::handle_to_send(kaos_handle_t&, bool&) const
+status_t LocalTarget::handle_to_send(kaos_handle_t& handle, bool& made) const
 {
-	return B_NOT_SUPPORTED; // a badge, with the transport
+	made = true;
+	return grant_badge(*core_, token_, cookie_, flags_, handle);
+}
+void LocalTarget::revoke() const
+{
+	revoke_grants(*core_, token_, cookie_, flags_, false);
 }
 
 namespace {
@@ -189,6 +194,20 @@ status_t BMessenger::LockTargetWithTimeout(bigtime_t timeout) const
 bool BMessenger::LockTarget() const
 {
 	return LockTargetWithTimeout(B_INFINITE_TIMEOUT) == B_OK;
+}
+BMessenger BMessenger::ForScripting() const
+{
+	if (!IsTargetLocal()) {
+		return *this;
+	}
+	const auto& t = static_cast<const LocalTarget&>(*fTarget);
+	return MessengerAccess::messenger(t.with(t.cookie(), t.flags() | kScript));
+}
+void BMessenger::SetConnection(bool keep) const
+{
+	if (fTarget != nullptr) {
+		fTarget->set_connection(keep);
+	}
 }
 team_id BMessenger::Team() const
 {

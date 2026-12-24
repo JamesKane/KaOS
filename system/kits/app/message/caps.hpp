@@ -28,6 +28,17 @@ class Counted
 			delete this;
 		}
 	}
+	// For tables that do not count: false if the last one has let go already.
+	bool hold_if_alive() const
+	{
+		uint32 n = count_.load(std::memory_order_relaxed);
+		while (n != 0) {
+			if (count_.compare_exchange_weak(n, n + 1, std::memory_order_relaxed)) {
+				return true;
+			}
+		}
+		return false;
+	}
 	bool alone() const { return count_.load(std::memory_order_acquire) == 1; }
 
   protected:
@@ -97,7 +108,11 @@ void close_handle(kaos_handle_t handle);
 class SharedHandle final : public Cap
 {
   public:
-	explicit SharedHandle(kaos_handle_t handle) : handle_(handle) {} // which is now this one's
+	// The handle is now this one's. `among`: a count that goes down when it is closed or taken.
+	explicit SharedHandle(kaos_handle_t handle, std::atomic<uint32>* among = nullptr)
+	    : handle_(handle), among_(among)
+	{
+	}
 	~SharedHandle() override;
 	status_t handle_to_send(kaos_handle_t& handle, bool& made) const override
 	{
@@ -106,10 +121,11 @@ class SharedHandle final : public Cap
 		return handle_ == 0 ? B_BAD_VALUE : B_OK;
 	}
 	kaos_handle_t handle() const override { return handle_; }
-	kaos_handle_t take() { return std::exchange(handle_, 0); }
+	kaos_handle_t take();
 
   private:
 	kaos_handle_t handle_;
+	std::atomic<uint32>* among_;
 };
 
 // What came with a message, in its order.

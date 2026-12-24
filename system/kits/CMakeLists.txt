@@ -13,10 +13,12 @@ function(kaos_libbe target to) # and definitions of a flaw, for the tests' contr
   target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -Wweak-vtables -O2 -fvisibility=hidden
     -ffile-prefix-map=${KAOS_SRC}=/kaos)
   target_compile_definitions(${target} PRIVATE ${ARGN})
-  target_include_directories(${target} PRIVATE ${KAOS_SRC}/lib/sync/include)
+  target_include_directories(${target} PRIVATE ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/ring/include
+    ${KAOS_SRC}/system/runtime/startup/include ${KAOS_SRC}/system/kits/kernel/private)
   target_link_options(${target} PRIVATE -Wl,-soname,libbe.so.1 -Wl,-Bsymbolic-functions)
 endfunction()
 kaos_libbe(be files)
 kaos_libbe(be_flaw_take flaws/take KAOS_BE_FLAW_TAKE)
 kaos_libbe(be_flaw_no_way flaws/no-way KAOS_BE_FLAW_LOOPER=no_way)
 kaos_libbe(be_flaw_noexcept flaws/noexcept KAOS_BE_FLAW_NOEXCEPT)
+kaos_libbe(be_flaw_port_late flaws/port-late KAOS_BE_FLAW_TRANSPORT=port_late)
