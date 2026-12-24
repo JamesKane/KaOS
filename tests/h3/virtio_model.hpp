@@ -259,6 +259,7 @@ class VirtioDisk final : public VirtioModel
 		}
 	}
 	uint32_t flushes = 0;
+	std::vector<uint8_t>& bytes() { return bytes_; } // before the machine starts
 
   private:
 	void set(uint32_t at, uint32_t v) { std::memcpy(&config[at], &v, 4); }

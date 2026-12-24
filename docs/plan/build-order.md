@@ -219,7 +219,7 @@ ticked.
 | [x] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05, LLD-05.1 to 05.3 |
 | [x] | P2.drivers | Console, virtio block, net and rng drivers, `goldfish_rtc` | L | P2.devices, P2.toolchain | HLD-05, LLD-05.4 to 05.6 |
 | [x] | P2.kfscore | `lib/kfs`, `lib/unicode`, `mkfs.kfs`, `kfs_check`, `blocksim` with the crash tests and the commit model: all on the host | XL | P2.llds.storage | LLD-06.3, LLD-06.4, LLD-12.5 |
-| [ ] | P2.fsproto | `libs/fs`, `libs/fsserver`, the vfs with partitions, `/dev`, the boot image's volume, restart of a server | L | P2.llds.storage, P2.drivers, P2.init, P2.toolchain | LLD-06.2, LLD-06.7 |
+| [x] | P2.fsproto | `libs/fs`, `libs/fsserver`, the vfs with partitions, `/dev`, the boot image's volume, restart of a server | L | P2.llds.storage, P2.drivers, P2.init, P2.toolchain | LLD-06.2, LLD-06.7 |
 | [ ] | P2.kfsserver | The KFS server: rings, the page cache, the pager; the root volume on QEMU | L | P2.kfscore, P2.fsproto, P2.memops | LLD-06.8, LLD-06.4 |
 | [ ] | P2.query | Indexes, queries, live queries, notices | M | P2.kfsserver | LLD-06.5, LLD-06.6 |
 | [ ] | P2.storage | The Storage Kit, and what the servers and the loader do with a volume. With it all of HLD-06 but the other file systems | L | P2.query, P2.messaging | HLD-06 §5.2 |
@@ -477,3 +477,5 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-172 | open | P2.kfscore | The engine's scrub with `kfs.scrub`; a failed write tried at another place and a bad first copy written again (LLD-06.4 §4.9, §4.11); `kfs.driver-death` and `kfs.stall` | P2.kfsserver |
 | D-173 | open | P2.kfscore | The engine's limits: groups in the allocation policy, truncation and burying in steps of `kFreeStep`, attributes above 64 KiB, `PREALLOCATE` (LLD-06.4 §5.1) | P2.storage |
 | D-174 | open | P2.kfscore | The crash harness: all sequences of three operations at night, `sim.oracle`, `sim.replay`, and the whole system in QEMU with a cut (LLD-12.5 §4.3, §4.6, §5.1) | P2.kfsserver |
+| D-175 | open | P2.fsproto | The vfs with the KFS server in the place of the tests' stand-in: `vfs.boot`'s root by UUID, by flag, late and never (`kBootWait`); the whole of `fs.restart` with data that `fsync` promised; `fs.version`; mounting on QEMU (LLD-06.2 §8) | P2.kfsserver |
+| D-176 | open | P2.fsproto | `MAP` of a file in the boot image's volume (LLD-06.7), `/dev/system/trusted`, `fs.fuzz.calls`, `vfs.dev` over a driver's restart, and the koids of the users in `UNMOUNT`'s `BUSY` (LLD-06.2 §4.10, §4.14, §8) | P2.storage |

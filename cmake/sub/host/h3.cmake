@@ -237,16 +237,23 @@ foreach(c IN ITEMS
 endforeach()
 
 # ---- The file protocol between teams, and the vfs (LLD-06.2, LLD-06.7) ----
+# A file system in memory, which the images of these tests have where KFS's server belongs. The
+# host kernel starts a team's program by its name, so here it has that name too.
+kaos_host_server(kfs SOURCES ${P}/memfs.cpp ${L}/fsserver/src/core.cpp ${L}/fsserver/src/walk.cpp
+    ${L}/fsserver/src/service.cpp ${L}/deviceclient/src/disk.cpp ${KAOS_SERVICE_SOURCES}
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include ${S}/tests/libs/fstest
+    ${S}/system/kits/support/headers LIBS kaos_bootfs kaos_ring)
 kaos_add_h3(h3_files SOURCES ${S}/tests/h3/files_test.cpp ${L}/drivertable/src/table.cpp
-    ${L}/drivertable/src/parse.cpp
-  PROGRAMS init ${KAOS_SERVERS} service fake virtio_block
+    ${L}/drivertable/src/parse.cpp ${L}/partition/src/partition.cpp
+  PROGRAMS init ${KAOS_SERVERS} service fake virtio_block kfs
   DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
 target_include_directories(h3_files PRIVATE ${L}/servicetable/include ${L}/devices/include ${L}/drivertable/include
-  ${S}/tests/host ${KAOS_SERVICE_INCLUDES})
+  ${S}/tests/host ${S}/tests/host/storage ${L}/partition/include ${KAOS_SERVICE_INCLUDES})
 kaos_host_server(service-slot-twice ${service} KAOS_FS_FLAW_SLOT_TWICE)
 add_dependencies(h3_files prog_service-slot-twice stub_runtime_loader)
 kaos_h3_control(h3_files slot-twice fs rubbish "FAIL |no end after|the server ended")
-foreach(c IN ITEMS "dir-twice|KAOS_BOOTFS_FLAW_DIR_TWICE|files" "device-rights|KAOS_VFS_FLAW_DEVICE_RIGHTS|dev")
+foreach(c IN ITEMS "dir-twice|KAOS_BOOTFS_FLAW_DIR_TWICE|files" "device-rights|KAOS_VFS_FLAW_DEVICE_RIGHTS|dev"
+    "no-probe|KAOS_VFS_FLAW_NO_PROBE|hang")
   string(REPLACE "|" ";" c "${c}")
   list(GET c 0 name)
   list(GET c 1 define)

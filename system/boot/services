@@ -39,6 +39,7 @@ service vfs
 	image      system/servers/vfs
 	signature  application/x-vnd.kaos-vfs
 	policy     critical
-	needs      syslog_daemon device_manager
+	needs      syslog_daemon loader device_manager
 	grant      bootfs
 	faults     init
+	stop       10

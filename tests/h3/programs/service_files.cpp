@@ -801,6 +801,276 @@ void vfs_disk(bool known)
 	s.close(f);
 }
 
+// ---- Volumes on a disk: the test's disk has two that are called `one` ----
+
+struct PartRecord {
+	uint64_t next = 0, device = 0, number = 0, state = 0, volume = 0;
+	std::string name;
+};
+std::vector<PartRecord> all_disks()
+{
+	std::vector<PartRecord> parts;
+	for (uint64_t cursor = 0;;) {
+		words()[0] = cursor;
+		const kaos_sysret r = vfs(KAOS_VFS_DISKS, 1);
+		NEED(r.status == KAOS_OK, r.status);
+		if (r.r1 == KAOS_FS_NOT_FOUND) {
+			return parts;
+		}
+		NEED(r.r1 == KAOS_FS_DONE && kaos_meta_words(r.r2) >= 11, r.r1);
+		PartRecord p;
+		p.next = words()[0];
+		p.device = words()[1];
+		p.number = uint32_t(words()[2]);
+		p.state = words()[2] >> 32;
+		p.volume = words()[9];
+		p.name.assign(reinterpret_cast<const char*>(&words()[11]), words()[10]);
+		parts.push_back(p);
+		if (p.next == 0) {
+			return parts;
+		}
+		cursor = p.next;
+	}
+}
+std::set<std::string> top(Space& s)
+{
+	const fs::Fid root = s.open("/");
+	NEED(root, s.last);
+	std::set<std::string> names;
+	for (const auto& [name, type] : s.list(root)) {
+		names.insert(name);
+	}
+	s.close(root);
+	return names;
+}
+// Until `/` holds exactly these besides `dev` and `system`.
+void wait_top(Space& s, std::set<std::string> want)
+{
+	want.insert("dev");
+	want.insert("system");
+	for (const uint64_t until = now() + 100 * kSecond; top(s) != want; pause_ms(20)) {
+		NEED(now() < until, top(s).size());
+	}
+}
+uint64_t volume_of(Space& s, const std::string& path)
+{
+	kaos_node_info info{};
+	const fs::Fid f = s.open(path, KAOS_FS_READ, 0, &info);
+	NEED(f, uint64_t(uint32_t(s.last)));
+	s.close(f);
+	return info.volume;
+}
+std::string text_of(Space& s, const std::string& path)
+{
+	const fs::Fid f = s.open(path);
+	NEED(f, uint64_t(uint32_t(s.last)));
+	std::string text = s.read(f);
+	s.close(f);
+	return text;
+}
+
+// `fs.cross`.
+void vfs_mount()
+{
+	Space s;
+	wait_top(s, {"one", "one 1"});
+	// Down into each, and what a walk inside finds.
+	NEED(text_of(s, "/one/hello") == "hello from one", 0);
+	NEED(text_of(s, "/one 1/hello") == "hello from one", 0);
+	NEED(text_of(s, "/one/dir/deep/file") == "deep", 0);
+	NEED(text_of(s, "/one/dir/up") == "hello from one", 0); // a link inside the volume
+	const uint64_t first = volume_of(s, "/one/hello"), second = volume_of(s, "/one 1/hello");
+	NEED(first >= KAOS_VOLUME_FIRST_DISK && second >= KAOS_VOLUME_FIRST_DISK && first != second,
+	     first);
+	// Up again, over the volume's root, and into the other.
+	NEED(volume_of(s, "/one/..") == KAOS_VOLUME_ROOT, 0);
+	NEED(volume_of(s, "/one/dir/deep/../../..") == KAOS_VOLUME_ROOT, 0);
+	NEED(volume_of(s, "/one/dir/../../one 1/dir") == second, 0);
+	NEED(text_of(s, "/one/../system/../one 1/../one/hello") == "hello from one", 0);
+	NEED(!s.open("/one/nothing"), 0);
+
+	// The partitions as the vfs tells them.
+	std::vector<PartRecord> parts = all_disks();
+	NEED(parts.size() == 3, parts.size());
+	NEED(parts[0].number == 1 && parts[1].number == 2 && parts[2].number == 3, 0);
+	NEED(parts[0].state == KAOS_VFS_PART_MOUNTED && parts[1].state == KAOS_VFS_PART_MOUNTED &&
+	         parts[2].state == KAOS_VFS_PART_UNKNOWN,
+	     parts[2].state);
+	NEED(parts[0].name == "one" && parts[2].name == "other" && parts[2].volume == 0, 0);
+	NEED(
+	    (std::set<uint64_t>{parts[0].volume, parts[1].volume} == std::set<uint64_t>{first, second}),
+	    0);
+	// And the volumes.
+	std::vector<uint64_t> volumes;
+	for (uint64_t cursor = 0;;) {
+		words()[0] = cursor;
+		const kaos_sysret r = vfs(KAOS_VFS_VOLUMES, 1);
+		NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_DONE, r.r1);
+		kaos_fs_info info{};
+		std::memcpy(&info, &words()[3], sizeof info);
+		volumes.push_back(info.volume);
+		NEED(info.volume < KAOS_VOLUME_FIRST_DISK || std::string(info.volume_name) == "one",
+		     info.volume);
+		cursor = words()[0];
+		if (cursor == 0) {
+			break;
+		}
+	}
+	NEED((volumes ==
+	      std::vector<uint64_t>{1, 2, 3, std::min(first, second), std::max(first, second)}),
+	     volumes.size());
+
+	// Unmount under use: not without "even if". With it the volume goes, and only that one.
+	const PartRecord gone = parts[0].volume == first ? parts[0] : parts[1];
+	const fs::Fid held = s.open("/one/hello");
+	NEED(held, 0);
+	words()[0] = first;
+	words()[1] = 0;
+	kaos_sysret r = vfs(KAOS_VFS_UNMOUNT, 2);
+	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_BUSY, r.r1);
+	NEED(s.read(held) == "hello from one", 0);
+	words()[0] = KAOS_VOLUME_BOOTFS; // one of the vfs's own cannot be
+	words()[1] = 1;
+	r = vfs(KAOS_VFS_UNMOUNT, 2);
+	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_NOT_ALLOWED, r.r1);
+	words()[0] = first;
+	words()[1] = 1;
+	r = vfs(KAOS_VFS_UNMOUNT, 2);
+	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_DONE, r.r1);
+	wait_top(s, {"one 1"});
+	NEED(!s.open("/one/hello"), 0);
+	std::vector<std::byte> piece(16);
+	size_t done = 0;
+	NEED(s.ns.session(s.me, held.volume)->read(s.me, held.number, 0, piece, done) != 0, 0);
+	NEED(text_of(s, "/one 1/dir/deep/file") == "deep", 0);
+	parts = all_disks();
+	NEED(parts.size() == 3, 0);
+	for (const PartRecord& p : parts) {
+		NEED(p.number != gone.number || (p.state == KAOS_VFS_PART_KNOWN && p.volume == 0), p.state);
+	}
+
+	// Mounted again it is a new volume, with the name that is free again.
+	words()[0] = gone.device | gone.number << 32;
+	r = vfs(KAOS_VFS_MOUNT, 1);
+	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_DONE, r.r1);
+	const uint64_t third = words()[0];
+	NEED(third > first && third > second, third);
+	wait_top(s, {"one", "one 1"});
+	NEED(volume_of(s, "/one/hello") == third, 0);
+	NEED(text_of(s, "/one/hello") == "hello from one", 0);
+	words()[0] = gone.device | gone.number << 32; // twice is refused
+	r = vfs(KAOS_VFS_MOUNT, 1);
+	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_BUSY, r.r1);
+	words()[0] = gone.device | uint64_t{3} << 32; // and so is what no file system knows
+	r = vfs(KAOS_VFS_MOUNT, 1);
+	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_UNSUPPORTED, r.r1);
+	words()[0] = gone.device | uint64_t{9} << 32;
+	r = vfs(KAOS_VFS_MOUNT, 1);
+	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_NOT_FOUND, r.r1);
+}
+
+// For the test of the system's end: both volumes are there, and in use.
+void vfs_mounted()
+{
+	Space s;
+	wait_top(s, {"one", "one 1"});
+	NEED(s.open("/one/hello") && s.open("/one 1/hello"), 0);
+}
+
+// A call until it is done: while the server is away it answers that it is busy.
+template <class F> void until_done(F f)
+{
+	for (const uint64_t until = now() + 100 * kSecond;; pause_ms(20)) {
+		if (f()) {
+			return;
+		}
+		NEED(now() < until, 0);
+	}
+}
+
+// §4.12: the server ends, and is started again.
+void vfs_ends()
+{
+	Space s;
+	wait_top(s, {"one", "one 1"});
+	const uint64_t volume = volume_of(s, "/one/hello");
+	const fs::Fid kept = s.open("/one/hello");
+	NEED(kept, 0);
+	Session& session = *s.ns.session(s.me, kept.volume);
+	const auto reads = [&] {
+		std::vector<std::byte> piece(64);
+		size_t done = 0;
+		return session.read(s.me, kept.number, 0, piece, done) == 0 && done == 14;
+	};
+	for (uint32_t round = 0; round < 2; round++) {
+		NEED(!s.open("/one/die!"), round); // its server ends with this
+		// The fid of before goes on with the new server, and so does the path.
+		until_done(reads);
+		until_done([&] { return bool(s.open("/one/dir/deep/file")); });
+		NEED(volume_of(s, "/one/hello") == volume, round);
+		NEED(top(s).contains("one"), round);
+	}
+	// The third end in a minute: the volume is given up, and the other is not touched.
+	NEED(!s.open("/one/die!"), 3);
+	wait_top(s, {"one 1"});
+	NEED(!reads(), 0);
+	NEED(!s.open("/one/hello"), 0);
+	NEED(text_of(s, "/one 1/hello") == "hello from one", 0);
+	uint32_t given_up = 0;
+	for (const PartRecord& p : all_disks()) {
+		given_up += p.state == KAOS_VFS_PART_GIVEN_UP ? 1 : 0;
+	}
+	NEED(given_up == 1, given_up);
+}
+
+// `vfs.hang`.
+struct Beside {
+	Session* session = nullptr;
+	uint32_t fid = 0;
+	uint32_t reads = 0, failures = 0;
+	bool over = false;
+};
+void beside(uint64_t arg)
+{
+	auto& b = *reinterpret_cast<Beside*>(arg);
+	const Caller me = service::me();
+	while (!__atomic_load_n(&b.over, __ATOMIC_ACQUIRE)) {
+		std::vector<std::byte> piece(64);
+		size_t done = 0;
+		const bool good = b.session->read(me, b.fid, 0, piece, done) == 0 && done == 14;
+		(void)__atomic_fetch_add(good ? &b.reads : &b.failures, 1, __ATOMIC_RELEASE);
+		pause_ms(500);
+	}
+	for (;;) {
+		pause_ms(1'000'000);
+	}
+}
+void vfs_hang()
+{
+	Space s;
+	wait_top(s, {"one", "one 1"});
+	const uint64_t volume = volume_of(s, "/one/hello");
+	const fs::Fid other = s.open("/one 1/hello");
+	NEED(other, 0);
+	static Beside b;
+	b.session = s.ns.session(s.me, other.volume);
+	b.fid = other.number;
+	NEED(service::spawn(beside, reinterpret_cast<uint64_t>(&b), 20, "beside"), 0);
+
+	const uint64_t start = now();
+	NEED(!s.open("/one/hang!"), 0); // it comes back when the vfs has ended the server
+	until_done([&] { return bool(s.open("/one/hello")); });
+	const uint64_t took = now() - start;
+	// Three times kProbeTime, not at the first miss; and at most one more, which is the rest
+	// until the next question.
+	NEED(took < 45 * kSecond, took);
+	NEED(took > 20 * kSecond, took);
+	NEED(volume_of(s, "/one/hello") == volume, 0);
+	__atomic_store_n(&b.over, true, __ATOMIC_RELEASE);
+	NEED(__atomic_load_n(&b.failures, __ATOMIC_ACQUIRE) == 0, b.failures);
+	NEED(__atomic_load_n(&b.reads, __ATOMIC_ACQUIRE) > 20, b.reads);
+}
+
 void vfs_dev()
 {
 	vfs_disk(true);
@@ -813,9 +1083,10 @@ void vfs_any_disk()
 } // namespace
 
 const Scenario kFileScenarios[] = {
-    {"files-serve", serve},     {"files-rings", rings},   {"files-rubbish", rubbish},
-    {"files-restart", restart}, {"vfs-files", vfs_files}, {"vfs-dev", vfs_dev},
-    {"vfs-disk", vfs_any_disk}, {nullptr, nullptr},
+    {"files-serve", serve},       {"files-rings", rings},   {"files-rubbish", rubbish},
+    {"files-restart", restart},   {"vfs-files", vfs_files}, {"vfs-dev", vfs_dev},
+    {"vfs-disk", vfs_any_disk},   {"vfs-mount", vfs_mount}, {"vfs-ends", vfs_ends},
+    {"vfs-mounted", vfs_mounted}, {"vfs-hang", vfs_hang},   {nullptr, nullptr},
 };
 
 } // namespace scenario
