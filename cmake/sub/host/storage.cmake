@@ -28,3 +28,72 @@ if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
     SOURCES ${storage_tests}/kfs_format_fuzz.cpp ${KAOS_KFS_FORMAT} ${S}/lib/unicode/src/unicode.cpp
     INCLUDES ${kfs_includes})
 endif()
+
+# ---- The engine (LLD-06.4): system/libs/kfs, on the host ----
+set(KAOS_KFS_ENGINE ${S}/system/libs/kfs/src/tree.cpp ${S}/system/libs/kfs/src/space.cpp
+  ${S}/system/libs/kfs/src/commit.cpp ${S}/system/libs/kfs/src/mount.cpp ${S}/system/libs/kfs/src/ops.cpp
+  ${S}/system/libs/kfs/src/data.cpp ${S}/system/libs/kfs/src/check.cpp)
+add_library(kaos_kfs_engine STATIC ${KAOS_KFS_ENGINE})
+target_include_directories(kaos_kfs_engine PUBLIC ${S}/system/libs/kfs/include)
+target_link_libraries(kaos_kfs_engine PUBLIC kaos_kfs)
+
+add_library(kaos_blocksim STATIC ${S}/tests/libs/blocksim/blocksim.cpp)
+target_include_directories(kaos_blocksim PUBLIC ${S}/tests/libs/blocksim)
+target_link_libraries(kaos_blocksim PUBLIC kaos_kfs_engine)
+# The tests write operations as `{.kind = ..., .a = ...}`: the fields left out are meant.
+target_compile_options(kaos_blocksim INTERFACE -Wno-missing-designated-field-initializers)
+kaos_add_ktest(kfs_engine_test SOURCES ${storage_tests}/kfs_engine_test.cpp LIBS kaos_blocksim LABELS h1)
+kaos_add_ktest(kfs_crash_test SOURCES ${storage_tests}/kfs_crash_test.cpp LIBS kaos_blocksim LABELS h1)
+
+# The controls (LLD-12.5 §8): each flaw is a build of the engine that must be caught.
+set(kfs_whole ${KAOS_KFS_ENGINE} ${KAOS_KFS_FORMAT} ${S}/lib/unicode/src/unicode.cpp
+  ${S}/tests/libs/blocksim/blocksim.cpp)
+set(kfs_whole_includes ${kfs_includes} ${S}/system/libs/kfs/include ${S}/tests/libs/blocksim)
+function(kaos_kfs_control test name define suite case says)
+  kaos_h1_control(${test} ${name} ${define} ${suite} ${case} "${says}"
+    SOURCES ${storage_tests}/${test}.cpp ${kfs_whole} INCLUDES ${kfs_whole_includes} LIBS kaos_bootfs)
+  target_compile_options(${test}_flaw_${name} PRIVATE -Wno-missing-designated-field-initializers)
+endfunction()
+set(cut "FAIL .*a state after a power cut is wrong")
+kaos_kfs_control(kfs_crash_test no-flush KAOS_KFS_FLAW_NO_FLUSH kfs_crash written_out "${cut}")
+kaos_kfs_control(kfs_crash_test no-fua KAOS_KFS_FLAW_NO_FUA kfs_crash written_out "${cut}")
+kaos_kfs_control(kfs_crash_test flush-early KAOS_KFS_FLAW_FLUSH_EARLY kfs_crash written_out "${cut}")
+kaos_kfs_control(kfs_crash_test free-early KAOS_KFS_FLAW_FREE_EARLY kfs_crash written_out "${cut}")
+kaos_kfs_control(kfs_crash_test same-pair KAOS_KFS_FLAW_SAME_PAIR kfs_crash written_out "${cut}")
+kaos_kfs_control(kfs_crash_test size-first KAOS_KFS_FLAW_SIZE_FIRST kfs_crash written_out "${cut}")
+kaos_kfs_control(kfs_crash_test sync-early KAOS_KFS_FLAW_SYNC_EARLY kfs_crash written_out "${cut}")
+kaos_kfs_control(kfs_crash_test orphan-lost KAOS_KFS_FLAW_ORPHAN_LOST kfs_crash written_out "${cut}")
+kaos_kfs_control(kfs_engine_test index KAOS_KFS_FLAW_INDEX_LATE kfs_engine random "has an entry for a name that is gone")
+kaos_kfs_control(kfs_engine_test reserve KAOS_KFS_FLAW_NO_RESERVE kfs_engine full "FAIL ")
+kaos_kfs_control(kfs_engine_test leak KAOS_KFS_FLAW_LEAK kfs_engine random "is lost: neither used nor free")
+kaos_kfs_control(kfs_engine_test flush-retry KAOS_KFS_FLAW_FLUSH_RETRY kfs_engine disk_errors "FAIL .*a failed flush must end the commit")
+kaos_kfs_control(kfs_engine_test data-sum KAOS_KFS_FLAW_NO_DATA_SUM kfs_engine flip "FAIL .*a flipped bit gave other data")
+
+# The simulator's own tests.
+kaos_add_ktest(blocksim_test SOURCES ${storage_tests}/blocksim_test.cpp LIBS kaos_blocksim LABELS h1)
+kaos_h1_control(blocksim_test prefix KAOS_BLOCKSIM_FLAW_PREFIX sim_states loose_writes_have_no_order "FAIL .*States"
+  SOURCES ${storage_tests}/blocksim_test.cpp ${S}/tests/libs/blocksim/blocksim.cpp
+  INCLUDES ${S}/tests/libs/blocksim ${kfs_includes})
+target_compile_options(blocksim_test_flaw_prefix PRIVATE -Wno-missing-designated-field-initializers)
+
+# ---- The tools: mkfs.kfs, kfs_check ----
+add_executable(mkfs.kfs ${S}/tools/kfs/mkfs.cpp)
+target_link_libraries(mkfs.kfs PRIVATE kaos_kfs_engine)
+add_executable(kfs_check ${S}/tools/kfs/kfs_check.cpp)
+target_link_libraries(kfs_check PRIVATE kaos_kfs_engine)
+# `kfs.repro` (LLD-06.3 §8): two images from one directory are equal, and kfs_check finds nothing.
+add_test(NAME kfs.repro COMMAND ${CMAKE_COMMAND} -E env SOURCE_DATE_EPOCH=1798761600
+  ${Python3_EXECUTABLE} ${storage_tests}/kfs_repro_test --mkfs $<TARGET_FILE:mkfs.kfs>
+  --check $<TARGET_FILE:kfs_check> --root ${S}/docs/lld --workdir ${CMAKE_BINARY_DIR}/kfs-repro)
+set_tests_properties(kfs.repro PROPERTIES LABELS h1)
+
+# LLD-06.4 §8's kfs.commit: the commit's steps against a power cut at any of them.
+kaos_add_model(model_kfs_commit SOURCES ${S}/tests/model/kfs/commit.cpp
+  FLAWS kfs.commit.flaw.free-early kfs.commit.flaw.no-grace kfs.commit.flaw.no-flush
+        kfs.commit.flaw.same-pair kfs.commit.flaw.flush-early kfs.commit.flaw.sync-early TIMEOUT 60)
+
+# At night: every state of the crash runs, and more random workloads (LLD-12.5 §8).
+if(NOT KAOS_HOST_SANITIZE)
+  add_test(NAME kfs_crash_test.full COMMAND ${CMAKE_COMMAND} -E env KAOS_CRASH_FULL=1 $<TARGET_FILE:kfs_crash_test>)
+  set_tests_properties(kfs_crash_test.full PROPERTIES LABELS "ktest;fuzz-full" TIMEOUT 3600)
+endif()

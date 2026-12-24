@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// LLD-06.4 §4.4: the commit, and the requests to the disk. The order is the whole point: every
+// node and block of the transaction, then FLUSH, then the superblock with FUA to the pair that
+// the transaction before did not use.
+#include "internal.hpp"
+
+namespace kaos::kfs {
+
+u32 Engine::send(BlockRequest::Op op, u64 block, u64 blocks, Io&& io, bool fua)
+{
+	const u32 id = next_id_++;
+	Io& kept = io_[id] = std::move(io);
+	const BlockRequest r{.id = id,
+	                     .op = op,
+	                     .fua = fua,
+	                     .first = block * units_,
+	                     .units = u32(blocks * units_),
+	                     .data = kept.buffer.data()};
+	if (!outgoing_.empty() || !dev_.submit(r)) {
+		outgoing_.push_back(r);
+	}
+	return id;
+}
+
+void Engine::pump()
+{
+	BlockCompletion c;
+	while (dev_.next(c)) {
+		completed(c);
+	}
+	while (!outgoing_.empty() && dev_.submit(outgoing_.front())) {
+		outgoing_.pop_front();
+	}
+}
+
+void Engine::completed(const BlockCompletion& c)
+{
+	const auto it = io_.find(c.id);
+	if (it == io_.end()) {
+		return;
+	}
+	Io io = std::move(it->second);
+	io_.erase(it);
+	switch (io.kind) {
+	case Io::NodeRead: {
+		bool good = false;
+		if (c.ok) {
+			u8 sum[kSumSize];
+			sum_of(vol_.sb.checksum, io.buffer, sum);
+			good =
+			    std::memcmp(sum, io.ptr.sum, kSumSize) == 0 &&
+			    check_node(io.buffer, io.ptr, vol_, io.tree, K(io.low), K(io.high)) == Damage::None;
+		}
+		if (good) {
+			arrived_[io.ptr.at[0]] = parse(io.buffer, io.ptr);
+			reading_.erase(io.ptr.at[0]);
+		} else if (io.copy == 0 && vol_.sb.copies == 2) {
+			events_.log("kfs: the first copy of the node at block " + std::to_string(io.ptr.at[0]) +
+			            " is bad");
+			const u64 second = io.ptr.at[1];
+			io.copy = 1;
+			send(BlockRequest::Read, second, vol_.sb.node_blocks(), std::move(io));
+		} else {
+			events_.log("kfs: the node at block " + std::to_string(io.ptr.at[0]) + " is lost");
+			bad_.insert(io.ptr.at[0]);
+			reading_.erase(io.ptr.at[0]);
+		}
+		break;
+	}
+	case Io::DataRead:
+		reading_.erase(io.at);
+		if (c.ok) {
+			data_[io.at] = std::move(io.buffer);
+		} else {
+			bad_.insert(io.at);
+		}
+		break;
+	case Io::SlotRead: {
+		Superblock sb{};
+		if (c.ok) {
+			const Damage d =
+			    check_superblock(std::span<const u8, kSuperSize>(io.buffer.data(), kSuperSize),
+				                 disk_.units * disk_.unit, unsigned(io.at), sb);
+			if (d == Damage::None) {
+				slots_.push_back(sb);
+			} else if (d == Damage::Version || d == Damage::Feature) {
+				unsupported_ = true;
+			}
+		}
+		slots_open_--;
+		break;
+	}
+	case Io::Write:
+		writes_open_--;
+		write_failed_ = write_failed_ || !c.ok;
+		break;
+	case Io::Flush:
+		flush_done_ = true;
+		write_failed_ = write_failed_ || !c.ok;
+		break;
+	case Io::Super:
+		supers_open_--;
+		supers_ok_ += c.ok ? 1 : 0;
+		break;
+	}
+}
+
+// One block of a file from the disk. nullptr: it is on its way (a miss), or it cannot be read.
+const std::vector<u8>* Engine::fetch(u64 at, bool /*take*/)
+{
+	if (const auto it = data_.find(at); it != data_.end()) {
+		return &it->second;
+	}
+	if (bad_.contains(at)) {
+		failed_ = true;
+		return nullptr;
+	}
+	if (reading_.insert(at).second) {
+		Io io{.kind = Io::DataRead,
+		      .buffer = std::vector<u8>(kBlock),
+		      .ptr = {},
+		      .tree = 0,
+		      .at = at,
+		      .low = {},
+		      .high = {},
+		      .copy = 0};
+		send(BlockRequest::Read, at, 1, std::move(io));
+	}
+	miss_ = true;
+	return nullptr;
+}
+
+// LLD-06.4 §4.9: the commit is given up and the volume is for reading from now on. What is on
+// the disk is the transaction before, whole.
+void Engine::give_up(const std::string& why)
+{
+	events_.log("kfs: " + why + ": the volume is read-only now");
+	read_only_ = true;
+	want_commit_ = false;
+	phase_ = Phase::Idle;
+}
+
+bool Engine::anything_changed()
+{
+	if (changed_any_ || !open_dead_.empty() || !open_freed_.empty()) {
+		return true;
+	}
+	std::vector<u64> inos;
+	pages_.dirty_nodes(inos);
+	return !inos.empty();
+}
+
+// Dirty pages get their places, go to the disk, and their extents into the trees, as part of
+// the open transaction. Until none is left: a size in the trees without its data would be a lie.
+Step Engine::flush_pages()
+{
+	const u64 most = extent_blocks();
+	const std::size_t sum_size = vol_.sb.sum_size();
+	for (;;) {
+		std::vector<u64> inos;
+		pages_.dirty_nodes(inos);
+		if (inos.empty()) {
+			unplaced_ = 0;
+			return {};
+		}
+		for (const u64 ino : inos) {
+			std::vector<PageRun> runs;
+			pages_.dirty_runs(ino, runs);
+			bool gone = false;
+			for (const PageRun& run : runs) {
+				u64 first = run.first, left = run.blocks;
+				while (left != 0 && !gone) {
+					u64 n = std::min(left, most);
+					miss_ = failed_ = false;
+					dry_ = true;
+					const Error ready = enter_extent(ino, first, n, 0, nullptr);
+					dry_ = false;
+					if (miss_) {
+						return {Step::Miss, Error::None};
+					}
+					if (failed_) {
+						give_up("a node that the commit needs cannot be read");
+						return Step::fail(Error::Io);
+					}
+					if (ready == Error::NoEntry) {
+						gone = true; // the file was buried with pages still dirty
+						break;
+					}
+					Run r{};
+					if (!allocate(hint_.contains(ino) ? hint_[ino] : hint_[0], n, r)) {
+						give_up("no room for a file's data");
+						return Step::fail(Error::Full);
+					}
+					n = r.blocks;
+					Io io{.kind = Io::Write,
+					      .buffer = std::vector<u8>(n * kBlock),
+					      .ptr = {},
+					      .tree = 0,
+					      .at = r.at,
+					      .low = {},
+					      .high = {},
+					      .copy = 0};
+					std::string sums(n * sum_size, '\0');
+					for (u64 i = 0; i < n; i++) {
+						const std::span<u8> block(io.buffer.data() + i * kBlock, kBlock);
+						// The copy first, then its checksum: a mapping may be written to meanwhile.
+						pages_.copy(ino, first + i, block);
+						u8 sum[kSumSize];
+						sum_of(vol_.sb.checksum, block, sum);
+						std::memcpy(sums.data() + i * sum_size, sum, sum_size);
+					}
+					send(BlockRequest::Write, r.at, n, std::move(io));
+					writes_open_++;
+					if (enter_extent(ino, first, n, r.at,
+					                 reinterpret_cast<const u8*>(sums.data())) != Error::None) {
+						give_up("an extent could not be entered");
+						return Step::fail(Error::Io);
+					}
+					hint_[ino] = r.at + n;
+					first += n;
+					left -= n;
+				}
+			}
+			if (gone) {
+				pages_.drop_from(ino, 0);
+			}
+		}
+	}
+}
+
+// Closing: the roots are taken, and the next transaction is open.
+void Engine::close()
+{
+	closing_.number = open_;
+	closing_.ops = ops_;
+	closing_.nodes = node_count_;
+	closing_.trees = trees_;
+	closing_.dead = std::move(open_dead_);
+	closing_.freed = std::move(open_freed_);
+	closing_.changed.assign(changed_.begin(), changed_.end());
+	open_dead_.clear();
+	open_freed_.clear();
+	changed_.clear();
+	events_.closed(open_, ops_);
+	open_++;
+	owner_ = open_;
+	dirty_nodes_ = 0;
+	changed_any_ = false;
+}
+
+// Writing, steps 1 to 3: the nodes of the closed transaction, then Space, then Root.
+bool Engine::write_all()
+{
+	owner_ = closing_.number;
+	dead_ = &closing_.dead;
+	freed_ = &closing_.freed;
+	const bool changed = changed_any_;
+	bool ok = true;
+	for (auto& [id, t] : closing_.trees) {
+		ok = ok && write_tree(t, nullptr, nullptr);
+	}
+	// Root gets its final shape first: an item for each tree, of the size that it will have.
+	std::set<u64> known;
+	std::string key, value;
+	for (KeyBuf from; next(root_tree_, from, false, key, value); from = KeyBuf().bytes(K(key))) {
+		known.insert(be64_at(K(key), 0));
+	}
+	for (const u64 id : known) {
+		if (id != kTreeSpace && !closing_.trees.contains(id)) {
+			erase(root_tree_, root_key(id));
+			erase(root_tree_, index_info_key(id));
+		}
+	}
+	const Root blank{};
+	put(root_tree_, root_key(kTreeSpace), K(raw(blank)));
+	for (const auto& [id, t] : closing_.trees) {
+		put(root_tree_, root_key(id), K(raw(blank)));
+		if (id >= kTreeFirstIndex) {
+			const IndexInfo info{.type = t.type, .zero = 0};
+			put(root_tree_, index_info_key(id), K(raw(info) + t.name));
+		}
+	}
+	ok = ok && space_commit();
+	if (ok) {
+		// The values, in place: the leaves are this transaction's own by now.
+		const auto set = [&](const Tree& t) {
+			Root r{};
+			r.pointer = t.root ? t.root->disk : t.ptr;
+			r.items = t.items;
+			r.state = t.state;
+			r.cursor = t.cursor;
+			const std::string* item = get(root_tree_, root_key(t.id));
+			*const_cast<std::string*>(item) = raw(r);
+		};
+		set(space_tree_);
+		for (const auto& [id, t] : closing_.trees) {
+			set(t);
+		}
+		ok = write_tree(root_tree_, keep_, nullptr);
+	}
+	owner_ = open_;
+	dead_ = &open_dead_;
+	freed_ = &open_freed_;
+	changed_any_ = changed; // what the commit itself did to Root and Space is no change
+	return ok;
+}
+
+Superblock Engine::next_super(u64 txn, u16 flags) const
+{
+	Superblock sb = vol_.sb;
+	sb.txn = txn;
+	sb.time = clock_.now();
+	sb.flags = u16((u32{sb.flags} & u32{kSuperSystem}) | flags);
+	if (!super_only_) {
+		sb.root = root_tree_.root ? root_tree_.root->disk : root_tree_.ptr;
+		sb.free = tree_free_.blocks();
+		sb.nodes = closing_.nodes;
+		sb.spare = {};
+	}
+	return sb;
+}
+
+void Engine::send_super(u16 flags)
+{
+	pending_super_ = next_super(closing_.number, flags);
+#if defined(KAOS_KFS_FLAW_SAME_PAIR)
+	const unsigned pair = 0; // the control: the only good superblock is overwritten
+#else
+	const unsigned pair = pair_of(pending_super_.txn);
+#endif
+	const u64 bytes = vol_.sb.blocks << vol_.sb.block_shift;
+	for (const unsigned slot : {pair, pair + 2}) {
+		Superblock sb = pending_super_;
+		sb.slot = u8(slot);
+		super_sum(sb, sb.sum);
+		Io io{.kind = Io::Super,
+		      .buffer = std::vector<u8>(kSuperSize),
+		      .ptr = {},
+		      .tree = 0,
+		      .at = slot,
+		      .low = {},
+		      .high = {},
+		      .copy = 0};
+		std::memcpy(io.buffer.data(), &sb, sizeof sb);
+#if defined(KAOS_KFS_FLAW_NO_FUA)
+		send(BlockRequest::Write, slot_place(bytes, slot) / kBlock, 1, std::move(io), false);
+#else
+		send(BlockRequest::Write, slot_place(bytes, slot) / kBlock, 1, std::move(io), disk_.fua);
+#endif
+	}
+	supers_open_ = 2;
+	supers_ok_ = 0;
+}
+
+void Engine::made_durable()
+{
+	const u64 txn = closing_.number;
+	vol_.sb = pending_super_;
+	durable_ = txn;
+	// What the transaction before this one freed may be used now: the commit of grace.
+	while (!grace_.empty() && grace_.front().first < txn) {
+#if !defined(KAOS_KFS_FLAW_FREE_EARLY)
+		for (const Run& r : grace_.front().second) {
+			usable_.add(r);
+		}
+#endif
+		grace_.pop_front();
+	}
+	grace_.emplace_back(txn, std::move(closing_.freed));
+	pages_.durable(txn);
+	events_.durable(txn);
+	if (!closing_.changed.empty()) {
+		events_.changed(txn, closing_.changed);
+	}
+	closing_ = Closing{};
+	super_only_ = false;
+	phase_ = Phase::Idle;
+}
+
+Step Engine::commit_step()
+{
+	const Step wait{Step::Miss, Error::None};
+	for (;;) {
+		switch (phase_) {
+		case Phase::Idle:
+			if (read_only_ || !want_commit_) {
+				want_commit_ = false;
+				return {};
+			}
+			want_commit_ = false;
+			if (super_only_) {
+				closing_ = Closing{};
+				closing_.number = open_++;
+				owner_ = open_;
+				send_super(super_flags_);
+				phase_ = Phase::Super;
+				break;
+			}
+			if (!anything_changed()) {
+				return {};
+			}
+			phase_ = Phase::Flushing;
+			break;
+		case Phase::Flushing: {
+#if defined(KAOS_KFS_FLAW_SIZE_FIRST)
+			// The control: every other transaction closes with the sizes and without the data.
+			if (open_ % 2 == 0) {
+#endif
+				const Step s = flush_pages();
+				if (!s.done()) {
+					return s;
+				}
+#if defined(KAOS_KFS_FLAW_SIZE_FIRST)
+			}
+#endif
+			close();
+			if (!write_all()) {
+				give_up("no room for the commit's own nodes");
+				return Step::fail(Error::Full);
+			}
+			phase_ = Phase::Writes;
+#if defined(KAOS_KFS_FLAW_FLUSH_EARLY)
+			flush_done_ = false;
+			send(BlockRequest::Flush, 0, 0,
+			     Io{.kind = Io::Flush,
+			        .buffer = {},
+			        .ptr = {},
+			        .tree = 0,
+			        .at = 0,
+			        .low = {},
+			        .high = {},
+			        .copy = 0});
+#endif
+			break;
+		}
+		case Phase::Writes:
+			if (writes_open_ != 0) {
+				return wait;
+			}
+			if (write_failed_) {
+				give_up("a write failed");
+				return Step::fail(Error::Io);
+			}
+#if defined(KAOS_KFS_FLAW_NO_FLUSH)
+			send_super(0);
+			phase_ = Phase::Super;
+#elif defined(KAOS_KFS_FLAW_FLUSH_EARLY)
+			phase_ = Phase::Flush;
+#else
+			if (disk_.cache) {
+				flush_done_ = false;
+				send(BlockRequest::Flush, 0, 0,
+				     Io{.kind = Io::Flush,
+				        .buffer = {},
+				        .ptr = {},
+				        .tree = 0,
+				        .at = 0,
+				        .low = {},
+				        .high = {},
+				        .copy = 0});
+				phase_ = Phase::Flush;
+			} else {
+				send_super(0);
+				phase_ = Phase::Super;
+			}
+#endif
+			break;
+		case Phase::Flush:
+			if (!flush_done_) {
+				return wait;
+			}
+#if defined(KAOS_KFS_FLAW_FLUSH_RETRY)
+			if (write_failed_) { // the control: the second FLUSH is believed
+				write_failed_ = false;
+				flush_done_ = false;
+				send(BlockRequest::Flush, 0, 0,
+				     Io{.kind = Io::Flush,
+				        .buffer = {},
+				        .ptr = {},
+				        .tree = 0,
+				        .at = 0,
+				        .low = {},
+				        .high = {},
+				        .copy = 0});
+				return wait;
+			}
+#endif
+			if (write_failed_) {
+				// No second attempt: many disks throw away what they could not write.
+				give_up("a flush failed");
+				return Step::fail(Error::Io);
+			}
+			send_super(0);
+			phase_ = Phase::Super;
+			break;
+		case Phase::Super:
+#if defined(KAOS_KFS_FLAW_SYNC_EARLY)
+			if (supers_open_ != 0 && !told_early_ && !super_only_ && durable_ >= 2) {
+				told_early_ =
+				    true; // the control: the caller hears "done" with the superblock on its way
+				return {};
+			}
+			told_early_ = supers_open_ != 0;
+#endif
+			if (supers_open_ != 0) {
+				return wait;
+			}
+			if (supers_ok_ == 0) {
+				give_up("the superblock could not be written");
+				return Step::fail(Error::Io);
+			}
+			if (supers_ok_ == 1) {
+				events_.log("kfs: one slot of the superblock could not be written");
+			}
+			if (disk_.cache && !disk_.fua) {
+				flush_done_ = false;
+				send(BlockRequest::Flush, 0, 0,
+				     Io{.kind = Io::Flush,
+				        .buffer = {},
+				        .ptr = {},
+				        .tree = 0,
+				        .at = 0,
+				        .low = {},
+				        .high = {},
+				        .copy = 0});
+				phase_ = Phase::SuperFlush;
+				break;
+			}
+			made_durable();
+			break;
+		case Phase::SuperFlush:
+			if (!flush_done_) {
+				return wait;
+			}
+			if (write_failed_) {
+				give_up("a flush failed");
+				return Step::fail(Error::Io);
+			}
+			made_durable();
+			break;
+		case Phase::Writing:
+			phase_ = Phase::Writes;
+			break;
+		}
+	}
+}
+
+} // namespace kaos::kfs

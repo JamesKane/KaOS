@@ -218,7 +218,7 @@ ticked.
 | [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
 | [x] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05, LLD-05.1 to 05.3 |
 | [x] | P2.drivers | Console, virtio block, net and rng drivers, `goldfish_rtc` | L | P2.devices, P2.toolchain | HLD-05, LLD-05.4 to 05.6 |
-| [ ] | P2.kfscore | `lib/kfs`, `lib/unicode`, `mkfs.kfs`, `kfs_check`, `blocksim` with the crash tests and the commit model: all on the host | XL | P2.llds.storage | LLD-06.3, LLD-06.4, LLD-12.5 |
+| [x] | P2.kfscore | `lib/kfs`, `lib/unicode`, `mkfs.kfs`, `kfs_check`, `blocksim` with the crash tests and the commit model: all on the host | XL | P2.llds.storage | LLD-06.3, LLD-06.4, LLD-12.5 |
 | [ ] | P2.fsproto | `libs/fs`, `libs/fsserver`, the vfs with partitions, `/dev`, the boot image's volume, restart of a server | L | P2.llds.storage, P2.drivers, P2.init, P2.toolchain | LLD-06.2, LLD-06.7 |
 | [ ] | P2.kfsserver | The KFS server: rings, the page cache, the pager; the root volume on QEMU | L | P2.kfscore, P2.fsproto, P2.memops | LLD-06.8, LLD-06.4 |
 | [ ] | P2.query | Indexes, queries, live queries, notices | M | P2.kfsserver | LLD-06.5, LLD-06.6 |
@@ -474,3 +474,6 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-169 | open | P2.llds.storage | The registrar's side: exports for namespaces, `BY_ID` for the directory of a ref, `DESCRIBE` before a launch (LLD-06.2 §4.6); its guess at a type for the copy check (LLD-06.9 §4.1) | P2.registrar |
 | D-170 | open | P2.llds.storage | libroot over `libs/fs`: `mmap` over several segments, a server's restart, writes that were lost (LLD-06.2 §4.12, LLD-06.8 §4.1) | P2.libroot |
 | D-171 | open | P2.llds.storage | `init` hands the pressure `Signal` to the vfs, and the vfs to its servers (LLD-06.8 §4.6): the kernel's side is P2.budgets | P2.budgets |
+| D-172 | open | P2.kfscore | The engine's scrub with `kfs.scrub`; a failed write tried at another place and a bad first copy written again (LLD-06.4 §4.9, §4.11); `kfs.driver-death` and `kfs.stall` | P2.kfsserver |
+| D-173 | open | P2.kfscore | The engine's limits: groups in the allocation policy, truncation and burying in steps of `kFreeStep`, attributes above 64 KiB, `PREALLOCATE` (LLD-06.4 §5.1) | P2.storage |
+| D-174 | open | P2.kfscore | The crash harness: all sequences of three operations at night, `sim.oracle`, `sim.replay`, and the whole system in QEMU with a cut (LLD-12.5 §4.3, §4.6, §5.1) | P2.kfsserver |
