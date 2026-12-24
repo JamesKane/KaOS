@@ -9,10 +9,15 @@
 
 #include <atomic>
 #include <kaos/abi/ipc.h>
+#include <kaos/bootfs/bootfs.hpp>
+#include <kaos/deviceclient/disk.hpp>
+#include <kaos/fs/namespace.hpp>
 #include <kaos/fs/session.hpp>
 #include <kaos/fsserver/service.hpp>
 #include <kaos/service/protocol.h>
+#include <map>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -495,11 +500,322 @@ void restart()
 	}
 }
 
+// ---- The vfs (LLD-06.2 §4.10, LLD-06.7) ----
+
+// A team has one namespace: its session with a volume is one, and so are its fid numbers.
+fs::Namespace& the_namespace()
+{
+	static fs::Namespace ns(self().startup.slot(KAOS_SLOT_VFS));
+	static bool loaded;
+	if (!loaded) {
+		const fs::status_t r = ns.load(service::me());
+		NEED(r == 0, uint64_t(uint32_t(r)));
+		loaded = true;
+	}
+	return ns;
+}
+
+struct Space {
+	fs::Namespace& ns = the_namespace();
+	Caller me = service::me();
+
+	fs::Fid open(std::string_view path, uint32_t rights = KAOS_FS_READ, uint32_t flags = 0,
+	             kaos_node_info* info = nullptr)
+	{
+		fs::Fid f;
+		last = ns.open(me, path, flags, rights, 0644, f, info);
+		return f;
+	}
+	std::vector<std::pair<std::string, uint8_t>> list(fs::Fid dir)
+	{
+		std::vector<std::pair<std::string, uint8_t>> names;
+		std::vector<std::byte> piece(4096);
+		Session& s = *ns.session(me, dir.volume);
+		for (uint64_t cookie = 0;;) {
+			size_t done = 0;
+			uint64_t next = 0;
+			NEED(s.read_dir(me, dir.number, cookie, piece, done, next) == 0, cookie);
+			for (size_t p = 0; p < done;) {
+				kaos_fs_dirent e{};
+				std::memcpy(&e, piece.data() + p, sizeof e);
+				std::string name(reinterpret_cast<const char*>(piece.data()) + p + sizeof e,
+				                 e.name_length);
+				if (name != "." && name != "..") {
+					names.emplace_back(std::move(name), e.type);
+				}
+				p += e.size;
+			}
+			if (next == 0 || done == 0) {
+				return names;
+			}
+			cookie = next;
+		}
+	}
+	std::string read(fs::Fid f) { return read_all(*ns.session(me, f.volume), f.number); }
+	void close(fs::Fid f) { NEED(ns.close(me, f) == 0, f.number); }
+	// Every file beneath `path`, with its bytes.
+	void tree(const std::string& path, std::map<std::string, std::string>& files, uint32_t& dirs,
+	          bool bytes = true)
+	{
+		const fs::Fid d = open(path);
+		if (!d && !bytes) {
+			return; // a device's directory went between the listing and this
+		}
+		NEED(d, last);
+		std::set<std::string> once;
+		for (const auto& [name, type] : list(d)) {
+			NEED(once.insert(name).second, 0); // told twice
+			std::string child = path;
+			child.append("/").append(name);
+			if (type == KAOS_MODE_DIR >> 12) {
+				dirs++;
+				tree(child, files, dirs, bytes);
+			} else {
+				const fs::Fid f = open(child);
+				if (!f && !bytes) {
+					continue;
+				}
+				NEED(f, last);
+				files[child] = bytes ? read(f) : std::string();
+				close(f);
+			}
+		}
+		close(d);
+	}
+	fs::status_t last = 0;
+};
+
+kaos_sysret vfs(uint64_t tag, uint32_t n, uint32_t caps = 0)
+{
+	return call(self().startup.slot(KAOS_SLOT_VFS), tag, n, caps);
+}
+
+// `bootfs.volume`: the image that this was started from, by the protocol; and the mounts.
+void vfs_files()
+{
+	Space s;
+	// The image itself, to compare with: the test granted it.
+	const kaos_handle_t memory = self().named("bootfs");
+	kaos_cap_info i{};
+	NEED(kcall(KAOS_SYS_CAP_INFO, memory, reinterpret_cast<uint64_t>(&i)).status == KAOS_OK, 0);
+	const uint64_t at = kcall(KAOS_SYS_VM_MAP, self().startup.slot(KAOS_SLOT_DOMAIN), memory, 0,
+	                          i.aux0, 0, KAOS_PROT_READ)
+	                        .r1;
+	bootfs::Bootfs image;
+	NEED(at != 0 && bootfs::Bootfs::open({reinterpret_cast<const uint8_t*>(at), i.aux0 * 4096},
+	                                     image) == bootfs::BootfsError::Ok,
+	     at);
+
+	// `/` holds what is mounted.
+	const fs::Fid root = s.open("/");
+	NEED(root, s.last);
+	std::set<std::string> top;
+	for (const auto& [name, type] : s.list(root)) {
+		NEED(type == KAOS_MODE_DIR >> 12, type);
+		top.insert(name);
+	}
+	NEED((top == std::set<std::string>{"dev", "system"}), top.size());
+
+	// Every file of the image beneath `system`, and nothing else.
+	std::map<std::string, std::string> files;
+	uint32_t dirs = 0;
+	s.tree("/system", files, dirs);
+	uint32_t in_image = 0;
+	for (uint32_t n = 0; n < image.count(); n++) {
+		const std::string name(image.name(n).data(), image.name(n).size());
+		if (name.rfind("system/", 0) != 0) {
+			continue;
+		}
+		in_image++;
+		const auto found = files.find("/" + name);
+		NEED(found != files.end(), n);
+		const bootfs::Bytes data = image.data(n);
+		NEED(found->second.size() == data.size() &&
+		         std::memcmp(found->second.data(), data.data(), data.size()) == 0,
+		     n);
+		// Its node, and its attributes.
+		kaos_node_info info{};
+		const fs::Fid f = s.open("/" + name, uint32_t{KAOS_FS_READ} | KAOS_FS_READ_ATTR, 0, &info);
+		NEED(f && info.size == data.size() && info.volume == KAOS_VOLUME_BOOTFS, info.volume);
+		const bool runs = (info.mode & 0111) != 0;
+		NEED(runs == ((image.entry(n).flags & KAOS_BOOTFS_EXEC) != 0), info.mode);
+		Session& session = *s.ns.session(s.me, f.volume);
+		for (uint32_t a = 0; a < image.attr_count(n); a++) {
+			const bootfs::AttrView want = image.attr_at(n, a);
+			std::vector<std::byte> value(want.value.size() + 1);
+			size_t done = 0;
+			uint32_t type = 0;
+			uint64_t size = 0;
+			NEED(session.attr_read(s.me, f.number, {want.name.data(), want.name.size()}, 0, value,
+			                       done, type, size) == 0,
+			     a);
+			NEED(type == want.type && done == want.value.size() &&
+			         std::memcmp(value.data(), want.value.data(), done) == 0,
+			     a);
+		}
+		s.close(f);
+	}
+	NEED(files.size() == in_image && in_image >= 3 && dirs >= 2, files.size());
+
+	// Up and down across the mounts.
+	kaos_node_info a{}, b{};
+	fs::Fid f = s.open("/system/..", KAOS_FS_READ, 0, &a);
+	NEED(f && a.volume == KAOS_VOLUME_ROOT, s.last);
+	s.close(f);
+	f = s.open("/..", KAOS_FS_READ, 0, &b); // above the root is the root
+	NEED(f && b.ino == a.ino && b.volume == a.volume, s.last);
+	s.close(f);
+	f = s.open("/dev/../system/boot/../../system/boot/services", KAOS_FS_READ, 0, &a);
+	NEED(f && a.volume == KAOS_VOLUME_BOOTFS && a.size != 0, s.last);
+	NEED(s.read(f) == files["/system/boot/services"], 0);
+	s.close(f);
+	f = s.open("/system", KAOS_FS_READ, 0, &a); // a mounted directory is what is mounted
+	NEED(f && a.volume == KAOS_VOLUME_BOOTFS, a.volume);
+	s.close(f);
+	NEED(!s.open("/system/nothing") && s.last != 0, s.last);
+	NEED(!s.open("/nothing/at/all"), 0);
+	NEED(!s.open("/system/new", kAll, KAOS_FS_WALK_CREATE), 0);
+	NEED(!s.open("/new", kAll, KAOS_FS_WALK_CREATE | KAOS_FS_WALK_MAKE_DIR), 0);
+
+	// The volumes.
+	std::vector<std::string> names;
+	for (uint64_t cursor = 0;;) {
+		words()[0] = cursor;
+		const kaos_sysret r = vfs(KAOS_VFS_VOLUMES, 1);
+		NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_DONE, r.r1);
+		kaos_fs_info info{};
+		std::memcpy(&info, &words()[3], sizeof info);
+		NEED(info.volume == words()[1] && info.volume == names.size() + 1, info.volume);
+		names.emplace_back(info.volume_name);
+		cursor = words()[0];
+		if (cursor == 0) {
+			break;
+		}
+	}
+	NEED((names == std::vector<std::string>{"root", "dev", "bootfs"}), names.size());
+
+	// A team that this one starts gets no more than it is given, and never more than this has.
+	words()[0] = 0;
+	words()[1] = 77;
+	kaos_sysret r = vfs(KAOS_VFS_SESSION, 2);
+	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_DONE && kaos_meta_recv_caps(r.r2) == 1, r.r1);
+	kaos_handle_t child = words()[0];
+	const auto as_child = [&](uint64_t tag, uint64_t word0, uint64_t word1 = 0, uint32_t n = 1) {
+		words()[0] = word0;
+		words()[1] = word1;
+		const kaos_sysret c = call(child, tag, n);
+		NEED(c.status == KAOS_OK, c.status);
+		for (uint32_t h = 0; h < kaos_meta_recv_caps(c.r2); h++) {
+			kaos_handle_t got = words()[kaos_meta_words(c.r2) - kaos_meta_recv_caps(c.r2) + h];
+			service::close(got);
+		}
+		return c.r1;
+	};
+	NEED(as_child(KAOS_VFS_PROBE, 0, 0, 0) == KAOS_FS_DONE, 0);
+	NEED(as_child(KAOS_VFS_NAMESPACE, 0) == KAOS_FS_NOT_ALLOWED, 0);
+	NEED(as_child(KAOS_VFS_CONNECT, KAOS_VOLUME_DEV) == KAOS_FS_NOT_ALLOWED, 0);
+	NEED(as_child(KAOS_VFS_CONNECT, KAOS_VOLUME_BOOTFS) == KAOS_FS_DONE, 0);
+	NEED(as_child(KAOS_VFS_CONNECT, 9) == KAOS_FS_NOT_FOUND, 0);
+	NEED(as_child(KAOS_VFS_UP, KAOS_VOLUME_BOOTFS) == KAOS_FS_NOT_ALLOWED, 0);
+	NEED(as_child(KAOS_VFS_SESSION, KAOS_VFS_SYSTEM, 78, 2) == KAOS_FS_NOT_ALLOWED, 0);
+	NEED(as_child(KAOS_VFS_MOUNT, 0) == KAOS_FS_NOT_ALLOWED, 0);
+	service::close(child);
+
+	// CROSS wants the covered directory itself: another one's export opens nothing.
+	f = s.open("/", uint32_t{KAOS_FS_READ} | KAOS_FS_EXPORT);
+	NEED(f, s.last);
+	kaos_handle_t wrong = 0;
+	NEED(s.ns.session(s.me, f.volume)->export_node(s.me, f.number, KAOS_FS_READ, wrong) == 0, 0);
+	for (const uint64_t mount : {1, 2, 3}) {
+		words()[0] = mount;
+		words()[1] =
+		    kcall(KAOS_SYS_CAP_COPY, wrong, uint32_t{KAOS_RIGHT_CALL} | KAOS_RIGHT_GRANT).r1;
+		r = vfs(KAOS_VFS_CROSS, 2, 1);
+		NEED(r.status == KAOS_OK && r.r1 != KAOS_FS_DONE, r.r1);
+	}
+	service::close(wrong);
+	s.close(f);
+}
+
+// `vfs.dev`: a device is found by its name, and opened with what the fid may.
+// `known`: the disk is the host test's, where sector n holds n, n + 1, ...
+void vfs_disk(bool known)
+{
+	Space s;
+	std::map<std::string, std::string> files;
+	uint32_t dirs = 0;
+	std::string disk;
+	for (const uint64_t until = now() + 100 * kSecond; disk.empty(); pause_ms(50)) {
+		NEED(now() < until, files.size()); // its driver starts
+		files.clear();
+		s.tree("/dev", files, dirs, false); // a device has no bytes of its own
+		for (const auto& [path, bytes] : files) {
+			if (path.rfind("/dev/disk/", 0) == 0 && path.ends_with("/raw")) {
+				disk = path;
+			}
+		}
+	}
+	NEED(!known || disk == "/dev/disk/virtio_block/0/raw", disk.size());
+	kaos_node_info info{};
+	fs::Fid f = s.open(disk, KAOS_FS_READ, 0, &info);
+	NEED(f && (info.mode & KAOS_MODE_TYPE) == KAOS_MODE_DEVICE && info.volume == KAOS_VOLUME_DEV,
+	     info.mode);
+	uint32_t device_class = 0;
+	kaos_handle_t driver = 0;
+	// No more than the fid may: it was opened to read.
+	NEED(s.ns.device(s.me, f, uint32_t{KAOS_ACCESS_READ} | KAOS_ACCESS_WRITE, device_class,
+	                 driver) != 0 &&
+	         driver == 0,
+	     0);
+	NEED(s.ns.device(s.me, f, 0, device_class, driver) != 0, 0);
+	NEED(s.ns.device(s.me, f, KAOS_ACCESS_READ, device_class, driver) == 0 && driver != 0, 0);
+	NEED(device_class == KAOS_DEVICE_BLOCK, device_class);
+	{
+		// From here the block protocol goes on without the vfs: sector n holds n, n + 1, ...
+		devices::Disk d(driver);
+		kaos_block_info blocks{};
+		NEED(d.info(s.me, blocks) == KAOS_DEV_DONE && blocks.block_size == 512, 0);
+		NEED(d.open(s.me) == KAOS_DEV_DONE, 0);
+		NEED(d.submit({.tag = 5,
+		               .op = KAOS_BLOCK_READ,
+		               .flags = 0,
+		               .blocks = 1,
+		               .first = 3,
+		               .offset = 0,
+		               .reserved = {}}),
+		     0);
+		kaos_block_completion c{};
+		while (!d.next(c)) {
+			NEED(d.wait(now() + 100 * kSecond) == KAOS_DEV_DONE, 0);
+		}
+		NEED(c.status == KAOS_DEV_DONE, c.status);
+		NEED(!known || (d.pool()[0] == std::byte{3} && d.pool()[9] == std::byte{12}), 0);
+	}
+	s.close(f);
+	// A directory of /dev is no device, and neither is a file of another volume.
+	f = s.open("/dev/disk");
+	NEED(f && s.ns.device(s.me, f, KAOS_ACCESS_READ, device_class, driver) != 0, 0);
+	s.close(f);
+	f = s.open("/system/boot/services");
+	NEED(f && s.ns.device(s.me, f, KAOS_ACCESS_READ, device_class, driver) != 0, 0);
+	s.close(f);
+}
+
+void vfs_dev()
+{
+	vfs_disk(true);
+}
+void vfs_any_disk()
+{
+	vfs_disk(false);
+}
+
 } // namespace
 
 const Scenario kFileScenarios[] = {
-    {"files-serve", serve},     {"files-rings", rings}, {"files-rubbish", rubbish},
-    {"files-restart", restart}, {nullptr, nullptr},
+    {"files-serve", serve},     {"files-rings", rings},   {"files-rubbish", rubbish},
+    {"files-restart", restart}, {"vfs-files", vfs_files}, {"vfs-dev", vfs_dev},
+    {"vfs-disk", vfs_any_disk}, {nullptr, nullptr},
 };
 
 } // namespace scenario

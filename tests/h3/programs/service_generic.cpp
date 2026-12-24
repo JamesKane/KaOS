@@ -5,11 +5,16 @@
 // on the host, and of virtio_rng in QEMU.
 #include "service_devices.hpp"
 
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <kaos/abi/ipc.h>
 #include <kaos/abi/rights.h>
 #include <kaos/deviceclient/device.hpp>
 #include <kaos/devices/serial.h>
+#include <kaos/fs/namespace.hpp>
+#include <new>
 
 namespace scenario {
 
@@ -360,10 +365,31 @@ void device_region()
 // A node of each driver in the product's table, and the time that goldfish_rtc gives.
 void product()
 {
+	// Not a static one: its guard would need libc++abi, which most images do not carry.
+	void* const room = std::malloc(sizeof(fs::Namespace));
+	NEED(room != nullptr, 0);
+	fs::Namespace& ns = *new (room) fs::Namespace(self().startup.slot(KAOS_SLOT_VFS));
+	const Caller me = service::me();
+	const fs::status_t loaded = ns.load(me);
+	NEED(loaded == 0, uint64_t(uint32_t(loaded)));
 	for (const char* const name :
 	     {"disk/virtio_block/0/raw", "net/virtio_net/0", "random/virtio_rng/0", "ports/serial/0"}) {
 		Line() << name;
-		Device d(open(name, KAOS_ACCESS_READ));
+		// As a program does: the node in /dev, and DEVICE on its fid (LLD-06.2 §4.10).
+		char path[64] = "/dev/";
+		std::copy_n(name, std::strlen(name) + 1, path + 5);
+		kaos_handle_t driver = 0;
+		for (const uint64_t until = now() + 30 * kSecond; driver == 0; pause_ms(20)) {
+			fs::Fid f;
+			uint32_t device_class = 0;
+			fs::status_t r = ns.open(me, path, 0, KAOS_FS_READ, 0, f);
+			if (r == 0) {
+				r = ns.device(me, f, KAOS_ACCESS_READ, device_class, driver);
+				(void)ns.close(me, f);
+			}
+			NEED(r == 0 || now() < until, uint64_t(uint32_t(r)));
+		}
+		Device d(driver);
 		DeviceInfo i;
 		const uint32_t tag = d.info(service::me(), i);
 		NEED(tag == KAOS_DEV_DONE, tag);

@@ -71,6 +71,8 @@ class Core
 	// The last handle of a badge has closed.
 	void badge_gone(uint64_t value);
 
+	// What a fid of that session is, for a call of the program's own (the vfs's DEVICE).
+	bool peek(uint64_t badge, uint64_t fid, Ino& node, uint32_t& rights);
 	uint64_t unlocks() const { return unlocks_; }
 	uint32_t fids_of_others(uint64_t koid) const;
 	uint32_t sessions() const { return sessions_used_; }

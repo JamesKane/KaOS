@@ -136,3 +136,20 @@ if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
   kaos_fuzz(partition KAOS_PARTITION_FLAW_NO_BOUND "ERROR: AddressSanitizer|ERROR: libFuzzer: deadly signal|ERROR: libFuzzer: out-of-memory"
     SOURCES ${storage_tests}/partition_fuzz.cpp ${PART}/src/partition.cpp INCLUDES ${PART}/include)
 endif()
+
+# ---- The vfs's own volumes (LLD-06.2 §4.10, LLD-06.7) ----
+set(VFS ${S}/system/servers/vfs)
+kaos_add_ktest(bootfs_volume_test SOURCES ${storage_tests}/bootfs_volume_test.cpp ${VFS}/bootfs.cpp ${VFS}/tree.cpp
+  LIBS kaos_fstest kaos_bootfs_writer LABELS h1)
+kaos_h1_control(bootfs_volume_test dir-twice KAOS_BOOTFS_FLAW_DIR_TWICE bootfs_volume listing
+  "a name is told twice"
+  SOURCES ${storage_tests}/bootfs_volume_test.cpp ${VFS}/bootfs.cpp ${VFS}/tree.cpp ${KAOS_FSSERVER}
+  INCLUDES ${fs_includes} ${S}/tests/libs/fstest ${S}/system/kits/support/headers ${S}/lib/bootfs/writer
+  LIBS kaos_bootfs_writer)
+target_compile_options(bootfs_volume_test_flaw_dir-twice PRIVATE -Wno-missing-designated-field-initializers -Wno-four-char-constants)
+kaos_h1_control(bootfs_volume_test tree-place KAOS_VFS_FLAW_TREE_PLACE tree_volume listing
+  "a name is told twice"
+  SOURCES ${storage_tests}/bootfs_volume_test.cpp ${VFS}/bootfs.cpp ${VFS}/tree.cpp ${KAOS_FSSERVER}
+  INCLUDES ${fs_includes} ${S}/tests/libs/fstest ${S}/system/kits/support/headers ${S}/lib/bootfs/writer
+  LIBS kaos_bootfs_writer)
+target_compile_options(bootfs_volume_test_flaw_tree-place PRIVATE -Wno-missing-designated-field-initializers -Wno-four-char-constants)

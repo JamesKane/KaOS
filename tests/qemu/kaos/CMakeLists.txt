@@ -75,18 +75,25 @@ target_link_libraries(missing PRIVATE -Wl,--no-as-needed nothing)
 # The program of the host tests' service tables (LLD-12.2), which does what its arguments say.
 include(${KAOS_SRC}/system/servers/sources.cmake)
 set(P ${KAOS_SRC}/tests/h3/programs)
-add_executable(service ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.cpp
+set(service ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.cpp
   ${P}/service_servers.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp ${P}/service_generic.cpp
   ${P}/service_block.cpp ${L}/deviceclient/src/disk.cpp ${P}/service_net.cpp ${L}/deviceclient/src/network.cpp
   ${L}/deviceclient/src/deviceclient.cpp ${L}/deviceclient/src/device.cpp ${L}/launch/src/launch.cpp ${L}/imageload/src/client.cpp
   ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
   ${L}/debugclient/src/debugclient.cpp ${KAOS_SERVICE_SOURCES} ${KAOS_SRC}/lib/bootfs/src/boot.cpp
-  ${KAOS_SRC}/lib/bootfs/src/tables.cpp)
-target_include_directories(service PRIVATE ${KAOS_SERVICE_INCLUDES} ${L}/launch/include ${L}/deviceclient/include
-  ${KAOS_SRC}/kernel/include ${KAOS_SRC}/lib/bootfs/include ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/ring/include)
-target_compile_definitions(service PRIVATE KAOS_DIES=2)
-target_compile_options(service PRIVATE -fno-exceptions -fno-rtti)
-target_link_options(service PRIVATE -Wl,--gc-sections -Wl,--as-needed)
+  ${KAOS_SRC}/lib/bootfs/src/tables.cpp ${L}/fs/src/session.cpp ${L}/fs/src/namespace.cpp)
+# The file scenarios need libc++, which only the images of their own tests carry.
+add_executable(service-files ${service} ${P}/service_files.cpp ${L}/fsserver/src/core.cpp
+  ${L}/fsserver/src/walk.cpp ${L}/fsserver/src/service.cpp)
+add_executable(service ${service} ${P}/service_no_files.cpp)
+foreach(t service service-files)
+target_include_directories(${t} PRIVATE ${KAOS_SERVICE_INCLUDES} ${L}/launch/include ${L}/deviceclient/include
+  ${KAOS_SRC}/kernel/include ${KAOS_SRC}/lib/bootfs/include ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/ring/include
+  ${KAOS_SRC}/tests/libs/fstest ${KAOS_SRC}/system/kits/support/headers ${L}/fs/include ${L}/fsserver/include)
+target_compile_definitions(${t} PRIVATE KAOS_DIES=2)
+target_compile_options(${t} PRIVATE -fno-exceptions -fno-rtti)
+target_link_options(${t} PRIVATE -Wl,--gc-sections -Wl,--as-needed)
+endforeach()
 
 # A driver over libdriver, for QEMU's disk and random numbers; the control does not stop its device.
 include(${KAOS_SRC}/system/drivers/driver.cmake)

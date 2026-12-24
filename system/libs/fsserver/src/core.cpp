@@ -281,6 +281,21 @@ void Core::badge_gone(uint64_t value)
 	}
 }
 
+bool Core::peek(uint64_t badge, uint64_t number, Ino& node, uint32_t& rights)
+{
+	uint32_t session = 0;
+	if (session_of(badge, session) == nullptr) {
+		return false;
+	}
+	const Fid* f = fid(session, number);
+	if (f == nullptr || f->ino == kDead) {
+		return false;
+	}
+	node = f->ino;
+	rights = f->rights;
+	return true;
+}
+
 uint32_t Core::fids_of_others(uint64_t koid) const
 {
 	uint32_t n = 0;

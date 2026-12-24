@@ -7,9 +7,10 @@ set(L ${KAOS_SRC}/system/libs)
 set(KAOS_SERVICE_SOURCES ${L}/service/src/service.cpp ${KAOS_SRC}/system/runtime/startup/src/startup.cpp)
 set(KAOS_SERVICE_INCLUDES ${L}/crash/include ${L}/debugclient/include ${L}/devicegraph/include
   ${L}/devices/include ${L}/drivertable/include ${L}/launch/include ${L}/imageload/include
-  ${L}/logclient/include ${L}/service/include ${KAOS_SRC}/system/runtime/startup/include)
+  ${L}/logclient/include ${L}/service/include ${KAOS_SRC}/system/runtime/startup/include
+  ${L}/deviceclient/include ${L}/fs/include ${L}/fsserver/include ${KAOS_SRC}/lib/ring/include)
 set(M ${KAOS_SRC}/system/servers/device_manager)
-set(KAOS_SERVERS loader syslog_daemon debug_server device_manager)
+set(KAOS_SERVERS loader syslog_daemon debug_server device_manager vfs)
 set(KAOS_SERVER_device_manager ${M}/main.cpp ${M}/jobs.cpp ${M}/nodes.cpp
   ${L}/devicegraph/src/graph.cpp ${L}/drivertable/src/table.cpp ${L}/launch/src/launch.cpp
   ${L}/imageload/src/client.cpp ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
@@ -19,4 +20,8 @@ set(KAOS_SERVER_loader ${KAOS_SRC}/system/servers/loader/loader.cpp
 set(KAOS_SERVER_syslog_daemon ${KAOS_SRC}/system/servers/syslog_daemon/syslog_daemon.cpp)
 set(KAOS_SERVER_debug_server ${KAOS_SRC}/system/servers/debug_server/debug_server.cpp
   ${KAOS_SRC}/system/servers/debug_server/collect.cpp ${L}/crash/src/crash.cpp
+  ${L}/logclient/src/logclient.cpp)
+set(V ${KAOS_SRC}/system/servers/vfs)
+set(KAOS_SERVER_vfs ${V}/main.cpp ${V}/bootfs.cpp ${V}/tree.cpp ${L}/fsserver/src/core.cpp
+  ${L}/fsserver/src/walk.cpp ${L}/fsserver/src/service.cpp ${L}/deviceclient/src/deviceclient.cpp
   ${L}/logclient/src/logclient.cpp)

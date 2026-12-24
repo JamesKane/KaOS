@@ -84,6 +84,14 @@ class Session
 	status_t attr_list(const Caller& me, uint32_t fid, uint64_t cookie, uint64_t& next,
 	                   std::span<char> name, size_t& name_size, uint32_t& type, uint64_t& size);
 
+	// A call of a server's own (the vfs's DEVICE): the words are in me.words, before and after.
+	// `count` words came, and behind them `got` handles, which are the caller's to close.
+	status_t raw(const Caller& me, uint64_t tag, uint32_t words, uint32_t caps, uint32_t& count,
+	             uint32_t& got)
+	{
+		return call(me, tag, words, caps, count, got);
+	}
+
 	// By the ring. As many bytes as one request can carry are done at a time; `done` says how
 	// many it were.
 	status_t read(const Caller& me, uint32_t fid, uint64_t offset, std::span<std::byte> to,

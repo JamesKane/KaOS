@@ -13,9 +13,10 @@ extra     -netdev user,id=n0,restrict=on -device virtio-net-device,netdev=n0
 cmdline   kaos.test.only=init
 timeout   60
 expect    ^init: debug_server is ready after
-expect    ^application/x-vnd.kaos-test-vfs: scenario product: ok$
+expect    ^init: vfs is ready after
+expect    ^application/x-vnd.kaos-test-product: scenario product: ok$
 expect    ^init: the system turns off$
 forbid    ^PANIC
 forbid    FAIL
 forbid    did not stop in time
-control   wrong bootfs tests/qemu/manifests/system-wrong.manifest because FAIL line [0-9]+: now\(\) < until
+control   wrong bootfs tests/qemu/manifests/system-wrong.manifest because FAIL line [0-9]+: r == 0 \|\| now\(\) < until

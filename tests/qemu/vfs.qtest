@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `vfs.boot` (LLD-06.2 §8) and the target's part of `bootfs.volume` (LLD-06.7 §8): no volume of a
+# disk is mounted. `/system` is the boot image, read by the file protocol and compared with the
+# image file by file; `/dev` holds the disk's node, which opens the driver.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/vfs.manifest
+disk      64
+cmdline   kaos.test.only=init
+timeout   120
+expect    ^init: vfs is ready after
+expect    ^application/x-vnd.kaos-test-files: scenario vfs-files: ok$
+expect    ^application/x-vnd.kaos-test-files: scenario vfs-disk: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time

@@ -87,7 +87,7 @@ set(service SOURCES ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.c
     ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
     ${L}/debugclient/src/debugclient.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp ${P}/service_generic.cpp ${P}/service_block.cpp ${P}/service_net.cpp
     ${L}/deviceclient/src/deviceclient.cpp ${L}/deviceclient/src/device.cpp ${L}/deviceclient/src/disk.cpp ${L}/deviceclient/src/network.cpp ${KAOS_SERVICE_SOURCES}
-    ${P}/service_files.cpp ${L}/fs/src/session.cpp ${L}/fsserver/src/core.cpp ${L}/fsserver/src/walk.cpp ${L}/fsserver/src/service.cpp
+    ${P}/service_files.cpp ${L}/fs/src/session.cpp ${L}/fs/src/namespace.cpp ${L}/fsserver/src/core.cpp ${L}/fsserver/src/walk.cpp ${L}/fsserver/src/service.cpp
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${L}/deviceclient/include ${S}/lib/sync/include
     ${L}/fs/include ${L}/fsserver/include ${S}/tests/libs/fstest ${S}/system/kits/support/headers LIBS kaos_bootfs kaos_ring
   DEFINES KAOS_DIES=40)
@@ -101,12 +101,6 @@ kaos_add_h3(h3_init SOURCES ${S}/tests/h3/init_test.cpp
   PROGRAMS init ${KAOS_SERVERS} service service-undo debug_server-dies
   DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
 
-# ---- The file protocol between teams (LLD-06.2) ----
-kaos_add_h3(h3_files SOURCES ${S}/tests/h3/files_test.cpp PROGRAMS init service
-  DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
-kaos_host_server(service-slot-twice ${service} KAOS_FS_FLAW_SLOT_TWICE)
-add_dependencies(h3_files prog_service-slot-twice stub_runtime_loader)
-kaos_h3_control(h3_files slot-twice fs rubbish "FAIL |no end after|the server ended")
 
 # Its controls: a program built with a flaw takes the place of the right one.
 foreach(c IN ITEMS
@@ -240,6 +234,28 @@ foreach(c IN ITEMS
   endif()
   add_dependencies(h3_devices prog_${name}-${what})
   kaos_h3_control(h3_devices ${what} ${suite} ${case} "FAIL |no end after")
+endforeach()
+
+# ---- The file protocol between teams, and the vfs (LLD-06.2, LLD-06.7) ----
+kaos_add_h3(h3_files SOURCES ${S}/tests/h3/files_test.cpp ${L}/drivertable/src/table.cpp
+    ${L}/drivertable/src/parse.cpp
+  PROGRAMS init ${KAOS_SERVERS} service fake virtio_block
+  DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
+target_include_directories(h3_files PRIVATE ${L}/servicetable/include ${L}/devices/include ${L}/drivertable/include
+  ${S}/tests/host ${KAOS_SERVICE_INCLUDES})
+kaos_host_server(service-slot-twice ${service} KAOS_FS_FLAW_SLOT_TWICE)
+add_dependencies(h3_files prog_service-slot-twice stub_runtime_loader)
+kaos_h3_control(h3_files slot-twice fs rubbish "FAIL |no end after|the server ended")
+foreach(c IN ITEMS "dir-twice|KAOS_BOOTFS_FLAW_DIR_TWICE|files" "device-rights|KAOS_VFS_FLAW_DEVICE_RIGHTS|dev")
+  string(REPLACE "|" ";" c "${c}")
+  list(GET c 0 name)
+  list(GET c 1 define)
+  list(GET c 2 case)
+  kaos_host_server(vfs-${name} SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
+    INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
+    DEFINES ${define})
+  add_dependencies(h3_files prog_vfs-${name})
+  kaos_h3_control(h3_files ${name} vfs ${case} "FAIL |no end after")
 endforeach()
 
 # ---- libbe between teams (LLD-04.2): its sources over a small Kernel Kit ----

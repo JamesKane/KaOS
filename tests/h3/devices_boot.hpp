@@ -225,6 +225,7 @@ class DeviceBoot
 		o.devicetree = tree(devices);
 		const std::string table = "drivers-" + std::to_string(getpid());
 		write_table(devices, name, KAOS_HOST_STUBS "/" + table);
+		const std::vector<std::string> also = o.bootfs; // the test's own files
 		o.bootfs = {"file system/boot/drivers " + table + " config",
 		            "file system/test/" + name("fake") + " " + name("fake") + " exec",
 		            "file system/servers/" + name("device_manager") + " " + name("device_manager") +
@@ -245,6 +246,7 @@ class DeviceBoot
 		for (const FakeDevice& d : devices) {
 			board_.line_page = d.line ? d.page : board_.line_page;
 		}
+		o.bootfs.insert(o.bootfs.end(), also.begin(), also.end());
 		const std::string manager =
 		    "service device_manager\n\timage system/servers/" + name("device_manager") +
 		    "\n\tsignature application/x-vnd.kaos-device_manager\n\tpolicy critical\n"

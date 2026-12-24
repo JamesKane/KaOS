@@ -35,39 +35,46 @@ struct Walk {
 	bool created() const { return (word1 & 1) != 0; }
 };
 
-// A server: the volume, its state memory, and the library.
-struct Server {
-	MemVolume volume;
+// A server: the volume, its state memory, and the library. A volume that can be told to miss
+// (MemVolume) is told so here.
+template <class V> struct ServerOf {
+	V volume;
 	std::vector<uint8_t> state = std::vector<uint8_t>(fsserver::kStateBytes);
 	std::unique_ptr<Core> core;
 	uint64_t missed_after_change = 0;
 
-	Server() { start(); }
+	ServerOf() { start(); }
 	// A new server over the same volume and state: the old one has died.
 	void start()
 	{
-		volume.restart();
+		if constexpr (requires { volume.restart(); }) {
+			volume.restart();
+		}
 		core = std::make_unique<Core>(volume, state, 5);
 		core->adopt();
 	}
 	Answer ask(const fsserver::Request& r)
 	{
-		for (;;) {
-			if (volume.missing) {
-				volume.forget();
-			}
-			for (unsigned round = 0;; round++) {
-				const uint32_t before = volume.changes;
-				Answer a = core->call(r);
-				if (!a.miss) {
-					return a;
+		if constexpr (requires { volume.missing; }) {
+			for (;;) {
+				if (volume.missing) {
+					volume.forget();
 				}
-				missed_after_change += volume.changes != before ? 1 : 0;
-				if (round > 200) {
-					a.tag = KAOS_FS_IO_ERROR;
-					return a;
+				for (unsigned round = 0;; round++) {
+					const uint32_t before = volume.changes;
+					Answer a = core->call(r);
+					if (!a.miss) {
+						return a;
+					}
+					missed_after_change += volume.changes != before ? 1 : 0;
+					if (round > 200) {
+						a.tag = KAOS_FS_IO_ERROR;
+						return a;
+					}
 				}
 			}
+		} else {
+			return core->call(r); // it never misses
 		}
 	}
 	Answer master(uint64_t tag, std::initializer_list<uint64_t> words, uint64_t given = 0)
@@ -92,13 +99,15 @@ struct Server {
 		    .mint;
 	}
 };
+using Server = ServerOf<MemVolume>;
 
-class Client
+template <class S> class ClientOf
 {
   public:
-	Client(Server& server, uint64_t badge) : server_(server), badge_(badge) {}
+	using Server = S;
+	ClientOf(Server& server, uint64_t badge) : server_(server), badge_(badge) {}
 	// With the volume's root as fid 0.
-	Client(Server& server, uint32_t rights = kAll, uint32_t flags = 0)
+	explicit ClientOf(Server& server, uint32_t rights = kAll, uint32_t flags = 0)
 	    : root(server.root(rights)), server_(server), badge_(server.session(flags))
 	{
 		redeem(root, 0);
@@ -224,18 +233,22 @@ class Client
 	}
 	kaos_fs_completion ring(const kaos_fs_request& q)
 	{
-		for (;;) {
-			if (server_.volume.missing) {
-				server_.volume.forget();
-			}
+		if constexpr (requires { server_.volume.missing; }) {
 			for (;;) {
-				const uint32_t before = server_.volume.changes;
-				const fsserver::Done d = server_.core->ring(badge_, q, mine, theirs);
-				if (!d.miss) {
-					return d.completion;
+				if (server_.volume.missing) {
+					server_.volume.forget();
 				}
-				server_.missed_after_change += server_.volume.changes != before ? 1 : 0;
+				for (;;) {
+					const uint32_t before = server_.volume.changes;
+					const fsserver::Done d = server_.core->ring(badge_, q, mine, theirs);
+					if (!d.miss) {
+						return d.completion;
+					}
+					server_.missed_after_change += server_.volume.changes != before ? 1 : 0;
+				}
 			}
+		} else {
+			return server_.core->ring(badge_, q, mine, theirs).completion;
 		}
 	}
 	int32_t write(uint32_t fid, uint64_t offset, std::string_view data, uint32_t* count = nullptr)
@@ -263,26 +276,35 @@ class Client
 		return c.status;
 	}
 	// Every name of a directory, in the order told, with `room` bytes for each request.
-	int32_t list(uint32_t fid, std::vector<std::string>& names, uint32_t room = 4096)
+	// `f` for each name, after the piece that told it has come: it may change the directory.
+	template <class F> int32_t list_each(uint32_t fid, uint32_t room, F f)
 	{
-		names.clear();
 		for (uint64_t cookie = 0;;) {
 			const kaos_fs_completion c = ring(KAOS_FS_OP_READDIR, fid, cookie, room);
 			if (c.status != 0) {
 				return c.status;
 			}
+			std::vector<std::string> piece;
 			for (uint32_t at = 0; at < c.count;) {
 				kaos_fs_dirent e{};
 				std::memcpy(&e, theirs.data() + at, sizeof e);
-				names.emplace_back(reinterpret_cast<const char*>(theirs.data()) + at + sizeof e,
+				piece.emplace_back(reinterpret_cast<const char*>(theirs.data()) + at + sizeof e,
 				                   e.name_length);
 				at += e.size;
+			}
+			for (const std::string& n : piece) {
+				f(n);
 			}
 			if (c.value == 0) {
 				return 0;
 			}
 			cookie = c.value;
 		}
+	}
+	int32_t list(uint32_t fid, std::vector<std::string>& names, uint32_t room = 4096)
+	{
+		names.clear();
+		return list_each(fid, room, [&](const std::string& n) { names.push_back(n); });
 	}
 	int32_t sync(uint32_t fid) { return ring(KAOS_FS_OP_SYNC, fid, 0, 0).status; }
 
@@ -297,5 +319,6 @@ class Client
 	uint64_t badge_;
 	uint64_t tags_ = 0;
 };
+using Client = ClientOf<Server>;
 
 } // namespace kaos::test

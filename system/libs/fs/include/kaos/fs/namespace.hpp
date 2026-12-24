@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// From a path to a fid (LLD-06.2 §4.1, §4.5, §5.1): the team's mounts, its session with each
+// volume, and what crossing a mount has found. No libroot, no libbe, no heap. Any thread may use
+// it. libroot's descriptors and the Storage Kit both stand on the team's one Namespace.
+#pragma once
+
+#include <kaos/fs/session.hpp>
+
+namespace kaos::fs {
+
+inline constexpr uint32_t kVolumesMax = 16, kMountsMax = 16, kCrossedMax = 32, kHopsMax = 40;
+
+struct Fid {
+	uint32_t volume = 0, number = 0;
+	explicit operator bool() const { return volume != 0; }
+};
+
+class Namespace
+{
+  public:
+	explicit Namespace(kaos_handle_t vfs = 0) : vfs_(vfs) {} // slot 4: it stays the caller's
+	~Namespace() = default;
+	Namespace(const Namespace&) = delete;
+	Namespace& operator=(const Namespace&) = delete;
+	void set_vfs(kaos_handle_t vfs) { vfs_ = vfs; }
+
+	// A mount of the team's namespace (LLD-03.1 §3.4): `path` is absolute, without a `/` at its
+	// end but for the root. The export is the namespace's to close from here on.
+	status_t add_mount(std::string_view path, uint32_t volume, kaos_handle_t exported);
+	// A service's: what the vfs says its namespace is.
+	status_t load(const Caller& me);
+
+	// `path` is absolute. The fid is to be closed with close().
+	status_t open(const Caller& me, std::string_view path, uint32_t flags, uint32_t rights,
+	              uint32_t mode, Fid& out, kaos_node_info* info = nullptr);
+	status_t close(const Caller& me, Fid fid);
+	// Null: the vfs gives no session with it.
+	Session* session(const Caller& me, uint32_t volume);
+	// A fid of `/dev`: the driver's badge, the caller's to close (LLD-05.4 goes on from there).
+	status_t device(const Caller& me, Fid fid, uint32_t access, uint32_t& device_class,
+	                kaos_handle_t& driver);
+
+	// For a session's own calls with a number of this namespace's.
+	status_t take_number(const Caller& me, uint32_t volume, uint32_t& number);
+	void give_number(uint32_t volume, uint32_t number);
+
+  private:
+	struct Volume {
+		uint32_t id = 0;
+		Session session;
+		uint64_t used[KAOS_FS_FIDS_PER_SESSION / 64]{}; // fid numbers that are taken
+	};
+	struct Mount {
+		uint32_t path_size = 0, volume = 0;
+		kaos_handle_t exported = 0;
+		Fid root; // redeemed at its first use
+		char path[256]{};
+	};
+	struct Crossed { // a mount id of a volume's server, or 0 for what is above the volume
+		uint32_t from = 0, mount = 0;
+		Fid to;
+	};
+
+	Volume* volume(const Caller& me, uint32_t id);
+	bool take(Volume& v, uint32_t& number);
+	status_t vfs_call(const Caller& me, uint64_t tag, uint32_t words, uint32_t caps,
+	                  uint32_t& count, uint32_t& got) const;
+	status_t redeem(const Caller& me, kaos_handle_t exported, uint32_t to_volume, Fid& out);
+	status_t cross(const Caller& me, Fid covered, uint32_t mount, bool can_export,
+	               std::string_view again, Fid from, uint32_t links, Fid& out);
+	status_t above(const Caller& me, uint32_t of, Fid& out);
+	const Crossed* crossed(uint32_t from, uint32_t mount) const;
+
+	kaos_handle_t vfs_;
+	service::Lock lock_;
+	Volume volumes_[kVolumesMax];
+	Mount mounts_[kMountsMax];
+	Crossed crossed_[kCrossedMax];
+	uint32_t mount_count_ = 0, crossed_count_ = 0;
+};
+
+} // namespace kaos::fs

@@ -35,3 +35,10 @@ service debug_server
 	authority  fixed_high
 	endpoint   keep
 	faults     init
+service vfs
+	image      system/servers/vfs
+	signature  application/x-vnd.kaos-vfs
+	policy     critical
+	needs      syslog_daemon device_manager
+	grant      bootfs
+	faults     init
