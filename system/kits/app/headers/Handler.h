@@ -49,6 +49,15 @@ class B_PUBLIC BHandler : public BArchivable
 	virtual void SetFilterList(BList* filters);
 	BList* FilterList();
 
+	/*
+	 * Who handles the message, by its current specifier (LLD-04.5 §4.2): this one, or another of
+	 * the same looper after PopSpecifier(). Null: it was answered or passed on.
+	 */
+	virtual BHandler* ResolveSpecifier(BMessage* message, int32 index, BMessage* specifier,
+	                                   int32 form, const char* property);
+	/* Adds "suites" and "messages" (a BPropertyInfo), and asks its base class to do so too. */
+	virtual status_t GetSupportedSuites(BMessage* data);
+
 	bool LockLooper();
 	status_t LockLooperWithTimeout(bigtime_t timeout);
 	void UnlockLooper();

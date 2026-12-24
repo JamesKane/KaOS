@@ -235,6 +235,7 @@ Delivered& mark_arrival(BMessage& message, const GrantView& grant, Ref<Target> b
 	d.cookie = grant.cookie;
 	d.origin = Origin::grant;
 	d.is_reply = (flags & kIsReply) != 0;
+	d.by_script = (grant.flags & kScript) != 0;
 	d.dropped = (flags & kWasDropped) != 0;
 	d.counted = true;
 	d.bytes = size;

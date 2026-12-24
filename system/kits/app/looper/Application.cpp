@@ -146,10 +146,6 @@ void BApplication::AboutRequested()
 {
 }
 
-void BApplication::MessageReceived(BMessage* message)
-{
-	BLooper::MessageReceived(message);
-}
 void BApplication::DispatchMessage(BMessage* message, BHandler* handler)
 {
 	if (handler != this) {

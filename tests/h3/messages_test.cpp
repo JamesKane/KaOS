@@ -188,6 +188,10 @@ KTEST_CASE(conn, fuzz_receiver)
 		play(kt_, {{kFuzzReceiver, seed, true}, {kFuzzClient}});
 	}
 }
+KTEST_CASE(script, allowed)
+{
+	play(kt_, {{kScriptServer}, {kScriptClient}});
+}
 KTEST_CASE(grant, all)
 {
 	play(kt_, {{kGrantServer}, {kGrantClient}});

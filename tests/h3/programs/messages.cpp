@@ -1363,6 +1363,117 @@ void grant_client()
 	SAME(to.SendMessage(kEnd), B_OK);
 }
 
+// ---- script.allowed (LLD-04.5 §4.4)
+// --------------------------------------------------------------
+
+constexpr uint32 kYours = 'your', kMine = 'mine';
+
+template <class... How> BMessage script(uint32 what, How... how)
+{
+	BMessage m(what);
+	(how(m), ...);
+	return m;
+}
+// "InternalName of Handler `index`" is what it is asked.
+BMessage name_of(int32 index)
+{
+	return script(B_GET_PROPERTY, [=](BMessage& m) {
+		(void)m.AddSpecifier("InternalName");
+		(void)m.AddSpecifier("Handler", index);
+	});
+}
+BMessage property(const char* name)
+{
+	return script(B_GET_PROPERTY, [=](BMessage& m) { (void)m.AddSpecifier(name); });
+}
+bool answered(const BMessenger& to, BMessage message, BMessage& reply)
+{
+	SAME(to.SendMessage(&message, &reply), B_OK);
+	const bool ok = reply.what == B_REPLY;
+	if (!ok) {
+		SAME(reply.what, uint32{B_MESSAGE_NOT_UNDERSTOOD});
+		SAME(reply.GetInt32("error", 0), B_NOT_ALLOWED);
+	}
+	return ok;
+}
+
+class Scripted final : public BLooper
+{
+  public:
+	explicit Scripted(const char* name) : BLooper(name)
+	{
+		AddHandler(new BHandler("inner"));
+		(void)Run();
+	}
+	void MessageReceived(BMessage* message) override
+	{
+		if (message->what == kMine) { // the asker's own, that it got from itself by a script
+			BMessenger theirs;
+			SAME(message->FindMessenger("messenger", &theirs), B_OK);
+			BMessage reply;
+			const bool may = answered(theirs, property("InternalName"), reply);
+			if (may != message->GetBool("may", false)) {
+				failed(__FILE__, __LINE__, "a messenger lets more through than it was given", may);
+			}
+			(void)message->SendReply(kMine);
+		} else {
+			BLooper::MessageReceived(message);
+		}
+	}
+};
+
+void script_server()
+{
+	static Gate end; // the looper may still be in open() when this returns
+	auto* const scripted = new Scripted("scripted");
+	put(1, BMessenger(scripted));
+	put(2, BMessenger(scripted).ForScripting());
+	auto* const ends = new Server([](BMessage&) { end.open(); });
+	put(3, BMessenger(ends));
+	end.wait();
+}
+void script_client()
+{
+	const BMessenger plain = get(1);
+	const BMessenger may = get(2);
+	BMessage reply;
+	// By what everybody gets: nothing that is a script.
+	NEED(!answered(plain, name_of(1), reply));
+	NEED(!answered(plain, property("Handlers"), reply));
+	NEED(!answered(plain, script(B_GET_SUPPORTED_SUITES), reply));
+	NEED(!answered(plain, script(kYours, [](BMessage& m) { (void)m.AddSpecifier("Any"); }), reply));
+	// By the registrar's: all of it, and by what the answers give.
+	NEED(answered(may, name_of(1), reply));
+	NEED(std::strcmp(reply.GetString("result", ""), "inner") == 0);
+	NEED(answered(may, script(B_GET_SUPPORTED_SUITES), reply) && reply.HasString("suites", 1));
+	NEED(answered(may, property("Handlers"), reply));
+	const BMessage handlers = reply;
+	for (int32 i = 0; i < 2; i++) {
+		BMessenger one;
+		SAME(handlers.FindMessenger("result", i, &one), B_OK);
+		NEED(answered(one, property("InternalName"), reply));
+		NEED(std::strcmp(reply.GetString("result", ""), i == 0 ? "scripted" : "inner") == 0);
+		NEED(answered(one, property("Messenger"), reply));
+		BMessenger again;
+		SAME(reply.FindMessenger("result", &again), B_OK);
+		NEED(again == one && answered(again, property("InternalName"), reply));
+	}
+	// What this team's own scripts give out is for this team.
+	auto* const own = new Scripted("own");
+	for (const bool lets : {false, true}) {
+		NEED(answered(BMessenger(own), property("Messenger"), reply));
+		BMessenger got;
+		SAME(reply.FindMessenger("result", &got), B_OK);
+		NEED(got.IsTargetLocal());
+		BMessage mine(kMine);
+		(void)mine.AddMessenger("messenger", lets ? got.ForScripting() : got);
+		(void)mine.AddBool("may", lets);
+		SAME(plain.SendMessage(&mine, &reply), B_OK);
+		SAME(reply.what, kMine);
+	}
+	SAME(get(3).SendMessage(kEnd), B_OK);
+}
+
 // ---- conn.ask, after a death --------------------------------------------------------------------
 
 void death_server() // dies, or its looper quits, with questions in its hands
@@ -1507,6 +1618,12 @@ int team_main(const uint64* words)
 		break;
 	case kGrantClient:
 		grant_client();
+		break;
+	case kScriptServer:
+		script_server();
+		break;
+	case kScriptClient:
+		script_client();
 		break;
 	case kDeathServer:
 		death_server();

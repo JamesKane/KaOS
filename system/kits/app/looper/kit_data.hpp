@@ -76,6 +76,8 @@ struct LooperAccess {
 	static void drain(LooperData& d);
 	static bool sleep(LooperData& d, Deadline deadline);
 	static void dispatch(BLooper& looper, BMessage* message) KAOS_BE_DISPATCH;
+	// By its specifiers, or null: it was answered or passed on, and may be gone (LLD-04.5 §4.2).
+	static BHandler* resolved(BLooper& looper, BMessage* message, BHandler* target);
 	static BHandler* filtered(BLooper& looper, BMessage& message, BHandler* target);
 	static void ended(LooperCore& core);
 };
@@ -83,5 +85,9 @@ struct LooperAccess {
 // The caller has to have the looper's lock, if there is a looper.
 void must_be_locked(const BLooper* looper, const char* call);
 void delete_filters(BList*& filters);
+
+// Scripts (LLD-04.5). What every handler can be asked; false: it is something else.
+bool answer_script(BHandler& handler, BMessage& message);
+void refuse_script(BMessage& message, status_t error, const char* text);
 
 } // namespace BPrivate

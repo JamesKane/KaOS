@@ -478,6 +478,13 @@ int32 count_loopers()
 	each_looper([&](BLooper*, LooperCore&) { n++; });
 	return n;
 }
+std::vector<Ref<LooperCore>> all_loopers()
+{
+	std::vector<Ref<LooperCore>> all;
+	each_looper([&](BLooper*, LooperCore& core) { all.push_back(Ref<LooperCore>::share(&core)); });
+	std::ranges::sort(all, {}, [](const Ref<LooperCore>& core) { return core->serial; });
+	return all;
+}
 BLooper* looper_at(int32 index)
 {
 	std::vector<std::pair<uint64, BLooper*>> all;

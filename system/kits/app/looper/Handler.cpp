@@ -104,8 +104,14 @@ void BHandler::MessageReceived(BMessage* message)
 		}
 		return;
 	}
+	if (answer_script(*this, *message)) {
+		return;
+	}
 	if (fData->next != nullptr) {
 		fData->next->MessageReceived(message);
+	} else if (message->what != B_MESSAGE_NOT_UNDERSTOOD &&
+	           (message->WasDropped() || message->HasSpecifiers())) {
+		refuse_script(*message, B_BAD_SCRIPT_SYNTAX, "nobody here knows this command");
 	}
 }
 

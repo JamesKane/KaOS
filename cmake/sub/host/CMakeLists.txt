@@ -965,6 +965,31 @@ foreach(c IN ITEMS
     COMMAND $<TARGET_FILE:looper_test_flaw_${name}> --suite ${suite} --case ${case})
   set_tests_properties(looper_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
+kaos_add_ktest(script_test SOURCES ${S}/tests/host/kits/script_test.cpp ${KAOS_BE_SUPPORT_SOURCES}
+  LIBS looper_kit LABELS h1)
+foreach(c IN ITEMS
+    "every-index|KAOS_BE_FLAW_EVERY_INDEX=1|info|a command was compared on the way"
+    "copy-sent-on|KAOS_BE_FLAW_LOOPER=copy_sent_on|forward|the one who asked got no answer"
+    "no-limit|KAOS_BE_FLAW_LOOPER=no_limit|loop|a message goes back and forth without end")
+  string(REPLACE "|" ";" c "${c}")
+  list(POP_FRONT c name def case regex)
+  add_executable(script_test_flaw_${name} ${S}/tests/host/kits/script_test.cpp ${KAOS_BE_SUPPORT_SOURCES}
+    ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_LOOPER_SOURCES} ${S}/tests/host/kits/host_threads.cpp
+    $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_include_directories(script_test_flaw_${name} PRIVATE ${KAOS_KIT_HEADERS} ${S}/kernel/include)
+  target_compile_definitions(script_test_flaw_${name} PRIVATE KAOS_BE_COUNTS=1 KAOS_BE_DEBUG=1 ${def})
+  target_link_libraries(script_test_flaw_${name} PRIVATE kaos_ktest kaos_sync kaos_host_kernel_kit ${CMAKE_DL_LIBS})
+  add_test(NAME script_test.control-${name}
+    COMMAND $<TARGET_FILE:script_test_flaw_${name}> --suite script --case ${case})
+  set_tests_properties(script_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
+set(hey ${S}/system/tools/hey/parse.cpp ${S}/system/tools/hey/run.cpp ${KAOS_BE_SUPPORT_SOURCES})
+kaos_add_ktest(hey_test SOURCES ${S}/tests/host/kits/hey_test.cpp ${hey} LIBS looper_kit LABELS h1)
+add_executable(hey_test_flaw_of ${S}/tests/host/kits/hey_test.cpp ${hey} $<TARGET_OBJECTS:kaos_ktest_hosted>)
+target_compile_definitions(hey_test_flaw_of PRIVATE KAOS_HEY_FLAW_OF=1)
+target_link_libraries(hey_test_flaw_of PRIVATE kaos_ktest looper_kit)
+add_test(NAME hey_test.control-of COMMAND $<TARGET_FILE:hey_test_flaw_of> --suite hey --case parse)
+set_tests_properties(hey_test.control-of PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "Title.of.Window.0 became")
 add_test(NAME golden-messages COMMAND ${Python3_EXECUTABLE} ${S}/tests/host/kits/golden.py --check
   ${S}/tests/host/kits/golden.inc)
 set_tests_properties(golden-messages PROPERTIES LABELS h1)

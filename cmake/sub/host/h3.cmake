@@ -252,11 +252,15 @@ foreach(c IN ITEMS
     "any_bytes|conn|capacity|the queue has more than its capacity"
     "token_trusted|grant|all|the message chose its handler"
     "keys_allowed|grant|all|a command by a return address"
-    "badge_kept|grant|all|grants are left")
+    "badge_kept|grant|all|grants are left"
+    "script_always|script|allowed|lets more through than it was given")
   string(REPLACE "|" ";" c "${c}")
   list(POP_FRONT c name suite case)
   list(JOIN c "|" regex)
   set(define KAOS_BE_FLAW_TRANSPORT=${name})
+  if(name STREQUAL "script_always")
+    set(define KAOS_BE_FLAW_LOOPER=${name})
+  endif()
   if(name STREQUAL "any_bytes")
     set(define KAOS_BE_FLAW_ANY_BYTES)
   endif()
@@ -268,13 +272,25 @@ endforeach()
 # ---- What KaOS code may take from the host (§4.6) ----
 get_property(programs GLOBAL PROPERTY KAOS_HOST_PROGRAM_LIST)
 set(objects "")
+set(kit_objects "") # of programs with libbe, which has libroot under it on KaOS
 foreach(p IN LISTS programs)
-  list(APPEND objects $<TARGET_OBJECTS:${p}>)
+  if(p MATCHES "^prog_messages")
+    list(APPEND kit_objects $<TARGET_OBJECTS:${p}>)
+  else()
+    list(APPEND objects $<TARGET_OBJECTS:${p}>)
+  endif()
 endforeach()
 add_test(NAME check_host_symbols COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-host-symbols
-  --nm ${CMAKE_NM} --allow mallopt --allow strlcpy --allow dlsym ${objects} $<TARGET_OBJECTS:p1_host>
+  --nm ${CMAKE_NM} --allow mallopt ${objects} $<TARGET_OBJECTS:p1_host>
   $<TARGET_OBJECTS:kaos_bootfs> $<TARGET_OBJECTS:kaos_elf> $<TARGET_OBJECTS:kaos_fdt>
   COMMAND_EXPAND_LISTS)
+set(from_libroot "")
+foreach(f IN ITEMS mallopt strlcpy dlsym printf puts putchar vasprintf strtoul __isoc23_strtoul wmemchr __errno_location __dynamic_cast)
+  list(APPEND from_libroot --allow ${f})
+endforeach()
+add_test(NAME check_host_symbols.kits COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-host-symbols
+  --nm ${CMAKE_NM} ${from_libroot} ${kit_objects} COMMAND_EXPAND_LISTS)
+set_tests_properties(check_host_symbols.kits PROPERTIES LABELS h3)
 # Its control: a test's own object, which has threads and files.
 add_test(NAME check_host_symbols.control COMMAND ${Python3_EXECUTABLE}
   ${S}/tools/check/check-host-symbols --nm ${CMAKE_NM} $<TARGET_OBJECTS:h3_port> COMMAND_EXPAND_LISTS)

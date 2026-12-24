@@ -45,6 +45,9 @@ struct LooperFlaws {
 	bool no_way = false;        // the looper does not let others have its lock
 	bool debt_copied = false;   // a copy takes the debt
 	bool untagged = false;      // a runner does not know what is still queued
+	bool copy_sent_on = false;  // a script for another looper is copied
+	bool no_limit = false;      // two handlers may name each other for ever
+	bool script_always = false; // each messenger in an answer can be scripted
 };
 #ifdef KAOS_BE_FLAW_LOOPER
 inline constexpr LooperFlaws kLooperFlaws{.KAOS_BE_FLAW_LOOPER = true};
@@ -106,6 +109,7 @@ struct Delivered final : Delivery {
 	Origin origin = Origin::none;
 	bool is_reply = false;
 	bool was_waited_for = false; // so a second answer is one too many
+	bool by_script = false;      // by a grant that lets commands through
 	bool counted = false;        // against the queue's capacity
 	uint32 bytes = 0;            // so many of them
 	bool dropped = false;
@@ -239,6 +243,7 @@ struct LooperCore final : Counted {
 	status_t post(std::unique_ptr<BMessage> message);
 
 	const uint64 serial;
+	uint32 token = 0;                    // the looper's own, as a handler
 	std::atomic<uint32> connections = 0; // from other teams
 	std::atomic<uint32> next_bit = 0;    // for a bell that is made before the looper has its source
 	std::atomic<BLooper*> looper;        // null: gone. Changes under the lock.
@@ -263,6 +268,7 @@ Ref<LooperCore> core_of(const BLooper* looper); // null: there is no looper at t
 void enlist(LooperCore& core);
 void delist(BLooper* looper);
 int32 count_loopers();
+std::vector<Ref<LooperCore>> all_loopers(); // in the order in which they were made
 BLooper* looper_at(int32 index);
 BLooper* looper_of(thread_id thread);
 

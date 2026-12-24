@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026, The KaOS Authors
 #
-# msg.500 (HLD-04 §7): a looper with 500 connections; and the host's conn.ask and grant.* here.
+# msg.500 (HLD-04 §7): a looper with 500 connections; and the host's conn.ask, script.allowed and grant.* here.
 configs   virt-plic-1 virt-aia-8
 kernel    debug
 bootfs    tests/qemu/manifests/messages.manifest
 cmdline   kaos.test.only=init
 timeout   180
 expect    ^messages: all have ended$
-count     6 ^messages: \S+: selftest=ok$
+count     8 ^messages: \S+: selftest=ok$
 forbid    ^PANIC
 forbid    selftest=FAIL
 forbid    ^messages: FAIL

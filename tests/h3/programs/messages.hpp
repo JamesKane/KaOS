@@ -36,6 +36,8 @@ enum Part : std::uint64_t { // its first start word; the second is its argument
 	kGrantClient,
 	kDeathServer,
 	kDeathClient,
+	kScriptServer,
+	kScriptClient,
 };
 
 enum Call : std::uint64_t {

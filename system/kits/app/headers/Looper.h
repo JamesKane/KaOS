@@ -38,6 +38,9 @@ class B_PUBLIC BLooper : public BHandler
 
 	virtual void DispatchMessage(BMessage* message, BHandler* handler);
 	void MessageReceived(BMessage* message) override;
+	BHandler* ResolveSpecifier(BMessage* message, int32 index, BMessage* specifier, int32 form,
+	                           const char* property) override;
+	status_t GetSupportedSuites(BMessage* data) override;
 	BMessage* CurrentMessage() const;
 	BMessage* DetachCurrentMessage(); /* it is the caller's now */
 	BMessageQueue* MessageQueue() const;

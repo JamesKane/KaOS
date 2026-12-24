@@ -35,6 +35,9 @@ class B_PUBLIC BApplication : public BLooper
 	virtual void RefsReceived(BMessage* message);
 	virtual void AboutRequested();
 	void MessageReceived(BMessage* message) override;
+	BHandler* ResolveSpecifier(BMessage* message, int32 index, BMessage* specifier, int32 form,
+	                           const char* property) override;
+	status_t GetSupportedSuites(BMessage* data) override;
 	void DispatchMessage(BMessage* message, BHandler* handler) override;
 
 	int32 CountLoopers() const;

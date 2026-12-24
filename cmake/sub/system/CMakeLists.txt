@@ -19,6 +19,7 @@ enable_testing()
 add_subdirectory(${KAOS_SRC}/system/kits ${CMAKE_BINARY_DIR}/kits)
 add_subdirectory(${KAOS_SRC}/system/servers ${CMAKE_BINARY_DIR}/servers)
 add_subdirectory(${KAOS_SRC}/system/drivers ${CMAKE_BINARY_DIR}/drivers)
+add_subdirectory(${KAOS_SRC}/system/tools ${CMAKE_BINARY_DIR}/tools)
 add_subdirectory(${KAOS_SRC}/tests/qemu/kaos ${CMAKE_BINARY_DIR}/tests)
 
 # driver.order and driver.regs.static (LLD-05.2 §8).

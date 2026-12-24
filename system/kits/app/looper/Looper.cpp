@@ -133,6 +133,9 @@ void LooperAccess::dispatch(BLooper& looper, BMessage* message) KAOS_BE_DISPATCH
 		return;
 	}
 	if (handler != nullptr) {
+		handler = resolved(looper, message, handler);
+	}
+	if (handler != nullptr) {
 		handler = filtered(looper, *message, handler);
 	}
 	if (handler != nullptr) {
@@ -198,6 +201,7 @@ BLooper::BLooper(const char* name, int32 priority, int32 capacity)
     : BHandler(name), fLooper(new LooperData(this, name, priority, capacity))
 {
 	fLooper->handlers.push_back(this);
+	fLooper->core->token = token_of(*this);
 	HandlerAccess::set_looper(*this, this);
 	enlist(*fLooper->core);
 	(void)Lock(); // until Run()
@@ -211,6 +215,7 @@ BLooper::BLooper(BMessage* archive)
 		                     : archive->GetInt32("_port_cap", B_LOOPER_PORT_DEFAULT_CAPACITY)))
 {
 	fLooper->handlers.push_back(this);
+	fLooper->core->token = token_of(*this);
 	HandlerAccess::set_looper(*this, this);
 	enlist(*fLooper->core);
 	(void)Lock();
@@ -315,10 +320,6 @@ void BLooper::DispatchMessage(BMessage* message, BHandler* handler)
 	} else {
 		handler->MessageReceived(message);
 	}
-}
-void BLooper::MessageReceived(BMessage* message)
-{
-	BHandler::MessageReceived(message);
 }
 BMessage* BLooper::CurrentMessage() const
 {

@@ -239,6 +239,22 @@ class B_PUBLIC BMessage
 	                   bigtime_t send_timeout = B_INFINITE_TIMEOUT,
 	                   bigtime_t reply_timeout = B_INFINITE_TIMEOUT);
 
+	/*
+	 * What of the receiver it is about: "Title of Window 0" is added as Title, then Window 0. The
+	 * current one is the last at first. Only a delivered message has a current one, and what
+	 * `property` gets lies in `specifier`.
+	 */
+	status_t AddSpecifier(const BMessage* specifier);
+	status_t AddSpecifier(const char* property);
+	status_t AddSpecifier(const char* property, int32 index);
+	status_t AddSpecifier(const char* property, int32 index, int32 range);
+	status_t AddSpecifier(const char* property, const char* name);
+	status_t SetCurrentSpecifier(int32 index);
+	status_t GetCurrentSpecifier(int32* index, BMessage* specifier = nullptr, int32* form = nullptr,
+	                             const char** property = nullptr) const;
+	bool HasSpecifiers() const;
+	status_t PopSpecifier();
+
   private:
 	friend struct BPrivate::MessageAccess;
 

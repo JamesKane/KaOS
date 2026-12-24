@@ -133,6 +133,7 @@ std::unique_ptr<Delivery> Delivered::copy() const
 	to->cookie = cookie;
 	to->origin = origin;
 	to->is_reply = is_reply;
+	to->by_script = by_script;
 	to->was_waited_for = was_waited_for;
 	to->dropped = dropped;
 	to->back = back;

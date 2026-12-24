@@ -32,6 +32,36 @@ service ask-client
 	ready      3600
 	arg        ask-client
 	arg        1
+service script-broker
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-script-broker
+	policy     restart
+	endpoint   keep
+	faults     init
+	authority  log
+	arg        broker
+service script-server
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-script-server
+	policy     once
+	endpoint   none
+	needs      script-broker
+	faults     init
+	authority  log
+	ready      3600
+	arg        script-server
+	arg        0
+service script-client
+	image      system/test/messages
+	signature  application/x-vnd.kaos-test-script-client
+	policy     once
+	endpoint   none
+	needs      script-broker
+	faults     init
+	authority  log
+	ready      3600
+	arg        script-client
+	arg        0
 service grant-broker
 	image      system/test/messages
 	signature  application/x-vnd.kaos-test-grant-broker
@@ -97,7 +127,7 @@ service done
 	signature  application/x-vnd.kaos-test-done
 	policy     once
 	endpoint   none
-	needs      ask-server ask-client grant-server grant-client many-server many-client
+	needs      ask-server ask-client script-server script-client grant-server grant-client many-server many-client
 	faults     init
 	authority  log
 	ready      3600

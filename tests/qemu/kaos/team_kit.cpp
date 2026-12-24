@@ -44,10 +44,11 @@ int main(int argc, char** argv)
 	static constexpr struct {
 		const char* name;
 		Part part;
-	} kParts[] = {{"ask-server", kAskServer},     {"ask-client", kAskClient},
-	              {"grant-server", kGrantServer}, {"grant-client", kGrantClient},
-	              {"many-server", kManyServer},   {"many-client", kManyClient},
-	              {"order-server", kOrderServer}, {"order-client", kOrderClient}};
+	} kParts[] = {{"ask-server", kAskServer},       {"ask-client", kAskClient},
+	              {"script-server", kScriptServer}, {"script-client", kScriptClient},
+	              {"grant-server", kGrantServer},   {"grant-client", kGrantClient},
+	              {"many-server", kManyServer},     {"many-client", kManyClient},
+	              {"order-server", kOrderServer},   {"order-client", kOrderClient}};
 	for (const auto& p : kParts) {
 		if (argc == 3 && std::strcmp(argv[1], p.name) == 0) {
 			const uint64 words[] = {broker::badge(), p.part, std::strtoull(argv[2], nullptr, 10)};
