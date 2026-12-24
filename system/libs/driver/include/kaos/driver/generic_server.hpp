@@ -7,6 +7,7 @@
 // a GenericDevice's own functions.
 #pragma once
 
+#include <kaos/driver/arming.hpp>
 #include <kaos/driver/clients.hpp>
 #include <kaos/service/ask.hpp>
 #include <kaos/service/lock.hpp>
@@ -84,7 +85,7 @@ class GenericServer
   private:
 	struct Session {
 		kaos_handle_t bell[2]{};
-		bool armed[2]{};
+		uint32_t armed[2]{};
 		uint8_t index = 0, region = 0; // one more than its place
 	};
 	struct Region {
@@ -94,7 +95,7 @@ class GenericServer
 	void ring(uint32_t index, uint32_t which);
 	void ring_armed(uint32_t index, uint32_t which);
 	class Inside; // a call of a device's function, with the lock
-	Expected<uint32_t> armed(Session& s, uint32_t which, Expected<uint32_t> r);
+	template <class F> Expected<uint32_t> ask_device(Session& s, uint32_t which, F&& f);
 	void read(service::Ask& ask, const Client& c, Session& s, GenericDevice& d);
 	void write(service::Ask& ask, const Client& c, Session& s, GenericDevice& d);
 	void control(service::Ask& ask, const Client& c, Session& s, GenericDevice& d);

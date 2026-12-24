@@ -5,7 +5,9 @@
 // on the host, and of virtio_rng in QEMU.
 #include "service_devices.hpp"
 
+#include <iterator>
 #include <kaos/abi/ipc.h>
+#include <kaos/abi/rights.h>
 #include <kaos/deviceclient/device.hpp>
 #include <kaos/devices/serial.h>
 
@@ -239,6 +241,119 @@ void device_sized()
 	for (uint32_t k = 0; k < 512; k++) {
 		NEED(b[2048 + k] == pattern(k), k);
 	}
+}
+
+// Nothing that a client can say does harm: each call gets an answer of the protocol, and the driver
+// is the same one at the end.
+void device_fuzz()
+{
+	const char* const name = "input/pipe/0";
+	const Raw good{open(name, KAOS_ACCESS_ALL)};
+	const uint32_t start = driver("/soc/pipe@20000000").start_number;
+	kaos_handle_t to[4]{};
+	uint64_t x = 0x9E37'79B9'7F4A'7C15;
+	const auto next = [&x](uint64_t below) {
+		x ^= x << 13;
+		x ^= x >> 7;
+		x ^= x << 17;
+		return x % below;
+	};
+	const kaos_handle_t signal = kcall(KAOS_SYS_SIGNAL_CREATE).r1;
+	constexpr uint64_t kEdges[] = {0,
+	                               1,
+	                               2,
+	                               3,
+	                               7,
+	                               8,
+	                               215,
+	                               216,
+	                               217,
+	                               224,
+	                               225,
+	                               65535,
+	                               65536,
+	                               65537,
+	                               999,
+	                               13,
+	                               1 << 20,
+	                               ~uint64_t{0},
+	                               uint64_t{1} << 32,
+	                               uint64_t{1} << 63};
+	uint32_t done = 0;
+	for (uint32_t i = 0; i < 20'000; i++) {
+		kaos_handle_t& h = to[next(4)];
+		if (h == 0 || next(500) == 0) {
+			service::close(h);
+			h = open(name, static_cast<uint32_t>(1 + next(KAOS_ACCESS_ALL)));
+		}
+		const uint64_t tag = next(20) == 0 ? next(~uint64_t{0}) : next(10);
+		// Half of them are nearly right, so that they get past the first look.
+		auto count = static_cast<uint32_t>(next(33));
+		uint32_t caps = next(8) == 0 ? static_cast<uint32_t>(next(3)) : 0;
+		for (uint32_t k = 0; k < 32; k++) {
+			words()[k] = next(4) == 0 ? next(~uint64_t{0}) : kEdges[next(std::size(kEdges))];
+		}
+		if (next(2) == 0) {
+			words()[2] = tag == KAOS_DEV_CONTROL ? words()[2] : next(2);
+			const uint64_t inlined = words()[1] <= 224 ? (words()[1] + 7) / 8 : 0;
+			count = tag == KAOS_DEV_READ ? 3
+			        : tag == KAOS_DEV_WRITE
+			            ? static_cast<uint32_t>(3 + (words()[2] == 0 ? inlined : 0))
+			        : tag == KAOS_DEV_CONTROL
+			            ? static_cast<uint32_t>(2 + (words()[1] <= 216 ? inlined : 0))
+			        : tag == KAOS_DEV_BELLS ? 2
+			                                : 0;
+			caps = tag == KAOS_DEV_BELLS ? 2 : 0;
+		}
+		caps = caps < count ? caps : count;
+		for (uint32_t k = 0; k < caps; k++) { // a handle that is no ringer, too
+			const kaos_sysret c =
+			    kcall(KAOS_SYS_CAP_COPY, signal, uint32_t{KAOS_RIGHT_RAISE} | KAOS_RIGHT_GRANT);
+			NEED(c.status == KAOS_OK, c.status);
+			words()[count - caps + k] = c.r1;
+		}
+		const kaos_sysret r = call(h, tag, count, caps);
+		NEED(r.status == KAOS_OK && r.r1 <= KAOS_DEV_GONE, r.status * 1000 + r.r1);
+		done += r.r1 == KAOS_DEV_DONE ? 1 : 0;
+		const uint32_t got = kaos_meta_words(r.r2);
+		for (uint32_t k = got - kaos_meta_recv_caps(r.r2); k < got; k++) {
+			service::close(words()[k]);
+		}
+	}
+	NEED(done > 2'000, done);
+	NEED(driver("/soc/pipe@20000000").start_number == start, start);
+	NEED(good(KAOS_DEV_INFO, {}, 0) == KAOS_DEV_DONE, 0);
+}
+
+// One thread changes the region all the time, while the other has the driver read it.
+std::byte* g_region = nullptr;
+uint32_t g_stop = 0;
+void device_region()
+{
+	const Raw d{open("input/pipe/0", KAOS_ACCESS_ALL)};
+	NEED(d(KAOS_DEV_REGION, {}, 0) == KAOS_DEV_DONE && words()[0] == 65536, 0);
+	const uint64_t at = kcall(KAOS_SYS_VM_MAP, self().startup.slot(KAOS_SLOT_DOMAIN), words()[1], 0,
+	                          16, 0, uint32_t{KAOS_PROT_READ} | KAOS_PROT_WRITE)
+	                        .r1;
+	NEED(at != 0, 0);
+	g_region = reinterpret_cast<std::byte*>(at);
+	NEED(service::spawn(
+	         [](uint64_t) {
+		         for (uint64_t v = 0; __atomic_load_n(&g_stop, __ATOMIC_RELAXED) == 0; v++) {
+			         __atomic_store_n(reinterpret_cast<uint64_t*>(g_region) + v % 8192, v * v,
+					                  __ATOMIC_RELAXED);
+		         }
+		         for (;;) {
+			         pause_ms(1'000'000);
+		         }
+	         },
+	         0, 90, "scribbler"),
+	     0);
+	for (uint32_t i = 0; i < 200; i++) {
+		const uint64_t tag = d(KAOS_DEV_WRITE, {0, 65536, 1}, 3);
+		NEED(tag == KAOS_DEV_DONE || tag == KAOS_DEV_WOULD_BLOCK, tag);
+	}
+	__atomic_store_n(&g_stop, 1, __ATOMIC_RELAXED);
 }
 
 // QEMU's: 64 KiB, of which no 16 bytes may be those before them, and half of the bits are 1.
@@ -577,11 +692,22 @@ void console_echo()
 
 } // namespace
 
-const Scenario kGenericScenarios[] = {
-    {"device-calls", device_calls}, {"stream-read", stream_read},   {"stream-write", stream_write},
-    {"stream-ends", stream_ends},   {"end-pipe", end_pipe},         {"device-sized", device_sized},
-    {"random-qemu", random_qemu},   {"serial-pc", serial_pc},       {"serial-k1", serial_k1},
-    {"one-reader", one_reader},     {"serial-found", serial_found}, {"port-lines", port_lines},
-    {"handover", handover},         {"console-echo", console_echo}, {nullptr, nullptr}};
+const Scenario kGenericScenarios[] = {{"device-calls", device_calls},
+                                      {"stream-read", stream_read},
+                                      {"stream-write", stream_write},
+                                      {"stream-ends", stream_ends},
+                                      {"end-pipe", end_pipe},
+                                      {"device-sized", device_sized},
+                                      {"device-fuzz", device_fuzz},
+                                      {"device-region", device_region},
+                                      {"random-qemu", random_qemu},
+                                      {"serial-pc", serial_pc},
+                                      {"serial-k1", serial_k1},
+                                      {"one-reader", one_reader},
+                                      {"serial-found", serial_found},
+                                      {"port-lines", port_lines},
+                                      {"handover", handover},
+                                      {"console-echo", console_echo},
+                                      {nullptr, nullptr}};
 
 } // namespace scenario

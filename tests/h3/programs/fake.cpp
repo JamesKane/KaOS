@@ -73,6 +73,9 @@ class Pipe final : public GenericDevice
 	}
 	Expected<uint32_t> write(const Client&, uint64_t, std::span<const std::byte> from) override
 	{
+		if (sum(from) != sum(from)) { // nobody may change it under a driver's eyes
+			return {Status::IoError, 0};
+		}
 		if (size_ == kSize) {
 			return {Status::WouldBlock, 0};
 		}
@@ -104,6 +107,14 @@ class Pipe final : public GenericDevice
 	bool full() const { return size_ == kSize; }
 
   private:
+	static uint64_t sum(std::span<const std::byte> bytes)
+	{
+		uint64_t h = fake::kHashStart;
+		for (const std::byte& b : bytes) {
+			h = fake::hash(h, static_cast<uint8_t>(*const_cast<const volatile std::byte*>(&b)));
+		}
+		return h;
+	}
 	static constexpr uint32_t kSize = 1000;
 	std::byte data_[kSize]{};
 	uint32_t first_ = 0, size_ = 0;

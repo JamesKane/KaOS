@@ -175,6 +175,8 @@ foreach(c IN ITEMS
     "fake|events-lost|KAOS_DRIVER_FLAW_EVENTS_LOST|provider|events"
     "fake|no-arm|KAOS_GENERIC_FLAW_NO_ARM|device|stream"
     "fake|no-cut|KAOS_GENERIC_FLAW_NO_CUT|device|sized"
+    "fake|length|KAOS_GENERIC_FLAW_LENGTH|device|fuzz"
+    "fake|no-copy|KAOS_GENERIC_FLAW_NO_COPY|device|region"
     "fake|open-region|KAOS_DRIVER_FLAW_ACCESS|device|calls"
     "uart16550|any-rate|KAOS_UART_FLAW_ANY_RATE|serial|pc"
     "uart16550|no-unit|KAOS_UART_FLAW_NO_UNIT|serial|k1"

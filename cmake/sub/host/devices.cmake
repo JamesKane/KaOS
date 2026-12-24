@@ -77,3 +77,18 @@ target_include_directories(kaos_driver_headers INTERFACE ${S}/system/libs/virtio
 kaos_add_ktest(virtio_test ${virtio} LIBS kaos_driver_headers kaos_abi kaos_dma_model LABELS h1)
 kaos_h1_control(virtio_test index-first KAOS_VIRTIO_FLAW_INDEX_FIRST virtio queue "FAIL .*not whole"
   ${virtio} INCLUDES ${driver_includes} ${S}/system/libs/virtio/include LIBS kaos_dma_model)
+
+# The block server's decisions (LLD-05.5 §8).
+set(block SOURCES ${S}/tests/host/driver/block_test.cpp ${DRV}/src/block_core.cpp)
+kaos_add_ktest(block_test ${block} LIBS kaos_driver_headers kaos_abi LABELS h1)
+foreach(c IN ITEMS "overflow|OVERFLOW|checks|FAIL " "no-marks|NO_MARKS|pool|FAIL "
+    "one-queue|ONE_QUEUE|fair|FAIL .*bytes before a read" "no-fua|NO_FUA|durable|FAIL .*not durable"
+    "joins|JOINS|durable|FAIL .*not durable" "forgets|FORGETS|durable|FAIL .*not durable")
+  string(REPLACE "|" ";" c "${c}")
+  list(GET c 0 name)
+  list(GET c 1 flaw)
+  list(GET c 2 case)
+  list(GET c 3 says)
+  kaos_h1_control(block_test ${name} KAOS_BLOCK_FLAW_${flaw} block ${case} "${says}"
+    ${block} INCLUDES ${driver_includes})
+endforeach()

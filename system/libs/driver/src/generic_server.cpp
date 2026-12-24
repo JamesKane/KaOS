@@ -13,6 +13,11 @@ using service::kcall;
 
 namespace {
 
+#ifdef KAOS_GENERIC_FLAW_LENGTH
+constexpr uint64_t kFarMax = ~uint64_t{0};
+#else
+constexpr uint64_t kFarMax = kRegionSize;
+#endif
 constexpr uint32_t words_of(uint32_t bytes)
 {
 	return (bytes + 7) / 8;
@@ -127,16 +132,12 @@ bool GenericServer::probe(Ask& ask) const
 	return true;
 }
 
-// The lock is held.
-Expected<uint32_t> GenericServer::armed(Session& s, uint32_t which, Expected<uint32_t> r)
+// One of the device's functions, under the lock; WouldBlock arms the session's bell.
+template <class F> Expected<uint32_t> GenericServer::ask_device(Session& s, uint32_t which, F&& f)
 {
-#ifndef KAOS_GENERIC_FLAW_NO_ARM
-	s.armed[which] = s.armed[which] || (r.status == Status::WouldBlock && s.bell[which] != 0);
-#else
-	(void)s;
-	(void)which;
-#endif
-	return r;
+	return look_and_arm<PlainWorld, Inside>(
+	    *this, s.armed[which], s.bell[which] != 0, f,
+	    [](const Expected<uint32_t>& r) { return r.status == Status::WouldBlock; });
 }
 
 void GenericServer::ring(uint32_t index, uint32_t which)
@@ -152,8 +153,7 @@ void GenericServer::ring(uint32_t index, uint32_t which)
 void GenericServer::ring_armed(uint32_t index, uint32_t which)
 {
 	for (Session& s : sessions_) {
-		if (s.armed[which] && s.index == index) {
-			s.armed[which] = false;
+		if (s.index == index && disarm<PlainWorld>(s.armed[which])) {
 			(void)kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_RING, s.bell[which]);
 		}
 	}
@@ -170,12 +170,9 @@ void GenericServer::read(Ask& ask, const Client& c, Session& s, GenericDevice& d
 	}
 	std::byte near[kInlineMax];
 	const std::span<std::byte> to(far ? regions_[s.region - 1].data : near, length);
-	Expected<uint32_t> r;
-	{
-		const Inside in_call(*this);
-		r = length == 0 && ask.words[1] != 0 ? Expected<uint32_t>{} // the end
-		                                     : armed(s, 0, d.read(c, offset, to));
-	}
+	const Expected<uint32_t> r = length == 0 && ask.words[1] != 0 // the end
+	                                 ? Expected<uint32_t>{}
+	                                 : ask_device(s, 0, [&] { return d.read(c, offset, to); });
 	if (!r) {
 		return refuse(ask, r.status);
 	}
@@ -192,7 +189,7 @@ void GenericServer::write(Ask& ask, const Client& c, Session& s, GenericDevice& 
 	const uint64_t offset = ask.words[0], flags = ask.words[2], asked = ask.words[1];
 	uint64_t length = asked;
 	const bool far = flags == 1;
-	if (ask.count < 3 || flags > 1 || length > (far ? kRegionSize : kInlineMax) ||
+	if (ask.count < 3 || flags > 1 || length > (far ? kFarMax : kInlineMax) ||
 	    ask.count != 3 + (far ? 0 : words_of(static_cast<uint32_t>(length))) ||
 	    (far && s.region == 0) || !cut(d.info(), offset, length)) {
 		return refuse(ask, Status::BadRequest);
@@ -200,13 +197,14 @@ void GenericServer::write(Ask& ask, const Client& c, Session& s, GenericDevice& 
 	__builtin_memcpy(
 	    copy_, far ? regions_[s.region - 1].data : reinterpret_cast<std::byte*>(&ask.words[3]),
 	    length);
-	Expected<uint32_t> r;
-	{
-		const Inside in_call(*this);
-		r = length == 0 && asked != 0
-		        ? Expected<uint32_t>{}
-		        : armed(s, 1, d.write(c, offset, std::span<const std::byte>(copy_, length)));
-	}
+#ifdef KAOS_GENERIC_FLAW_NO_COPY
+	const std::span<const std::byte> from(far ? regions_[s.region - 1].data : copy_, length);
+#else
+	const std::span<const std::byte> from(copy_, length);
+#endif
+	const Expected<uint32_t> r = length == 0 && asked != 0
+	                                 ? Expected<uint32_t>{}
+	                                 : ask_device(s, 1, [&] { return d.write(c, offset, from); });
 	if (!r) {
 		return refuse(ask, r.status);
 	}
@@ -228,13 +226,10 @@ void GenericServer::control(Ask& ask, const Client& c, Session& s, GenericDevice
 	}
 	std::byte in[kControlMax], out[kControlMax];
 	__builtin_memcpy(in, &ask.words[2], length);
-	Expected<uint32_t> r;
-	{
-		const Inside in_call(*this);
-		r = armed(s, 1,
-		          d.control(c, static_cast<uint32_t>(op), std::span<const std::byte>(in, length),
-		                    std::span<std::byte>(out)));
-	}
+	const Expected<uint32_t> r = ask_device(s, 1, [&] {
+		return d.control(c, static_cast<uint32_t>(op), std::span<const std::byte>(in, length),
+		                 std::span<std::byte>(out));
+	});
 	if (!r) {
 		return refuse(ask, r.status);
 	}
@@ -254,7 +249,7 @@ void GenericServer::bells(Ask& ask, const Client&, Session& s)
 		service::close(s.bell[i]);
 		s.bell[i] = ask.got[i];
 		ask.got[i] = 0;
-		s.armed[i] = false;
+		s.armed[i] = 0;
 	}
 	ask.answer(KAOS_DEV_DONE);
 }

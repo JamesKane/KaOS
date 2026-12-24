@@ -108,6 +108,11 @@ kaos_add_model(model_ipi SOURCES ${S}/tests/model/intc/ipi.cpp LIBS kaos_sync
   FLAWS ipi.kinds.flaw.exchange-then-clear TIMEOUT 10)
 target_include_directories(model_ipi PRIVATE ${S}/kernel/core)
 
+# LLD-05.4 §8's device.block on libdriver's look_and_arm.
+kaos_add_model(model_bells SOURCES ${S}/tests/model/driver/bells.cpp LIBS kaos_sync
+  FLAWS device.block.flaw.no-lock TIMEOUT 10)
+target_include_directories(model_bells PRIVATE ${S}/system/libs/driver/include)
+
 # LLD-01.5 §8's tlb.order and asid.fastpath on core::mm::Tlb.
 kaos_add_model(model_tlb SOURCES ${S}/tests/model/mm/tlb.cpp LIBS kaos_core_host_checked
   FLAWS tlb.order.flaw.clear-mark-first tlb.order.flaw.mask-without-fence

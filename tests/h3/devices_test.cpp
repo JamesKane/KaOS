@@ -269,6 +269,16 @@ KTEST_CASE(device, sized)
 	             DeviceBoot::client("device-sized"), {{"fake", "no-cut"}});
 	CHECK(b.passes("device-sized"));
 }
+KTEST_CASE(device, fuzz)
+{
+	DeviceBoot b(pipe(), DeviceBoot::client("device-fuzz"), {{"fake", "length"}});
+	CHECK(b.passes("device-fuzz"));
+}
+KTEST_CASE(device, region)
+{
+	DeviceBoot b(pipe(), DeviceBoot::client("device-region"), {{"fake", "no-copy"}});
+	CHECK(b.passes("device-region"));
+}
 
 // ---- Serial ports: uart16550 over a model of both chips (LLD-05.4 §8)
 // ----------------------------
