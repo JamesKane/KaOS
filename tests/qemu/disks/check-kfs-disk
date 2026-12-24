@@ -7,7 +7,8 @@
 # §4.9): the file that the scenario `kfs-mounted` wrote just before the system was turned off,
 # which no sync had seen, is there. With it (`crash.power`, LLD-12.5 §4.6): the machine was cut
 # off in the middle of the scenario `kfs-power`, and every file that the console called safe is
-# on the disk, whole.
+# on the disk, whole. With --kit (storagekit.qtest): the file that the Storage Kit's program wrote
+# last, without a sync, is there.
 
 import argparse
 import re
@@ -31,6 +32,7 @@ def main():
     ap.add_argument("--check", required=True)
     ap.add_argument("--disk", required=True)
     ap.add_argument("--console")
+    ap.add_argument("--kit", action="store_true")
     args = ap.parse_args()
     disk = Path(args.disk)
     volume = disk.with_name("volume.img")
@@ -45,6 +47,13 @@ def main():
         return 1
     if args.console:
         return power(data, Path(args.console).read_text(errors="replace"))
+    if args.kit:
+        missing = absent(data, b"written by the Storage Kit\n" * 400)
+        if missing is not None:
+            print(f"FAIL block {missing} of kit/last is not on the disk: the stop did not commit")
+            return 1
+        print("PASS the volume is whole and has kit/last")
+        return 0
     # The file's blocks, each at a block's border: `at-the-end` is 70,000 bytes of pattern 7.
     missing = absent(data, pattern(70_000, 7))
     if missing is not None:

@@ -94,10 +94,11 @@ struct After {
 };
 
 // The vfs, KFS's server (or the one with the control's flaw), and a client that runs
-// `scenario`. With `off` the system is then turned off. False: the scenario failed.
+// `scenario`. With `off` the system is then turned off. False: the scenario failed. `program`:
+// the client, if it is not the tests' service.
 bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenario,
              const char* control = nullptr, bool off = false, const std::string& root = "",
-             std::string* log = nullptr)
+             std::string* log = nullptr, const std::string& program = "")
 {
 	if (disk == nullptr) {
 		return false;
@@ -109,13 +110,19 @@ bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenari
 	const std::string vfs = of_vfs ? "vfs-any-root" : "vfs"; // a variant has a path of its own
 	o.bootfs = {"file system/servers/" + vfs + " " + vfs + " exec",
 	            "file system/servers/" + server + " " + server + " exec"};
-	std::string table =
-	    "service vfs\n\timage system/servers/" + vfs +
-	    "\n\tsignature application/x-vnd.kaos-vfs\n"
-	    "\tpolicy critical\n\tgrant bootfs\n\tfaults init\n\tstop 10\n"
-	    "\tneeds syslog_daemon device_manager loader\n\targ kfs=system/servers/" +
-	    server + "\n" + root +
+	std::string table = "service vfs\n\timage system/servers/" + vfs +
+	                    "\n\tsignature application/x-vnd.kaos-vfs\n"
+	                    "\tpolicy critical\n\tgrant bootfs\n\tfaults init\n\tstop 10\n"
+	                    "\tneeds syslog_daemon device_manager loader\n\targ kfs=system/servers/" +
+	                    server + "\n" + root;
+	std::string client =
 	    service("t", "run=" + scenario, once_long() + "\tneeds vfs device_manager loader\n");
+	if (!program.empty()) {
+		const std::string image = "system/test/service\n";
+		client.replace(client.find(image), image.size() - 1, "system/test/" + program);
+		o.bootfs.push_back("file system/test/" + program + " " + program + " exec");
+	}
+	table += client;
 	if (off) {
 		table += service("registrar", "ready run=turn-off wait", "\tpolicy restart\n\tneeds t\n");
 	}
@@ -173,6 +180,19 @@ KTEST_CASE(kfs, query)
 	const std::shared_ptr<VirtioDisk> disk = made();
 	REQUIRE(disk != nullptr);
 	CHECK(kfs_run(disk, "kfs-query"));
+	CHECK(checked(*disk).ok());
+}
+
+// HLD-06 §5.2: the Storage Kit's classes, libbe's own, in a team of their own against the vfs and
+// the real server.
+KTEST_CASE(kfs, storage_kit)
+{
+	const std::shared_ptr<VirtioDisk> disk = made();
+	REQUIRE(disk != nullptr);
+	const char* const program = flaw("one-page")     ? "storagekit-one-page"
+	                            : flaw("all-rights") ? "storagekit-all-rights"
+	                                                 : "storagekit";
+	CHECK(kfs_run(disk, "storage-kit", nullptr, false, "", nullptr, program));
 	CHECK(checked(*disk).ok());
 }
 

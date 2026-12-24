@@ -48,6 +48,9 @@ target_compile_options(bemessage-hidden PRIVATE -fvisibility=hidden) # the contr
 
 add_executable(loopers loopers.cpp)
 target_link_libraries(loopers PRIVATE be)
+# The Storage Kit against the vfs and KFS's server: the host tests' program.
+add_executable(storagekit ${KAOS_SRC}/tests/h3/programs/storage_kit.cpp)
+target_link_libraries(storagekit PRIVATE be)
 
 # Teams that send each other messages. The second is the host tests' program, with libbe's sources
 # in it: it speaks the transport's protocol by hand too.
@@ -59,7 +62,8 @@ target_include_directories(teams PRIVATE ${BE_PRIVATE})
 target_link_libraries(teams PRIVATE be)
 add_executable(messages team_kit.cpp ${KAOS_SRC}/tests/h3/programs/messages.cpp ${KAOS_BE_SOURCES})
 target_compile_definitions(messages PRIVATE KAOS_BE_COUNTS=1)
-target_include_directories(messages PRIVATE ${BE_PRIVATE} ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/ring/include)
+target_include_directories(messages PRIVATE ${BE_PRIVATE} ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/ring/include
+  ${KAOS_BE_STORAGE_INCLUDES} ${KAOS_SRC}/kernel/include)
 
 # Ends in the way that its argument names. Its frames are those that the report shows.
 add_executable(crash crash.cpp)

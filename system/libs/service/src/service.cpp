@@ -173,6 +173,11 @@ bool spawn(void (*body)(uint64_t), uint64_t argument, uint8_t priority, const ch
 
 #endif
 
+kaos_handle_t own_domain()
+{
+	return g_self.startup.slot(KAOS_SLOT_DOMAIN);
+}
+
 void ready()
 {
 	// It never waits long: `init` calls nobody (LLD-03.2 §4.1).

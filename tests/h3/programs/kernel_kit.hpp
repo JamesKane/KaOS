@@ -3,6 +3,12 @@
 #pragma once
 
 #include <OS.h>
+#include <kaos/abi/support.h>
+#include <kaos/abi/types.h>
+
+// With KAOS_KIT_IN_SERVICE, before anything else of the kit: the first thread's message page, the
+// team's Domain and the support page.
+void kernel_kit_begin(uint64 msg_page, kaos_handle_t domain, const kaos_support_page* support);
 
 int team_main(
     const uint64* words); // the program's: what the test gave it. Its answer ends the team

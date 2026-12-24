@@ -230,7 +230,7 @@ bool Served::fault(u64 value, u64 page)
 uint32_t Served::capabilities() const
 {
 	return uint32_t{KAOS_FS_IS_PERSISTENT} | KAOS_FS_HAS_ATTR | KAOS_FS_HAS_MIME |
-	       (engine_.read_only() ? uint32_t{KAOS_FS_IS_READONLY} : 0);
+	       KAOS_FS_HAS_QUERY | (engine_.read_only() ? uint32_t{KAOS_FS_IS_READONLY} : 0);
 }
 
 FsStep Served::info(kaos_fs_info& out)

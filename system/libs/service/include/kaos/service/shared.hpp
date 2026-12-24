@@ -13,6 +13,10 @@
 
 namespace kaos::service {
 
+// The team's Domain. The service library has it from the startup block; a program without that
+// library, as libbe, says it itself.
+kaos_handle_t own_domain();
+
 struct Mapped {
 	kaos_handle_t memory = 0; // this program's own; 0 for another's
 	std::byte* at = nullptr;
@@ -20,10 +24,8 @@ struct Mapped {
 
 	bool map(kaos_handle_t of, size_t bytes, uint32_t prot)
 	{
-		at = reinterpret_cast<std::byte*>(kcall(KAOS_SYS_VM_MAP,
-		                                        self().startup.slot(KAOS_SLOT_DOMAIN), of, 0,
-		                                        bytes / 4096, 0, prot)
-		                                      .r1);
+		at = reinterpret_cast<std::byte*>(
+		    kcall(KAOS_SYS_VM_MAP, own_domain(), of, 0, bytes / 4096, 0, prot).r1);
 		size = at != nullptr ? bytes : 0;
 		return at != nullptr;
 	}
@@ -50,8 +52,8 @@ struct Mapped {
 	void drop()
 	{
 		if (at != nullptr) {
-			(void)kcall(KAOS_SYS_VM_UNMAP, self().startup.slot(KAOS_SLOT_DOMAIN),
-			            reinterpret_cast<uint64_t>(at), size / 4096);
+			(void)kcall(KAOS_SYS_VM_UNMAP, own_domain(), reinterpret_cast<uint64_t>(at),
+			            size / 4096);
 		}
 		close(memory);
 		at = nullptr;

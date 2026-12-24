@@ -526,6 +526,17 @@ status_t Session::attr_remove(const Caller& me, uint32_t fid, std::string_view n
 	return call_text(me, KAOS_FS_ATTR_REMOVE, name, {}, 0, count, got);
 }
 
+status_t Session::attr_rename(const Caller& me, uint32_t fid, std::string_view from,
+                              std::string_view to)
+{
+	const Hold hold(lock_);
+	uint32_t count = 0, got = 0;
+	me.words[0] = fid;
+	me.words[1] = from.size();
+	me.words[2] = me.words[3] = 0;
+	return call_text(me, KAOS_FS_ATTR_RENAME, from, to, 0, count, got);
+}
+
 status_t Session::attr_list(const Caller& me, uint32_t fid, uint64_t cookie, uint64_t& next,
                             std::span<char> name, size_t& name_size, uint32_t& type, uint64_t& size)
 {

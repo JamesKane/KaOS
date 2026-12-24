@@ -4,11 +4,44 @@
 # What libbe.so.1 exports (LLD-11.1 §3.1). Written by `tools/kit-abi exports --update`.
 
 [KAOS_1.0]
+_Z16create_directoryPKcj                                      create_directory(char const*, unsigned int)
+_Z16get_ref_for_pathPKcP9entry_ref                            get_ref_for_path(char const*, entry_ref*)
 _Z18instantiate_objectP8BMessage                              instantiate_object(BMessage*)
 _Z18instantiate_objectP8BMessagePi                            instantiate_object(BMessage*, int*)
 _Z22validate_instantiationPK8BMessagePKc                      validate_instantiation(BMessage const*, char const*)
 _Z23find_instantiation_funcP8BMessage                         find_instantiation_func(BMessage*)
 _Z23find_instantiation_funcPKc                                find_instantiation_func(char const*)
+_ZN10BDirectory10CreateFileEPKcP5BFileb                       BDirectory::CreateFile(char const*, BFile*, bool)
+_ZN10BDirectory10GetNextRefEP9entry_ref                       BDirectory::GetNextRef(entry_ref*)
+_ZN10BDirectory12CountEntriesEv                               BDirectory::CountEntries()
+_ZN10BDirectory12GetNextEntryEP6BEntryb                       BDirectory::GetNextEntry(BEntry*, bool)
+_ZN10BDirectory13CreateSymLinkEPKcS1_P8BSymLink               BDirectory::CreateSymLink(char const*, char const*, BSymLink*)
+_ZN10BDirectory15CreateDirectoryEPKcPS_                       BDirectory::CreateDirectory(char const*, BDirectory*)
+_ZN10BDirectory6RewindEv                                      BDirectory::Rewind()
+_ZN10BDirectory6openedEv                                      BDirectory::opened()
+_ZN10BDirectory9next_nameEPcPm                                BDirectory::next_name(char*, unsigned long*)
+_ZN10BDirectoryC1EPK6BEntry                                   BDirectory::BDirectory(BEntry const*)
+_ZN10BDirectoryC1EPK8node_ref                                 BDirectory::BDirectory(node_ref const*)
+_ZN10BDirectoryC1EPK9entry_ref                                BDirectory::BDirectory(entry_ref const*)
+_ZN10BDirectoryC1EPKS_PKc                                     BDirectory::BDirectory(BDirectory const*, char const*)
+_ZN10BDirectoryC1EPKc                                         BDirectory::BDirectory(char const*)
+_ZN10BDirectoryC1ERKS_                                        BDirectory::BDirectory(BDirectory const&)
+_ZN10BDirectoryC1Ev                                           BDirectory::BDirectory()
+_ZN10BDirectoryC2EPK6BEntry                                   BDirectory::BDirectory(BEntry const*)
+_ZN10BDirectoryC2EPK8node_ref                                 BDirectory::BDirectory(node_ref const*)
+_ZN10BDirectoryC2EPK9entry_ref                                BDirectory::BDirectory(entry_ref const*)
+_ZN10BDirectoryC2EPKS_PKc                                     BDirectory::BDirectory(BDirectory const*, char const*)
+_ZN10BDirectoryC2EPKc                                         BDirectory::BDirectory(char const*)
+_ZN10BDirectoryC2ERKS_                                        BDirectory::BDirectory(BDirectory const&)
+_ZN10BDirectoryC2Ev                                           BDirectory::BDirectory()
+_ZN10BDirectoryD0Ev                                           BDirectory::~BDirectory()
+_ZN10BDirectoryD1Ev                                           BDirectory::~BDirectory()
+_ZN10BDirectoryD2Ev                                           BDirectory::~BDirectory()
+_ZN10BDirectoryaSERKS_                                        BDirectory::operator=(BDirectory const&)
+_ZN10BEntryListC2Ev                                           BEntryList::BEntryList()
+_ZN10BEntryListD0Ev                                           BEntryList::~BEntryList()
+_ZN10BEntryListD1Ev                                           BEntryList::~BEntryList()
+_ZN10BEntryListD2Ev                                           BEntryList::~BEntryList()
 _ZN10BMessenger5SetToEPK8BHandlerPK7BLooper                   BMessenger::SetTo(BHandler const*, BLooper const*)
 _ZN10BMessengerC1EOS_                                         BMessenger::BMessenger(BMessenger&&)
 _ZN10BMessengerC1EPK8BHandlerPK7BLooperPi                     BMessenger::BMessenger(BHandler const*, BLooper const*, int*)
@@ -120,6 +153,34 @@ _ZN14BMessageRunnerC2ERK10BMessengerRK8BMessageliS2_          BMessageRunner::BM
 _ZN14BMessageRunnerD0Ev                                       BMessageRunner::~BMessageRunner()
 _ZN14BMessageRunnerD1Ev                                       BMessageRunner::~BMessageRunner()
 _ZN14BMessageRunnerD2Ev                                       BMessageRunner::~BMessageRunner()
+_ZN5BFile4ReadEPvm                                            BFile::Read(void*, unsigned long)
+_ZN5BFile4SeekElj                                             BFile::Seek(long, unsigned int)
+_ZN5BFile5SetToEPK10BDirectoryPKcj                            BFile::SetTo(BDirectory const*, char const*, unsigned int)
+_ZN5BFile5SetToEPK6BEntryj                                    BFile::SetTo(BEntry const*, unsigned int)
+_ZN5BFile5SetToEPK9entry_refj                                 BFile::SetTo(entry_ref const*, unsigned int)
+_ZN5BFile5SetToEPKcj                                          BFile::SetTo(char const*, unsigned int)
+_ZN5BFile5WriteEPKvm                                          BFile::Write(void const*, unsigned long)
+_ZN5BFile6ReadAtElPvm                                         BFile::ReadAt(long, void*, unsigned long)
+_ZN5BFile6openedEv                                            BFile::opened()
+_ZN5BFile7SetSizeEl                                           BFile::SetSize(long)
+_ZN5BFile7WriteAtElPKvm                                       BFile::WriteAt(long, void const*, unsigned long)
+_ZN5BFile9open_fromEjjPKcj                                    BFile::open_from(unsigned int, unsigned int, char const*, unsigned int)
+_ZN5BFileC1EPK10BDirectoryPKcj                                BFile::BFile(BDirectory const*, char const*, unsigned int)
+_ZN5BFileC1EPK6BEntryj                                        BFile::BFile(BEntry const*, unsigned int)
+_ZN5BFileC1EPK9entry_refj                                     BFile::BFile(entry_ref const*, unsigned int)
+_ZN5BFileC1EPKcj                                              BFile::BFile(char const*, unsigned int)
+_ZN5BFileC1ERKS_                                              BFile::BFile(BFile const&)
+_ZN5BFileC1Ev                                                 BFile::BFile()
+_ZN5BFileC2EPK10BDirectoryPKcj                                BFile::BFile(BDirectory const*, char const*, unsigned int)
+_ZN5BFileC2EPK6BEntryj                                        BFile::BFile(BEntry const*, unsigned int)
+_ZN5BFileC2EPK9entry_refj                                     BFile::BFile(entry_ref const*, unsigned int)
+_ZN5BFileC2EPKcj                                              BFile::BFile(char const*, unsigned int)
+_ZN5BFileC2ERKS_                                              BFile::BFile(BFile const&)
+_ZN5BFileC2Ev                                                 BFile::BFile()
+_ZN5BFileD0Ev                                                 BFile::~BFile()
+_ZN5BFileD1Ev                                                 BFile::~BFile()
+_ZN5BFileD2Ev                                                 BFile::~BFile()
+_ZN5BFileaSERKS_                                              BFile::operator=(BFile const&)
 _ZN5BList10RemoveItemEPv                                      BList::RemoveItem(void*)
 _ZN5BList10RemoveItemEi                                       BList::RemoveItem(int)
 _ZN5BList11RemoveItemsEii                                     BList::RemoveItems(int, int)
@@ -146,6 +207,85 @@ _ZN5BListD1Ev                                                 BList::~BList()
 _ZN5BListD2Ev                                                 BList::~BList()
 _ZN5BListaSEOS_                                               BList::operator=(BList&&)
 _ZN5BListaSERKS_                                              BList::operator=(BList const&)
+_ZN5BNode10RemoveAttrEPKc                                     BNode::RemoveAttr(char const*)
+_ZN5BNode10RenameAttrEPKcS1_                                  BNode::RenameAttr(char const*, char const*)
+_ZN5BNode11RewindAttrsEv                                      BNode::RewindAttrs()
+_ZN5BNode15GetNextAttrNameEPc                                 BNode::GetNextAttrName(char*)
+_ZN5BNode15WriteAttrStringEPKcPK7BString                      BNode::WriteAttrString(char const*, BString const*)
+_ZN5BNode4LockEv                                              BNode::Lock()
+_ZN5BNode4SyncEv                                              BNode::Sync()
+_ZN5BNode5SetToEPK10BDirectoryPKc                             BNode::SetTo(BDirectory const*, char const*)
+_ZN5BNode5SetToEPK6BEntry                                     BNode::SetTo(BEntry const*)
+_ZN5BNode5SetToEPK8node_ref                                   BNode::SetTo(node_ref const*)
+_ZN5BNode5SetToEPK9entry_ref                                  BNode::SetTo(entry_ref const*)
+_ZN5BNode5SetToEPKc                                           BNode::SetTo(char const*)
+_ZN5BNode5UnsetEv                                             BNode::Unset()
+_ZN5BNode6UnlockEv                                            BNode::Unlock()
+_ZN5BNode6openedEv                                            BNode::opened()
+_ZN5BNode6set_toEjji                                          BNode::set_to(unsigned int, unsigned int, int)
+_ZN5BNode9WriteAttrEPKcjlPKvm                                 BNode::WriteAttr(char const*, unsigned int, long, void const*, unsigned long)
+_ZN5BNodeC1EPK10BDirectoryPKc                                 BNode::BNode(BDirectory const*, char const*)
+_ZN5BNodeC1EPK6BEntry                                         BNode::BNode(BEntry const*)
+_ZN5BNodeC1EPK8node_ref                                       BNode::BNode(node_ref const*)
+_ZN5BNodeC1EPK9entry_ref                                      BNode::BNode(entry_ref const*)
+_ZN5BNodeC1EPKc                                               BNode::BNode(char const*)
+_ZN5BNodeC1ERKS_                                              BNode::BNode(BNode const&)
+_ZN5BNodeC1Ev                                                 BNode::BNode()
+_ZN5BNodeC2EPK10BDirectoryPKc                                 BNode::BNode(BDirectory const*, char const*)
+_ZN5BNodeC2EPK6BEntry                                         BNode::BNode(BEntry const*)
+_ZN5BNodeC2EPK8node_ref                                       BNode::BNode(node_ref const*)
+_ZN5BNodeC2EPK9entry_ref                                      BNode::BNode(entry_ref const*)
+_ZN5BNodeC2EPKc                                               BNode::BNode(char const*)
+_ZN5BNodeC2ERKS_                                              BNode::BNode(BNode const&)
+_ZN5BNodeC2Ev                                                 BNode::BNode()
+_ZN5BNodeD0Ev                                                 BNode::~BNode()
+_ZN5BNodeD1Ev                                                 BNode::~BNode()
+_ZN5BNodeD2Ev                                                 BNode::~BNode()
+_ZN5BNodeaSERKS_                                              BNode::operator=(BNode const&)
+_ZN5BPath5SetToEPK10BDirectoryPKcb                            BPath::SetTo(BDirectory const*, char const*, bool)
+_ZN5BPath5SetToEPK6BEntry                                     BPath::SetTo(BEntry const*)
+_ZN5BPath5SetToEPK9entry_ref                                  BPath::SetTo(entry_ref const*)
+_ZN5BPath5SetToEPKcS1_b                                       BPath::SetTo(char const*, char const*, bool)
+_ZN5BPath5UnsetEv                                             BPath::Unset()
+_ZN5BPath6AppendEPKcb                                         BPath::Append(char const*, bool)
+_ZN5BPathC1EPK10BDirectoryPKcb                                BPath::BPath(BDirectory const*, char const*, bool)
+_ZN5BPathC1EPK6BEntry                                         BPath::BPath(BEntry const*)
+_ZN5BPathC1EPK9entry_ref                                      BPath::BPath(entry_ref const*)
+_ZN5BPathC1EPKcS1_b                                           BPath::BPath(char const*, char const*, bool)
+_ZN5BPathC1ERKS_                                              BPath::BPath(BPath const&)
+_ZN5BPathC1Ev                                                 BPath::BPath()
+_ZN5BPathC2EPK10BDirectoryPKcb                                BPath::BPath(BDirectory const*, char const*, bool)
+_ZN5BPathC2EPK6BEntry                                         BPath::BPath(BEntry const*)
+_ZN5BPathC2EPK9entry_ref                                      BPath::BPath(entry_ref const*)
+_ZN5BPathC2EPKcS1_b                                           BPath::BPath(char const*, char const*, bool)
+_ZN5BPathC2ERKS_                                              BPath::BPath(BPath const&)
+_ZN5BPathC2Ev                                                 BPath::BPath()
+_ZN5BPathD1Ev                                                 BPath::~BPath()
+_ZN5BPathD2Ev                                                 BPath::~BPath()
+_ZN5BPathaSEPKc                                               BPath::operator=(char const*)
+_ZN5BPathaSERKS_                                              BPath::operator=(BPath const&)
+_ZN6BEntry5SetToEPK10BDirectoryPKcb                           BEntry::SetTo(BDirectory const*, char const*, bool)
+_ZN6BEntry5SetToEPK9entry_refb                                BEntry::SetTo(entry_ref const*, bool)
+_ZN6BEntry5SetToEPKcb                                         BEntry::SetTo(char const*, bool)
+_ZN6BEntry5UnsetEv                                            BEntry::Unset()
+_ZN6BEntry6MoveToEP10BDirectoryPKcb                           BEntry::MoveTo(BDirectory*, char const*, bool)
+_ZN6BEntry6RemoveEv                                           BEntry::Remove()
+_ZN6BEntry6RenameEPKcb                                        BEntry::Rename(char const*, bool)
+_ZN6BEntry6set_toEjjbPKcb                                     BEntry::set_to(unsigned int, unsigned int, bool, char const*, bool)
+_ZN6BEntryC1EPK10BDirectoryPKcb                               BEntry::BEntry(BDirectory const*, char const*, bool)
+_ZN6BEntryC1EPK9entry_refb                                    BEntry::BEntry(entry_ref const*, bool)
+_ZN6BEntryC1EPKcb                                             BEntry::BEntry(char const*, bool)
+_ZN6BEntryC1ERKS_                                             BEntry::BEntry(BEntry const&)
+_ZN6BEntryC1Ev                                                BEntry::BEntry()
+_ZN6BEntryC2EPK10BDirectoryPKcb                               BEntry::BEntry(BDirectory const*, char const*, bool)
+_ZN6BEntryC2EPK9entry_refb                                    BEntry::BEntry(entry_ref const*, bool)
+_ZN6BEntryC2EPKcb                                             BEntry::BEntry(char const*, bool)
+_ZN6BEntryC2ERKS_                                             BEntry::BEntry(BEntry const&)
+_ZN6BEntryC2Ev                                                BEntry::BEntry()
+_ZN6BEntryD0Ev                                                BEntry::~BEntry()
+_ZN6BEntryD1Ev                                                BEntry::~BEntry()
+_ZN6BEntryD2Ev                                                BEntry::~BEntry()
+_ZN6BEntryaSERKS_                                             BEntry::operator=(BEntry const&)
 _ZN6BPoint11ConstrainToE5BRect                                BPoint::ConstrainTo(BRect)
 _ZN7BDataIO11ReadExactlyEPvmPm                                BDataIO::ReadExactly(void*, unsigned long, unsigned long*)
 _ZN7BDataIO12WriteExactlyEPKvmPm                              BDataIO::WriteExactly(void const*, unsigned long, unsigned long*)
@@ -241,6 +381,17 @@ _ZN7BStringlsEi                                               BString::operator<
 _ZN7BStringlsEj                                               BString::operator<<(unsigned int)
 _ZN7BStringlsEl                                               BString::operator<<(long)
 _ZN7BStringlsEm                                               BString::operator<<(unsigned long)
+_ZN7BVolume5SetToEi                                           BVolume::SetTo(int)
+_ZN7BVolume5UnsetEv                                           BVolume::Unset()
+_ZN7BVolumeC1ERKS_                                            BVolume::BVolume(BVolume const&)
+_ZN7BVolumeC1Ei                                               BVolume::BVolume(int)
+_ZN7BVolumeC1Ev                                               BVolume::BVolume()
+_ZN7BVolumeC2ERKS_                                            BVolume::BVolume(BVolume const&)
+_ZN7BVolumeC2Ei                                               BVolume::BVolume(int)
+_ZN7BVolumeC2Ev                                               BVolume::BVolume()
+_ZN7BVolumeD1Ev                                               BVolume::~BVolume()
+_ZN7BVolumeD2Ev                                               BVolume::~BVolume()
+_ZN7BVolumeaSERKS_                                            BVolume::operator=(BVolume const&)
 _ZN8BHandler10FilterListEv                                    BHandler::FilterList()
 _ZN8BHandler10LockLooperEv                                    BHandler::LockLooper()
 _ZN8BHandler11InstantiateEP8BMessage                          BHandler::Instantiate(BMessage*)
@@ -435,6 +586,25 @@ _ZN8BMessageD1Ev                                              BMessage::~BMessag
 _ZN8BMessageD2Ev                                              BMessage::~BMessage()
 _ZN8BMessageaSEOS_                                            BMessage::operator=(BMessage&&)
 _ZN8BMessageaSERKS_                                           BMessage::operator=(BMessage const&)
+_ZN8BSymLink10IsAbsoluteEv                                    BSymLink::IsAbsolute()
+_ZN8BSymLink6openedEv                                         BSymLink::opened()
+_ZN8BSymLink8ReadLinkEPcm                                     BSymLink::ReadLink(char*, unsigned long)
+_ZN8BSymLinkC1EPK10BDirectoryPKc                              BSymLink::BSymLink(BDirectory const*, char const*)
+_ZN8BSymLinkC1EPK6BEntry                                      BSymLink::BSymLink(BEntry const*)
+_ZN8BSymLinkC1EPK9entry_ref                                   BSymLink::BSymLink(entry_ref const*)
+_ZN8BSymLinkC1EPKc                                            BSymLink::BSymLink(char const*)
+_ZN8BSymLinkC1ERKS_                                           BSymLink::BSymLink(BSymLink const&)
+_ZN8BSymLinkC1Ev                                              BSymLink::BSymLink()
+_ZN8BSymLinkC2EPK10BDirectoryPKc                              BSymLink::BSymLink(BDirectory const*, char const*)
+_ZN8BSymLinkC2EPK6BEntry                                      BSymLink::BSymLink(BEntry const*)
+_ZN8BSymLinkC2EPK9entry_ref                                   BSymLink::BSymLink(entry_ref const*)
+_ZN8BSymLinkC2EPKc                                            BSymLink::BSymLink(char const*)
+_ZN8BSymLinkC2ERKS_                                           BSymLink::BSymLink(BSymLink const&)
+_ZN8BSymLinkC2Ev                                              BSymLink::BSymLink()
+_ZN8BSymLinkD0Ev                                              BSymLink::~BSymLink()
+_ZN8BSymLinkD1Ev                                              BSymLink::~BSymLink()
+_ZN8BSymLinkD2Ev                                              BSymLink::~BSymLink()
+_ZN8BSymLinkaSERKS_                                           BSymLink::operator=(BSymLink const&)
 _ZN8node_refC1ERKS_                                           node_ref::node_ref(node_ref const&)
 _ZN8node_refC1Eim                                             node_ref::node_ref(int, unsigned long)
 _ZN8node_refC2ERKS_                                           node_ref::node_ref(node_ref const&)
@@ -463,6 +633,18 @@ _ZN9BMemoryIOC2EPvm                                           BMemoryIO::BMemory
 _ZN9BMemoryIOD0Ev                                             BMemoryIO::~BMemoryIO()
 _ZN9BMemoryIOD1Ev                                             BMemoryIO::~BMemoryIO()
 _ZN9BMemoryIOD2Ev                                             BMemoryIO::~BMemoryIO()
+_ZN9BStatable13SetAccessTimeEl                                BStatable::SetAccessTime(long)
+_ZN9BStatable14SetPermissionsEj                               BStatable::SetPermissions(unsigned int)
+_ZN9BStatable15SetCreationTimeEl                              BStatable::SetCreationTime(long)
+_ZN9BStatable19SetModificationTimeEl                          BStatable::SetModificationTime(long)
+_ZN9BStatable8SetGroupEj                                      BStatable::SetGroup(unsigned int)
+_ZN9BStatable8SetOwnerEj                                      BStatable::SetOwner(unsigned int)
+_ZN9BStatableC2ERKS_                                          BStatable::BStatable(BStatable const&)
+_ZN9BStatableC2Ev                                             BStatable::BStatable()
+_ZN9BStatableD0Ev                                             BStatable::~BStatable()
+_ZN9BStatableD1Ev                                             BStatable::~BStatable()
+_ZN9BStatableD2Ev                                             BStatable::~BStatable()
+_ZN9BStatableaSERKS_                                          BStatable::operator=(BStatable const&)
 _ZN9entry_ref8set_nameEPKc                                    entry_ref::set_name(char const*)
 _ZN9entry_refC1EOS_                                           entry_ref::entry_ref(entry_ref&&)
 _ZN9entry_refC1ERKS_                                          entry_ref::entry_ref(entry_ref const&)
@@ -474,6 +656,13 @@ _ZN9entry_refD1Ev                                             entry_ref::~entry_
 _ZN9entry_refD2Ev                                             entry_ref::~entry_ref()
 _ZN9entry_refaSEOS_                                           entry_ref::operator=(entry_ref&&)
 _ZN9entry_refaSERKS_                                          entry_ref::operator=(entry_ref const&)
+_ZNK10BDirectory10walk_flagsEv                                BDirectory::walk_flags() const
+_ZNK10BDirectory13rights_wantedEv                             BDirectory::rights_wanted() const
+_ZNK10BDirectory15IsRootDirectoryEv                           BDirectory::IsRootDirectory() const
+_ZNK10BDirectory8ContainsEPK6BEntryi                          BDirectory::Contains(BEntry const*, int) const
+_ZNK10BDirectory8ContainsEPKci                                BDirectory::Contains(char const*, int) const
+_ZNK10BDirectory8GetEntryEP6BEntry                            BDirectory::GetEntry(BEntry*) const
+_ZNK10BDirectory9FindEntryEPKcP6BEntryb                       BDirectory::FindEntry(char const*, BEntry*, bool) const
 _ZNK10BMessenger10LockTargetEv                                BMessenger::LockTarget() const
 _ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl           BMessenger::SendMessage(BMessage*, BHandler*, long) const
 _ZNK10BMessenger11SendMessageEP8BMessageRKS_l                 BMessenger::SendMessage(BMessage*, BMessenger const&, long) const
@@ -521,13 +710,48 @@ _ZNK14BMessageFilter6LooperEv                                 BMessageFilter::Lo
 _ZNK14BMessageFilter7CommandEv                                BMessageFilter::Command() const
 _ZNK14BMessageRunner7GetInfoEPlPi                             BMessageRunner::GetInfo(long*, int*) const
 _ZNK14BMessageRunner9InitCheckEv                              BMessageRunner::InitCheck() const
+_ZNK5BFile10IsReadableEv                                      BFile::IsReadable() const
+_ZNK5BFile10IsWritableEv                                      BFile::IsWritable() const
+_ZNK5BFile13rights_wantedEv                                   BFile::rights_wanted() const
+_ZNK5BFile7GetSizeEPl                                         BFile::GetSize(long*) const
+_ZNK5BFile8PositionEv                                         BFile::Position() const
 _ZNK5BList10CountItemsEv                                      BList::CountItems() const
 _ZNK5BList10ItemAtFastEi                                      BList::ItemAtFast(int) const
 _ZNK5BList5ItemsEv                                            BList::Items() const
 _ZNK5BList6ItemAtEi                                           BList::ItemAt(int) const
 _ZNK5BList7IndexOfEPKv                                        BList::IndexOf(void const*) const
 _ZNK5BListeqERKS_                                             BList::operator==(BList const&) const
+_ZNK5BNode10walk_flagsEv                                      BNode::walk_flags() const
+_ZNK5BNode11GetAttrInfoEPKcP9attr_info                        BNode::GetAttrInfo(char const*, attr_info*) const
+_ZNK5BNode13rights_wantedEv                                   BNode::rights_wanted() const
+_ZNK5BNode14ReadAttrStringEPKcP7BString                       BNode::ReadAttrString(char const*, BString*) const
+_ZNK5BNode7GetStatEP4stat                                     BNode::GetStat(stat*) const
+_ZNK5BNode7node_ofEPjS0_Pb                                    BNode::node_of(unsigned int*, unsigned int*, bool*) const
+_ZNK5BNode8ReadAttrEPKcjlPvm                                  BNode::ReadAttr(char const*, unsigned int, long, void*, unsigned long) const
+_ZNK5BNode9InitCheckEv                                        BNode::InitCheck() const
+_ZNK5BNodeeqERKS_                                             BNode::operator==(BNode const&) const
+_ZNK5BNodeneERKS_                                             BNode::operator!=(BNode const&) const
+_ZNK5BPath10IsAbsoluteEv                                      BPath::IsAbsolute() const
+_ZNK5BPath4LeafEv                                             BPath::Leaf() const
+_ZNK5BPath4PathEv                                             BPath::Path() const
+_ZNK5BPath9GetParentEPS_                                      BPath::GetParent(BPath*) const
+_ZNK5BPath9InitCheckEv                                        BPath::InitCheck() const
+_ZNK5BPatheqEPKc                                              BPath::operator==(char const*) const
+_ZNK5BPatheqERKS_                                             BPath::operator==(BPath const&) const
+_ZNK5BPathneEPKc                                              BPath::operator!=(char const*) const
+_ZNK5BPathneERKS_                                             BPath::operator!=(BPath const&) const
 _ZNK5BRect13PrintToStreamEv                                   BRect::PrintToStream() const
+_ZNK6BEntry6ExistsEv                                          BEntry::Exists() const
+_ZNK6BEntry6GetRefEP9entry_ref                                BEntry::GetRef(entry_ref*) const
+_ZNK6BEntry7GetNameEPc                                        BEntry::GetName(char*) const
+_ZNK6BEntry7GetPathEP5BPath                                   BEntry::GetPath(BPath*) const
+_ZNK6BEntry7GetStatEP4stat                                    BEntry::GetStat(stat*) const
+_ZNK6BEntry7node_ofEPjS0_Pb                                   BEntry::node_of(unsigned int*, unsigned int*, bool*) const
+_ZNK6BEntry9GetParentEP10BDirectory                           BEntry::GetParent(BDirectory*) const
+_ZNK6BEntry9GetParentEPS_                                     BEntry::GetParent(BEntry*) const
+_ZNK6BEntry9InitCheckEv                                       BEntry::InitCheck() const
+_ZNK6BEntryeqERKS_                                            BEntry::operator==(BEntry const&) const
+_ZNK6BEntryneERKS_                                            BEntry::operator!=(BEntry const&) const
 _ZNK6BPoint13PrintToStreamEv                                  BPoint::PrintToStream() const
 _ZNK7BLocker10CountLocksEv                                    BLocker::CountLocks() const
 _ZNK7BLocker13LockingThreadEv                                 BLocker::LockingThread() const
@@ -558,6 +782,20 @@ _ZNK7BString8EndsWithENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BStri
 _ZNK7BString8FindLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::FindLast(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
 _ZNK7BString8ICompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::ICompare(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
 _ZNK7BString9FindFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BString::FindFirst(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int) const
+_ZNK7BVolume10IsReadOnlyEv                                    BVolume::IsReadOnly() const
+_ZNK7BVolume10KnowsQueryEv                                    BVolume::KnowsQuery() const
+_ZNK7BVolume12IsPersistentEv                                  BVolume::IsPersistent() const
+_ZNK7BVolume16GetRootDirectoryEP10BDirectory                  BVolume::GetRootDirectory(BDirectory*) const
+_ZNK7BVolume6DeviceEv                                         BVolume::Device() const
+_ZNK7BVolume7GetNameEPc                                       BVolume::GetName(char*) const
+_ZNK7BVolume8CapacityEv                                       BVolume::Capacity() const
+_ZNK7BVolume9BlockSizeEv                                      BVolume::BlockSize() const
+_ZNK7BVolume9FreeBytesEv                                      BVolume::FreeBytes() const
+_ZNK7BVolume9InitCheckEv                                      BVolume::InitCheck() const
+_ZNK7BVolume9KnowsAttrEv                                      BVolume::KnowsAttr() const
+_ZNK7BVolume9KnowsMimeEv                                      BVolume::KnowsMime() const
+_ZNK7BVolumeeqERKS_                                           BVolume::operator==(BVolume const&) const
+_ZNK7BVolumeneERKS_                                           BVolume::operator!=(BVolume const&) const
 _ZNK8BHandler11NextHandlerEv                                  BHandler::NextHandler() const
 _ZNK8BHandler4NameEv                                          BHandler::Name() const
 _ZNK8BHandler6LooperEv                                        BHandler::Looper() const
@@ -722,11 +960,26 @@ _ZNK8BMessage9HasStringEPKci                                  BMessage::HasStrin
 _ZNK8BMessage9HasUInt16EPKci                                  BMessage::HasUInt16(char const*, int) const
 _ZNK8BMessage9HasUInt32EPKci                                  BMessage::HasUInt32(char const*, int) const
 _ZNK8BMessage9HasUInt64EPKci                                  BMessage::HasUInt64(char const*, int) const
+_ZNK8BSymLink10walk_flagsEv                                   BSymLink::walk_flags() const
 _ZNK9BMallocIO12BufferLengthEv                                BMallocIO::BufferLength() const
 _ZNK9BMallocIO6BufferEv                                       BMallocIO::Buffer() const
 _ZNK9BMallocIO8PositionEv                                     BMallocIO::Position() const
 _ZNK9BMemoryIO8PositionEv                                     BMemoryIO::Position() const
+_ZNK9BStatable10GetNodeRefEP8node_ref                         BStatable::GetNodeRef(node_ref*) const
+_ZNK9BStatable11IsDirectoryEv                                 BStatable::IsDirectory() const
+_ZNK9BStatable13GetAccessTimeEPl                              BStatable::GetAccessTime(long*) const
+_ZNK9BStatable14GetPermissionsEPj                             BStatable::GetPermissions(unsigned int*) const
+_ZNK9BStatable15GetCreationTimeEPl                            BStatable::GetCreationTime(long*) const
+_ZNK9BStatable19GetModificationTimeEPl                        BStatable::GetModificationTime(long*) const
+_ZNK9BStatable6IsFileEv                                       BStatable::IsFile() const
+_ZNK9BStatable7GetSizeEPl                                     BStatable::GetSize(long*) const
+_ZNK9BStatable8GetGroupEPj                                    BStatable::GetGroup(unsigned int*) const
+_ZNK9BStatable8GetOwnerEPj                                    BStatable::GetOwner(unsigned int*) const
+_ZNK9BStatable9GetVolumeEP7BVolume                            BStatable::GetVolume(BVolume*) const
+_ZNK9BStatable9IsSymLinkEv                                    BStatable::IsSymLink() const
 _ZNK9entry_refeqERKS_                                         entry_ref::operator==(entry_ref const&) const
+_ZTI10BDirectory                                              typeinfo for BDirectory
+_ZTI10BEntryList                                              typeinfo for BEntryList
 _ZTI11BArchivable                                             typeinfo for BArchivable
 _ZTI11BPositionIO                                             typeinfo for BPositionIO
 _ZTI12BApplication                                            typeinfo for BApplication
@@ -735,15 +988,22 @@ _ZTI13BMessageQueue                                           typeinfo for BMess
 _ZTI13BPropertyInfo                                           typeinfo for BPropertyInfo
 _ZTI14BMessageFilter                                          typeinfo for BMessageFilter
 _ZTI14BMessageRunner                                          typeinfo for BMessageRunner
+_ZTI5BFile                                                    typeinfo for BFile
 _ZTI5BList                                                    typeinfo for BList
+_ZTI5BNode                                                    typeinfo for BNode
+_ZTI6BEntry                                                   typeinfo for BEntry
 _ZTI7BDataIO                                                  typeinfo for BDataIO
 _ZTI7BLocker                                                  typeinfo for BLocker
 _ZTI7BLooper                                                  typeinfo for BLooper
 _ZTI8BHandler                                                 typeinfo for BHandler
 _ZTI8BInvoker                                                 typeinfo for BInvoker
 _ZTI8BMessage                                                 typeinfo for BMessage
+_ZTI8BSymLink                                                 typeinfo for BSymLink
 _ZTI9BMallocIO                                                typeinfo for BMallocIO
 _ZTI9BMemoryIO                                                typeinfo for BMemoryIO
+_ZTI9BStatable                                                typeinfo for BStatable
+_ZTS10BDirectory                                              typeinfo name for BDirectory
+_ZTS10BEntryList                                              typeinfo name for BEntryList
 _ZTS11BArchivable                                             typeinfo name for BArchivable
 _ZTS11BPositionIO                                             typeinfo name for BPositionIO
 _ZTS12BApplication                                            typeinfo name for BApplication
@@ -752,15 +1012,22 @@ _ZTS13BMessageQueue                                           typeinfo name for 
 _ZTS13BPropertyInfo                                           typeinfo name for BPropertyInfo
 _ZTS14BMessageFilter                                          typeinfo name for BMessageFilter
 _ZTS14BMessageRunner                                          typeinfo name for BMessageRunner
+_ZTS5BFile                                                    typeinfo name for BFile
 _ZTS5BList                                                    typeinfo name for BList
+_ZTS5BNode                                                    typeinfo name for BNode
+_ZTS6BEntry                                                   typeinfo name for BEntry
 _ZTS7BDataIO                                                  typeinfo name for BDataIO
 _ZTS7BLocker                                                  typeinfo name for BLocker
 _ZTS7BLooper                                                  typeinfo name for BLooper
 _ZTS8BHandler                                                 typeinfo name for BHandler
 _ZTS8BInvoker                                                 typeinfo name for BInvoker
 _ZTS8BMessage                                                 typeinfo name for BMessage
+_ZTS8BSymLink                                                 typeinfo name for BSymLink
 _ZTS9BMallocIO                                                typeinfo name for BMallocIO
 _ZTS9BMemoryIO                                                typeinfo name for BMemoryIO
+_ZTS9BStatable                                                typeinfo name for BStatable
+_ZTV10BDirectory                                              vtable for BDirectory
+_ZTV10BEntryList                                              vtable for BEntryList
 _ZTV11BArchivable                                             vtable for BArchivable
 _ZTV11BPositionIO                                             vtable for BPositionIO
 _ZTV12BApplication                                            vtable for BApplication
@@ -769,15 +1036,36 @@ _ZTV13BMessageQueue                                           vtable for BMessag
 _ZTV13BPropertyInfo                                           vtable for BPropertyInfo
 _ZTV14BMessageFilter                                          vtable for BMessageFilter
 _ZTV14BMessageRunner                                          vtable for BMessageRunner
+_ZTV5BFile                                                    vtable for BFile
 _ZTV5BList                                                    vtable for BList
+_ZTV5BNode                                                    vtable for BNode
+_ZTV6BEntry                                                   vtable for BEntry
 _ZTV7BDataIO                                                  vtable for BDataIO
 _ZTV7BLocker                                                  vtable for BLocker
 _ZTV7BLooper                                                  vtable for BLooper
 _ZTV8BHandler                                                 vtable for BHandler
 _ZTV8BInvoker                                                 vtable for BInvoker
 _ZTV8BMessage                                                 vtable for BMessage
+_ZTV8BSymLink                                                 vtable for BSymLink
 _ZTV9BMallocIO                                                vtable for BMallocIO
 _ZTV9BMemoryIO                                                vtable for BMemoryIO
+_ZTV9BStatable                                                vtable for BStatable
+_ZThn16_N10BDirectory10GetNextRefEP9entry_ref                 non-virtual thunk to BDirectory::GetNextRef(entry_ref*)
+_ZThn16_N10BDirectory12CountEntriesEv                         non-virtual thunk to BDirectory::CountEntries()
+_ZThn16_N10BDirectory12GetNextEntryEP6BEntryb                 non-virtual thunk to BDirectory::GetNextEntry(BEntry*, bool)
+_ZThn16_N10BDirectory6RewindEv                                non-virtual thunk to BDirectory::Rewind()
+_ZThn16_N10BDirectoryD0Ev                                     non-virtual thunk to BDirectory::~BDirectory()
+_ZThn16_N10BDirectoryD1Ev                                     non-virtual thunk to BDirectory::~BDirectory()
+_ZThn16_N5BFile4ReadEPvm                                      non-virtual thunk to BFile::Read(void*, unsigned long)
+_ZThn16_N5BFile4SeekElj                                       non-virtual thunk to BFile::Seek(long, unsigned int)
+_ZThn16_N5BFile5WriteEPKvm                                    non-virtual thunk to BFile::Write(void const*, unsigned long)
+_ZThn16_N5BFile6ReadAtElPvm                                   non-virtual thunk to BFile::ReadAt(long, void*, unsigned long)
+_ZThn16_N5BFile7SetSizeEl                                     non-virtual thunk to BFile::SetSize(long)
+_ZThn16_N5BFile7WriteAtElPKvm                                 non-virtual thunk to BFile::WriteAt(long, void const*, unsigned long)
+_ZThn16_N5BFileD0Ev                                           non-virtual thunk to BFile::~BFile()
+_ZThn16_N5BFileD1Ev                                           non-virtual thunk to BFile::~BFile()
+_ZThn16_NK5BFile7GetSizeEPl                                   non-virtual thunk to BFile::GetSize(long*) const
+_ZThn16_NK5BFile8PositionEv                                   non-virtual thunk to BFile::Position() const
 be_app                                                        be_app
 be_app_messenger                                              be_app_messenger
 

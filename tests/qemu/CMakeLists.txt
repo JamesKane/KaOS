@@ -30,7 +30,7 @@ foreach(t IN ITEMS boot-qemu-1 release memory-sv48 trap-vec256 trap-vec1024 ksta
         boot-qemu-smp smp-absent smp-class-vlenb smp-class-asid boot-qemu-stack-guard
         objects arena-profile ipi-all-pairs ipi-aia ipi-stop boot-qemu-lottery shootdown sched calls vm bootfs init spawn tlbstress ipc pager storm waits addr ring panic-reset stuck lease trips trips-one deaths hello dlopen ifunc ifunc-scalar libroot bemessage abicast loopers loopers-fair teams messages kernelkit tree debug budgets traps virtio virtio-messages virtio-noncoherent litmus demo statuses release-boot ended crash crash-threads services safe launch-fail clock random disk disk-dies net system handover echo devices-io devices-proof devices-dies
         bootfs-unaligned bootfs-digest probe-nocbom probe-nocboz probe-nopbmt probe-none entropy-zkr
-        card card-memory-two card-memory-none card-registers vfs vfs-nodisk kfs kfs-root kfs-root-flag kfs-root-never kfs-power)
+        card card-memory-two card-memory-none card-registers vfs vfs-nodisk kfs kfs-root kfs-root-flag kfs-root-never kfs-power storagekit)
   kaos_add_qemu_test(${CMAKE_CURRENT_SOURCE_DIR}/${t}.qtest KERNEL_DIR ${kernels}
     BOOTFS_DIR ${CMAKE_BINARY_DIR})
 endforeach()
@@ -38,12 +38,14 @@ endforeach()
 # After kfs.qtest: the server's stop left a whole volume, with what no sync had seen. After
 # kfs-power.qtest (`crash.power`): the cut left a whole volume, with all that was called safe.
 foreach(config IN ITEMS virt-plic-1 virt-aia-8)
-  foreach(t IN ITEMS kfs kfs-power)
+  foreach(t IN ITEMS kfs kfs-power storagekit)
     if(TEST qemu.${t}.${config})
       set(run ${CMAKE_BINARY_DIR}/qemu-runs/qemu.${t}.${config})
       set(more "")
       if(t STREQUAL "kfs-power")
         set(more --console ${run}/console.log)
+      elseif(t STREQUAL "storagekit")
+        set(more --kit)
       endif()
       add_test(NAME qemu.${t}-disk.${config}
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/disks/check-kfs-disk

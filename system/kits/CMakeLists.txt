@@ -28,7 +28,8 @@ function(kaos_libbe target to) # and definitions of a flaw, for the tests' contr
     -ffile-prefix-map=${KAOS_SRC}=/kaos)
   target_compile_definitions(${target} PRIVATE ${ARGN})
   target_include_directories(${target} PRIVATE ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/ring/include
-    ${KAOS_SRC}/system/runtime/startup/include ${KAOS_SRC}/system/kits/kernel/private)
+    ${KAOS_SRC}/system/runtime/startup/include ${KAOS_SRC}/system/kits/kernel/private
+    ${KAOS_BE_STORAGE_INCLUDES} ${KAOS_SRC}/kernel/include) # kstd, for the service headers
   target_link_options(${target} PRIVATE -Wl,-soname,libbe.so.1 -Wl,-Bsymbolic-functions
     -Wl,--version-script=${KAOS_BE_SCRIPT} -Wl,--no-undefined-version)
   set_target_properties(${target} PROPERTIES LINK_DEPENDS ${KAOS_BE_SCRIPT})

@@ -670,6 +670,36 @@ and watches per session each have a limit, and a client past a limit is refused
 | `watch_node`, `stop_watching` | §4.10 |
 | `fs_create_index`, `fs_remove_index`, `fs_open_index_dir` | Calls on a volume-root fid with `MANAGE` |
 
+**As built (P2.storage, the classes).** `BStatable`, `BNode`, `BEntry`, `BEntryList`, `BDirectory`, `BFile`, `BSymLink`,
+`BPath` and `BVolume` are in libbe (`system/kits/storage`), on the file protocol's client library
+(`system/libs/fs`), which is linked into it. Each class has one private pointer (LLD-11.1 §4.2). What the table
+does not say:
+
+- **The team has one namespace**, loaded from the vfs at the first use. A call is made with the calling thread's
+  own message page, so the classes may be used from any thread; an object is not locked, as in BeOS.
+- **A fid is opened with as many rights as the way there has** (`kOpenMost` of `Namespace::open_at`): a class
+  cannot know beforehand what a mount or a ref lets it do, and a call that needs a right that is not there is
+  refused by the server then. `B_READ_ONLY` and `B_WRITE_ONLY` take rights away.
+- **No working directory yet.** A relative path without a `BDirectory` is `B_BAD_VALUE`; libroot's working
+  directory comes with P2.libroot (D-183).
+- **Refs.** `GetRef()` and `GetNodeRef()` put an export of the name or node into the ref, if the fid may export.
+  A ref without one grants nothing: `B_NOT_ALLOWED`. A `BEntry` from a ref is that name alone, without its
+  directory: `GetPath()`, `GetParent()`, `Rename()`, `MoveTo()` and `Remove()` are `B_NOT_ALLOWED`, because
+  the server does not say where an exported name is (LLD-06.2 §4.6). A `BFile` from a ref makes the file if the
+  name is gone and `B_CREATE_FILE` is asked for.
+- **`BEntry::GetPath()`** is the directory's path, rebuilt by the server beneath its floor, with the paths of
+  the directories that volumes cover before it, and then looked up again: an entry that this team's namespace
+  does not reach has no path.
+- **`BNode::WriteAttr()` at offset 0 replaces the value**, as BFS did; at another offset it writes a part.
+- **`BVolume`** is the volume number of the team's namespace (`st_dev`). `GetRootDirectory()` finds a volume
+  that the team has walked into or has as a mount.
+- `BVolumeRoster`, `BQuery`, the node monitor, `BNodeInfo`, `BMimeType`, `BAppFileInfo`, `BResources` and the
+  index functions are not built yet.
+
+Tests: `h3_kfs` case `storage_kit` (libbe's sources in a service of `init`, against the vfs and KFS's server,
+with the controls *one message page for all threads* and *`B_READ_ONLY` takes nothing away*), and
+`qemu.storagekit` (a program with libbe and libroot; the disk is checked after the system was turned off).
+
 ### 5.3 Hooks for the POSIX layer ([HLD-10](10-posix-and-toolchain.md))
 
 | POSIX | Maps to |

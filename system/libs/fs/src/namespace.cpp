@@ -269,20 +269,37 @@ status_t Namespace::above(const Caller& me, uint32_t of, Fid& out)
 status_t Namespace::open(const Caller& me, std::string_view path, uint32_t flags, uint32_t rights,
                          uint32_t mode, Fid& out, kaos_node_info* info)
 {
+	if (path.empty() || path[0] != '/') {
+		out = {};
+		return kBadValue;
+	}
+	return open_at(me, {}, path, flags, rights, mode, out, info);
+}
+
+status_t Namespace::open_at(const Caller& me, Fid from, std::string_view path, uint32_t flags,
+                            uint32_t rights, uint32_t mode, Fid& out, kaos_node_info* info)
+{
 	out = {};
-	if (path.empty() || path[0] != '/' || path.size() > KAOS_FS_PATH_MAX) {
+	const bool absolute = !path.empty() && path[0] == '/';
+	if ((!absolute && !from) || path.size() > KAOS_FS_PATH_MAX) {
 		return path.size() > KAOS_FS_PATH_MAX ? kNameTooLong : kBadValue;
 	}
 	const Hold hold(lock_);
+	const bool most = (flags & kOpenMost) != 0;
+	flags &= ~kOpenMost;
 	char text[KAOS_FS_PATH_MAX + 4];
-	__builtin_memcpy(text, path.data(), path.size());
+	if (!path.empty()) {
+		__builtin_memcpy(text, path.data(), path.size());
+	}
 	size_t size = path.size();
 	uint32_t links = 0;
 	Walked w;
 	for (uint32_t restart = 0; restart <= KAOS_FS_LINKS_MAX; restart++) {
+		// From the directory that was given, the first time. After a link the text is absolute.
+		const bool relative = restart == 0 && !absolute;
 		// The mount with the longest path that begins this one.
 		Mount* m = nullptr;
-		const std::string_view whole(text, size);
+		const std::string_view whole(text, relative ? 0 : size);
 		for (uint32_t i = 0; i < mount_count_; i++) {
 			Mount& each = mounts_[i];
 			const std::string_view prefix(each.path, each.path_size);
@@ -292,16 +309,16 @@ status_t Namespace::open(const Caller& me, std::string_view path, uint32_t flags
 				m = &each;
 			}
 		}
-		if (m == nullptr) {
+		if (m == nullptr && !relative) {
 			return kEntryNotFound;
 		}
-		if (!m->root) {
+		if (!relative && !m->root) {
 			if (const status_t s = redeem(me, m->exported, m->volume, m->root); s != 0) {
 				return s;
 			}
 		}
-		Fid at = m->root;
-		size_t begin = m->path_size;
+		Fid at = relative ? from : m->root;
+		size_t begin = relative ? 0 : m->path_size;
 		bool again = false;
 		for (uint32_t hop = 0; hop < kHopsMax && !again; hop++) {
 			Volume* v = volume(me, at.volume);
@@ -311,8 +328,17 @@ status_t Namespace::open(const Caller& me, std::string_view path, uint32_t flags
 			}
 			const auto give = [&] { v->used[number / 64] &= ~(uint64_t{1} << (number % 64)); };
 			const std::string_view rest(text + begin, size - begin);
+			uint32_t ask = rights;
+			if (most) {
+				kaos_node_info here{};
+				if (const status_t st = v->session.stat(me, at.number, here); st != 0) {
+					give();
+					return st;
+				}
+				ask &= here.rights | KAOS_FS_APPEND_ONLY;
+			}
 			const status_t s =
-			    v->session.walk(me, at.number, rest, number, rights, flags, mode, links, w);
+			    v->session.walk(me, at.number, rest, number, ask, flags, mode, links, w);
 			if (s != 0) {
 				give();
 				return s;
@@ -388,6 +414,119 @@ status_t Namespace::open(const Caller& me, std::string_view path, uint32_t flags
 		}
 	}
 	return kLinkLimit;
+}
+
+bool Namespace::mount_path(uint32_t volume, uint32_t n, std::string_view& path) const
+{
+	for (uint32_t i = 0; i < mount_count_; i++) {
+		if (mounts_[i].volume == volume && n-- == 0) {
+			path = {mounts_[i].path, mounts_[i].path_size};
+			return true;
+		}
+	}
+	return false;
+}
+
+status_t Namespace::path_of(const Caller& me, Fid fid, std::span<char> to, size_t& size)
+{
+	Session* s = session(me, fid.volume);
+	kaos_node_info info{};
+	if (s == nullptr || to.size() < 2) {
+		return s == nullptr ? kBadValue : kNameTooLong;
+	}
+	if (const status_t st = s->stat(me, fid.number, info); st != 0) {
+		return st;
+	}
+	// The path's end, which grows to the left: beneath the volume's floor first, then what is
+	// above each volume that covers a directory of another.
+	char tail[KAOS_FS_PATH_MAX + 1];
+	size_t begin = sizeof tail;
+	Fid at = fid;
+	for (uint32_t hop = 0; hop < kHopsMax; hop++) {
+		char below[KAOS_FS_PATH_MAX + 1];
+		size_t n = 0;
+		bool cut = false;
+		if (const status_t st = s->path(me, at.number, below, n, cut); st != 0 || cut) {
+			return st != 0 ? st : kNameTooLong;
+		}
+		if (n != 0) {
+			if (n + 1 > begin) {
+				return kNameTooLong;
+			}
+			begin -= n;
+			__builtin_memcpy(tail + begin, below, n);
+			tail[--begin] = '/';
+		}
+		const size_t rest = sizeof tail - begin;
+		// A mount of this team through which the same node is found.
+		for (uint32_t i = 0;; i++) {
+			std::string_view mount;
+			if (!mount_path(at.volume, i, mount)) {
+				break;
+			}
+			size = mount.size() + rest;
+			if (size + (size == 0 ? 2 : 1) > to.size() || size > KAOS_FS_PATH_MAX) {
+				return kNameTooLong;
+			}
+			if (!mount.empty()) {
+				__builtin_memcpy(to.data(), mount.data(), mount.size());
+			}
+			if (rest != 0) {
+				__builtin_memcpy(to.data() + mount.size(), tail + begin, rest);
+			}
+			if (size == 0) {
+				to[size++] = '/';
+			}
+			to[size] = 0;
+			Fid found;
+			kaos_node_info there{};
+			if (open(me, {to.data(), size}, KAOS_FS_WALK_NO_FOLLOW, 0, 0, found, &there) != 0) {
+				continue;
+			}
+			(void)close(me, found);
+			if (found.volume == fid.volume && there.ino == info.ino) {
+				return 0;
+			}
+		}
+		// The directory that the volume covers, which stays the namespace's.
+		Fid up;
+		{
+			const Hold hold(lock_);
+			if (const status_t st = above(me, at.volume, up); st != 0) {
+				return st;
+			}
+		}
+		at = up;
+		s = session(me, at.volume);
+		if (s == nullptr) {
+			return kBadValue;
+		}
+	}
+	return kEntryNotFound;
+}
+
+status_t Namespace::volume_root(const Caller& me, uint32_t id, Fid& out)
+{
+	Fid root;
+	std::string_view mount;
+	{
+		const Hold hold(lock_);
+		for (uint32_t i = 0; i < crossed_count_; i++) {
+			if (crossed_[i].mount != 0 && crossed_[i].to.volume == id) {
+				root = crossed_[i].to;
+			}
+		}
+	}
+	if (root) {
+		return open_at(me, root, {}, kOpenMost, KAOS_FS_RIGHTS & ~uint32_t{KAOS_FS_APPEND_ONLY}, 0,
+		               out);
+	}
+	if (!mount_path(id, 0, mount)) {
+		return kEntryNotFound;
+	}
+	return open(me, mount.empty() ? std::string_view("/") : mount,
+	            kOpenMost | KAOS_FS_WALK_DIRECTORY, KAOS_FS_RIGHTS & ~uint32_t{KAOS_FS_APPEND_ONLY},
+	            0, out);
 }
 
 status_t Namespace::close(const Caller& me, Fid fid)

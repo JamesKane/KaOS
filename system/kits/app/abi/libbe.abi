@@ -47,6 +47,69 @@ vtable BDataIO 0 1 ~() [deleting]
 vtable BDataIO 0 2 ssize_t Read(void *, size_t)
 vtable BDataIO 0 3 ssize_t Write(const void *, size_t)
 vtable BDataIO 0 4 status_t Flush()
+class BDirectory size=24 align=8
+base BDirectory 0 BNode
+base BDirectory 16 BEntryList
+vtable BDirectory 0 0 ~() [complete]
+vtable BDirectory 0 1 ~() [deleting]
+vtable BDirectory 0 2 status_t GetStat(struct stat *) const
+vtable BDirectory 0 3 status_t node_of(uint32 *, uint32 *, bool *) const
+vtable BDirectory 0 4 status_t opened()
+vtable BDirectory 0 5 uint32 rights_wanted() const
+vtable BDirectory 0 6 uint32 walk_flags() const
+vtable BDirectory 0 7 status_t GetNextEntry(BEntry *, bool)
+vtable BDirectory 0 8 status_t GetNextRef(entry_ref *)
+vtable BDirectory 0 9 status_t Rewind()
+vtable BDirectory 0 10 int32 CountEntries()
+vtable BDirectory 16 0 ~() [complete]
+vtable BDirectory 16 1 ~() [deleting]
+vtable BDirectory 16 2 status_t GetNextEntry(BEntry *, bool)
+vtable BDirectory 16 3 status_t GetNextRef(entry_ref *)
+vtable BDirectory 16 4 status_t Rewind()
+vtable BDirectory 16 5 int32 CountEntries()
+class BEntry size=16 align=8
+base BEntry 0 BStatable
+field BEntry 8 8 fData BPrivate::EntryData *
+vtable BEntry 0 0 ~() [complete]
+vtable BEntry 0 1 ~() [deleting]
+vtable BEntry 0 2 status_t GetStat(struct stat *) const
+vtable BEntry 0 3 status_t node_of(uint32 *, uint32 *, bool *) const
+class BEntryList size=8 align=8
+vtable BEntryList 0 0 ~() [complete]
+vtable BEntryList 0 1 ~() [deleting]
+vtable BEntryList 0 2 status_t GetNextEntry(BEntry *, bool) [pure]
+vtable BEntryList 0 3 status_t GetNextRef(entry_ref *) [pure]
+vtable BEntryList 0 4 status_t Rewind() [pure]
+vtable BEntryList 0 5 int32 CountEntries() [pure]
+class BFile size=24 align=8
+base BFile 0 BNode
+base BFile 16 BPositionIO
+vtable BFile 0 0 ~() [complete]
+vtable BFile 0 1 ~() [deleting]
+vtable BFile 0 2 status_t GetStat(struct stat *) const
+vtable BFile 0 3 status_t node_of(uint32 *, uint32 *, bool *) const
+vtable BFile 0 4 status_t opened()
+vtable BFile 0 5 uint32 rights_wanted() const
+vtable BFile 0 6 uint32 walk_flags() const
+vtable BFile 0 7 ssize_t Read(void *, size_t)
+vtable BFile 0 8 ssize_t ReadAt(off_t, void *, size_t)
+vtable BFile 0 9 ssize_t Write(const void *, size_t)
+vtable BFile 0 10 ssize_t WriteAt(off_t, const void *, size_t)
+vtable BFile 0 11 off_t Seek(off_t, uint32)
+vtable BFile 0 12 off_t Position() const
+vtable BFile 0 13 status_t SetSize(off_t)
+vtable BFile 0 14 status_t GetSize(off_t *) const
+vtable BFile 16 0 ~() [complete]
+vtable BFile 16 1 ~() [deleting]
+vtable BFile 16 2 ssize_t Read(void *, size_t)
+vtable BFile 16 3 ssize_t Write(const void *, size_t)
+vtable BFile 16 4 status_t Flush()
+vtable BFile 16 5 ssize_t ReadAt(off_t, void *, size_t)
+vtable BFile 16 6 ssize_t WriteAt(off_t, const void *, size_t)
+vtable BFile 16 7 off_t Seek(off_t, uint32)
+vtable BFile 16 8 off_t Position() const
+vtable BFile 16 9 status_t SetSize(off_t)
+vtable BFile 16 10 status_t GetSize(off_t *) const
 class BFlattenable size=8 align=8
 vtable BFlattenable 0 0 bool IsFixedSize() const [pure]
 vtable BFlattenable 0 1 type_code TypeCode() const [pure]
@@ -163,6 +226,18 @@ vtable BMessageRunner 0 0 ~() [complete]
 vtable BMessageRunner 0 1 ~() [deleting]
 class BMessenger size=8 align=8 plain
 field BMessenger 0 8 fTarget BPrivate::Target *
+class BNode size=16 align=8
+base BNode 0 BStatable
+field BNode 8 8 fData BPrivate::NodeData *
+vtable BNode 0 0 ~() [complete]
+vtable BNode 0 1 ~() [deleting]
+vtable BNode 0 2 status_t GetStat(struct stat *) const
+vtable BNode 0 3 status_t node_of(uint32 *, uint32 *, bool *) const
+vtable BNode 0 4 status_t opened()
+vtable BNode 0 5 uint32 rights_wanted() const
+vtable BNode 0 6 uint32 walk_flags() const
+class BPath size=8 align=8
+field BPath 0 8 fData BPrivate::PathData *
 class BPoint size=8 align=4 plain
 field BPoint 0 4 x float
 field BPoint 4 4 y float
@@ -199,8 +274,27 @@ field BRect 12 4 bottom float
 class BSize size=8 align=4 plain
 field BSize 0 4 width float
 field BSize 4 4 height float
+class BStatable size=8 align=8
+vtable BStatable 0 0 ~() [complete]
+vtable BStatable 0 1 ~() [deleting]
+vtable BStatable 0 2 status_t GetStat(struct stat *) const [pure]
+vtable BStatable 0 3 status_t node_of(uint32 *, uint32 *, bool *) const [pure]
 class BString size=8 align=8
 field BString 0 8 fText char *
+class BSymLink size=16 align=8
+base BSymLink 0 BNode
+vtable BSymLink 0 0 ~() [complete]
+vtable BSymLink 0 1 ~() [deleting]
+vtable BSymLink 0 2 status_t GetStat(struct stat *) const
+vtable BSymLink 0 3 status_t node_of(uint32 *, uint32 *, bool *) const
+vtable BSymLink 0 4 status_t opened()
+vtable BSymLink 0 5 uint32 rights_wanted() const
+vtable BSymLink 0 6 uint32 walk_flags() const
+class BVolume size=4 align=4
+field BVolume 0 4 fDevice int32
+class attr_info size=16 align=8 plain
+field attr_info 0 4 type uint32
+field attr_info 8 8 size off_t
 class compound_type size=80 align=8 plain
 field compound_type 0 80 pairs field_pair[5]
 class compound_type::field_pair size=16 align=8 plain
@@ -241,6 +335,7 @@ const B_ABI_PLAIN [ [ clang : : annotate ( "kaos::abi_plain" ) ] ]
 const B_ALREADY_RUNNING ( B_APP_ERROR_BASE + 4 )
 const B_AMBIGUOUS_APP_LAUNCH ( B_APP_ERROR_BASE + 6 )
 const B_APP_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x2000 )
+const B_ATTR_NAME_LENGTH ( B_FILE_NAME_LENGTH - 1 )
 const B_BAD_ADDRESS ( B_OS_ERROR_BASE + 0x301 )
 const B_BAD_DATA ( B_GENERAL_ERROR_BASE + 16 )
 const B_BAD_HANDLER ( B_APP_ERROR_BASE + 3 )
@@ -266,6 +361,7 @@ const B_DEBUGGER_ALREADY_INSTALLED ( B_OS_ERROR_BASE + 0x400 )
 const B_DEVICE_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0xa000 )
 const B_DEVICE_FULL ( B_STORAGE_ERROR_BASE + 7 )
 const B_DEVICE_NOT_FOUND ( B_POSIX_ERROR_BASE + 7 )
+const B_DEV_NAME_LENGTH 128
 const B_DIRECTORY_NOT_EMPTY ( B_STORAGE_ERROR_BASE + 6 )
 const B_DONT_DO_THAT ( B_GENERAL_ERROR_BASE + 17 )
 const B_DUPLICATE_REPLY ( B_APP_ERROR_BASE + 1 )
@@ -275,6 +371,7 @@ const B_ERRORS_END ( B_GENERAL_ERROR_BASE + 0xffff )
 const B_FIELD_NAME_LENGTH 255
 const B_FILE_ERROR ( B_STORAGE_ERROR_BASE + 0 )
 const B_FILE_EXISTS ( B_STORAGE_ERROR_BASE + 2 )
+const B_FILE_NAME_LENGTH 256
 const B_FILE_TOO_LARGE ( B_POSIX_ERROR_BASE + 4 )
 const B_GENERAL_ERROR_BASE ( - 0x7fffffff - 1 )
 const B_INTERFACE_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x3000 )
@@ -294,6 +391,7 @@ const B_MAIL_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x8000 )
 const B_MEDIA_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x4000 )
 const B_MESSAGE_TO_SELF ( B_APP_ERROR_BASE + 2 )
 const B_MIDI_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x5000 )
+const B_MIME_TYPE_LENGTH ( B_ATTR_NAME_LENGTH - 15 )
 const B_MISMATCHED_VALUES ( B_GENERAL_ERROR_BASE + 6 )
 const B_MISSING_LIBRARY ( B_OS_ERROR_BASE + 0x303 )
 const B_MISSING_SYMBOL ( B_OS_ERROR_BASE + 0x304 )
@@ -323,6 +421,7 @@ const B_OS_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x1000 )
 const B_PARTIAL_READ ( B_STORAGE_ERROR_BASE + 16 )
 const B_PARTIAL_WRITE ( B_STORAGE_ERROR_BASE + 17 )
 const B_PARTITION_TOO_SMALL ( B_STORAGE_ERROR_BASE + 15 )
+const B_PATH_NAME_LENGTH 4096
 const B_PERMISSION_DENIED ( B_GENERAL_ERROR_BASE + 2 )
 const B_POSIX_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x7000 )
 const B_PRINT_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x9000 )
@@ -363,8 +462,11 @@ enum - u32 B_ATOM_TYPE 1096044365
 enum - u32 B_BOOL_TYPE 1112493900
 enum - u32 B_CHAR_TYPE 1128808786
 enum - u32 B_COLOR_8_BIT_TYPE 1129075266
+enum - u32 B_CREATE_FILE 512
 enum - u32 B_DIRECT_SPECIFIER 1
 enum - u32 B_DOUBLE_TYPE 1145195589
+enum - u32 B_ERASE_FILE 1024
+enum - u32 B_FAIL_IF_EXISTS 256
 enum - u32 B_FLOAT_TYPE 1179406164
 enum - u32 B_GRAYSCALE_8_BIT_TYPE 1196579138
 enum - u32 B_HANDLE_TYPE 1213088844
@@ -390,12 +492,15 @@ enum - u32 B_NODE_REF_TYPE 1314014534
 enum - u32 B_NO_SPECIFIER 0
 enum - u32 B_OBJECT_TYPE 1330664530
 enum - u32 B_OFF_T_TYPE 1330005588
+enum - u32 B_OPEN_AT_END 2048
 enum - u32 B_PATTERN_TYPE 1346458702
 enum - u32 B_POINTER_TYPE 1347310674
 enum - u32 B_POINT_TYPE 1112559188
 enum - u32 B_PROPERTY_INFO_TYPE 1396921412
 enum - u32 B_RANGE_SPECIFIER 4
 enum - u32 B_RAW_TYPE 1380013908
+enum - u32 B_READ_ONLY 0
+enum - u32 B_READ_WRITE 2
 enum - u32 B_RECT_TYPE 1380270932
 enum - u32 B_REF_TYPE 1381123398
 enum - u32 B_REVERSE_INDEX_SPECIFIER 3
@@ -414,6 +519,7 @@ enum - u32 B_UINT32_TYPE 1431064135
 enum - u32 B_UINT64_TYPE 1431063623
 enum - u32 B_UINT8_TYPE 1430411604
 enum - u32 B_VECTOR_ICON_TYPE 1447641934
+enum - u32 B_WRITE_ONLY 1
 enum - u32 B_XATTR_TYPE 1480676434
 enum alignment i32 B_ALIGN_CENTER 2
 enum alignment i32 B_ALIGN_HORIZONTAL_CENTER 2
@@ -466,6 +572,10 @@ enum message_delivery u32 B_PROGRAMMED_DELIVERY 2
 enum message_source u32 B_ANY_SOURCE 0
 enum message_source u32 B_LOCAL_SOURCE 2
 enum message_source u32 B_REMOTE_SOURCE 1
+enum node_flavor u32 B_ANY_NODE 7
+enum node_flavor u32 B_DIRECTORY_NODE 4
+enum node_flavor u32 B_FILE_NODE 1
+enum node_flavor u32 B_SYMLINK_NODE 2
 enum system_message_code u32 B_ABOUT_REQUESTED 1598112338
 enum system_message_code u32 B_ACQUIRE_OVERLAY_LOCK 1598115670
 enum system_message_code u32 B_APP_ACTIVATED 1598112596
@@ -538,11 +648,37 @@ enum vertical_alignment i32 B_ALIGN_TOP 16
 enum vertical_alignment i32 B_ALIGN_USE_FULL_HEIGHT -2
 enum vertical_alignment i32 B_ALIGN_VERTICAL_CENTER 32
 enum vertical_alignment i32 B_ALIGN_VERTICAL_UNSET -1
+func _Z16create_directoryPKcj status_t (const char *, mode_t)
+func _Z16get_ref_for_pathPKcP9entry_ref status_t (const char *, entry_ref *)
 func _Z18instantiate_objectP8BMessage BArchivable *(BMessage *)
 func _Z18instantiate_objectP8BMessagePi BArchivable *(BMessage *, image_id *)
 func _Z22validate_instantiationPK8BMessagePKc bool (const BMessage *, const char *)
 func _Z23find_instantiation_funcP8BMessage instantiation_func (BMessage *)
 func _Z23find_instantiation_funcPKc instantiation_func (const char *)
+func _ZN10BDirectory10CreateFileEPKcP5BFileb status_t (const char *, BFile *, bool)
+func _ZN10BDirectory10GetNextRefEP9entry_ref status_t (entry_ref *)
+func _ZN10BDirectory12CountEntriesEv int32 ()
+func _ZN10BDirectory12GetNextEntryEP6BEntryb status_t (BEntry *, bool)
+func _ZN10BDirectory13CreateSymLinkEPKcS1_P8BSymLink status_t (const char *, const char *, BSymLink *)
+func _ZN10BDirectory15CreateDirectoryEPKcPS_ status_t (const char *, BDirectory *)
+func _ZN10BDirectory6RewindEv status_t ()
+func _ZN10BDirectory6openedEv status_t ()
+func _ZN10BDirectory9next_nameEPcPm status_t (char *, uint64 *)
+func _ZN10BDirectoryC1EPK6BEntry void (const BEntry *)
+func _ZN10BDirectoryC1EPK8node_ref void (const node_ref *)
+func _ZN10BDirectoryC1EPK9entry_ref void (const entry_ref *)
+func _ZN10BDirectoryC1EPKS_PKc void (const BDirectory *, const char *)
+func _ZN10BDirectoryC1EPKc void (const char *)
+func _ZN10BDirectoryC1ERKS_ void (const BDirectory &)
+func _ZN10BDirectoryC1Ev void ()
+func _ZN10BDirectoryD1Ev void () noexcept
+func _ZN10BDirectoryaSERKS_ BDirectory &(const BDirectory &)
+func _ZN10BEntryList10GetNextRefEP9entry_ref status_t (entry_ref *)
+func _ZN10BEntryList12CountEntriesEv int32 ()
+func _ZN10BEntryList12GetNextEntryEP6BEntryb status_t (BEntry *, bool)
+func _ZN10BEntryList6RewindEv status_t ()
+func _ZN10BEntryListC1Ev void ()
+func _ZN10BEntryListD1Ev void () noexcept
 func _ZN10BMessenger5SetToEPK8BHandlerPK7BLooper status_t (const BHandler *, const BLooper *)
 func _ZN10BMessengerC1EOS_ void (BMessenger &&) noexcept
 func _ZN10BMessengerC1EPK8BHandlerPK7BLooperPi void (const BHandler *, const BLooper *, status_t *)
@@ -621,6 +757,26 @@ func _ZN14BMessageRunnerC1ERK10BMessengerPK8BMessageliS2_ void (const BMessenger
 func _ZN14BMessageRunnerC1ERK10BMessengerRK8BMessageli void (const BMessenger &, const BMessage &, bigtime_t, int32)
 func _ZN14BMessageRunnerC1ERK10BMessengerRK8BMessageliS2_ void (const BMessenger &, const BMessage &, bigtime_t, int32, const BMessenger &)
 func _ZN14BMessageRunnerD1Ev void ()
+func _ZN5BFile4ReadEPvm ssize_t (void *, size_t)
+func _ZN5BFile4SeekElj off_t (off_t, uint32)
+func _ZN5BFile5SetToEPK10BDirectoryPKcj status_t (const BDirectory *, const char *, uint32)
+func _ZN5BFile5SetToEPK6BEntryj status_t (const BEntry *, uint32)
+func _ZN5BFile5SetToEPK9entry_refj status_t (const entry_ref *, uint32)
+func _ZN5BFile5SetToEPKcj status_t (const char *, uint32)
+func _ZN5BFile5WriteEPKvm ssize_t (const void *, size_t)
+func _ZN5BFile6ReadAtElPvm ssize_t (off_t, void *, size_t)
+func _ZN5BFile6openedEv status_t ()
+func _ZN5BFile7SetSizeEl status_t (off_t)
+func _ZN5BFile7WriteAtElPKvm ssize_t (off_t, const void *, size_t)
+func _ZN5BFile9open_fromEjjPKcj status_t (uint32, uint32, const char *, uint32)
+func _ZN5BFileC1EPK10BDirectoryPKcj void (const BDirectory *, const char *, uint32)
+func _ZN5BFileC1EPK6BEntryj void (const BEntry *, uint32)
+func _ZN5BFileC1EPK9entry_refj void (const entry_ref *, uint32)
+func _ZN5BFileC1EPKcj void (const char *, uint32)
+func _ZN5BFileC1ERKS_ void (const BFile &)
+func _ZN5BFileC1Ev void ()
+func _ZN5BFileD1Ev void () noexcept
+func _ZN5BFileaSERKS_ BFile &(const BFile &)
 func _ZN5BList10RemoveItemEPv bool (void *)
 func _ZN5BList10RemoveItemEi void *(int32)
 func _ZN5BList11RemoveItemsEii bool (int32, int32)
@@ -642,6 +798,62 @@ func _ZN5BListC1Ei void (int32)
 func _ZN5BListD1Ev void ()
 func _ZN5BListaSEOS_ BList &(BList &&) noexcept
 func _ZN5BListaSERKS_ BList &(const BList &)
+func _ZN5BNode10RemoveAttrEPKc status_t (const char *)
+func _ZN5BNode10RenameAttrEPKcS1_ status_t (const char *, const char *)
+func _ZN5BNode11RewindAttrsEv status_t ()
+func _ZN5BNode15GetNextAttrNameEPc status_t (char *)
+func _ZN5BNode15WriteAttrStringEPKcPK7BString status_t (const char *, const BString *)
+func _ZN5BNode4LockEv status_t ()
+func _ZN5BNode4SyncEv status_t ()
+func _ZN5BNode5SetToEPK10BDirectoryPKc status_t (const BDirectory *, const char *)
+func _ZN5BNode5SetToEPK6BEntry status_t (const BEntry *)
+func _ZN5BNode5SetToEPK8node_ref status_t (const node_ref *)
+func _ZN5BNode5SetToEPK9entry_ref status_t (const entry_ref *)
+func _ZN5BNode5SetToEPKc status_t (const char *)
+func _ZN5BNode5UnsetEv void ()
+func _ZN5BNode6UnlockEv status_t ()
+func _ZN5BNode6openedEv status_t ()
+func _ZN5BNode6set_toEjji status_t (uint32, uint32, status_t)
+func _ZN5BNode9WriteAttrEPKcjlPKvm ssize_t (const char *, type_code, off_t, const void *, size_t)
+func _ZN5BNodeC1EPK10BDirectoryPKc void (const BDirectory *, const char *)
+func _ZN5BNodeC1EPK6BEntry void (const BEntry *)
+func _ZN5BNodeC1EPK8node_ref void (const node_ref *)
+func _ZN5BNodeC1EPK9entry_ref void (const entry_ref *)
+func _ZN5BNodeC1EPKc void (const char *)
+func _ZN5BNodeC1ERKS_ void (const BNode &)
+func _ZN5BNodeC1Ev void ()
+func _ZN5BNodeD1Ev void () noexcept
+func _ZN5BNodeaSERKS_ BNode &(const BNode &)
+func _ZN5BPath5SetToEPK10BDirectoryPKcb status_t (const BDirectory *, const char *, bool)
+func _ZN5BPath5SetToEPK6BEntry status_t (const BEntry *)
+func _ZN5BPath5SetToEPK9entry_ref status_t (const entry_ref *)
+func _ZN5BPath5SetToEPKcS1_b status_t (const char *, const char *, bool)
+func _ZN5BPath5UnsetEv void ()
+func _ZN5BPath6AppendEPKcb status_t (const char *, bool)
+func _ZN5BPathC1EPK10BDirectoryPKcb void (const BDirectory *, const char *, bool)
+func _ZN5BPathC1EPK6BEntry void (const BEntry *)
+func _ZN5BPathC1EPK9entry_ref void (const entry_ref *)
+func _ZN5BPathC1EPKcS1_b void (const char *, const char *, bool)
+func _ZN5BPathC1ERKS_ void (const BPath &)
+func _ZN5BPathC1Ev void ()
+func _ZN5BPathD1Ev void ()
+func _ZN5BPathaSEPKc BPath &(const char *)
+func _ZN5BPathaSERKS_ BPath &(const BPath &)
+func _ZN6BEntry5SetToEPK10BDirectoryPKcb status_t (const BDirectory *, const char *, bool)
+func _ZN6BEntry5SetToEPK9entry_refb status_t (const entry_ref *, bool)
+func _ZN6BEntry5SetToEPKcb status_t (const char *, bool)
+func _ZN6BEntry5UnsetEv void ()
+func _ZN6BEntry6MoveToEP10BDirectoryPKcb status_t (BDirectory *, const char *, bool)
+func _ZN6BEntry6RemoveEv status_t ()
+func _ZN6BEntry6RenameEPKcb status_t (const char *, bool)
+func _ZN6BEntry6set_toEjjbPKcb status_t (uint32, uint32, bool, const char *, bool)
+func _ZN6BEntryC1EPK10BDirectoryPKcb void (const BDirectory *, const char *, bool)
+func _ZN6BEntryC1EPK9entry_refb void (const entry_ref *, bool)
+func _ZN6BEntryC1EPKcb void (const char *, bool)
+func _ZN6BEntryC1ERKS_ void (const BEntry &)
+func _ZN6BEntryC1Ev void ()
+func _ZN6BEntryD1Ev void () noexcept
+func _ZN6BEntryaSERKS_ BEntry &(const BEntry &)
 func _ZN6BPoint11ConstrainToE5BRect void (BRect)
 func _ZN7BDataIO11ReadExactlyEPvmPm status_t (void *, size_t, size_t *)
 func _ZN7BDataIO12WriteExactlyEPKvmPm status_t (const void *, size_t, size_t *)
@@ -719,6 +931,13 @@ func _ZN7BStringlsEi BString &(int32)
 func _ZN7BStringlsEj BString &(uint32)
 func _ZN7BStringlsEl BString &(int64)
 func _ZN7BStringlsEm BString &(uint64)
+func _ZN7BVolume5SetToEi status_t (dev_t)
+func _ZN7BVolume5UnsetEv void ()
+func _ZN7BVolumeC1ERKS_ void (const BVolume &)
+func _ZN7BVolumeC1Ei void (dev_t)
+func _ZN7BVolumeC1Ev void ()
+func _ZN7BVolumeD1Ev void ()
+func _ZN7BVolumeaSERKS_ BVolume &(const BVolume &)
 func _ZN8BHandler10FilterListEv BList *()
 func _ZN8BHandler10LockLooperEv bool ()
 func _ZN8BHandler11InstantiateEP8BMessage BArchivable *(BMessage *)
@@ -898,6 +1117,17 @@ func _ZN8BMessageC1Ev void ()
 func _ZN8BMessageD1Ev void ()
 func _ZN8BMessageaSEOS_ BMessage &(BMessage &&) noexcept
 func _ZN8BMessageaSERKS_ BMessage &(const BMessage &)
+func _ZN8BSymLink10IsAbsoluteEv bool ()
+func _ZN8BSymLink6openedEv status_t ()
+func _ZN8BSymLink8ReadLinkEPcm ssize_t (char *, size_t)
+func _ZN8BSymLinkC1EPK10BDirectoryPKc void (const BDirectory *, const char *)
+func _ZN8BSymLinkC1EPK6BEntry void (const BEntry *)
+func _ZN8BSymLinkC1EPK9entry_ref void (const entry_ref *)
+func _ZN8BSymLinkC1EPKc void (const char *)
+func _ZN8BSymLinkC1ERKS_ void (const BSymLink &)
+func _ZN8BSymLinkC1Ev void ()
+func _ZN8BSymLinkD1Ev void () noexcept
+func _ZN8BSymLinkaSERKS_ BSymLink &(const BSymLink &)
 func _ZN8node_refC1ERKS_ void (const node_ref &)
 func _ZN8node_refC1Eim void (dev_t, ino_t)
 func _ZN8node_refD1Ev void ()
@@ -916,6 +1146,16 @@ func _ZN9BMemoryIO7WriteAtElPKvm ssize_t (off_t, const void *, size_t)
 func _ZN9BMemoryIOC1EPKvm void (const void *, size_t)
 func _ZN9BMemoryIOC1EPvm void (void *, size_t)
 func _ZN9BMemoryIOD1Ev void () noexcept
+func _ZN9BStatable13SetAccessTimeEl status_t (time_t)
+func _ZN9BStatable14SetPermissionsEj status_t (mode_t)
+func _ZN9BStatable15SetCreationTimeEl status_t (time_t)
+func _ZN9BStatable19SetModificationTimeEl status_t (time_t)
+func _ZN9BStatable8SetGroupEj status_t (gid_t)
+func _ZN9BStatable8SetOwnerEj status_t (uid_t)
+func _ZN9BStatableC1ERKS_ void (const BStatable &)
+func _ZN9BStatableC1Ev void ()
+func _ZN9BStatableD1Ev void () noexcept
+func _ZN9BStatableaSERKS_ BStatable &(const BStatable &)
 func _ZN9entry_ref8set_nameEPKc status_t (const char *)
 func _ZN9entry_refC1EOS_ void (entry_ref &&) noexcept
 func _ZN9entry_refC1ERKS_ void (const entry_ref &)
@@ -923,6 +1163,13 @@ func _ZN9entry_refC1EimPKc void (dev_t, ino_t, const char *)
 func _ZN9entry_refD1Ev void ()
 func _ZN9entry_refaSEOS_ entry_ref &(entry_ref &&) noexcept
 func _ZN9entry_refaSERKS_ entry_ref &(const entry_ref &)
+func _ZNK10BDirectory10walk_flagsEv uint32 () const
+func _ZNK10BDirectory13rights_wantedEv uint32 () const
+func _ZNK10BDirectory15IsRootDirectoryEv bool () const
+func _ZNK10BDirectory8ContainsEPK6BEntryi bool (const BEntry *, int32) const
+func _ZNK10BDirectory8ContainsEPKci bool (const char *, int32) const
+func _ZNK10BDirectory8GetEntryEP6BEntry status_t (BEntry *) const
+func _ZNK10BDirectory9FindEntryEPKcP6BEntryb status_t (const char *, BEntry *, bool) const
 func _ZNK10BMessenger10LockTargetEv bool () const
 func _ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl status_t (BMessage *, BHandler *, bigtime_t) const
 func _ZNK10BMessenger11SendMessageEP8BMessageRKS_l status_t (BMessage *, const BMessenger &, bigtime_t) const
@@ -975,13 +1222,48 @@ func _ZNK14BMessageFilter6LooperEv BLooper *() const
 func _ZNK14BMessageFilter7CommandEv uint32 () const
 func _ZNK14BMessageRunner7GetInfoEPlPi status_t (bigtime_t *, int32 *) const
 func _ZNK14BMessageRunner9InitCheckEv status_t () const
+func _ZNK5BFile10IsReadableEv bool () const
+func _ZNK5BFile10IsWritableEv bool () const
+func _ZNK5BFile13rights_wantedEv uint32 () const
+func _ZNK5BFile7GetSizeEPl status_t (off_t *) const
+func _ZNK5BFile8PositionEv off_t () const
 func _ZNK5BList10CountItemsEv int32 () const
 func _ZNK5BList10ItemAtFastEi void *(int32) const
 func _ZNK5BList5ItemsEv void *() const
 func _ZNK5BList6ItemAtEi void *(int32) const
 func _ZNK5BList7IndexOfEPKv int32 (const void *) const
 func _ZNK5BListeqERKS_ bool (const BList &) const
+func _ZNK5BNode10walk_flagsEv uint32 () const
+func _ZNK5BNode11GetAttrInfoEPKcP9attr_info status_t (const char *, struct attr_info *) const
+func _ZNK5BNode13rights_wantedEv uint32 () const
+func _ZNK5BNode14ReadAttrStringEPKcP7BString status_t (const char *, BString *) const
+func _ZNK5BNode7GetStatEP4stat status_t (struct stat *) const
+func _ZNK5BNode7node_ofEPjS0_Pb status_t (uint32 *, uint32 *, bool *) const
+func _ZNK5BNode8ReadAttrEPKcjlPvm ssize_t (const char *, type_code, off_t, void *, size_t) const
+func _ZNK5BNode9InitCheckEv status_t () const
+func _ZNK5BNodeeqERKS_ bool (const BNode &) const
+func _ZNK5BNodeneERKS_ bool (const BNode &) const
+func _ZNK5BPath10IsAbsoluteEv bool () const
+func _ZNK5BPath4LeafEv const char *() const
+func _ZNK5BPath4PathEv const char *() const
+func _ZNK5BPath9GetParentEPS_ status_t (BPath *) const
+func _ZNK5BPath9InitCheckEv status_t () const
+func _ZNK5BPatheqEPKc bool (const char *) const
+func _ZNK5BPatheqERKS_ bool (const BPath &) const
+func _ZNK5BPathneEPKc bool (const char *) const
+func _ZNK5BPathneERKS_ bool (const BPath &) const
 func _ZNK5BRect13PrintToStreamEv void () const
+func _ZNK6BEntry6ExistsEv bool () const
+func _ZNK6BEntry6GetRefEP9entry_ref status_t (entry_ref *) const
+func _ZNK6BEntry7GetNameEPc status_t (char *) const
+func _ZNK6BEntry7GetPathEP5BPath status_t (BPath *) const
+func _ZNK6BEntry7GetStatEP4stat status_t (struct stat *) const
+func _ZNK6BEntry7node_ofEPjS0_Pb status_t (uint32 *, uint32 *, bool *) const
+func _ZNK6BEntry9GetParentEP10BDirectory status_t (BDirectory *) const
+func _ZNK6BEntry9GetParentEPS_ status_t (BEntry *) const
+func _ZNK6BEntry9InitCheckEv status_t () const
+func _ZNK6BEntryeqERKS_ bool (const BEntry &) const
+func _ZNK6BEntryneERKS_ bool (const BEntry &) const
 func _ZNK6BPoint13PrintToStreamEv void () const
 func _ZNK7BLocker10CountLocksEv int32 () const
 func _ZNK7BLocker13LockingThreadEv thread_id () const
@@ -1012,6 +1294,20 @@ func _ZNK7BString8EndsWithENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE b
 func _ZNK7BString8FindLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE int32 (std::string_view) const
 func _ZNK7BString8ICompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE int (std::string_view) const
 func _ZNK7BString9FindFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi int32 (std::string_view, int32) const
+func _ZNK7BVolume10IsReadOnlyEv bool () const
+func _ZNK7BVolume10KnowsQueryEv bool () const
+func _ZNK7BVolume12IsPersistentEv bool () const
+func _ZNK7BVolume16GetRootDirectoryEP10BDirectory status_t (BDirectory *) const
+func _ZNK7BVolume6DeviceEv dev_t () const
+func _ZNK7BVolume7GetNameEPc status_t (char *) const
+func _ZNK7BVolume8CapacityEv off_t () const
+func _ZNK7BVolume9BlockSizeEv off_t () const
+func _ZNK7BVolume9FreeBytesEv off_t () const
+func _ZNK7BVolume9InitCheckEv status_t () const
+func _ZNK7BVolume9KnowsAttrEv bool () const
+func _ZNK7BVolume9KnowsMimeEv bool () const
+func _ZNK7BVolumeeqERKS_ bool (const BVolume &) const
+func _ZNK7BVolumeneERKS_ bool (const BVolume &) const
 func _ZNK8BHandler11NextHandlerEv BHandler *() const
 func _ZNK8BHandler4NameEv const char *() const
 func _ZNK8BHandler6LooperEv BLooper *() const
@@ -1176,10 +1472,25 @@ func _ZNK8BMessage9HasStringEPKci bool (const char *, int32) const
 func _ZNK8BMessage9HasUInt16EPKci bool (const char *, int32) const
 func _ZNK8BMessage9HasUInt32EPKci bool (const char *, int32) const
 func _ZNK8BMessage9HasUInt64EPKci bool (const char *, int32) const
+func _ZNK8BSymLink10walk_flagsEv uint32 () const
 func _ZNK9BMallocIO12BufferLengthEv size_t () const
 func _ZNK9BMallocIO6BufferEv const void *() const
 func _ZNK9BMallocIO8PositionEv off_t () const
 func _ZNK9BMemoryIO8PositionEv off_t () const
+func _ZNK9BStatable10GetNodeRefEP8node_ref status_t (node_ref *) const
+func _ZNK9BStatable11IsDirectoryEv bool () const
+func _ZNK9BStatable13GetAccessTimeEPl status_t (time_t *) const
+func _ZNK9BStatable14GetPermissionsEPj status_t (mode_t *) const
+func _ZNK9BStatable15GetCreationTimeEPl status_t (time_t *) const
+func _ZNK9BStatable19GetModificationTimeEPl status_t (time_t *) const
+func _ZNK9BStatable6IsFileEv bool () const
+func _ZNK9BStatable7GetSizeEPl status_t (off_t *) const
+func _ZNK9BStatable7GetStatEP4stat status_t (struct stat *) const
+func _ZNK9BStatable7node_ofEPjS0_Pb status_t (uint32 *, uint32 *, bool *) const
+func _ZNK9BStatable8GetGroupEPj status_t (gid_t *) const
+func _ZNK9BStatable8GetOwnerEPj status_t (uid_t *) const
+func _ZNK9BStatable9GetVolumeEP7BVolume status_t (BVolume *) const
+func _ZNK9BStatable9IsSymLinkEv bool () const
 func _ZNK9entry_refeqERKS_ bool (const entry_ref &) const
 inline BAlignment::BAlignment() 7db68a38
 inline BAlignment::BAlignment(alignment, vertical_alignment) 60540b65
@@ -1305,6 +1616,7 @@ inline node_ref::operator<(node_ref const&) const 6ead45e3
 inline node_ref::operator==(node_ref const&) const d3b7e4cf
 inline rgb_color::operator==(rgb_color const&) const 6af40943
 inline rgb_color::set_to(unsigned char, unsigned char, unsigned char, unsigned char) 519f194c
+typedef attr_info struct attr_info
 typedef bigtime_t int64
 typedef filter_hook filter_result (*)(BMessage *, BHandler **, BMessageFilter *)
 typedef instantiation_func BArchivable *(*)(BMessage *)

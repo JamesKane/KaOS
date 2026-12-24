@@ -23,7 +23,15 @@ set(KAOS_BE_LOOPER_SOURCES ${K}/app/looper/Application.cpp ${K}/app/looper/Deliv
 set(KAOS_BE_TRANSPORT_SOURCES ${K}/app/transport/dispatcher.cpp ${K}/app/transport/grants.cpp
   ${K}/app/transport/incoming.cpp ${K}/app/transport/kernel.cpp ${K}/app/transport/outgoing.cpp
   ${K}/app/transport/way.cpp)
+# The Storage Kit's classes (HLD-06 §5.2), on the file protocol's client and on what
+# storage/private/storage.hpp asks for.
+set(KAOS_BE_STORAGE_SOURCES ${K}/storage/Directory.cpp ${K}/storage/Entry.cpp ${K}/storage/File.cpp
+  ${K}/storage/Node.cpp ${K}/storage/Path.cpp ${K}/storage/Statable.cpp ${K}/storage/Storage.cpp
+  ${K}/storage/SymLink.cpp ${K}/storage/Volume.cpp
+  ${K}/../libs/fs/src/namespace.cpp ${K}/../libs/fs/src/session.cpp)
+set(KAOS_BE_STORAGE_INCLUDES ${K}/../libs/fs/include ${K}/../libs/service/include ${K}/../../lib/sync/include
+  ${K}/../../lib/ring/include)
 # libbe, for KaOS.
 set(KAOS_BE_SOURCES ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT_SOURCES} ${KAOS_BE_LOOPER_SOURCES}
-  ${KAOS_BE_TRANSPORT_SOURCES} ${K}/app/transport/page.cpp ${K}/app/transport/ports.cpp
+  ${KAOS_BE_TRANSPORT_SOURCES} ${KAOS_BE_STORAGE_SOURCES} ${K}/app/transport/page.cpp ${K}/app/transport/ports.cpp
   ${K}/app/looper/system.cpp ${K}/app/message/handles.cpp)

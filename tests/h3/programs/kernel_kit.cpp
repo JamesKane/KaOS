@@ -104,12 +104,24 @@ void begin(uint64 argument)
 
 } // namespace
 
+#if defined(KAOS_KIT_IN_SERVICE)
+// The program is a service, which `init` started: it says what the kernel would have said.
+void kernel_kit_begin(uint64 msg_page, kaos_handle_t domain, const kaos_support_page* support)
+{
+	static kaos_start_info own{};
+	own.msg_page = msg_page;
+	own.domain = domain;
+	g_start = &own;
+	g_support = support;
+}
+#else
 extern "C" void kaos_host_main(uint64_t start, uint64_t support)
 {
 	g_start = reinterpret_cast<const kaos_start_info*>(start);
 	g_support = reinterpret_cast<const kaos_support_page*>(support);
 	end_team(team_main(reinterpret_cast<const uint64*>(g_start + 1)));
 }
+#endif
 void end_team(int code)
 {
 	(void)sys(KAOS_SYS_DOMAIN_KILL, g_start->domain, uint64(code));

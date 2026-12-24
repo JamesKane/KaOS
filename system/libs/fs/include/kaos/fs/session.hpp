@@ -126,6 +126,8 @@ class Session
 	status_t attr_info(const Caller& me, uint32_t fid, std::string_view name, uint32_t& type,
 	                   uint64_t& size);
 	status_t attr_remove(const Caller& me, uint32_t fid, std::string_view name);
+	status_t attr_rename(const Caller& me, uint32_t fid, std::string_view from,
+	                     std::string_view to);
 	// 0 in `next` at the end.
 	status_t attr_list(const Caller& me, uint32_t fid, uint64_t cookie, uint64_t& next,
 	                   std::span<char> name, size_t& name_size, uint32_t& type, uint64_t& size);

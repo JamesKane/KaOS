@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The Storage Kit on the target (HLD-06 §5.2): a program with libbe and libroot is a client of the
+# vfs and of KFS's server. Paths, files, directories, attributes, entries, links, refs and volumes,
+# and three threads at once, each with its own message page. The system is then turned off; what
+# is on the disk is looked at by qemu.storagekit-disk.<config>.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/storagekit.manifest
+disk-image kfs-disk.img
+cmdline   kaos.test.only=init
+timeout   240
+expect    ^init: vfs is ready after
+expect    ^storage-kit: scenario storage-kit: ok$
+expect    ^init: storagekit ended with code 0$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time

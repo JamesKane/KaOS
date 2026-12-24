@@ -19,13 +19,14 @@ ALLOWED = re.compile(
     kaos_\w+ | _GLOBAL_OFFSET_TABLE_ | __(asan|ubsan|tsan|sanitizer|lsan|llvm_profile|llvm_covmap)_\w+
     | __dso_handle | _start | __gcc_personality_v0 | __(start|stop)_asan_globals | __stack_chk_fail | _Unwind_\w+ | __ehdr_start | __executable_start | etext
     # memory and strings
-    | mem(cpy|move|set|cmp|chr|rchr|mem) | bcmp | str(n?len|n?cpy|n?cmp|chr|rchr|str|n?cat|n?dup|spn|cspn|pbrk|tok_r)
+    | w?mem(cpy|move|set|cmp|chr|rchr|mem) | bcmp | str(n?len|n?cpy|n?cmp|chr|rchr|str|n?cat|n?dup|spn|cspn|pbrk|tok_r)
     | __(mem|str)\w+_chk | malloc | calloc | realloc | free | aligned_alloc | posix_memalign | qsort | abort
     # mathematics and numbers
     | (sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|exp|exp2|expm1|log|log2|log10|log1p|pow|sqrt|cbrt
        |hypot|floor|ceil|round|l?lround|l?lrint|rint|nearbyint|trunc|fmod|remainder|fma|ldexp|frexp|modf
        |copysign|fabs)[fl]?
-    | strto(d|f|ld|l|ul|ll|ull|imax|umax) | __udivti3 | __umodti3 | __divti3 | __modti3
+    | (__isoc23_)?strto(d|f|ld|l|ul|ll|ull|imax|umax) | __udivti3 | __umodti3 | __divti3 | __modti3
+    | __fix(uns)?[sdt]fti | __float(un)?ti[sdt]f
     | v?snprintf
     # the C++ runtime and library, without what is refused below
     | __cxa_\w+ | __gxx_personality_v0 | _Z(n|d)[wal]\w+ | _ZT[VISv]\w+ | _ZN?K?St\w+ | _ZN?K?10__cxxabiv1\w+

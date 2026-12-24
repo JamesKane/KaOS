@@ -12,6 +12,10 @@ namespace kaos::fs {
 
 inline constexpr uint32_t kVolumesMax = 16, kMountsMax = 16, kCrossedMax = 32, kHopsMax = 40;
 
+// A flag of open() and open_at() that no server sees: of the rights that are asked for, those
+// that the way there does not have are left out, and the call is not refused for them.
+inline constexpr uint32_t kOpenMost = uint32_t{1} << 31;
+
 struct Fid {
 	uint32_t volume = 0, number = 0;
 	explicit operator bool() const { return volume != 0; }
@@ -35,7 +39,20 @@ class Namespace
 	// `path` is absolute. The fid is to be closed with close().
 	status_t open(const Caller& me, std::string_view path, uint32_t flags, uint32_t rights,
 	              uint32_t mode, Fid& out, kaos_node_info* info = nullptr);
+	// The same from a directory that is open: `path` is relative, and may be empty for the
+	// directory itself with other rights. An absolute path is open()'s.
+	status_t open_at(const Caller& me, Fid from, std::string_view path, uint32_t flags,
+	                 uint32_t rights, uint32_t mode, Fid& out, kaos_node_info* info = nullptr);
 	status_t close(const Caller& me, Fid fid);
+	// The path of the n-th mount of a volume in this namespace, empty for `/`; false: there are
+	// fewer.
+	bool mount_path(uint32_t volume, uint32_t n, std::string_view& path) const;
+	// A fid's path in this namespace, with a NUL: the mount through which the node is found,
+	// and its path below that. B_ENTRY_NOT_FOUND: it has no name any more, or none here.
+	status_t path_of(const Caller& me, Fid fid, std::span<char> to, size_t& size);
+	// A new fid of a volume's root as this team reaches it: where it crossed to it, or its
+	// mount. kEntryNotFound: the team has not been there.
+	status_t volume_root(const Caller& me, uint32_t volume, Fid& out);
 	// Null: the vfs gives no session with it.
 	Session* session(const Caller& me, uint32_t volume);
 	// A fid of `/dev`: the driver's badge, the caller's to close (LLD-05.4 goes on from there).

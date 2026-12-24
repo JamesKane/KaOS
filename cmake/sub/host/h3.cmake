@@ -248,16 +248,28 @@ kaos_host_server(kfs SOURCES ${P}/memfs.cpp ${KAOS_FSCORE} ${KAOS_FSCORE_KEYS}
 set(kfs_real SOURCES ${KAOS_SERVER_kfs} ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_KFS_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_ring)
 kaos_host_server(kfs-real ${kfs_real} DEFINES KAOS_KFS_TEST_ORDERS)
+# The Storage Kit: libbe's sources over the tests' Kernel Kit, in a service of `init`.
+set(storagekit SOURCES ${P}/storage_kit.cpp ${P}/kernel_kit.cpp ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT_SOURCES}
+    ${KAOS_BE_LOOPER_SOURCES} ${KAOS_BE_TRANSPORT_SOURCES} ${KAOS_BE_STORAGE_SOURCES}
+    ${S}/system/kits/app/message/handles.cpp ${KAOS_SERVICE_SOURCES}
+  INCLUDES ${KAOS_KIT_HEADERS} ${KAOS_BE_STORAGE_INCLUDES} ${KAOS_SERVICE_INCLUDES} LIBS kaos_bootfs kaos_ring
+  DEFINES KAOS_KIT_IN_SERVICE)
+kaos_host_server(storagekit ${storagekit})
+kaos_host_server(storagekit-one-page ${storagekit} KAOS_STORAGE_FLAW_ONE_PAGE)
+kaos_host_server(storagekit-all-rights ${storagekit} KAOS_STORAGE_FLAW_ALL_RIGHTS)
 kaos_host_server(kfs-real-trust-kernel ${kfs_real} DEFINES KAOS_KFS_TEST_ORDERS KAOS_CACHE_FLAW_TRUST_KERNEL)
 kaos_add_h3(h3_kfs SOURCES ${S}/tests/h3/kfs_test.cpp ${L}/drivertable/src/table.cpp
     ${L}/drivertable/src/parse.cpp ${L}/partition/src/partition.cpp
-  PROGRAMS init ${KAOS_SERVERS} service fake virtio_block kfs-real kfs-real-trust-kernel vfs-any-root
+  PROGRAMS init ${KAOS_SERVERS} service fake virtio_block kfs-real kfs-real-trust-kernel vfs-any-root storagekit
+    storagekit-one-page storagekit-all-rights
   LIBS kaos_blocksim
   DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
 target_include_directories(h3_kfs PRIVATE ${L}/servicetable/include ${L}/devices/include ${L}/drivertable/include
   ${S}/tests/host ${S}/tests/host/storage ${L}/partition/include ${KAOS_SERVICE_INCLUDES})
 add_dependencies(h3_kfs stub_runtime_loader)
 kaos_h3_control(h3_kfs trust-kernel kfs pressure "FAIL |no end after")
+kaos_h3_control(h3_kfs one-page kfs storage_kit "FAIL |no end after|ended by itself")
+kaos_h3_control(h3_kfs all-rights kfs storage_kit "FAIL line [0-9]+: reader.IsReadable")
 kaos_host_server(vfs-any-root SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
   DEFINES KAOS_VFS_FLAW_ANY_ROOT)
@@ -325,7 +337,7 @@ get_property(programs GLOBAL PROPERTY KAOS_HOST_PROGRAM_LIST)
 set(objects "")
 set(kit_objects "") # of programs with libbe, which has libroot under it on KaOS
 foreach(p IN LISTS programs)
-  if(p MATCHES "^prog_messages")
+  if(p MATCHES "^prog_(messages|storagekit)")
     list(APPEND kit_objects $<TARGET_OBJECTS:${p}>)
   else()
     list(APPEND objects $<TARGET_OBJECTS:${p}>)
