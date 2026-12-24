@@ -26,8 +26,8 @@ set(KAOS_BE_TRANSPORT_SOURCES ${K}/app/transport/dispatcher.cpp ${K}/app/transpo
 # The Storage Kit's classes (HLD-06 §5.2), on the file protocol's client and on what
 # storage/private/storage.hpp asks for.
 set(KAOS_BE_STORAGE_SOURCES ${K}/storage/Directory.cpp ${K}/storage/Entry.cpp ${K}/storage/File.cpp
-  ${K}/storage/Monitor.cpp ${K}/storage/Node.cpp ${K}/storage/Path.cpp ${K}/storage/Query.cpp ${K}/storage/Statable.cpp ${K}/storage/Storage.cpp
-  ${K}/storage/SymLink.cpp ${K}/storage/Volume.cpp
+  ${K}/storage/Monitor.cpp ${K}/storage/Node.cpp ${K}/storage/NodeInfo.cpp ${K}/storage/Path.cpp ${K}/storage/Query.cpp ${K}/storage/Statable.cpp ${K}/storage/Storage.cpp
+  ${K}/storage/SymLink.cpp ${K}/storage/Volume.cpp ${K}/storage/Volumes.cpp
   ${K}/../libs/fs/src/namespace.cpp ${K}/../libs/fs/src/session.cpp)
 set(KAOS_BE_STORAGE_INCLUDES ${K}/../libs/fs/include ${K}/../libs/service/include ${K}/../../lib/sync/include
   ${K}/../../lib/ring/include)

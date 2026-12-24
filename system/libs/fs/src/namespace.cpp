@@ -40,6 +40,26 @@ status_t Namespace::vfs_call(const Caller& me, uint64_t tag, uint32_t words, uin
 	return s;
 }
 
+status_t Namespace::volumes(const Caller& me, uint64_t cursor, uint64_t& next, kaos_fs_info& out)
+{
+	const Hold hold(lock_);
+	uint32_t count = 0, got = 0;
+	next = 0;
+	me.words[0] = cursor;
+	if (const status_t s = vfs_call(me, KAOS_VFS_VOLUMES, 1, 0, count, got); s != 0) {
+		return s;
+	}
+	constexpr uint32_t kWords = 3 + (sizeof(kaos_fs_info) + 7) / 8;
+	if (count < kWords) {
+		return kIoError;
+	}
+	next = me.words[0];
+	__builtin_memcpy(&out, &me.words[3], sizeof out);
+	out.volume_name[sizeof out.volume_name - 1] = 0;
+	out.fs_name[sizeof out.fs_name - 1] = 0;
+	return 0;
+}
+
 // The slot of a volume; CONNECT at its first use.
 Namespace::Volume* Namespace::volume(const Caller& me, uint32_t id)
 {

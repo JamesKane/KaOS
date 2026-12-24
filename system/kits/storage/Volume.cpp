@@ -14,7 +14,7 @@ namespace {
 
 bool info_of(dev_t device, kaos_fs_info& info)
 {
-	kaos::fs::Session* const s = device > 0 ? session(uint32(device)) : nullptr;
+	kaos::fs::Session* const s = int32(device) > 0 ? session(uint32(device)) : nullptr;
 	return s != nullptr && s->info(me(), info) == B_OK;
 }
 

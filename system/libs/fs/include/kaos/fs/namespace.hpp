@@ -62,6 +62,8 @@ class Namespace
 	// Notices of volumes that are mounted and unmounted (LLD-06.6): the ring is made, and all
 	// of them are asked for, with `cookie`. Again after the vfs was started again.
 	status_t watch_mounts(const Caller& me, uint64_t cookie);
+	// The system's volumes, one for each call: `cursor` 0 at first, 0 in `next` at the end.
+	status_t volumes(const Caller& me, uint64_t cursor, uint64_t& next, kaos_fs_info& out);
 	NoticePort& mount_notices() { return mount_notes_; }
 
 	// For a session's own calls with a number of this namespace's.

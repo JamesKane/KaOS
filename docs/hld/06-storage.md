@@ -700,12 +700,19 @@ does not say:
   `PushDate()` takes seconds as a number (D-184).
 - **The node monitor** (`<NodeMonitor.h>`) is LLD-06.6 §5.1's: `watch_node()` needs a `node_ref` that has its
   export.
-- `BVolumeRoster`, `BNodeInfo`, `BMimeType`, `BAppFileInfo`, `BResources` and the index functions are not
-  built yet.
+- **`BVolumeRoster`, `<fs_info.h>`** list the system's volumes as the vfs names them (`VOLUMES`); a volume that
+  the team may not reach is left out by the roster, and `fs_stat_dev()` says its number and name only. The boot
+  volume is the one that has `/system`.
+- **`<fs_index.h>`**: `fs_create_index()`, `fs_remove_index()`, `fs_stat_index()` and, in place of the `DIR`
+  functions, which need libroot, `fs_next_index()`. They answer the status itself, not −1 with `errno`. A query
+  that needs an index that is still being built answers `B_BUSY`.
+- **`BNodeInfo`** has the type and the preferred application, which are attributes; a value that is no media
+  type is not taken for one. Icons, the hint of an application, `BMimeType`, `BAppFileInfo` and `BResources`
+  are not built yet (D-185).
 
 Tests: `h3_kfs` case `storage_kit` (libbe's sources in a service of `init`, against the vfs and KFS's server,
 with the controls *one message page for all threads* and *`B_READ_ONLY` takes nothing away*, and those of
-LLD-06.6 §5.1 for the monitor), and
+LLD-06.6 §5.1 for the monitor; its scenario `volumes` has the roster, the indexes and `BNodeInfo`), and
 `qemu.storagekit` (a program with libbe and libroot; the disk is checked after the system was turned off).
 
 ### 5.3 Hooks for the POSIX layer ([HLD-10](10-posix-and-toolchain.md))

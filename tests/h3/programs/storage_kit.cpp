@@ -22,6 +22,7 @@
 #include <Message.h>
 #include <MessageQueue.h>
 #include <Node.h>
+#include <NodeInfo.h>
 #include <NodeMonitor.h>
 #include <OS.h>
 #include <Path.h>
@@ -30,9 +31,12 @@
 #include <SymLink.h>
 #include <TypeConstants.h>
 #include <Volume.h>
+#include <VolumeRoster.h>
 #include <cstdio>
 #include <cstring>
 #include <fs_attr.h>
+#include <fs_index.h>
+#include <fs_info.h>
 #include <memory>
 #include <set>
 #include <string>
@@ -987,6 +991,119 @@ void queries(Catcher& catcher)
 	NEED(catcher.quiet(100'000), catcher.count());
 }
 
+// ---- The system's volumes, a volume's indexes, a node's type ----
+
+void volumes()
+{
+	const dev_t work = dev_for_path("/work/kit");
+	NEED(int32(work) > 0 && dev_for_path("/work") == work && int32(dev_for_path("/work/none")) < 0,
+	     work);
+	// Each volume once, and the one with /work among them.
+	std::set<dev_t> seen;
+	int32 pos = 0;
+	for (dev_t dev = next_dev(&pos); int32(dev) >= 0; dev = next_dev(&pos)) {
+		NEED(seen.insert(dev).second, dev);
+	}
+	NEED(seen.contains(work) && seen.size() >= 3 && int32(next_dev(&pos)) < 0, seen.size());
+	fs_info info;
+	OK(fs_stat_dev(work, &info));
+	NEED(info.dev == work && std::strcmp(info.fsh_name, "kfs") == 0, 0);
+	NEED((info.flags & (B_FS_HAS_ATTR | B_FS_HAS_QUERY | B_FS_IS_PERSISTENT)) ==
+	         (B_FS_HAS_ATTR | B_FS_HAS_QUERY | B_FS_IS_PERSISTENT),
+	     info.flags);
+	NEED(info.block_size > 0 && info.total_blocks > info.free_blocks && info.free_blocks > 0, 0);
+	NEED(fs_stat_dev(0, &info) == B_BAD_VALUE && fs_stat_dev(9999, &info) != B_OK, 0);
+	BVolumeRoster roster;
+	BVolume volume;
+	std::set<dev_t> by_roster;
+	while (roster.GetNextVolume(&volume) == B_OK) {
+		NEED(by_roster.insert(volume.Device()).second && seen.contains(volume.Device()), 0);
+	}
+	NEED(by_roster.contains(work) && roster.GetNextVolume(&volume) == B_BAD_VALUE,
+	     by_roster.size());
+	roster.Rewind();
+	OK(roster.GetNextVolume(&volume));
+	NEED(volume.Device() == *by_roster.begin(), volume.Device());
+	OK(roster.GetBootVolume(&volume));
+	NEED(volume.Device() == dev_for_path("/system"), volume.Device());
+
+	// An index: made, listed, used by a query without a walk, and removed.
+	NEED(fs_create_index(work, "test:size", B_INT32_TYPE, 1) == B_BAD_VALUE, 0);
+	NEED(fs_create_index(work, "", B_INT32_TYPE, 0) == B_BAD_VALUE, 0);
+	OK(fs_create_index(work, "test:size", B_INT32_TYPE, 0));
+	NEED(fs_create_index(work, "test:size", B_INT32_TYPE, 0) == B_FILE_EXISTS, 0);
+	BDirectory kit("/work/kit"), sized;
+	OK(kit.CreateDirectory("sized", &sized));
+	for (int32 i = 0; i < 12; i++) {
+		BFile file;
+		OK(sized.CreateFile(("s" + std::to_string(i)).c_str(), &file, true));
+		NEED(file.WriteAttr("test:size", B_INT32_TYPE, 0, &i, 4) == 4, i);
+	}
+	index_info index;
+	for (const bigtime_t until = system_time() + 20'000'000;; snooze(10'000)) {
+		OK(fs_stat_index(work, "test:size", &index));
+		if (index.size == 12) {
+			break;
+		}
+		NEED(system_time() < until, index.size);
+	}
+	NEED(index.type == B_INT32_TYPE, index.type);
+	NEED(fs_stat_index(work, "test:none", &index) == B_ENTRY_NOT_FOUND, 0);
+	std::set<std::string> indexes;
+	char name[B_ATTR_NAME_LENGTH + 1];
+	uint64 cookie = 0;
+	while (fs_next_index(work, &cookie, name) == B_OK) {
+		NEED(indexes.insert(name).second, indexes.size());
+	}
+	NEED(indexes.contains("test:size") && indexes.contains("name"), indexes.size());
+	BQuery query;
+	OK(query.SetDirectory(&sized));
+	OK(query.SetPredicate("test:size >= 8"));
+	// No B_QUERY_SCAN: the index answers it, once it is built.
+	for (const bigtime_t until = system_time() + 20'000'000;; snooze(10'000)) {
+		const status_t fetched = query.Fetch();
+		if (fetched != B_BUSY) {
+			OK(fetched);
+			break;
+		}
+		NEED(system_time() < until, 0);
+	}
+	int32 count = 0;
+	entry_ref ref;
+	while (query.GetNextRef(&ref) == B_OK) {
+		count++;
+	}
+	NEED(count == 4, count);
+	OK(fs_remove_index(work, "test:size"));
+	NEED(fs_remove_index(work, "test:size") == B_ENTRY_NOT_FOUND, 0);
+
+	// A node's type is an attribute, and only a type is taken for one.
+	BFile typed;
+	OK(sized.CreateFile("typed", &typed, true));
+	BNodeInfo of(&typed);
+	OK(of.InitCheck());
+	char type[B_MIME_TYPE_LENGTH];
+	NEED(of.GetType(type) == B_ENTRY_NOT_FOUND, 0);
+	OK(of.SetType("text/x-kaos-test"));
+	OK(of.GetType(type));
+	NEED(std::strcmp(type, "text/x-kaos-test") == 0, 0);
+	attr_info attr{};
+	OK(typed.GetAttrInfo("BEOS:TYPE", &attr));
+	NEED(attr.type == B_MIME_STRING_TYPE && attr.size == 17, attr.size);
+	NEED(of.SetType("no type") == B_BAD_VALUE && of.SetType("a/b/c") == B_BAD_VALUE, 0);
+	NEED(of.SetType("") == B_BAD_VALUE && of.SetType("/b") == B_BAD_VALUE, 0);
+	NEED(typed.WriteAttr("BEOS:TYPE", B_STRING_TYPE, 0, "text/plain", 11) == 11, 0);
+	NEED(of.GetType(type) == B_BAD_VALUE, 0); // another kind of value
+	OK(of.SetPreferredApp("application/x-vnd.kaos-test"));
+	OK(of.GetPreferredApp(type));
+	NEED(std::strcmp(type, "application/x-vnd.kaos-test") == 0, 0);
+	OK(of.SetType(nullptr));
+	OK(of.SetType(nullptr));
+	NEED(of.GetType(type) == B_ENTRY_NOT_FOUND, 0);
+	BNodeInfo none;
+	NEED(none.InitCheck() == B_NO_INIT && none.GetType(type) == B_NO_INIT, 0);
+}
+
 #if !defined(__KAOS__)
 // `notice.restart` in the kit: the server ends at a walk to `die!` (the tests' build of it). The
 // kit's thread makes the ring anew and the watches again, and says that something may be missing.
@@ -1057,6 +1174,7 @@ void storage_kit()
 	monitor(catcher);
 	flood(catcher);
 	queries(catcher);
+	volumes();
 	OK(catcher.Lock() ? B_OK : B_ERROR);
 	catcher.Quit();
 	last();

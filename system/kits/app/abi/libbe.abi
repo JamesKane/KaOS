@@ -236,6 +236,8 @@ vtable BNode 0 3 status_t node_of(uint32 *, uint32 *, bool *) const
 vtable BNode 0 4 status_t opened()
 vtable BNode 0 5 uint32 rights_wanted() const
 vtable BNode 0 6 uint32 walk_flags() const
+class BNodeInfo size=8 align=8
+field BNodeInfo 0 8 fNode BNode *
 class BPath size=8 align=8
 field BPath 0 8 fData BPrivate::PathData *
 class BPoint size=8 align=4 plain
@@ -301,6 +303,8 @@ vtable BSymLink 0 5 uint32 rights_wanted() const
 vtable BSymLink 0 6 uint32 walk_flags() const
 class BVolume size=4 align=4
 field BVolume 0 4 fDevice int32
+class BVolumeRoster size=8 align=8
+field BVolumeRoster 0 8 fData BPrivate::VolumeRosterData *
 class attr_info size=16 align=8 plain
 field attr_info 0 4 type uint32
 field attr_info 8 8 size off_t
@@ -314,6 +318,26 @@ field entry_ref 0 4 device dev_t
 field entry_ref 8 8 directory ino_t
 field entry_ref 16 8 name char *
 field entry_ref 24 8 cap BPrivate::Cap *
+class fs_info size=488 align=8 plain
+field fs_info 0 4 dev dev_t
+field fs_info 8 8 root ino_t
+field fs_info 16 4 flags uint32
+field fs_info 24 8 block_size off_t
+field fs_info 32 8 io_size off_t
+field fs_info 40 8 total_blocks off_t
+field fs_info 48 8 free_blocks off_t
+field fs_info 56 8 total_nodes off_t
+field fs_info 64 8 free_nodes off_t
+field fs_info 72 128 device_name char[128]
+field fs_info 200 256 volume_name char[256]
+field fs_info 456 32 fsh_name char[32]
+class index_info size=40 align=8 plain
+field index_info 0 4 type uint32
+field index_info 8 8 size off_t
+field index_info 16 8 modification_time time_t
+field index_info 24 8 creation_time time_t
+field index_info 32 4 uid uid_t
+field index_info 36 4 gid gid_t
 class node_ref size=24 align=8 plain
 field node_ref 0 4 device dev_t
 field node_ref 8 8 node ino_t
@@ -493,6 +517,13 @@ enum - u32 B_EQ 1
 enum - u32 B_ERASE_FILE 1024
 enum - u32 B_FAIL_IF_EXISTS 256
 enum - u32 B_FLOAT_TYPE 1179406164
+enum - u32 B_FS_HAS_ATTR 131072
+enum - u32 B_FS_HAS_MIME 65536
+enum - u32 B_FS_HAS_QUERY 262144
+enum - u32 B_FS_IS_PERSISTENT 4
+enum - u32 B_FS_IS_READONLY 1
+enum - u32 B_FS_IS_REMOVABLE 2
+enum - u32 B_FS_IS_SHARED 8
 enum - u32 B_GE 3
 enum - u32 B_GRAYSCALE_8_BIT_TYPE 1196579138
 enum - u32 B_GT 2
@@ -580,6 +611,7 @@ enum alignment i32 B_ALIGN_HORIZONTAL_UNSET -1
 enum alignment i32 B_ALIGN_LEFT 0
 enum alignment i32 B_ALIGN_RIGHT 1
 enum alignment i32 B_ALIGN_USE_FULL_WIDTH -2
+enum app_verb u32 B_OPEN 0
 enum command_code u32 B_ARCHIVED_OBJECT 1095910230
 enum command_code u32 B_CONTROL_INVOKED 1128879691
 enum command_code u32 B_CONTROL_MODIFIED 1129140036
@@ -703,9 +735,15 @@ enum vertical_alignment i32 B_ALIGN_VERTICAL_CENTER 32
 enum vertical_alignment i32 B_ALIGN_VERTICAL_UNSET -1
 func _Z10watch_nodePK8node_refj10BMessenger status_t (const node_ref *, uint32, BMessenger)
 func _Z10watch_nodePK8node_refjPK8BHandlerPK7BLooper status_t (const node_ref *, uint32, const BHandler *, const BLooper *)
+func _Z11fs_stat_deviP7fs_info status_t (dev_t, fs_info *)
+func _Z12dev_for_pathPKc dev_t (const char *)
 func _Z12watch_volumeij10BMessenger status_t (dev_t, uint32, BMessenger)
+func _Z13fs_next_indexiPmPc status_t (dev_t, uint64 *, char *)
+func _Z13fs_stat_indexiPKcP10index_info status_t (dev_t, const char *, index_info *)
 func _Z13stop_watching10BMessenger status_t (BMessenger)
 func _Z13stop_watchingPK8BHandlerPK7BLooper status_t (const BHandler *, const BLooper *)
+func _Z15fs_create_indexiPKcjj status_t (dev_t, const char *, uint32, uint32)
+func _Z15fs_remove_indexiPKc status_t (dev_t, const char *)
 func _Z16create_directoryPKcj status_t (const char *, mode_t)
 func _Z16get_ref_for_pathPKcP9entry_ref status_t (const char *, entry_ref *)
 func _Z18instantiate_objectP8BMessage BArchivable *(BMessage *)
@@ -713,6 +751,7 @@ func _Z18instantiate_objectP8BMessagePi BArchivable *(BMessage *, image_id *)
 func _Z22validate_instantiationPK8BMessagePKc bool (const BMessage *, const char *)
 func _Z23find_instantiation_funcP8BMessage instantiation_func (BMessage *)
 func _Z23find_instantiation_funcPKc instantiation_func (const char *)
+func _Z8next_devPi dev_t (int32 *)
 func _ZN10BDirectory10CreateFileEPKcP5BFileb status_t (const char *, BFile *, bool)
 func _ZN10BDirectory10GetNextRefEP9entry_ref status_t (entry_ref *)
 func _ZN10BDirectory12CountEntriesEv int32 ()
@@ -798,6 +837,14 @@ func _ZN13BPropertyInfo13FindSpecifierEjPK13property_info bool (uint32, const pr
 func _ZN13BPropertyInfo9UnflattenEjPKvl status_t (type_code, const void *, ssize_t)
 func _ZN13BPropertyInfoC1EPK13property_infoPK10value_infob void (const property_info *, const value_info *, bool)
 func _ZN13BPropertyInfoD1Ev void () noexcept
+func _ZN13BVolumeRoster12StopWatchingEv void ()
+func _ZN13BVolumeRoster13GetBootVolumeEP7BVolume status_t (BVolume *)
+func _ZN13BVolumeRoster13GetNextVolumeEP7BVolume status_t (BVolume *)
+func _ZN13BVolumeRoster13StartWatchingE10BMessenger status_t (BMessenger)
+func _ZN13BVolumeRoster13StartWatchingEv status_t ()
+func _ZN13BVolumeRoster6RewindEv void ()
+func _ZN13BVolumeRosterC1Ev void ()
+func _ZN13BVolumeRosterD1Ev void ()
 func _ZN14BMessageFilter6FilterEP8BMessagePP8BHandler filter_result (BMessage *, BHandler **)
 func _ZN14BMessageFilterC1E16message_delivery14message_sourcePF13filter_resultP8BMessagePP8BHandlerPS_E void (message_delivery, message_source, filter_hook)
 func _ZN14BMessageFilterC1E16message_delivery14message_sourcejPF13filter_resultP8BMessagePP8BHandlerPS_E void (message_delivery, message_source, uint32, filter_hook)
@@ -1230,6 +1277,12 @@ func _ZN9BMemoryIO7WriteAtElPKvm ssize_t (off_t, const void *, size_t)
 func _ZN9BMemoryIOC1EPKvm void (const void *, size_t)
 func _ZN9BMemoryIOC1EPvm void (void *, size_t)
 func _ZN9BMemoryIOD1Ev void () noexcept
+func _ZN9BNodeInfo15SetPreferredAppEPKc8app_verb status_t (const char *, app_verb)
+func _ZN9BNodeInfo5SetToEP5BNode status_t (BNode *)
+func _ZN9BNodeInfo7SetTypeEPKc status_t (const char *)
+func _ZN9BNodeInfoC1EP5BNode void (BNode *)
+func _ZN9BNodeInfoC1Ev void ()
+func _ZN9BNodeInfoD1Ev void ()
 func _ZN9BStatable13SetAccessTimeEl status_t (time_t)
 func _ZN9BStatable14SetPermissionsEj status_t (mode_t)
 func _ZN9BStatable15SetCreationTimeEl status_t (time_t)
@@ -1299,6 +1352,7 @@ func _ZNK13BPropertyInfo6ValuesEv const value_info *() const
 func _ZNK13BPropertyInfo7FlattenEPvl status_t (void *, ssize_t) const
 func _ZNK13BPropertyInfo8TypeCodeEv type_code () const
 func _ZNK13BPropertyInfo9FindMatchEP8BMessageiS1_iPKcPv int32 (BMessage *, int32, BMessage *, int32, const char *, void *) const
+func _ZNK13BVolumeRoster9MessengerEv BMessenger () const
 func _ZNK14BMessageFilter13MessageSourceEv message_source () const
 func _ZNK14BMessageFilter15MessageDeliveryEv message_delivery () const
 func _ZNK14BMessageFilter17FiltersAnyCommandEv bool () const
@@ -1565,6 +1619,9 @@ func _ZNK9BMallocIO12BufferLengthEv size_t () const
 func _ZNK9BMallocIO6BufferEv const void *() const
 func _ZNK9BMallocIO8PositionEv off_t () const
 func _ZNK9BMemoryIO8PositionEv off_t () const
+func _ZNK9BNodeInfo15GetPreferredAppEPc8app_verb status_t (char *, app_verb) const
+func _ZNK9BNodeInfo7GetTypeEPc status_t (char *) const
+func _ZNK9BNodeInfo9InitCheckEv status_t () const
 func _ZNK9BStatable10GetNodeRefEP8node_ref status_t (node_ref *) const
 func _ZNK9BStatable11IsDirectoryEv bool () const
 func _ZNK9BStatable13GetAccessTimeEPl status_t (time_t *) const
@@ -1707,6 +1764,8 @@ inline rgb_color::set_to(unsigned char, unsigned char, unsigned char, unsigned c
 typedef attr_info struct attr_info
 typedef bigtime_t int64
 typedef filter_hook filter_result (*)(BMessage *, BHandler **, BMessageFilter *)
+typedef fs_info struct fs_info
+typedef index_info struct index_info
 typedef instantiation_func BArchivable *(*)(BMessage *)
 typedef int16 int16_t
 typedef int32 int32_t

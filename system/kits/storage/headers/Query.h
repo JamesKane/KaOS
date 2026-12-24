@@ -82,7 +82,8 @@ class B_PUBLIC BQuery : public BEntryList
 
 	/*
 	 * B_BAD_VALUE: the predicate is wrong, or it would walk all nodes and B_QUERY_SCAN was not
-	 * set; Fault() and FaultPlace() say what and where (LLD-06.5 §4.2).
+	 * set; Fault() and FaultPlace() say what and where (LLD-06.5 §4.2). B_BUSY: an index that
+	 * it needs is being built.
 	 */
 	status_t Fetch();
 	uint32 Fault() const;

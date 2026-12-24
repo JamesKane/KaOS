@@ -6,9 +6,15 @@
 [KAOS_1.0]
 _Z10watch_nodePK8node_refj10BMessenger                        watch_node(node_ref const*, unsigned int, BMessenger)
 _Z10watch_nodePK8node_refjPK8BHandlerPK7BLooper               watch_node(node_ref const*, unsigned int, BHandler const*, BLooper const*)
+_Z11fs_stat_deviP7fs_info                                     fs_stat_dev(int, fs_info*)
+_Z12dev_for_pathPKc                                           dev_for_path(char const*)
 _Z12watch_volumeij10BMessenger                                watch_volume(int, unsigned int, BMessenger)
+_Z13fs_next_indexiPmPc                                        fs_next_index(int, unsigned long*, char*)
+_Z13fs_stat_indexiPKcP10index_info                            fs_stat_index(int, char const*, index_info*)
 _Z13stop_watching10BMessenger                                 stop_watching(BMessenger)
 _Z13stop_watchingPK8BHandlerPK7BLooper                        stop_watching(BHandler const*, BLooper const*)
+_Z15fs_create_indexiPKcjj                                     fs_create_index(int, char const*, unsigned int, unsigned int)
+_Z15fs_remove_indexiPKc                                       fs_remove_index(int, char const*)
 _Z16create_directoryPKcj                                      create_directory(char const*, unsigned int)
 _Z16get_ref_for_pathPKcP9entry_ref                            get_ref_for_path(char const*, entry_ref*)
 _Z18instantiate_objectP8BMessage                              instantiate_object(BMessage*)
@@ -16,6 +22,7 @@ _Z18instantiate_objectP8BMessagePi                            instantiate_object
 _Z22validate_instantiationPK8BMessagePKc                      validate_instantiation(BMessage const*, char const*)
 _Z23find_instantiation_funcP8BMessage                         find_instantiation_func(BMessage*)
 _Z23find_instantiation_funcPKc                                find_instantiation_func(char const*)
+_Z8next_devPi                                                 next_dev(int*)
 _ZN10BDirectory10CreateFileEPKcP5BFileb                       BDirectory::CreateFile(char const*, BFile*, bool)
 _ZN10BDirectory10GetNextRefEP9entry_ref                       BDirectory::GetNextRef(entry_ref*)
 _ZN10BDirectory12CountEntriesEv                               BDirectory::CountEntries()
@@ -129,6 +136,16 @@ _ZN13BPropertyInfoC2EPK13property_infoPK10value_infob         BPropertyInfo::BPr
 _ZN13BPropertyInfoD0Ev                                        BPropertyInfo::~BPropertyInfo()
 _ZN13BPropertyInfoD1Ev                                        BPropertyInfo::~BPropertyInfo()
 _ZN13BPropertyInfoD2Ev                                        BPropertyInfo::~BPropertyInfo()
+_ZN13BVolumeRoster12StopWatchingEv                            BVolumeRoster::StopWatching()
+_ZN13BVolumeRoster13GetBootVolumeEP7BVolume                   BVolumeRoster::GetBootVolume(BVolume*)
+_ZN13BVolumeRoster13GetNextVolumeEP7BVolume                   BVolumeRoster::GetNextVolume(BVolume*)
+_ZN13BVolumeRoster13StartWatchingE10BMessenger                BVolumeRoster::StartWatching(BMessenger)
+_ZN13BVolumeRoster13StartWatchingEv                           BVolumeRoster::StartWatching()
+_ZN13BVolumeRoster6RewindEv                                   BVolumeRoster::Rewind()
+_ZN13BVolumeRosterC1Ev                                        BVolumeRoster::BVolumeRoster()
+_ZN13BVolumeRosterC2Ev                                        BVolumeRoster::BVolumeRoster()
+_ZN13BVolumeRosterD1Ev                                        BVolumeRoster::~BVolumeRoster()
+_ZN13BVolumeRosterD2Ev                                        BVolumeRoster::~BVolumeRoster()
 _ZN14BMessageFilter6FilterEP8BMessagePP8BHandler              BMessageFilter::Filter(BMessage*, BHandler**)
 _ZN14BMessageFilterC1E16message_delivery14message_sourcePF13filter_resultP8BMessagePP8BHandlerPS_E  BMessageFilter::BMessageFilter(message_delivery, message_source, filter_result (*)(BMessage*, BHandler**, BMessageFilter*))
 _ZN14BMessageFilterC1E16message_delivery14message_sourcejPF13filter_resultP8BMessagePP8BHandlerPS_E  BMessageFilter::BMessageFilter(message_delivery, message_source, unsigned int, filter_result (*)(BMessage*, BHandler**, BMessageFilter*))
@@ -667,6 +684,15 @@ _ZN9BMemoryIOC2EPvm                                           BMemoryIO::BMemory
 _ZN9BMemoryIOD0Ev                                             BMemoryIO::~BMemoryIO()
 _ZN9BMemoryIOD1Ev                                             BMemoryIO::~BMemoryIO()
 _ZN9BMemoryIOD2Ev                                             BMemoryIO::~BMemoryIO()
+_ZN9BNodeInfo15SetPreferredAppEPKc8app_verb                   BNodeInfo::SetPreferredApp(char const*, app_verb)
+_ZN9BNodeInfo5SetToEP5BNode                                   BNodeInfo::SetTo(BNode*)
+_ZN9BNodeInfo7SetTypeEPKc                                     BNodeInfo::SetType(char const*)
+_ZN9BNodeInfoC1EP5BNode                                       BNodeInfo::BNodeInfo(BNode*)
+_ZN9BNodeInfoC1Ev                                             BNodeInfo::BNodeInfo()
+_ZN9BNodeInfoC2EP5BNode                                       BNodeInfo::BNodeInfo(BNode*)
+_ZN9BNodeInfoC2Ev                                             BNodeInfo::BNodeInfo()
+_ZN9BNodeInfoD1Ev                                             BNodeInfo::~BNodeInfo()
+_ZN9BNodeInfoD2Ev                                             BNodeInfo::~BNodeInfo()
 _ZN9BStatable13SetAccessTimeEl                                BStatable::SetAccessTime(long)
 _ZN9BStatable14SetPermissionsEj                               BStatable::SetPermissions(unsigned int)
 _ZN9BStatable15SetCreationTimeEl                              BStatable::SetCreationTime(long)
@@ -737,6 +763,7 @@ _ZNK13BPropertyInfo6ValuesEv                                  BPropertyInfo::Val
 _ZNK13BPropertyInfo7FlattenEPvl                               BPropertyInfo::Flatten(void*, long) const
 _ZNK13BPropertyInfo8TypeCodeEv                                BPropertyInfo::TypeCode() const
 _ZNK13BPropertyInfo9FindMatchEP8BMessageiS1_iPKcPv            BPropertyInfo::FindMatch(BMessage*, int, BMessage*, int, char const*, void*) const
+_ZNK13BVolumeRoster9MessengerEv                               BVolumeRoster::Messenger() const
 _ZNK14BMessageFilter13MessageSourceEv                         BMessageFilter::MessageSource() const
 _ZNK14BMessageFilter15MessageDeliveryEv                       BMessageFilter::MessageDelivery() const
 _ZNK14BMessageFilter17FiltersAnyCommandEv                     BMessageFilter::FiltersAnyCommand() const
@@ -1003,6 +1030,9 @@ _ZNK9BMallocIO12BufferLengthEv                                BMallocIO::BufferL
 _ZNK9BMallocIO6BufferEv                                       BMallocIO::Buffer() const
 _ZNK9BMallocIO8PositionEv                                     BMallocIO::Position() const
 _ZNK9BMemoryIO8PositionEv                                     BMemoryIO::Position() const
+_ZNK9BNodeInfo15GetPreferredAppEPc8app_verb                   BNodeInfo::GetPreferredApp(char*, app_verb) const
+_ZNK9BNodeInfo7GetTypeEPc                                     BNodeInfo::GetType(char*) const
+_ZNK9BNodeInfo9InitCheckEv                                    BNodeInfo::InitCheck() const
 _ZNK9BStatable10GetNodeRefEP8node_ref                         BStatable::GetNodeRef(node_ref*) const
 _ZNK9BStatable11IsDirectoryEv                                 BStatable::IsDirectory() const
 _ZNK9BStatable13GetAccessTimeEPl                              BStatable::GetAccessTime(long*) const
