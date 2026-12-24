@@ -189,11 +189,24 @@ KTEST_CASE(kfs, storage_kit)
 {
 	const std::shared_ptr<VirtioDisk> disk = made();
 	REQUIRE(disk != nullptr);
-	const char* const program = flaw("one-page")     ? "storagekit-one-page"
-	                            : flaw("all-rights") ? "storagekit-all-rights"
-	                                                 : "storagekit";
+	std::string program = "storagekit";
+	for (const char* control : {"one-page", "all-rights", "no-bound", "stop-late"}) {
+		if (flaw(control)) {
+			program += std::string("-") + control;
+		}
+	}
 	CHECK(kfs_run(disk, "storage-kit", nullptr, false, "", nullptr, program));
 	CHECK(checked(*disk).ok());
+}
+
+// `notice.restart` through the kit: its thread registers the watches again with the new server,
+// and tells the targets that they may have missed something.
+KTEST_CASE(kfs, storage_kit_restart)
+{
+	const std::shared_ptr<VirtioDisk> disk = made();
+	REQUIRE(disk != nullptr);
+	CHECK(kfs_run(disk, "storage-kit-restart", nullptr, false, "", nullptr,
+	              flaw("no-rewatch") ? "storagekit-no-rewatch" : "storagekit"));
 }
 
 // LLD-06.6: a session's notices, watches and a live query's updates through the real server.

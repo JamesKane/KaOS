@@ -85,6 +85,7 @@ BEntry& BEntry::operator=(const BEntry& item)
 	}
 	if (item.fData->cap != nullptr) {
 		fData->cap = share(item.fData->cap);
+		fData->directory = item.fData->directory;
 		fData->volume = item.fData->volume;
 		fData->status = B_OK;
 		return *this;
@@ -178,6 +179,7 @@ status_t BEntry::SetTo(const entry_ref* ref, bool)
 		return fData->status = B_NO_MEMORY;
 	}
 	fData->cap = share(ref->cap);
+	fData->directory = uint64(ref->directory);
 	fData->volume = uint32(ref->device);
 	return fData->status = B_OK;
 }
@@ -239,12 +241,7 @@ status_t BEntry::GetRef(entry_ref* ref) const
 		return s;
 	}
 	if (fData->cap != nullptr) {
-		kaos::fs::Described d;
-		if (const status_t s = session(fData->volume)->describe(me(), fData->cap->handle(), d);
-		    s != B_OK) {
-			return s;
-		}
-		made.directory = ino_t(d.directory);
+		made.directory = ino_t(fData->directory);
 		made.cap = share(fData->cap);
 	} else {
 		kaos_node_info info{};

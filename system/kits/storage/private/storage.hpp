@@ -37,7 +37,8 @@ struct EntryData {
 	uint32 volume = 0, dir = 0;
 	char* name = nullptr;
 	status_t status = B_NO_INIT;
-	Cap* cap = nullptr; // an entry from a ref: what opens it, and no directory
+	Cap* cap = nullptr;   // an entry from a ref: what opens it, and no directory
+	uint64 directory = 0; // and the ref's number of it
 };
 struct PathData {
 	char* name = nullptr;

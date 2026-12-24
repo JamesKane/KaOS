@@ -255,21 +255,38 @@ set(storagekit SOURCES ${P}/storage_kit.cpp ${P}/kernel_kit.cpp ${KAOS_BE_MESSAG
   INCLUDES ${KAOS_KIT_HEADERS} ${KAOS_BE_STORAGE_INCLUDES} ${KAOS_SERVICE_INCLUDES} LIBS kaos_bootfs kaos_ring
   DEFINES KAOS_KIT_IN_SERVICE)
 kaos_host_server(storagekit ${storagekit})
-kaos_host_server(storagekit-one-page ${storagekit} KAOS_STORAGE_FLAW_ONE_PAGE)
-kaos_host_server(storagekit-all-rights ${storagekit} KAOS_STORAGE_FLAW_ALL_RIGHTS)
+set(storagekit_controls "")
+foreach(c IN ITEMS "one-page|ONE_PAGE" "all-rights|ALL_RIGHTS" "no-bound|NO_BOUND" "stop-late|STOP_LATE"
+    "no-rewatch|NO_REWATCH")
+  string(REPLACE "|" ";" c "${c}")
+  list(GET c 0 name)
+  list(GET c 1 define)
+  kaos_host_server(storagekit-${name} ${storagekit} KAOS_STORAGE_FLAW_${define})
+  list(APPEND storagekit_controls storagekit-${name})
+endforeach()
 kaos_host_server(kfs-real-trust-kernel ${kfs_real} DEFINES KAOS_KFS_TEST_ORDERS KAOS_CACHE_FLAW_TRUST_KERNEL)
 kaos_add_h3(h3_kfs SOURCES ${S}/tests/h3/kfs_test.cpp ${L}/drivertable/src/table.cpp
     ${L}/drivertable/src/parse.cpp ${L}/partition/src/partition.cpp
   PROGRAMS init ${KAOS_SERVERS} service fake virtio_block kfs-real kfs-real-trust-kernel vfs-any-root storagekit
-    storagekit-one-page storagekit-all-rights
+    ${storagekit_controls}
   LIBS kaos_blocksim
   DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
 target_include_directories(h3_kfs PRIVATE ${L}/servicetable/include ${L}/devices/include ${L}/drivertable/include
   ${S}/tests/host ${S}/tests/host/storage ${L}/partition/include ${KAOS_SERVICE_INCLUDES})
 add_dependencies(h3_kfs stub_runtime_loader)
 kaos_h3_control(h3_kfs trust-kernel kfs pressure "FAIL |no end after")
-kaos_h3_control(h3_kfs one-page kfs storage_kit "FAIL |no end after|ended by itself")
-kaos_h3_control(h3_kfs all-rights kfs storage_kit "FAIL line [0-9]+: reader.IsReadable")
+foreach(c IN ITEMS "one-page|storage_kit|FAIL |no end after|ended by itself"
+    "all-rights|storage_kit|FAIL line [0-9]+: reader.IsReadable"
+    "no-bound|storage_kit|FAIL line [0-9]+: slow.MessageQueue"
+    "stop-late|storage_kit|FAIL line [0-9]+: catcher.quiet"
+    "no-rewatch|storage_kit_restart|FAIL line [0-9]+: no message came")
+  string(REPLACE "|" ";" c "${c}")
+  list(GET c 0 name)
+  list(GET c 1 case)
+  list(REMOVE_AT c 0 1)
+  list(JOIN c "|" regex)
+  kaos_h3_control(h3_kfs ${name} kfs ${case} "${regex}")
+endforeach()
 kaos_host_server(vfs-any-root SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
   DEFINES KAOS_VFS_FLAW_ANY_ROOT)

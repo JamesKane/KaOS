@@ -693,11 +693,19 @@ does not say:
 - **`BNode::WriteAttr()` at offset 0 replaces the value**, as BFS did; at another offset it writes a part.
 - **`BVolume`** is the volume number of the team's namespace (`st_dev`). `GetRootDirectory()` finds a volume
   that the team has walked into or has as a mount.
-- `BVolumeRoster`, `BQuery`, the node monitor, `BNodeInfo`, `BMimeType`, `BAppFileInfo`, `BResources` and the
-  index functions are not built yet.
+- **`BQuery`** asks beneath a directory that the program has: `SetDirectory()`, or `SetVolume()` for the
+  volume's root as the program reaches it. The predicate is LLD-06.5's text, also when it is built with the
+  `Push` calls. A query that no index helps is refused unless `SetFlags(B_QUERY_SCAN)` allows the walk;
+  `Fault()` and `FaultPlace()` say what is wrong with a predicate. Every ref it gives has what opens the entry.
+  `PushDate()` takes seconds as a number (D-184).
+- **The node monitor** (`<NodeMonitor.h>`) is LLD-06.6 §5.1's: `watch_node()` needs a `node_ref` that has its
+  export.
+- `BVolumeRoster`, `BNodeInfo`, `BMimeType`, `BAppFileInfo`, `BResources` and the index functions are not
+  built yet.
 
 Tests: `h3_kfs` case `storage_kit` (libbe's sources in a service of `init`, against the vfs and KFS's server,
-with the controls *one message page for all threads* and *`B_READ_ONLY` takes nothing away*), and
+with the controls *one message page for all threads* and *`B_READ_ONLY` takes nothing away*, and those of
+LLD-06.6 §5.1 for the monitor), and
 `qemu.storagekit` (a program with libbe and libroot; the disk is checked after the system was turned off).
 
 ### 5.3 Hooks for the POSIX layer ([HLD-10](10-posix-and-toolchain.md))

@@ -266,6 +266,15 @@ vtable BPropertyInfo 0 5 status_t Unflatten(type_code, const void *, ssize_t)
 vtable BPropertyInfo 0 6 ~() [complete]
 vtable BPropertyInfo 0 7 ~() [deleting]
 vtable BPropertyInfo 0 8 int32 FindMatch(BMessage *, int32, BMessage *, int32, const char *, void *) const
+class BQuery size=16 align=8
+base BQuery 0 BEntryList
+field BQuery 8 8 fData BPrivate::QueryData *
+vtable BQuery 0 0 ~() [complete]
+vtable BQuery 0 1 ~() [deleting]
+vtable BQuery 0 2 status_t GetNextEntry(BEntry *, bool)
+vtable BQuery 0 3 status_t GetNextRef(entry_ref *)
+vtable BQuery 0 4 status_t Rewind()
+vtable BQuery 0 5 int32 CountEntries()
 class BRect size=16 align=4 plain
 field BRect 0 4 left float
 field BRect 4 4 top float
@@ -453,22 +462,40 @@ const B_WOULD_BLOCK ( B_GENERAL_ERROR_BASE + 11 )
 const B_WOULD_DEADLOCK ( B_POSIX_ERROR_BASE + 3 )
 const max_c(a,b) ( ( a ) > ( b ) ? ( a ) : ( b ) )
 const min_c(a,b) ( ( a ) > ( b ) ? ( b ) : ( a ) )
+enum - i32 B_ATTR_CHANGED 5
+enum - i32 B_ATTR_CREATED 1
+enum - i32 B_ATTR_REMOVED 2
+enum - i32 B_DEVICE_MOUNTED 6
+enum - i32 B_DEVICE_UNMOUNTED 7
+enum - i32 B_ENTRY_CREATED 1
+enum - i32 B_ENTRY_MOVED 3
+enum - i32 B_ENTRY_REMOVED 2
+enum - i32 B_QUERY_ENDED 17
+enum - i32 B_STAT_CHANGED 4
+enum - i32 B_WATCH_OVERFLOW 16
 enum - u32 B_AFFINE_TRANSFORM_TYPE 1095586904
 enum - u32 B_ALIGNMENT_TYPE 1095518030
+enum - u32 B_AND 257
 enum - u32 B_ANY_TYPE 1095653716
 enum - u32 B_ASCII_TYPE 1413830740
 enum - u32 B_ATOMREF_TYPE 1096043858
 enum - u32 B_ATOM_TYPE 1096044365
+enum - u32 B_BEGINS_WITH 8
 enum - u32 B_BOOL_TYPE 1112493900
 enum - u32 B_CHAR_TYPE 1128808786
 enum - u32 B_COLOR_8_BIT_TYPE 1129075266
+enum - u32 B_CONTAINS 7
 enum - u32 B_CREATE_FILE 512
 enum - u32 B_DIRECT_SPECIFIER 1
 enum - u32 B_DOUBLE_TYPE 1145195589
+enum - u32 B_ENDS_WITH 9
+enum - u32 B_EQ 1
 enum - u32 B_ERASE_FILE 1024
 enum - u32 B_FAIL_IF_EXISTS 256
 enum - u32 B_FLOAT_TYPE 1179406164
+enum - u32 B_GE 3
 enum - u32 B_GRAYSCALE_8_BIT_TYPE 1196579138
+enum - u32 B_GT 2
 enum - u32 B_HANDLE_TYPE 1213088844
 enum - u32 B_ID_SPECIFIER 7
 enum - u32 B_INDEX_SPECIFIER 2
@@ -476,7 +503,11 @@ enum - u32 B_INT16_TYPE 1397248596
 enum - u32 B_INT32_TYPE 1280265799
 enum - u32 B_INT64_TYPE 1280069191
 enum - u32 B_INT8_TYPE 1113150533
+enum - u32 B_INVALID_OP 0
 enum - u32 B_LARGE_ICON_TYPE 1229147982
+enum - u32 B_LE 5
+enum - u32 B_LIVE_QUERY 1
+enum - u32 B_LT 4
 enum - u32 B_MEDIA_PARAMETER_GROUP_TYPE 1112359751
 enum - u32 B_MEDIA_PARAMETER_TYPE 1112359764
 enum - u32 B_MEDIA_PARAMETER_WEB_TYPE 1112359767
@@ -487,16 +518,20 @@ enum - u32 B_MIME_TYPE 1296649541
 enum - u32 B_MINI_ICON_TYPE 1296646990
 enum - u32 B_MONOCHROME_1_BIT_TYPE 1296977730
 enum - u32 B_NAME_SPECIFIER 6
+enum - u32 B_NE 6
 enum - u32 B_NETWORK_ADDRESS_TYPE 1314341188
 enum - u32 B_NODE_REF_TYPE 1314014534
+enum - u32 B_NOT 259
 enum - u32 B_NO_SPECIFIER 0
 enum - u32 B_OBJECT_TYPE 1330664530
 enum - u32 B_OFF_T_TYPE 1330005588
 enum - u32 B_OPEN_AT_END 2048
+enum - u32 B_OR 258
 enum - u32 B_PATTERN_TYPE 1346458702
 enum - u32 B_POINTER_TYPE 1347310674
 enum - u32 B_POINT_TYPE 1112559188
 enum - u32 B_PROPERTY_INFO_TYPE 1396921412
+enum - u32 B_QUERY_SCAN 2
 enum - u32 B_RANGE_SPECIFIER 4
 enum - u32 B_RAW_TYPE 1380013908
 enum - u32 B_READ_ONLY 0
@@ -511,6 +546,16 @@ enum - u32 B_SIZE_TYPE 1397316165
 enum - u32 B_SIZE_T_TYPE 1397316180
 enum - u32 B_SPECIFIERS_END 128
 enum - u32 B_SSIZE_T_TYPE 1397971540
+enum - u32 B_STAT_ACCESS_TIME 16
+enum - u32 B_STAT_CHANGE_TIME 128
+enum - u32 B_STAT_CREATION_TIME 64
+enum - u32 B_STAT_GID 4
+enum - u32 B_STAT_INTERIM_UPDATE 4096
+enum - u32 B_STAT_MODE 1
+enum - u32 B_STAT_MODIFICATION_TIME 32
+enum - u32 B_STAT_SIZE 8
+enum - u32 B_STAT_UID 2
+enum - u32 B_STOP_WATCHING 0
 enum - u32 B_STRING_LIST_TYPE 1398035020
 enum - u32 B_STRING_TYPE 1129534546
 enum - u32 B_TIME_TYPE 1414090053
@@ -519,6 +564,14 @@ enum - u32 B_UINT32_TYPE 1431064135
 enum - u32 B_UINT64_TYPE 1431063623
 enum - u32 B_UINT8_TYPE 1430411604
 enum - u32 B_VECTOR_ICON_TYPE 1447641934
+enum - u32 B_WATCH_ALL 15
+enum - u32 B_WATCH_ATTR 4
+enum - u32 B_WATCH_CHILDREN 64
+enum - u32 B_WATCH_DIRECTORY 8
+enum - u32 B_WATCH_INTERIM_STAT 32
+enum - u32 B_WATCH_MOUNT 16
+enum - u32 B_WATCH_NAME 1
+enum - u32 B_WATCH_STAT 2
 enum - u32 B_WRITE_ONLY 1
 enum - u32 B_XATTR_TYPE 1480676434
 enum alignment i32 B_ALIGN_CENTER 2
@@ -648,6 +701,11 @@ enum vertical_alignment i32 B_ALIGN_TOP 16
 enum vertical_alignment i32 B_ALIGN_USE_FULL_HEIGHT -2
 enum vertical_alignment i32 B_ALIGN_VERTICAL_CENTER 32
 enum vertical_alignment i32 B_ALIGN_VERTICAL_UNSET -1
+func _Z10watch_nodePK8node_refj10BMessenger status_t (const node_ref *, uint32, BMessenger)
+func _Z10watch_nodePK8node_refjPK8BHandlerPK7BLooper status_t (const node_ref *, uint32, const BHandler *, const BLooper *)
+func _Z12watch_volumeij10BMessenger status_t (dev_t, uint32, BMessenger)
+func _Z13stop_watching10BMessenger status_t (BMessenger)
+func _Z13stop_watchingPK8BHandlerPK7BLooper status_t (const BHandler *, const BLooper *)
 func _Z16create_directoryPKcj status_t (const char *, mode_t)
 func _Z16get_ref_for_pathPKcP9entry_ref status_t (const char *, entry_ref *)
 func _Z18instantiate_objectP8BMessage BArchivable *(BMessage *)
@@ -855,6 +913,32 @@ func _ZN6BEntryC1Ev void ()
 func _ZN6BEntryD1Ev void () noexcept
 func _ZN6BEntryaSERKS_ BEntry &(const BEntry &)
 func _ZN6BPoint11ConstrainToE5BRect void (BRect)
+func _ZN6BQuery10GetNextRefEP9entry_ref status_t (entry_ref *)
+func _ZN6BQuery10PushDoubleEd status_t (double)
+func _ZN6BQuery10PushStringEPKcb status_t (const char *, bool)
+func _ZN6BQuery10PushUInt32Ej status_t (uint32)
+func _ZN6BQuery10PushUInt64Em status_t (uint64)
+func _ZN6BQuery12CountEntriesEv int32 ()
+func _ZN6BQuery12GetNextEntryEP6BEntryb status_t (BEntry *, bool)
+func _ZN6BQuery12GetPredicateEP7BString status_t (BString *)
+func _ZN6BQuery12GetPredicateEPcm status_t (char *, size_t)
+func _ZN6BQuery12SetDirectoryEPK10BDirectory status_t (const BDirectory *)
+func _ZN6BQuery12SetPredicateEPKc status_t (const char *)
+func _ZN6BQuery15PredicateLengthEv size_t ()
+func _ZN6BQuery5ClearEv status_t ()
+func _ZN6BQuery5FetchEv status_t ()
+func _ZN6BQuery6PushOpE8query_op status_t (query_op)
+func _ZN6BQuery6RewindEv status_t ()
+func _ZN6BQuery8PushAttrEPKc status_t (const char *)
+func _ZN6BQuery8PushDateEPKc status_t (const char *)
+func _ZN6BQuery8SetFlagsEj status_t (uint32)
+func _ZN6BQuery9PushFloatEf status_t (float)
+func _ZN6BQuery9PushInt32Ei status_t (int32)
+func _ZN6BQuery9PushInt64El status_t (int64)
+func _ZN6BQuery9SetTargetE10BMessenger status_t (BMessenger)
+func _ZN6BQuery9SetVolumeEPK7BVolume status_t (const BVolume *)
+func _ZN6BQueryC1Ev void ()
+func _ZN6BQueryD1Ev void () noexcept
 func _ZN7BDataIO11ReadExactlyEPvmPm status_t (void *, size_t, size_t *)
 func _ZN7BDataIO12WriteExactlyEPKvmPm status_t (const void *, size_t, size_t *)
 func _ZN7BDataIO4ReadEPvm ssize_t (void *, size_t)
@@ -1265,6 +1349,10 @@ func _ZNK6BEntry9InitCheckEv status_t () const
 func _ZNK6BEntryeqERKS_ bool (const BEntry &) const
 func _ZNK6BEntryneERKS_ bool (const BEntry &) const
 func _ZNK6BPoint13PrintToStreamEv void () const
+func _ZNK6BQuery10FaultPlaceEv uint32 () const
+func _ZNK6BQuery12TargetDeviceEv dev_t () const
+func _ZNK6BQuery5FaultEv uint32 () const
+func _ZNK6BQuery6IsLiveEv bool () const
 func _ZNK7BLocker10CountLocksEv int32 () const
 func _ZNK7BLocker13LockingThreadEv thread_id () const
 func _ZNK7BLocker17CountLockRequestsEv int32 () const
@@ -1626,6 +1714,7 @@ typedef int64 int64_t
 typedef int8 int8_t
 typedef nanotime_t int64
 typedef perform_code uint32
+typedef query_op enum query_op
 typedef status_t int32
 typedef type_code uint32
 typedef uchar unsigned char

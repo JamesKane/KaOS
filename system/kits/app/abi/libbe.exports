@@ -4,6 +4,11 @@
 # What libbe.so.1 exports (LLD-11.1 §3.1). Written by `tools/kit-abi exports --update`.
 
 [KAOS_1.0]
+_Z10watch_nodePK8node_refj10BMessenger                        watch_node(node_ref const*, unsigned int, BMessenger)
+_Z10watch_nodePK8node_refjPK8BHandlerPK7BLooper               watch_node(node_ref const*, unsigned int, BHandler const*, BLooper const*)
+_Z12watch_volumeij10BMessenger                                watch_volume(int, unsigned int, BMessenger)
+_Z13stop_watching10BMessenger                                 stop_watching(BMessenger)
+_Z13stop_watchingPK8BHandlerPK7BLooper                        stop_watching(BHandler const*, BLooper const*)
 _Z16create_directoryPKcj                                      create_directory(char const*, unsigned int)
 _Z16get_ref_for_pathPKcP9entry_ref                            get_ref_for_path(char const*, entry_ref*)
 _Z18instantiate_objectP8BMessage                              instantiate_object(BMessage*)
@@ -287,6 +292,35 @@ _ZN6BEntryD1Ev                                                BEntry::~BEntry()
 _ZN6BEntryD2Ev                                                BEntry::~BEntry()
 _ZN6BEntryaSERKS_                                             BEntry::operator=(BEntry const&)
 _ZN6BPoint11ConstrainToE5BRect                                BPoint::ConstrainTo(BRect)
+_ZN6BQuery10GetNextRefEP9entry_ref                            BQuery::GetNextRef(entry_ref*)
+_ZN6BQuery10PushDoubleEd                                      BQuery::PushDouble(double)
+_ZN6BQuery10PushStringEPKcb                                   BQuery::PushString(char const*, bool)
+_ZN6BQuery10PushUInt32Ej                                      BQuery::PushUInt32(unsigned int)
+_ZN6BQuery10PushUInt64Em                                      BQuery::PushUInt64(unsigned long)
+_ZN6BQuery12CountEntriesEv                                    BQuery::CountEntries()
+_ZN6BQuery12GetNextEntryEP6BEntryb                            BQuery::GetNextEntry(BEntry*, bool)
+_ZN6BQuery12GetPredicateEP7BString                            BQuery::GetPredicate(BString*)
+_ZN6BQuery12GetPredicateEPcm                                  BQuery::GetPredicate(char*, unsigned long)
+_ZN6BQuery12SetDirectoryEPK10BDirectory                       BQuery::SetDirectory(BDirectory const*)
+_ZN6BQuery12SetPredicateEPKc                                  BQuery::SetPredicate(char const*)
+_ZN6BQuery15PredicateLengthEv                                 BQuery::PredicateLength()
+_ZN6BQuery5ClearEv                                            BQuery::Clear()
+_ZN6BQuery5FetchEv                                            BQuery::Fetch()
+_ZN6BQuery6PushOpE8query_op                                   BQuery::PushOp(query_op)
+_ZN6BQuery6RewindEv                                           BQuery::Rewind()
+_ZN6BQuery8PushAttrEPKc                                       BQuery::PushAttr(char const*)
+_ZN6BQuery8PushDateEPKc                                       BQuery::PushDate(char const*)
+_ZN6BQuery8SetFlagsEj                                         BQuery::SetFlags(unsigned int)
+_ZN6BQuery9PushFloatEf                                        BQuery::PushFloat(float)
+_ZN6BQuery9PushInt32Ei                                        BQuery::PushInt32(int)
+_ZN6BQuery9PushInt64El                                        BQuery::PushInt64(long)
+_ZN6BQuery9SetTargetE10BMessenger                             BQuery::SetTarget(BMessenger)
+_ZN6BQuery9SetVolumeEPK7BVolume                               BQuery::SetVolume(BVolume const*)
+_ZN6BQueryC1Ev                                                BQuery::BQuery()
+_ZN6BQueryC2Ev                                                BQuery::BQuery()
+_ZN6BQueryD0Ev                                                BQuery::~BQuery()
+_ZN6BQueryD1Ev                                                BQuery::~BQuery()
+_ZN6BQueryD2Ev                                                BQuery::~BQuery()
 _ZN7BDataIO11ReadExactlyEPvmPm                                BDataIO::ReadExactly(void*, unsigned long, unsigned long*)
 _ZN7BDataIO12WriteExactlyEPKvmPm                              BDataIO::WriteExactly(void const*, unsigned long, unsigned long*)
 _ZN7BDataIO4ReadEPvm                                          BDataIO::Read(void*, unsigned long)
@@ -753,6 +787,10 @@ _ZNK6BEntry9InitCheckEv                                       BEntry::InitCheck(
 _ZNK6BEntryeqERKS_                                            BEntry::operator==(BEntry const&) const
 _ZNK6BEntryneERKS_                                            BEntry::operator!=(BEntry const&) const
 _ZNK6BPoint13PrintToStreamEv                                  BPoint::PrintToStream() const
+_ZNK6BQuery10FaultPlaceEv                                     BQuery::FaultPlace() const
+_ZNK6BQuery12TargetDeviceEv                                   BQuery::TargetDevice() const
+_ZNK6BQuery5FaultEv                                           BQuery::Fault() const
+_ZNK6BQuery6IsLiveEv                                          BQuery::IsLive() const
 _ZNK7BLocker10CountLocksEv                                    BLocker::CountLocks() const
 _ZNK7BLocker13LockingThreadEv                                 BLocker::LockingThread() const
 _ZNK7BLocker17CountLockRequestsEv                             BLocker::CountLockRequests() const
@@ -992,6 +1030,7 @@ _ZTI5BFile                                                    typeinfo for BFile
 _ZTI5BList                                                    typeinfo for BList
 _ZTI5BNode                                                    typeinfo for BNode
 _ZTI6BEntry                                                   typeinfo for BEntry
+_ZTI6BQuery                                                   typeinfo for BQuery
 _ZTI7BDataIO                                                  typeinfo for BDataIO
 _ZTI7BLocker                                                  typeinfo for BLocker
 _ZTI7BLooper                                                  typeinfo for BLooper
@@ -1016,6 +1055,7 @@ _ZTS5BFile                                                    typeinfo name for 
 _ZTS5BList                                                    typeinfo name for BList
 _ZTS5BNode                                                    typeinfo name for BNode
 _ZTS6BEntry                                                   typeinfo name for BEntry
+_ZTS6BQuery                                                   typeinfo name for BQuery
 _ZTS7BDataIO                                                  typeinfo name for BDataIO
 _ZTS7BLocker                                                  typeinfo name for BLocker
 _ZTS7BLooper                                                  typeinfo name for BLooper
@@ -1040,6 +1080,7 @@ _ZTV5BFile                                                    vtable for BFile
 _ZTV5BList                                                    vtable for BList
 _ZTV5BNode                                                    vtable for BNode
 _ZTV6BEntry                                                   vtable for BEntry
+_ZTV6BQuery                                                   vtable for BQuery
 _ZTV7BDataIO                                                  vtable for BDataIO
 _ZTV7BLocker                                                  vtable for BLocker
 _ZTV7BLooper                                                  vtable for BLooper

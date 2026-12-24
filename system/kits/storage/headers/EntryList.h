@@ -22,8 +22,6 @@ class B_PUBLIC BEntryList
 	virtual status_t GetNextRef(entry_ref* ref) = 0;
 	virtual status_t Rewind() = 0;
 	virtual int32 CountEntries() = 0;
-
-  private:
 };
 
 #endif /* _ENTRY_LIST_H */

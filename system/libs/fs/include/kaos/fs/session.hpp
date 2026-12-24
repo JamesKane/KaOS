@@ -71,8 +71,14 @@ class NoticePort
 	// Until a notice is there, or `until` (0: for ever). kTimedOut; kBusy: the server has
 	// ended, and the ring is to be opened again; kIoError: it is not open.
 	status_t wait(uint64_t until);
-	// Raised when a notice may be there: for a wait set of the caller's own (bit 1).
+	// For a reader that waits for several ports with a wait set of its own. signal(): raised
+	// (bit 1) when a notice may be there. bell(): its peer has gone when the server has ended.
+	// prepare_wait(): false if a notice is there already; end_wait() after the wait, or
+	// instead of it.
 	kaos_handle_t signal() const { return signal_; }
+	kaos_handle_t bell() const { return bell_; }
+	bool prepare_wait() { return reader_.prepare_wait(); }
+	void end_wait() { reader_.end_wait(); }
 
   private:
 	kaos_handle_t signal_ = 0, bell_ = 0, set_ = 0;

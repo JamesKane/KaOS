@@ -13,12 +13,19 @@
 #include <kaos/service/service.hpp>
 #endif
 
+#include <AppDefs.h>
 #include <Directory.h>
 #include <Entry.h>
 #include <File.h>
+#include <Locker.h>
+#include <Looper.h>
+#include <Message.h>
+#include <MessageQueue.h>
 #include <Node.h>
+#include <NodeMonitor.h>
 #include <OS.h>
 #include <Path.h>
+#include <Query.h>
 #include <String.h>
 #include <SymLink.h>
 #include <TypeConstants.h>
@@ -26,6 +33,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fs_attr.h>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -636,6 +644,392 @@ void threads()
 	}
 }
 
+// ---- Notices as messages (LLD-06.6 §4.2 to §4.4), and live queries ----
+
+constexpr uint32 kMark = 'mark';
+
+// A looper that keeps what the kit's thread posts to it. With `hold` it stops in its hook, as a
+// program that does not read.
+class Catcher final : public BLooper
+{
+  public:
+	explicit Catcher(const char* name) : BLooper(name) { (void)Run(); }
+	void MessageReceived(BMessage* message) override
+	{
+		while (__atomic_load_n(&hold, __ATOMIC_ACQUIRE) != 0) {
+			snooze(2000);
+		}
+		lock_.Lock();
+		got_.push_back(std::make_unique<BMessage>(*message));
+		lock_.Unlock();
+	}
+	bool QuitRequested() override { return true; }
+	// The next message, which is to come in twenty seconds.
+	std::unique_ptr<BMessage> next(int line = __builtin_LINE())
+	{
+		for (const bigtime_t until = system_time() + 20'000'000;; snooze(1000)) {
+			lock_.Lock();
+			if (at_ < got_.size()) {
+				std::unique_ptr<BMessage> m = std::move(got_[at_++]);
+				lock_.Unlock();
+				return m;
+			}
+			lock_.Unlock();
+			if (system_time() >= until) {
+				wrong("no message came", line, 0);
+			}
+		}
+	}
+	// The next with that opcode: for what comes beside it.
+	std::unique_ptr<BMessage> next_with(int32 opcode, int line = __builtin_LINE())
+	{
+		for (;;) {
+			std::unique_ptr<BMessage> m = next(line);
+			if (m->GetInt32("opcode", -1) == opcode) {
+				return m;
+			}
+		}
+	}
+	size_t count()
+	{
+		lock_.Lock();
+		const size_t n = got_.size() - at_;
+		lock_.Unlock();
+		return n;
+	}
+	bool quiet(bigtime_t for_us)
+	{
+		snooze(for_us);
+		return count() == 0;
+	}
+	uint32 hold = 0;
+
+  private:
+	BLocker lock_;
+	std::vector<std::unique_ptr<BMessage>> got_;
+	size_t at_ = 0;
+};
+
+ino_t ino_of(const BStatable& of)
+{
+	struct stat st; // NOLINT(cppcoreguidelines-pro-type-member-init): filled in
+	OK(of.GetStat(&st));
+	return st.st_ino;
+}
+bool is(const BMessage& m, uint32 what, int32 opcode, const char* name = nullptr)
+{
+	return m.what == what && m.GetInt32("opcode", -1) == opcode &&
+	       (name == nullptr || std::strcmp(m.GetString("name", ""), name) == 0);
+}
+
+void monitor(Catcher& catcher)
+{
+	const BMessenger target(nullptr, &catcher);
+	BDirectory kit("/work/kit"), watched;
+	OK(kit.CreateDirectory("watched", &watched));
+	node_ref dir_ref;
+	OK(watched.GetNodeRef(&dir_ref));
+	const auto device = int32(dir_ref.device);
+	const auto dir = int64(dir_ref.node);
+	OK(watch_node(&dir_ref, B_WATCH_DIRECTORY, target));
+
+	// An entry is made, moved and removed (`notice.each`, as messages).
+	BFile one;
+	OK(watched.CreateFile("one", &one, true));
+	std::unique_ptr<BMessage> m = catcher.next();
+	NEED(is(*m, B_NODE_MONITOR, B_ENTRY_CREATED, "one"), m->GetInt32("opcode", -1));
+	NEED(m->GetInt32("device", -1) == device && m->GetInt64("directory", -1) == dir, 0);
+	NEED(m->GetInt64("node", -1) == int64(ino_of(one)) && m->HasInt64("be:txn"), 0);
+	BEntry entry(&watched, "one");
+	OK(entry.Rename("two"));
+	m = catcher.next();
+	NEED(is(*m, B_NODE_MONITOR, B_ENTRY_MOVED, "two"), m->GetInt32("opcode", -1));
+	NEED(m->GetInt64("from directory", -1) == dir && m->GetInt64("to directory", -1) == dir, 0);
+	NEED(m->GetInt64("node", -1) == int64(ino_of(one)), 0);
+
+	// The file itself: its attributes and what stat() says.
+	node_ref file_ref;
+	OK(one.GetNodeRef(&file_ref));
+	OK(watch_node(&file_ref, B_WATCH_STAT | B_WATCH_ATTR, target));
+	NEED(one.WriteAttr("test:seen", B_STRING_TYPE, 0, "yes", 4) == 4, 0);
+	m = catcher.next();
+	NEED(is(*m, B_NODE_MONITOR, B_ATTR_CHANGED) && m->GetInt32("cause", -1) == B_ATTR_CREATED, 0);
+	NEED(std::strcmp(m->GetString("attr", ""), "test:seen") == 0, 0);
+	NEED(m->GetInt64("node", -1) == int64(file_ref.node) && m->GetInt32("device", -1) == device, 0);
+	OK(one.SetPermissions(0600));
+	// A new attribute changed the node's time of change too, which is told as well.
+	do {
+		m = catcher.next();
+		NEED(is(*m, B_NODE_MONITOR, B_STAT_CHANGED), m->GetInt32("opcode", -1));
+		NEED(m->GetInt64("node", -1) == int64(file_ref.node), 0);
+	} while ((uint32(m->GetInt32("fields", 0)) & B_STAT_MODE) == 0);
+	// The same node and target again: the flags are set anew, and stat is told no more.
+	OK(watch_node(&file_ref, B_WATCH_ATTR, target));
+	OK(one.SetPermissions(0644));
+	OK(one.RemoveAttr("test:seen"));
+	m = catcher.next();
+	NEED(is(*m, B_NODE_MONITOR, B_ATTR_CHANGED) && m->GetInt32("cause", -1) == B_ATTR_REMOVED, 0);
+	// This node alone is stopped; the directory's watch goes on.
+	OK(watch_node(&file_ref, B_STOP_WATCHING, target));
+	NEED(watch_node(&file_ref, B_STOP_WATCHING, target) == B_BAD_VALUE, 0);
+	NEED(one.WriteAttr("test:unseen", B_STRING_TYPE, 0, "no", 3) == 3, 0);
+	OK(entry.Remove());
+	m = catcher.next();
+	NEED(is(*m, B_NODE_MONITOR, B_ENTRY_REMOVED, "two"), m->GetInt32("opcode", -1));
+
+	// The numbers alone grant no watch; nor is there one without a target.
+	const node_ref bare(dir_ref.device, dir_ref.node);
+	NEED(watch_node(&bare, B_WATCH_ALL, target) == B_NOT_ALLOWED, 0);
+	NEED(watch_node(&dir_ref, B_WATCH_ALL, BMessenger()) == B_BAD_VALUE, 0);
+	NEED(watch_node(nullptr, B_WATCH_NAME, target) == B_BAD_VALUE, 0);
+	NEED(watch_node(&dir_ref, 0x8000, target) == B_BAD_VALUE, 0);
+	NEED(stop_watching(BMessenger()) == B_BAD_VALUE, 0);
+	NEED(watch_volume(-1, B_WATCH_NAME, target) == B_BAD_VALUE, 0);
+
+	// `notice.stop`: nothing is posted after stop_watching() has returned. What was posted
+	// before it is in the queue before the mark.
+	for (int round = 0; round < 30; round++) {
+		char name[32];
+		(void)std::snprintf(name, sizeof name, "stop-%d", round);
+		OK(watch_node(&dir_ref, B_WATCH_DIRECTORY, target));
+		for (int i = 0; i < 4; i++) {
+			OK(watched.CreateFile(name, nullptr, false));
+			OK(BEntry(&watched, name).Remove());
+		}
+		OK(stop_watching(target));
+		OK(catcher.PostMessage(kMark));
+		OK(watched.CreateFile(name, nullptr, false));
+		OK(BEntry(&watched, name).Remove());
+		while (catcher.next()->what != kMark) {
+		}
+		NEED(catcher.quiet(round == 0 ? 200'000 : 2000), round);
+	}
+	NEED(stop_watching(target) == B_BAD_VALUE, 0); // it has none
+}
+
+// `notice.flood`: a target that does not read. Its looper fills to the kit's bound and no
+// further; the other target is told all the while; and when it reads again it is told once
+// that it missed something.
+void flood(Catcher& catcher)
+{
+	Catcher& slow = *new Catcher("slow"); // its Quit() deletes it
+	const BMessenger fast_target(nullptr, &catcher), slow_target(nullptr, &slow);
+	BDirectory kit("/work/kit"), flooded, calm;
+	OK(kit.CreateDirectory("flooded", &flooded));
+	OK(kit.CreateDirectory("calm", &calm));
+	node_ref flooded_ref, calm_ref;
+	OK(flooded.GetNodeRef(&flooded_ref));
+	OK(calm.GetNodeRef(&calm_ref));
+	OK(watch_node(&flooded_ref, B_WATCH_DIRECTORY, slow_target));
+	OK(watch_node(&calm_ref, B_WATCH_DIRECTORY, fast_target));
+	__atomic_store_n(&slow.hold, 1U, __ATOMIC_RELEASE);
+	for (int i = 0; i < 700; i++) { // 1,400 notices
+		OK(flooded.CreateFile("f", nullptr, true));
+		OK(BEntry(&flooded, "f").Remove());
+		if (i % 100 == 0) {
+			OK(calm.CreateFile("c", nullptr, true));
+			NEED(is(*catcher.next(), B_NODE_MONITOR, B_ENTRY_CREATED, "c"), i);
+			OK(BEntry(&calm, "c").Remove());
+			NEED(is(*catcher.next(), B_NODE_MONITOR, B_ENTRY_REMOVED, "c"), i);
+		}
+	}
+	NEED(slow.MessageQueue()->CountMessages() <= 1001, slow.MessageQueue()->CountMessages());
+	__atomic_store_n(&slow.hold, 0U, __ATOMIC_RELEASE);
+	// What it had, then the one word that something is missing, and then notices as before.
+	int32 before = 0;
+	std::unique_ptr<BMessage> m;
+	for (;;) {
+		m = slow.next();
+		if (m->GetInt32("opcode", -1) == B_WATCH_OVERFLOW) {
+			break;
+		}
+		before++;
+	}
+	NEED(before >= 900 && before < 1400, before);
+	NEED(m->what == B_NODE_MONITOR && m->GetInt32("device", -1) == int32(flooded_ref.device), 0);
+	OK(flooded.CreateFile("after", nullptr, true));
+	NEED(is(*slow.next(), B_NODE_MONITOR, B_ENTRY_CREATED, "after"), 0);
+	OK(stop_watching(slow_target));
+	OK(stop_watching(fast_target));
+	OK(slow.Lock() ? B_OK : B_ERROR);
+	slow.Quit();
+}
+
+void queries(Catcher& catcher)
+{
+	// The predicate as text, from the calls of BeOS.
+	BQuery text;
+	OK(text.PushAttr("name"));
+	OK(text.PushString("a*b\"c", true));
+	OK(text.PushOp(B_CONTAINS));
+	OK(text.PushAttr("size"));
+	OK(text.PushUInt64(1000));
+	OK(text.PushOp(B_GE));
+	OK(text.PushOp(B_AND));
+	OK(text.PushAttr("MAIL:when"));
+	OK(text.PushDate("86400"));
+	OK(text.PushOp(B_LT));
+	OK(text.PushOp(B_NOT));
+	OK(text.PushOp(B_OR));
+	BString predicate;
+	OK(text.GetPredicate(&predicate));
+	NEED(predicate == "(((\"name\" ~= \"*a\\*b\\\"c*\") && (\"size\" >= 1000)) || !((\"MAIL:when\" "
+	                  "< 86400)))",
+	     predicate.Length());
+	NEED(text.PredicateLength() == size_t(predicate.Length()) + 1, text.PredicateLength());
+	char small[8];
+	NEED(text.GetPredicate(small, sizeof small) == B_BAD_VALUE, 0);
+	BQuery bad;
+	OK(bad.PushAttr("name"));
+	NEED(bad.PushOp(B_EQ) == B_BAD_VALUE && bad.GetPredicate(&predicate) == B_BAD_VALUE, 0);
+	NEED(bad.Fetch() == B_BAD_VALUE, 0);
+	OK(bad.Clear());
+	NEED(bad.Fetch() == B_NO_INIT && bad.PushDate("yesterday") == B_BAD_VALUE, 0);
+
+	BDirectory kit("/work/kit"), asked;
+	OK(kit.CreateDirectory("asked", &asked));
+	const int32 rank = 3, other = 4;
+	for (int i = 0; i < 40; i++) {
+		char name[32];
+		(void)std::snprintf(name, sizeof name, "item-%02d", i);
+		BFile file;
+		OK(asked.CreateFile(name, &file, true));
+		NEED(file.WriteAttr("test:rank", B_INT32_TYPE, 0, i % 4 == 0 ? &rank : &other, 4) == 4, i);
+		NEED(file.Write(name, std::strlen(name)) == ssize_t(std::strlen(name)), i);
+	}
+	// No index has the attribute: the query walks, and says so before it does.
+	BQuery scan;
+	OK(scan.SetDirectory(&asked));
+	OK(scan.PushAttr("test:rank"));
+	OK(scan.PushInt32(3));
+	OK(scan.PushOp(B_EQ));
+	NEED(scan.Fetch() == B_BAD_VALUE && scan.Fault() != 0, scan.Fault());
+	OK(scan.SetFlags(B_QUERY_SCAN));
+	OK(scan.Fetch());
+	NEED(scan.PushAttr("more") == B_NOT_ALLOWED && scan.Fetch() == B_NOT_ALLOWED, 0);
+	struct stat st; // NOLINT(cppcoreguidelines-pro-type-member-init): filled in
+	OK(asked.GetStat(&st));
+	NEED(scan.TargetDevice() == dev_t(st.st_dev), scan.TargetDevice());
+	std::set<std::string> found;
+	entry_ref ref;
+	for (;;) {
+		const status_t s = scan.GetNextRef(&ref);
+		if (s == B_ENTRY_NOT_FOUND) {
+			break;
+		}
+		OK(s);
+		// Each has what opens it, and no more than that.
+		NEED(ref.cap != nullptr && ino_t(ref.directory) == ino_of(asked), 0);
+		BFile file(&ref, B_READ_ONLY);
+		OK(file.InitCheck());
+		NEED(read_all(file) == ref.name && found.insert(ref.name).second, found.size());
+	}
+	NEED(found.size() == 10 && found.contains("item-00") && found.contains("item-36"),
+	     found.size());
+	NEED(scan.GetNextRef(&ref) == B_ENTRY_NOT_FOUND && scan.Rewind() == B_NOT_SUPPORTED, 0);
+	// A text that is wrong: what, and where.
+	BQuery wrong_text;
+	OK(wrong_text.SetDirectory(&asked));
+	OK(wrong_text.SetPredicate("name == a || (size > 3"));
+	NEED(wrong_text.Fetch() == B_BAD_VALUE && wrong_text.Fault() == 5 &&
+	         wrong_text.FaultPlace() == 22,
+	     wrong_text.FaultPlace());
+	// By the volume: beneath its root, so the directory's files are among what is found.
+	BVolume volume;
+	OK(asked.GetVolume(&volume));
+	BQuery whole;
+	OK(whole.SetVolume(&volume));
+	OK(whole.SetPredicate("name == \"item-1*\""));
+	OK(whole.Fetch());
+	BEntry entry;
+	int32 count = 0;
+	while (whole.GetNextEntry(&entry) == B_OK) {
+		NEED(entry.IsFile(), count);
+		count++;
+	}
+	NEED(count == 10, count);
+
+	// A live one: what the answer has, and then what changes, each once.
+	const BMessenger target(nullptr, &catcher);
+	BQuery live;
+	OK(live.SetDirectory(&asked));
+	OK(live.SetPredicate("test:rank == 3"));
+	OK(live.SetTarget(target));
+	NEED(live.IsLive(), 0);
+	OK(live.SetFlags(B_LIVE_QUERY | B_QUERY_SCAN));
+	OK(live.Fetch());
+	count = 0;
+	while (live.GetNextRef(&ref) == B_OK) {
+		count++;
+	}
+	NEED(count == 10 && catcher.quiet(100'000), count);
+	BFile made;
+	OK(asked.CreateFile("new", &made, true));
+	NEED(made.Write("fresh", 5) == 5, 0);
+	NEED(made.WriteAttr("test:rank", B_INT32_TYPE, 0, &rank, 4) == 4, 0);
+	std::unique_ptr<BMessage> m = catcher.next();
+	NEED(is(*m, B_QUERY_UPDATE, B_ENTRY_CREATED, "new"), m->GetInt32("opcode", -1));
+	NEED(m->GetInt64("directory", -1) == int64(ino_of(asked)) &&
+	         m->GetInt64("node", -1) == int64(ino_of(made)),
+	     0);
+	entry_ref told;
+	OK(m->FindRef("ref", &told));
+	NEED(told.cap != nullptr && std::strcmp(told.name, "new") == 0, 0);
+	BFile by_ref(&told, B_READ_ONLY);
+	OK(by_ref.InitCheck());
+	NEED(read_all(by_ref) == "fresh", 0);
+	NEED(made.WriteAttr("test:rank", B_INT32_TYPE, 0, &other, 4) == 4, 0);
+	m = catcher.next();
+	NEED(is(*m, B_QUERY_UPDATE, B_ENTRY_REMOVED, "new"), m->GetInt32("opcode", -1));
+	// The query's end is the end of its messages.
+	OK(live.Clear());
+	NEED(made.WriteAttr("test:rank", B_INT32_TYPE, 0, &rank, 4) == 4, 0);
+	NEED(catcher.quiet(100'000), catcher.count());
+}
+
+#if !defined(__KAOS__)
+// `notice.restart` in the kit: the server ends at a walk to `die!` (the tests' build of it). The
+// kit's thread makes the ring anew and the watches again, and says that something may be missing.
+void restart()
+{
+	wait_work();
+	Catcher& catcher = *new Catcher("catcher");
+	const BMessenger target(nullptr, &catcher);
+	BDirectory work("/work"), again;
+	OK(work.CreateDirectory("again", &again));
+	node_ref ref;
+	OK(again.GetNodeRef(&ref));
+	OK(watch_node(&ref, B_WATCH_DIRECTORY, target));
+	for (int round = 0; round < 2; round++) {
+		const std::string name = "f" + std::to_string(round);
+		BFile file;
+		OK(again.CreateFile(name.c_str(), &file, true));
+		// What no sync has seen goes with the server: the directory too.
+		for (const bigtime_t until = system_time() + 20'000'000; file.Sync() != B_OK;
+		     snooze(20'000)) {
+			NEED(system_time() < until, round);
+		}
+		NEED(is(*catcher.next(), B_NODE_MONITOR, B_ENTRY_CREATED, name.c_str()), round);
+		NEED(!BEntry("/work/die!").Exists(), round);
+		std::unique_ptr<BMessage> m = catcher.next();
+		NEED(is(*m, B_NODE_MONITOR, B_WATCH_OVERFLOW) &&
+		         m->GetInt32("device", -1) == int32(ref.device),
+		     round);
+	}
+	// The directory that was open is open still, and is watched as before.
+	for (const bigtime_t until = system_time() + 20'000'000;; snooze(20'000)) {
+		if (again.CreateFile("last", nullptr, true) == B_OK) {
+			break;
+		}
+		NEED(system_time() < until, 0);
+	}
+	NEED(is(*catcher.next(), B_NODE_MONITOR, B_ENTRY_CREATED, "last"), 0);
+	OK(stop_watching(target));
+	OK(catcher.Lock() ? B_OK : B_ERROR);
+	catcher.Quit();
+}
+#endif
+
 // What the test looks for on the disk after the system was turned off: no sync has seen it.
 void last()
 {
@@ -659,6 +1053,12 @@ void storage_kit()
 	links();
 	refs();
 	threads();
+	Catcher& catcher = *new Catcher("catcher"); // its Quit() deletes it
+	monitor(catcher);
+	flood(catcher);
+	queries(catcher);
+	OK(catcher.Lock() ? B_OK : B_ERROR);
+	catcher.Quit();
 	last();
 }
 
@@ -681,6 +1081,9 @@ int kaos::service::service_main()
 		if (a == "run=storage-kit") {
 			storage_kit();
 			say("scenario storage-kit: ok");
+		} else if (a == "run=storage-kit-restart") {
+			restart();
+			say("scenario storage-kit-restart: ok");
 		}
 	}
 	ready();

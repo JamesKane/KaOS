@@ -356,6 +356,15 @@ KAOS_RT void edges_after(Slot* s, u64 num, const u64* a, const kaos_sysret& r)
 		break;
 	case KAOS_SYS_WAITSET_WATCH: {
 		const u64 key = key_of(s, a[1]);
+		// A source that is watched again each round (a one-shot watch) is one entry.
+		bool known = false;
+		for (u32 i = 0; i < __atomic_load_n(&g_watch_count, __ATOMIC_RELAXED) && !known; i++) {
+			known = __atomic_load_n(&g_watches[i].handle, __ATOMIC_ACQUIRE) == a[0] &&
+			        g_watches[i].key == key;
+		}
+		if (known) {
+			break;
+		}
 		const u32 n = __atomic_fetch_add(&g_watch_count, 1, __ATOMIC_RELAXED);
 		if (n >= kWatches) {
 			die("too many watches for TSan's edges");
