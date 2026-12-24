@@ -45,8 +45,7 @@ class B_PUBLIC BMessageRunner
 	void Start(const BMessenger& target, const BMessage* message, bigtime_t interval, int32 count,
 	           const BMessenger& reply_to);
 
-	BPrivate::Runner* fRunner = nullptr;
-	status_t fStatus = B_NO_INIT;
+	BPrivate::Runner* fRunner = nullptr; /* null: no memory */
 };
 
 #endif /* _MESSAGE_RUNNER_H */

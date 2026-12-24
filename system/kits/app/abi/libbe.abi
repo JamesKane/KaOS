@@ -1,0 +1,1325 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The ABI of libbe.so.1 (LLD-11.1 §3.2). Written by `tools/kit-abi dump --update`.
+class BAlignment size=8 align=4 plain
+field BAlignment 0 4 horizontal alignment
+field BAlignment 4 4 vertical vertical_alignment
+class BApplication size=32 align=8
+base BApplication 0 BLooper
+field BApplication 24 8 fApp BPrivate::AppData *
+vtable BApplication 0 0 ~() [complete]
+vtable BApplication 0 1 ~() [deleting]
+vtable BApplication 0 2 status_t Archive(BMessage *, bool) const
+vtable BApplication 0 3 status_t Perform(perform_code, void *)
+vtable BApplication 0 4 void MessageReceived(BMessage *)
+vtable BApplication 0 5 void SetNextHandler(BHandler *)
+vtable BApplication 0 6 void AddFilter(BMessageFilter *)
+vtable BApplication 0 7 bool RemoveFilter(BMessageFilter *)
+vtable BApplication 0 8 void SetFilterList(BList *)
+vtable BApplication 0 9 BHandler *ResolveSpecifier(BMessage *, int32, BMessage *, int32, const char *)
+vtable BApplication 0 10 status_t GetSupportedSuites(BMessage *)
+vtable BApplication 0 11 void SendNotices(uint32, const BMessage *)
+vtable BApplication 0 12 void DispatchMessage(BMessage *, BHandler *)
+vtable BApplication 0 13 thread_id Run()
+vtable BApplication 0 14 void Quit()
+vtable BApplication 0 15 bool QuitRequested()
+vtable BApplication 0 16 void AddCommonFilter(BMessageFilter *)
+vtable BApplication 0 17 bool RemoveCommonFilter(BMessageFilter *)
+vtable BApplication 0 18 void SetCommonFilterList(BList *)
+vtable BApplication 0 19 void Pulse()
+vtable BApplication 0 20 void ReadyToRun()
+vtable BApplication 0 21 void ArgvReceived(int32, char **)
+vtable BApplication 0 22 void AppActivated(bool)
+vtable BApplication 0 23 void RefsReceived(BMessage *)
+vtable BApplication 0 24 void AboutRequested()
+class BArchivable size=8 align=8
+vtable BArchivable 0 0 ~() [complete]
+vtable BArchivable 0 1 ~() [deleting]
+vtable BArchivable 0 2 status_t Archive(BMessage *, bool) const
+vtable BArchivable 0 3 status_t Perform(perform_code, void *)
+class BAutolock size=16 align=8 plain
+field BAutolock 0 8 fLocker BLocker *
+field BAutolock 8 1 fLocked bool
+class BDataIO size=8 align=8
+vtable BDataIO 0 0 ~() [complete]
+vtable BDataIO 0 1 ~() [deleting]
+vtable BDataIO 0 2 ssize_t Read(void *, size_t)
+vtable BDataIO 0 3 ssize_t Write(const void *, size_t)
+vtable BDataIO 0 4 status_t Flush()
+class BFlattenable size=8 align=8
+vtable BFlattenable 0 0 bool IsFixedSize() const [pure]
+vtable BFlattenable 0 1 type_code TypeCode() const [pure]
+vtable BFlattenable 0 2 ssize_t FlattenedSize() const [pure]
+vtable BFlattenable 0 3 status_t Flatten(void *, ssize_t) const [pure]
+vtable BFlattenable 0 4 bool AllowsTypeCode(type_code) const
+vtable BFlattenable 0 5 status_t Unflatten(type_code, const void *, ssize_t) [pure]
+vtable BFlattenable 0 6 ~() [complete]
+vtable BFlattenable 0 7 ~() [deleting]
+class BHandler size=16 align=8
+base BHandler 0 BArchivable
+field BHandler 8 8 fData BPrivate::HandlerData *
+vtable BHandler 0 0 ~() [complete]
+vtable BHandler 0 1 ~() [deleting]
+vtable BHandler 0 2 status_t Archive(BMessage *, bool) const
+vtable BHandler 0 3 status_t Perform(perform_code, void *)
+vtable BHandler 0 4 void MessageReceived(BMessage *)
+vtable BHandler 0 5 void SetNextHandler(BHandler *)
+vtable BHandler 0 6 void AddFilter(BMessageFilter *)
+vtable BHandler 0 7 bool RemoveFilter(BMessageFilter *)
+vtable BHandler 0 8 void SetFilterList(BList *)
+vtable BHandler 0 9 BHandler *ResolveSpecifier(BMessage *, int32, BMessage *, int32, const char *)
+vtable BHandler 0 10 status_t GetSupportedSuites(BMessage *)
+vtable BHandler 0 11 void SendNotices(uint32, const BMessage *)
+class BInvoker size=16 align=8
+field BInvoker 8 8 fData Data *
+vtable BInvoker 0 0 ~() [complete]
+vtable BInvoker 0 1 ~() [deleting]
+vtable BInvoker 0 2 status_t SetMessage(BMessage *)
+vtable BInvoker 0 3 status_t SetTarget(const BHandler *, const BLooper *)
+vtable BInvoker 0 4 status_t SetTarget(BMessenger)
+vtable BInvoker 0 5 status_t SetHandlerForReply(BHandler *)
+vtable BInvoker 0 6 status_t Invoke(BMessage *)
+class BList size=16 align=8
+field BList 8 8 fRow Row *
+vtable BList 0 0 ~() [complete]
+vtable BList 0 1 ~() [deleting]
+class BLocker size=64 align=8 plain
+field BLocker 8 4 fState benaphore
+field BLocker 12 4 fNesting int32
+field BLocker 16 8 fOwner int64
+field BLocker 24 4 fRequests int32
+field BLocker 28 4 fGone uint32
+field BLocker 32 32 fName char[32]
+vtable BLocker 0 0 ~() [complete]
+vtable BLocker 0 1 ~() [deleting]
+class BLooper size=24 align=8
+base BLooper 0 BHandler
+field BLooper 16 8 fLooper BPrivate::LooperData *
+vtable BLooper 0 0 ~() [complete]
+vtable BLooper 0 1 ~() [deleting]
+vtable BLooper 0 2 status_t Archive(BMessage *, bool) const
+vtable BLooper 0 3 status_t Perform(perform_code, void *)
+vtable BLooper 0 4 void MessageReceived(BMessage *)
+vtable BLooper 0 5 void SetNextHandler(BHandler *)
+vtable BLooper 0 6 void AddFilter(BMessageFilter *)
+vtable BLooper 0 7 bool RemoveFilter(BMessageFilter *)
+vtable BLooper 0 8 void SetFilterList(BList *)
+vtable BLooper 0 9 BHandler *ResolveSpecifier(BMessage *, int32, BMessage *, int32, const char *)
+vtable BLooper 0 10 status_t GetSupportedSuites(BMessage *)
+vtable BLooper 0 11 void SendNotices(uint32, const BMessage *)
+vtable BLooper 0 12 void DispatchMessage(BMessage *, BHandler *)
+vtable BLooper 0 13 thread_id Run()
+vtable BLooper 0 14 void Quit()
+vtable BLooper 0 15 bool QuitRequested()
+vtable BLooper 0 16 void AddCommonFilter(BMessageFilter *)
+vtable BLooper 0 17 bool RemoveCommonFilter(BMessageFilter *)
+vtable BLooper 0 18 void SetCommonFilterList(BList *)
+class BMallocIO size=16 align=8
+base BMallocIO 0 BPositionIO
+field BMallocIO 8 8 fData BPrivate::MallocIOData *
+vtable BMallocIO 0 0 ~() [complete]
+vtable BMallocIO 0 1 ~() [deleting]
+vtable BMallocIO 0 2 ssize_t Read(void *, size_t)
+vtable BMallocIO 0 3 ssize_t Write(const void *, size_t)
+vtable BMallocIO 0 4 status_t Flush()
+vtable BMallocIO 0 5 ssize_t ReadAt(off_t, void *, size_t)
+vtable BMallocIO 0 6 ssize_t WriteAt(off_t, const void *, size_t)
+vtable BMallocIO 0 7 off_t Seek(off_t, uint32)
+vtable BMallocIO 0 8 off_t Position() const
+vtable BMallocIO 0 9 status_t SetSize(off_t)
+vtable BMallocIO 0 10 status_t GetSize(off_t *) const
+class BMemoryIO size=16 align=8
+base BMemoryIO 0 BPositionIO
+field BMemoryIO 8 8 fData BPrivate::MemoryIOData *
+vtable BMemoryIO 0 0 ~() [complete]
+vtable BMemoryIO 0 1 ~() [deleting]
+vtable BMemoryIO 0 2 ssize_t Read(void *, size_t)
+vtable BMemoryIO 0 3 ssize_t Write(const void *, size_t)
+vtable BMemoryIO 0 4 status_t Flush()
+vtable BMemoryIO 0 5 ssize_t ReadAt(off_t, void *, size_t)
+vtable BMemoryIO 0 6 ssize_t WriteAt(off_t, const void *, size_t)
+vtable BMemoryIO 0 7 off_t Seek(off_t, uint32)
+vtable BMemoryIO 0 8 off_t Position() const
+vtable BMemoryIO 0 9 status_t SetSize(off_t)
+vtable BMemoryIO 0 10 status_t GetSize(off_t *) const
+class BMessage size=24 align=8
+field BMessage 8 4 what uint32
+field BMessage 16 8 fData BPrivate::MessageData *
+vtable BMessage 0 0 ~() [complete]
+vtable BMessage 0 1 ~() [deleting]
+class BMessageFilter size=16 align=8
+field BMessageFilter 8 8 fData Data *
+vtable BMessageFilter 0 0 ~() [complete]
+vtable BMessageFilter 0 1 ~() [deleting]
+vtable BMessageFilter 0 2 filter_result Filter(BMessage *, BHandler **)
+class BMessageQueue size=16 align=8
+field BMessageQueue 8 8 fQueue BPrivate::Queue *
+vtable BMessageQueue 0 0 ~() [complete]
+vtable BMessageQueue 0 1 ~() [deleting]
+class BMessageRunner size=16 align=8
+field BMessageRunner 8 8 fRunner BPrivate::Runner *
+vtable BMessageRunner 0 0 ~() [complete]
+vtable BMessageRunner 0 1 ~() [deleting]
+class BMessenger size=8 align=8 plain
+field BMessenger 0 8 fTarget BPrivate::Target *
+class BPoint size=8 align=4 plain
+field BPoint 0 4 x float
+field BPoint 4 4 y float
+class BPositionIO size=8 align=8
+base BPositionIO 0 BDataIO
+vtable BPositionIO 0 0 ~() [complete]
+vtable BPositionIO 0 1 ~() [deleting]
+vtable BPositionIO 0 2 ssize_t Read(void *, size_t)
+vtable BPositionIO 0 3 ssize_t Write(const void *, size_t)
+vtable BPositionIO 0 4 status_t Flush()
+vtable BPositionIO 0 5 ssize_t ReadAt(off_t, void *, size_t) [pure]
+vtable BPositionIO 0 6 ssize_t WriteAt(off_t, const void *, size_t) [pure]
+vtable BPositionIO 0 7 off_t Seek(off_t, uint32) [pure]
+vtable BPositionIO 0 8 off_t Position() const [pure]
+vtable BPositionIO 0 9 status_t SetSize(off_t)
+vtable BPositionIO 0 10 status_t GetSize(off_t *) const
+class BPropertyInfo size=16 align=8
+base BPropertyInfo 0 BFlattenable
+field BPropertyInfo 8 8 fData BPrivate::PropertyInfoData *
+vtable BPropertyInfo 0 0 bool IsFixedSize() const
+vtable BPropertyInfo 0 1 type_code TypeCode() const
+vtable BPropertyInfo 0 2 ssize_t FlattenedSize() const
+vtable BPropertyInfo 0 3 status_t Flatten(void *, ssize_t) const
+vtable BPropertyInfo 0 4 bool AllowsTypeCode(type_code) const
+vtable BPropertyInfo 0 5 status_t Unflatten(type_code, const void *, ssize_t)
+vtable BPropertyInfo 0 6 ~() [complete]
+vtable BPropertyInfo 0 7 ~() [deleting]
+vtable BPropertyInfo 0 8 int32 FindMatch(BMessage *, int32, BMessage *, int32, const char *, void *) const
+class BRect size=16 align=4 plain
+field BRect 0 4 left float
+field BRect 4 4 top float
+field BRect 8 4 right float
+field BRect 12 4 bottom float
+class BSize size=8 align=4 plain
+field BSize 0 4 width float
+field BSize 4 4 height float
+class BString size=8 align=8
+field BString 0 8 fText char *
+class compound_type size=80 align=8 plain
+field compound_type 0 80 pairs field_pair[5]
+class compound_type::field_pair size=16 align=8 plain
+field compound_type::field_pair 0 8 name const char *
+field compound_type::field_pair 8 4 type type_code
+class entry_ref size=32 align=8 plain
+field entry_ref 0 4 device dev_t
+field entry_ref 8 8 directory ino_t
+field entry_ref 16 8 name char *
+field entry_ref 24 8 cap BPrivate::Cap *
+class node_ref size=24 align=8 plain
+field node_ref 0 4 device dev_t
+field node_ref 8 8 node ino_t
+field node_ref 16 8 cap BPrivate::Cap *
+class property_info size=424 align=8 plain
+field property_info 0 8 name const char *
+field property_info 8 40 commands uint32[10]
+field property_info 48 40 specifiers uint32[10]
+field property_info 88 8 usage const char *
+field property_info 96 4 extra_data uint32
+field property_info 100 40 types uint32[10]
+field property_info 144 240 ctypes compound_type[3]
+field property_info 384 40 _reserved uint32[10]
+class rgb_color size=4 align=1 plain
+field rgb_color 0 1 red uint8
+field rgb_color 1 1 green uint8
+field rgb_color 2 1 blue uint8
+field rgb_color 3 1 alpha uint8
+class value_info size=72 align=8 plain
+field value_info 0 8 name const char *
+field value_info 8 4 value uint32
+field value_info 12 4 kind value_kind
+field value_info 16 8 usage const char *
+field value_info 24 4 extra_data uint32
+field value_info 28 40 _reserved uint32[10]
+const B_ABI_OPEN [ [ clang : : annotate ( "kaos::abi_open" ) ] ]
+const B_ABI_PLAIN [ [ clang : : annotate ( "kaos::abi_plain" ) ] ]
+const B_ALREADY_RUNNING ( B_APP_ERROR_BASE + 4 )
+const B_AMBIGUOUS_APP_LAUNCH ( B_APP_ERROR_BASE + 6 )
+const B_APP_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x2000 )
+const B_BAD_ADDRESS ( B_OS_ERROR_BASE + 0x301 )
+const B_BAD_DATA ( B_GENERAL_ERROR_BASE + 16 )
+const B_BAD_HANDLER ( B_APP_ERROR_BASE + 3 )
+const B_BAD_IMAGE_ID ( B_OS_ERROR_BASE + 0x300 )
+const B_BAD_INDEX ( B_GENERAL_ERROR_BASE + 3 )
+const B_BAD_MIME_SNIFFER_RULE ( B_APP_ERROR_BASE + 15 )
+const B_BAD_PORT_ID ( B_OS_ERROR_BASE + 0x200 )
+const B_BAD_REPLY ( B_APP_ERROR_BASE + 0 )
+const B_BAD_SCRIPT_SYNTAX ( B_APP_ERROR_BASE + 8 )
+const B_BAD_SEM_ID ( B_OS_ERROR_BASE + 0 )
+const B_BAD_TEAM_ID ( B_OS_ERROR_BASE + 0x103 )
+const B_BAD_THREAD_ID ( B_OS_ERROR_BASE + 0x100 )
+const B_BAD_THREAD_STATE ( B_OS_ERROR_BASE + 0x102 )
+const B_BAD_TYPE ( B_GENERAL_ERROR_BASE + 4 )
+const B_BAD_VALUE ( B_GENERAL_ERROR_BASE + 5 )
+const B_BUFFER_OVERFLOW ( B_POSIX_ERROR_BASE + 41 )
+const B_BUSTED_PIPE ( B_STORAGE_ERROR_BASE + 13 )
+const B_BUSY ( B_GENERAL_ERROR_BASE + 14 )
+const B_CANCELED ( B_GENERAL_ERROR_BASE + 12 )
+const B_COUNT_OF(a) ( sizeof ( a ) / sizeof ( ( a ) [ 0 ] ) )
+const B_CROSS_DEVICE_LINK ( B_STORAGE_ERROR_BASE + 11 )
+const B_DEBUGGER_ALREADY_INSTALLED ( B_OS_ERROR_BASE + 0x400 )
+const B_DEVICE_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0xa000 )
+const B_DEVICE_FULL ( B_STORAGE_ERROR_BASE + 7 )
+const B_DEVICE_NOT_FOUND ( B_POSIX_ERROR_BASE + 7 )
+const B_DIRECTORY_NOT_EMPTY ( B_STORAGE_ERROR_BASE + 6 )
+const B_DONT_DO_THAT ( B_GENERAL_ERROR_BASE + 17 )
+const B_DUPLICATE_REPLY ( B_APP_ERROR_BASE + 1 )
+const B_ENTRY_NOT_FOUND ( B_STORAGE_ERROR_BASE + 3 )
+const B_ERROR ( - 1 )
+const B_ERRORS_END ( B_GENERAL_ERROR_BASE + 0xffff )
+const B_FIELD_NAME_LENGTH 255
+const B_FILE_ERROR ( B_STORAGE_ERROR_BASE + 0 )
+const B_FILE_EXISTS ( B_STORAGE_ERROR_BASE + 2 )
+const B_FILE_TOO_LARGE ( B_POSIX_ERROR_BASE + 4 )
+const B_GENERAL_ERROR_BASE ( - 0x7fffffff - 1 )
+const B_INTERFACE_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x3000 )
+const B_INTERRUPTED ( B_GENERAL_ERROR_BASE + 10 )
+const B_IO_ERROR ( B_GENERAL_ERROR_BASE + 1 )
+const B_IS_A_DIRECTORY ( B_STORAGE_ERROR_BASE + 9 )
+const B_LAUNCH_FAILED ( B_APP_ERROR_BASE + 5 )
+const B_LAUNCH_FAILED_APP_IN_TRASH ( B_APP_ERROR_BASE + 12 )
+const B_LAUNCH_FAILED_APP_NOT_FOUND ( B_APP_ERROR_BASE + 11 )
+const B_LAUNCH_FAILED_EXECUTABLE ( B_APP_ERROR_BASE + 10 )
+const B_LAUNCH_FAILED_FILES_APP_NOT_FOUND ( B_APP_ERROR_BASE + 14 )
+const B_LAUNCH_FAILED_NO_PREFERRED_APP ( B_APP_ERROR_BASE + 13 )
+const B_LAUNCH_FAILED_NO_RESOLVE_LINK ( B_APP_ERROR_BASE + 9 )
+const B_LINK_LIMIT ( B_STORAGE_ERROR_BASE + 12 )
+const B_LOOPER_PORT_DEFAULT_CAPACITY 200
+const B_MAIL_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x8000 )
+const B_MEDIA_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x4000 )
+const B_MESSAGE_TO_SELF ( B_APP_ERROR_BASE + 2 )
+const B_MIDI_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x5000 )
+const B_MISMATCHED_VALUES ( B_GENERAL_ERROR_BASE + 6 )
+const B_MISSING_LIBRARY ( B_OS_ERROR_BASE + 0x303 )
+const B_MISSING_SYMBOL ( B_OS_ERROR_BASE + 0x304 )
+const B_NAME_IN_USE ( B_GENERAL_ERROR_BASE + 8 )
+const B_NAME_NOT_FOUND ( B_GENERAL_ERROR_BASE + 7 )
+const B_NAME_TOO_LONG ( B_STORAGE_ERROR_BASE + 4 )
+const B_NOT_ALLOWED ( B_GENERAL_ERROR_BASE + 15 )
+const B_NOT_AN_EXECUTABLE ( B_OS_ERROR_BASE + 0x302 )
+const B_NOT_A_DIRECTORY ( B_STORAGE_ERROR_BASE + 5 )
+const B_NOT_A_MESSAGE ( B_APP_ERROR_BASE + 16 )
+const B_NOT_INITIALIZED ( B_GENERAL_ERROR_BASE + 13 )
+const B_NOT_SUPPORTED ( B_POSIX_ERROR_BASE + 43 )
+const B_NO_ERROR 0
+const B_NO_INIT ( B_GENERAL_ERROR_BASE + 13 )
+const B_NO_MEMORY ( B_GENERAL_ERROR_BASE + 0 )
+const B_NO_MORE_FDS ( B_STORAGE_ERROR_BASE + 10 )
+const B_NO_MORE_PORTS ( B_OS_ERROR_BASE + 0x201 )
+const B_NO_MORE_SEMS ( B_OS_ERROR_BASE + 1 )
+const B_NO_MORE_TEAMS ( B_OS_ERROR_BASE + 0x104 )
+const B_NO_MORE_THREADS ( B_OS_ERROR_BASE + 0x101 )
+const B_OBSERVER_OBSERVE_ALL 0xffffffffU
+const B_OBSERVE_ORIGINAL_WHAT "be:observe_orig_what"
+const B_OBSERVE_WHAT_CHANGE "be:observe_change_what"
+const B_OK 0
+const B_ORIGIN inline constexpr BPoint B_ORIGIN
+const B_OS_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x1000 )
+const B_PARTIAL_READ ( B_STORAGE_ERROR_BASE + 16 )
+const B_PARTIAL_WRITE ( B_STORAGE_ERROR_BASE + 17 )
+const B_PARTITION_TOO_SMALL ( B_STORAGE_ERROR_BASE + 15 )
+const B_PERMISSION_DENIED ( B_GENERAL_ERROR_BASE + 2 )
+const B_POSIX_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x7000 )
+const B_PRINT_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x9000 )
+const B_PRId32 PRId32
+const B_PRId64 PRId64
+const B_PRIdBIGTIME PRId64
+const B_PRIdSSIZE "zd"
+const B_PRIu32 PRIu32
+const B_PRIu64 PRIu64
+const B_PRIuSIZE "zu"
+const B_PRIx32 PRIx32
+const B_PRIx64 PRIx64
+const B_PROPERTY_NAME_LENGTH 255
+const B_PUBLIC [ [ gnu : : visibility ( "default" ) ] ]
+const B_READ_ONLY_DEVICE ( B_STORAGE_ERROR_BASE + 8 )
+const B_RESULT_NOT_REPRESENTABLE ( B_POSIX_ERROR_BASE + 17 )
+const B_SHUTDOWN_CANCELLED ( B_APP_ERROR_BASE + 17 )
+const B_SHUTTING_DOWN ( B_APP_ERROR_BASE + 18 )
+const B_SIZE_UNLIMITED inline constexpr float B_SIZE_UNLIMITED = 1024 . 0f * 1024 * 1024
+const B_SIZE_UNSET inline constexpr float B_SIZE_UNSET = - 2
+const B_STORAGE_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x6000 )
+const B_TIMED_OUT ( B_GENERAL_ERROR_BASE + 9 )
+const B_TOO_MANY_ARGS ( B_POSIX_ERROR_BASE + 1 )
+const B_TRANSLATION_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x4800 )
+const B_UNKNOWN_EXECUTABLE ( B_OS_ERROR_BASE + 0x305 )
+const B_UNKNOWN_MIME_TYPE ( B_APP_ERROR_BASE + 7 )
+const B_UNSUPPORTED ( B_STORAGE_ERROR_BASE + 14 )
+const B_WOULD_BLOCK ( B_GENERAL_ERROR_BASE + 11 )
+const B_WOULD_DEADLOCK ( B_POSIX_ERROR_BASE + 3 )
+const max_c(a,b) ( ( a ) > ( b ) ? ( a ) : ( b ) )
+const min_c(a,b) ( ( a ) > ( b ) ? ( b ) : ( a ) )
+enum - u32 B_AFFINE_TRANSFORM_TYPE 1095586904
+enum - u32 B_ALIGNMENT_TYPE 1095518030
+enum - u32 B_ANY_TYPE 1095653716
+enum - u32 B_ASCII_TYPE 1413830740
+enum - u32 B_ATOMREF_TYPE 1096043858
+enum - u32 B_ATOM_TYPE 1096044365
+enum - u32 B_BOOL_TYPE 1112493900
+enum - u32 B_CHAR_TYPE 1128808786
+enum - u32 B_COLOR_8_BIT_TYPE 1129075266
+enum - u32 B_DIRECT_SPECIFIER 1
+enum - u32 B_DOUBLE_TYPE 1145195589
+enum - u32 B_FLOAT_TYPE 1179406164
+enum - u32 B_GRAYSCALE_8_BIT_TYPE 1196579138
+enum - u32 B_HANDLE_TYPE 1213088844
+enum - u32 B_ID_SPECIFIER 7
+enum - u32 B_INDEX_SPECIFIER 2
+enum - u32 B_INT16_TYPE 1397248596
+enum - u32 B_INT32_TYPE 1280265799
+enum - u32 B_INT64_TYPE 1280069191
+enum - u32 B_INT8_TYPE 1113150533
+enum - u32 B_LARGE_ICON_TYPE 1229147982
+enum - u32 B_MEDIA_PARAMETER_GROUP_TYPE 1112359751
+enum - u32 B_MEDIA_PARAMETER_TYPE 1112359764
+enum - u32 B_MEDIA_PARAMETER_WEB_TYPE 1112359767
+enum - u32 B_MESSAGE_TYPE 1297303367
+enum - u32 B_MESSENGER_TYPE 1297305159
+enum - u32 B_MIME_STRING_TYPE 1296649555
+enum - u32 B_MIME_TYPE 1296649541
+enum - u32 B_MINI_ICON_TYPE 1296646990
+enum - u32 B_MONOCHROME_1_BIT_TYPE 1296977730
+enum - u32 B_NAME_SPECIFIER 6
+enum - u32 B_NETWORK_ADDRESS_TYPE 1314341188
+enum - u32 B_NODE_REF_TYPE 1314014534
+enum - u32 B_NO_SPECIFIER 0
+enum - u32 B_OBJECT_TYPE 1330664530
+enum - u32 B_OFF_T_TYPE 1330005588
+enum - u32 B_PATTERN_TYPE 1346458702
+enum - u32 B_POINTER_TYPE 1347310674
+enum - u32 B_POINT_TYPE 1112559188
+enum - u32 B_PROPERTY_INFO_TYPE 1396921412
+enum - u32 B_RANGE_SPECIFIER 4
+enum - u32 B_RAW_TYPE 1380013908
+enum - u32 B_RECT_TYPE 1380270932
+enum - u32 B_REF_TYPE 1381123398
+enum - u32 B_REVERSE_INDEX_SPECIFIER 3
+enum - u32 B_REVERSE_RANGE_SPECIFIER 5
+enum - u32 B_RGB_32_BIT_TYPE 1380401730
+enum - u32 B_RGB_COLOR_TYPE 1380401731
+enum - u32 B_SIZE_TYPE 1397316165
+enum - u32 B_SIZE_T_TYPE 1397316180
+enum - u32 B_SPECIFIERS_END 128
+enum - u32 B_SSIZE_T_TYPE 1397971540
+enum - u32 B_STRING_LIST_TYPE 1398035020
+enum - u32 B_STRING_TYPE 1129534546
+enum - u32 B_TIME_TYPE 1414090053
+enum - u32 B_UINT16_TYPE 1431521364
+enum - u32 B_UINT32_TYPE 1431064135
+enum - u32 B_UINT64_TYPE 1431063623
+enum - u32 B_UINT8_TYPE 1430411604
+enum - u32 B_VECTOR_ICON_TYPE 1447641934
+enum - u32 B_XATTR_TYPE 1480676434
+enum alignment i32 B_ALIGN_CENTER 2
+enum alignment i32 B_ALIGN_HORIZONTAL_CENTER 2
+enum alignment i32 B_ALIGN_HORIZONTAL_UNSET -1
+enum alignment i32 B_ALIGN_LEFT 0
+enum alignment i32 B_ALIGN_RIGHT 1
+enum alignment i32 B_ALIGN_USE_FULL_WIDTH -2
+enum command_code u32 B_ARCHIVED_OBJECT 1095910230
+enum command_code u32 B_CONTROL_INVOKED 1128879691
+enum command_code u32 B_CONTROL_MODIFIED 1129140036
+enum command_code u32 B_COPY 1129271385
+enum command_code u32 B_COPY_TARGET 1145324368
+enum command_code u32 B_COUNT_PROPERTIES 1346588244
+enum command_code u32 B_CREATE_PROPERTY 1346589268
+enum command_code u32 B_CUT 1128486228
+enum command_code u32 B_DELETE_PROPERTY 1346651468
+enum command_code u32 B_ENDORSABLE 1162757199
+enum command_code u32 B_EXECUTE_PROPERTY 1346721861
+enum command_code u32 B_GET_PROPERTY 1346848084
+enum command_code u32 B_GET_SUPPORTED_SUITES 1398098260
+enum command_code u32 B_INPUT_DEVICES_CHANGED 1229210440
+enum command_code u32 B_INPUT_METHOD_EVENT 1229800790
+enum command_code u32 B_LINK_TARGET 1145326670
+enum command_code u32 B_MESSAGE_NOT_UNDERSTOOD 1296977748
+enum command_code u32 B_MIME_DATA 1296649541
+enum command_code u32 B_MOVE_TARGET 1145326934
+enum command_code u32 B_NODE_MONITOR 1313099086
+enum command_code u32 B_NO_REPLY 1313820229
+enum command_code u32 B_OBSERVER_NOTICE_CHANGE 1314145096
+enum command_code u32 B_PASTE 1347638341
+enum command_code u32 B_QUERY_UPDATE 1364545604
+enum command_code u32 B_REDO 1380271183
+enum command_code u32 B_REPLY 1380994137
+enum command_code u32 B_RESET_STATUS_BAR 1396855379
+enum command_code u32 B_SAVE_REQUESTED 1396790853
+enum command_code u32 B_SELECT_ALL 1396788300
+enum command_code u32 B_SET_PROPERTY 1347634516
+enum command_code u32 B_SILENT_RELAUNCH 1095910732
+enum command_code u32 B_SIMPLE_DATA 1145132097
+enum command_code u32 B_TRASH_TARGET 1145328205
+enum command_code u32 B_UNDO 1431192655
+enum command_code u32 B_UPDATE_STATUS_BAR 1396856144
+enum command_code u32 B_WINDOW_MOVE_BY 1464094018
+enum command_code u32 B_WINDOW_MOVE_TO 1464094036
+enum filter_result u32 B_DISPATCH_MESSAGE 1
+enum filter_result u32 B_SKIP_MESSAGE 0
+enum message_delivery u32 B_ANY_DELIVERY 0
+enum message_delivery u32 B_DROPPED_DELIVERY 1
+enum message_delivery u32 B_PROGRAMMED_DELIVERY 2
+enum message_source u32 B_ANY_SOURCE 0
+enum message_source u32 B_LOCAL_SOURCE 2
+enum message_source u32 B_REMOTE_SOURCE 1
+enum system_message_code u32 B_ABOUT_REQUESTED 1598112338
+enum system_message_code u32 B_ACQUIRE_OVERLAY_LOCK 1598115670
+enum system_message_code u32 B_APP_ACTIVATED 1598112596
+enum system_message_code u32 B_ARGV_RECEIVED 1598116423
+enum system_message_code u32 B_CANCEL 1598246467
+enum system_message_code u32 B_CLOSE_REQUESTED 1599165009
+enum system_message_code u32 B_COLORS_UPDATED 1598245973
+enum system_message_code u32 B_DELETE_TRANSLATOR 1598313044
+enum system_message_code u32 B_FONTS_UPDATED 1598443093
+enum system_message_code u32 B_INVALIDATE 1598641740
+enum system_message_code u32 B_KEY_DOWN 1598773572
+enum system_message_code u32 B_KEY_MAP_LOADED 1598770508
+enum system_message_code u32 B_KEY_UP 1598773589
+enum system_message_code u32 B_LAYOUT_WINDOW 1598832985
+enum system_message_code u32 B_MENU_INFO_UPDATED 1598900565
+enum system_message_code u32 B_MINIMIZE 1599556942
+enum system_message_code u32 B_MODIFIERS_CHANGED 1598899016
+enum system_message_code u32 B_MOUSE_DOWN 1598899278
+enum system_message_code u32 B_MOUSE_ENTER_EXIT 1598899544
+enum system_message_code u32 B_MOUSE_IDLE 1598903113
+enum system_message_code u32 B_MOUSE_MOVED 1598901590
+enum system_message_code u32 B_MOUSE_UP 1598903632
+enum system_message_code u32 B_MOUSE_WHEEL_CHANGED 1598904131
+enum system_message_code u32 B_OPEN_IN_WORKSPACE 1599035219
+enum system_message_code u32 B_PACKAGE_UPDATE 1599097685
+enum system_message_code u32 B_PRINTER_CHANGED 1599095624
+enum system_message_code u32 B_PULSE 1599100236
+enum system_message_code u32 B_QUIT_REQUESTED 1599165009
+enum system_message_code u32 B_READY_TO_RUN 1599231058
+enum system_message_code u32 B_REFS_RECEIVED 1599230531
+enum system_message_code u32 B_RELEASE_OVERLAY_LOCK 1599229782
+enum system_message_code u32 B_SCREEN_CHANGED 1599292232
+enum system_message_code u32 B_TRACKER_ADDON_MESSAGE 1599357261
+enum system_message_code u32 B_TRANSLATOR_ADDED 1598116436
+enum system_message_code u32 B_TRANSLATOR_REMOVED 1599230548
+enum system_message_code u32 B_UNMAPPED_KEY_DOWN 1599425348
+enum system_message_code u32 B_UNMAPPED_KEY_UP 1599425365
+enum system_message_code u32 B_VALUE_CHANGED 1599488840
+enum system_message_code u32 B_VIEW_MOVED 1599491414
+enum system_message_code u32 B_VIEW_RESIZED 1599492691
+enum system_message_code u32 B_WINDOW_ACTIVATED 1598112596
+enum system_message_code u32 B_WINDOW_MOVED 1599556950
+enum system_message_code u32 B_WINDOW_RESIZED 1599558227
+enum system_message_code u32 B_WORKSPACES_CHANGED 1599554375
+enum system_message_code u32 B_WORKSPACE_ACTIVATED 1599553859
+enum system_message_code u32 B_ZOOM 1599560269
+enum system_message_code u32 _APP_MENU_ 1598115150
+enum system_message_code u32 _BROWSER_MENUS_ 1598181965
+enum system_message_code u32 _DISPOSE_DRAG_ 1598312516
+enum system_message_code u32 _EVENTS_PENDING_ 1598379600
+enum system_message_code u32 _MENUS_DONE_ 1598901828
+enum system_message_code u32 _MENU_EVENT_ 1598899542
+enum system_message_code u32 _MESSAGE_DROPPED_ 1598899280
+enum system_message_code u32 _PING_ 1599095372
+enum system_message_code u32 _PRINTER_INFO_ 1599097166
+enum system_message_code u32 _QUIT_ 1599162708
+enum system_message_code u32 _SELECT_PRINTER_ 1599099724
+enum system_message_code u32 _SETUP_PRINTER_ 1599296848
+enum system_message_code u32 _SHOW_DRAG_HANDLES_ 1599292488
+enum system_message_code u32 _UPDATE_ 1599426628
+enum system_message_code u32 _UPDATE_IF_NEEDED_ 1599426638
+enum system_message_code u32 _VOLUME_MOUNTED_ 1598969420
+enum system_message_code u32 _VOLUME_UNMOUNTED_ 1599492685
+enum value_kind u32 B_COMMAND_KIND 0
+enum value_kind u32 B_TYPE_CODE_KIND 1
+enum vertical_alignment i32 B_ALIGN_BOTTOM 48
+enum vertical_alignment i32 B_ALIGN_MIDDLE 32
+enum vertical_alignment i32 B_ALIGN_NO_VERTICAL -1
+enum vertical_alignment i32 B_ALIGN_TOP 16
+enum vertical_alignment i32 B_ALIGN_USE_FULL_HEIGHT -2
+enum vertical_alignment i32 B_ALIGN_VERTICAL_CENTER 32
+enum vertical_alignment i32 B_ALIGN_VERTICAL_UNSET -1
+func _Z18instantiate_objectP8BMessage BArchivable *(BMessage *)
+func _Z18instantiate_objectP8BMessagePi BArchivable *(BMessage *, image_id *)
+func _Z22validate_instantiationPK8BMessagePKc bool (const BMessage *, const char *)
+func _Z23find_instantiation_funcP8BMessage instantiation_func (BMessage *)
+func _Z23find_instantiation_funcPKc instantiation_func (const char *)
+func _ZN10BMessenger5SetToEPK8BHandlerPK7BLooper status_t (const BHandler *, const BLooper *)
+func _ZN10BMessengerC1EOS_ void (BMessenger &&) noexcept
+func _ZN10BMessengerC1EPK8BHandlerPK7BLooperPi void (const BHandler *, const BLooper *, status_t *)
+func _ZN10BMessengerC1ERKS_ void (const BMessenger &) noexcept
+func _ZN10BMessengerD1Ev void ()
+func _ZN10BMessengeraSEOS_ BMessenger &(BMessenger &&) noexcept
+func _ZN10BMessengeraSERKS_ BMessenger &(const BMessenger &) noexcept
+func _ZN11BArchivable11InstantiateEP8BMessage BArchivable *(BMessage *)
+func _ZN11BArchivable7PerformEjPv status_t (perform_code, void *)
+func _ZN11BArchivableC1EP8BMessage void (BMessage *)
+func _ZN11BArchivableC1ERKS_ void (const BArchivable &)
+func _ZN11BArchivableC1Ev void ()
+func _ZN11BArchivableD1Ev void () noexcept
+func _ZN11BArchivableaSERKS_ BArchivable &(const BArchivable &)
+func _ZN11BPositionIO13ReadAtExactlyElPvmPm status_t (off_t, void *, size_t, size_t *)
+func _ZN11BPositionIO14WriteAtExactlyElPKvmPm status_t (off_t, const void *, size_t, size_t *)
+func _ZN11BPositionIO4ReadEPvm ssize_t (void *, size_t)
+func _ZN11BPositionIO4SeekElj off_t (off_t, uint32)
+func _ZN11BPositionIO5WriteEPKvm ssize_t (const void *, size_t)
+func _ZN11BPositionIO6ReadAtElPvm ssize_t (off_t, void *, size_t)
+func _ZN11BPositionIO7SetSizeEl status_t (off_t)
+func _ZN11BPositionIO7WriteAtElPKvm ssize_t (off_t, const void *, size_t)
+func _ZN11BPositionIOC1Ev void ()
+func _ZN11BPositionIOD1Ev void () noexcept
+func _ZN12BApplication10ReadyToRunEv void ()
+func _ZN12BApplication11InstantiateEP8BMessage BArchivable *(BMessage *)
+func _ZN12BApplication12AppActivatedEb void (bool)
+func _ZN12BApplication12ArgvReceivedEiPPc void (int32, char **)
+func _ZN12BApplication12RefsReceivedEP8BMessage void (BMessage *)
+func _ZN12BApplication12SetPulseRateEl void (bigtime_t)
+func _ZN12BApplication13QuitRequestedEv bool ()
+func _ZN12BApplication14AboutRequestedEv void ()
+func _ZN12BApplication14RegisterLooperEP7BLooper status_t (BLooper *)
+func _ZN12BApplication15DispatchMessageEP8BMessageP8BHandler void (BMessage *, BHandler *)
+func _ZN12BApplication15MessageReceivedEP8BMessage void (BMessage *)
+func _ZN12BApplication16ResolveSpecifierEP8BMessageiS1_iPKc BHandler *(BMessage *, int32, BMessage *, int32, const char *)
+func _ZN12BApplication16UnregisterLooperEP7BLooper status_t (BLooper *)
+func _ZN12BApplication18GetSupportedSuitesEP8BMessage status_t (BMessage *)
+func _ZN12BApplication3RunEv thread_id ()
+func _ZN12BApplication4QuitEv void ()
+func _ZN12BApplication5PulseEv void ()
+func _ZN12BApplication7PerformEjPv status_t (perform_code, void *)
+func _ZN12BApplicationC1EP8BMessage void (BMessage *)
+func _ZN12BApplicationC1EPKc void (const char *)
+func _ZN12BApplicationC1EPKcPi void (const char *, status_t *)
+func _ZN12BApplicationD1Ev void () noexcept
+func _ZN12BFlattenable9UnflattenEjPKvl status_t (type_code, const void *, ssize_t)
+func _ZN12BFlattenableD1Ev void () noexcept
+func _ZN13BMessageQueue10AddMessageEP8BMessage void (BMessage *)
+func _ZN13BMessageQueue11NextMessageEv BMessage *()
+func _ZN13BMessageQueue13RemoveMessageEP8BMessage void (BMessage *)
+func _ZN13BMessageQueue4LockEv bool ()
+func _ZN13BMessageQueue6UnlockEv void ()
+func _ZN13BMessageQueueC1EPN8BPrivate5QueueE void (BPrivate::Queue *)
+func _ZN13BMessageQueueC1Ev void ()
+func _ZN13BMessageQueueD1Ev void ()
+func _ZN13BPropertyInfo11FindCommandEjiPK13property_info bool (uint32, int32, const property_info *)
+func _ZN13BPropertyInfo13FindSpecifierEjPK13property_info bool (uint32, const property_info *)
+func _ZN13BPropertyInfo9UnflattenEjPKvl status_t (type_code, const void *, ssize_t)
+func _ZN13BPropertyInfoC1EPK13property_infoPK10value_infob void (const property_info *, const value_info *, bool)
+func _ZN13BPropertyInfoD1Ev void () noexcept
+func _ZN14BMessageFilter6FilterEP8BMessagePP8BHandler filter_result (BMessage *, BHandler **)
+func _ZN14BMessageFilterC1E16message_delivery14message_sourcePF13filter_resultP8BMessagePP8BHandlerPS_E void (message_delivery, message_source, filter_hook)
+func _ZN14BMessageFilterC1E16message_delivery14message_sourcejPF13filter_resultP8BMessagePP8BHandlerPS_E void (message_delivery, message_source, uint32, filter_hook)
+func _ZN14BMessageFilterC1ERKS_ void (const BMessageFilter &)
+func _ZN14BMessageFilterC1EjPF13filter_resultP8BMessagePP8BHandlerPS_E void (uint32, filter_hook)
+func _ZN14BMessageFilterD1Ev void ()
+func _ZN14BMessageFilteraSERKS_ BMessageFilter &(const BMessageFilter &)
+func _ZN14BMessageRunner11SetIntervalEl status_t (bigtime_t)
+func _ZN14BMessageRunner12StartSendingERK10BMessengerPK8BMessageli status_t (const BMessenger &, const BMessage *, bigtime_t, int32)
+func _ZN14BMessageRunner12StartSendingERK10BMessengerPK8BMessageliS2_ status_t (const BMessenger &, const BMessage *, bigtime_t, int32, const BMessenger &)
+func _ZN14BMessageRunner5StartERK10BMessengerPK8BMessageliS2_ void (const BMessenger &, const BMessage *, bigtime_t, int32, const BMessenger &)
+func _ZN14BMessageRunner8SetCountEi status_t (int32)
+func _ZN14BMessageRunnerC1ERK10BMessengerPK8BMessageli void (const BMessenger &, const BMessage *, bigtime_t, int32)
+func _ZN14BMessageRunnerC1ERK10BMessengerPK8BMessageliS2_ void (const BMessenger &, const BMessage *, bigtime_t, int32, const BMessenger &)
+func _ZN14BMessageRunnerC1ERK10BMessengerRK8BMessageli void (const BMessenger &, const BMessage &, bigtime_t, int32)
+func _ZN14BMessageRunnerC1ERK10BMessengerRK8BMessageliS2_ void (const BMessenger &, const BMessage &, bigtime_t, int32, const BMessenger &)
+func _ZN14BMessageRunnerD1Ev void ()
+func _ZN5BList10RemoveItemEPv bool (void *)
+func _ZN5BList10RemoveItemEi void *(int32)
+func _ZN5BList11RemoveItemsEii bool (int32, int32)
+func _ZN5BList11ReplaceItemEiPv bool (int32, void *)
+func _ZN5BList4RoomEi bool (int32)
+func _ZN5BList7AddItemEPv bool (void *)
+func _ZN5BList7AddItemEPvi bool (void *, int32)
+func _ZN5BList7AddListEPKS_ bool (const BList *)
+func _ZN5BList7AddListEPKS_i bool (const BList *, int32)
+func _ZN5BList8MoveItemEii bool (int32, int32)
+func _ZN5BList9DoForEachEPFbPvE void (bool (*)(void *))
+func _ZN5BList9DoForEachEPFbPvS0_ES0_ void (bool (*)(void *, void *), void *)
+func _ZN5BList9MakeEmptyEv void ()
+func _ZN5BList9SortItemsEPFiPKvS1_E void (int (*)(const void *, const void *))
+func _ZN5BList9SwapItemsEii bool (int32, int32)
+func _ZN5BListC1EOS_ void (BList &&) noexcept
+func _ZN5BListC1ERKS_ void (const BList &)
+func _ZN5BListC1Ei void (int32)
+func _ZN5BListD1Ev void ()
+func _ZN5BListaSEOS_ BList &(BList &&) noexcept
+func _ZN5BListaSERKS_ BList &(const BList &)
+func _ZN6BPoint11ConstrainToE5BRect void (BRect)
+func _ZN7BDataIO11ReadExactlyEPvmPm status_t (void *, size_t, size_t *)
+func _ZN7BDataIO12WriteExactlyEPKvmPm status_t (const void *, size_t, size_t *)
+func _ZN7BDataIO4ReadEPvm ssize_t (void *, size_t)
+func _ZN7BDataIO5FlushEv status_t ()
+func _ZN7BDataIO5WriteEPKvm ssize_t (const void *, size_t)
+func _ZN7BDataIOC1Ev void ()
+func _ZN7BDataIOD1Ev void () noexcept
+func _ZN7BLocker15LockWithTimeoutEl status_t (bigtime_t)
+func _ZN7BLocker4LockEv bool ()
+func _ZN7BLocker6UnlockEv void ()
+func _ZN7BLockerC1EPKc void (const char *)
+func _ZN7BLockerC1EPKcb void (const char *, bool)
+func _ZN7BLockerC1Eb void (bool)
+func _ZN7BLockerD1Ev void ()
+func _ZN7BLooper10AddHandlerEP8BHandler void (BHandler *)
+func _ZN7BLooper11InstantiateEP8BMessage BArchivable *(BMessage *)
+func _ZN7BLooper11PostMessageEP8BMessage status_t (BMessage *)
+func _ZN7BLooper11PostMessageEP8BMessageP8BHandlerS3_ status_t (BMessage *, BHandler *, BHandler *)
+func _ZN7BLooper11PostMessageEj status_t (uint32)
+func _ZN7BLooper11PostMessageEjP8BHandlerS1_ status_t (uint32, BHandler *, BHandler *)
+func _ZN7BLooper13QuitRequestedEv bool ()
+func _ZN7BLooper13RemoveHandlerEP8BHandler bool (BHandler *)
+func _ZN7BLooper15AddCommonFilterEP14BMessageFilter void (BMessageFilter *)
+func _ZN7BLooper15DispatchMessageEP8BMessageP8BHandler void (BMessage *, BHandler *)
+func _ZN7BLooper15LockWithTimeoutEl status_t (bigtime_t)
+func _ZN7BLooper15LooperForThreadEl BLooper *(thread_id)
+func _ZN7BLooper15MessageFromPortEl BMessage *(bigtime_t)
+func _ZN7BLooper15MessageReceivedEP8BMessage void (BMessage *)
+func _ZN7BLooper16ResolveSpecifierEP8BMessageiS1_iPKc BHandler *(BMessage *, int32, BMessage *, int32, const char *)
+func _ZN7BLooper18GetSupportedSuitesEP8BMessage status_t (BMessage *)
+func _ZN7BLooper18RemoveCommonFilterEP14BMessageFilter bool (BMessageFilter *)
+func _ZN7BLooper19SetCommonFilterListEP5BList void (BList *)
+func _ZN7BLooper19SetPreferredHandlerEP8BHandler void (BHandler *)
+func _ZN7BLooper20DetachCurrentMessageEv BMessage *()
+func _ZN7BLooper3RunEv thread_id ()
+func _ZN7BLooper4LockEv bool ()
+func _ZN7BLooper4LoopEv void ()
+func _ZN7BLooper4QuitEv void ()
+func _ZN7BLooper6UnlockEv void ()
+func _ZN7BLooper7PerformEjPv status_t (perform_code, void *)
+func _ZN7BLooperC1EP8BMessage void (BMessage *)
+func _ZN7BLooperC1EPKcii void (const char *, int32, int32)
+func _ZN7BLooperD1Ev void () noexcept
+func _ZN7BString10LockBufferEi char *(int32)
+func _ZN7BString10ReplaceAllENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_ BString &(std::string_view, std::string_view)
+func _ZN7BString11SetToFormatEPKcz BString &(const char *, ...)
+func _ZN7BString12UnlockBufferEi BString &(int32)
+func _ZN7BString4TrimEv BString &()
+func _ZN7BString5SetToENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE BString &(std::string_view)
+func _ZN7BString5SetToEPKc BString &(const char *)
+func _ZN7BString5SetToEPKci BString &(const char *, int32)
+func _ZN7BString6AppendENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE BString &(std::string_view)
+func _ZN7BString6AppendEci BString &(char, int32)
+func _ZN7BString6InsertENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi BString &(std::string_view, int32)
+func _ZN7BString6RemoveEii BString &(int32, int32)
+func _ZN7BString6SpliceEiiNSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE bool (int32, int32, std::string_view)
+func _ZN7BString7PrependENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE BString &(std::string_view)
+func _ZN7BString7ToLowerEv BString &()
+func _ZN7BString7ToUpperEv BString &()
+func _ZN7BString8TruncateEi BString &(int32)
+func _ZN7BStringC1ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE void (std::string_view)
+func _ZN7BStringC1EOS_ void (BString &&) noexcept
+func _ZN7BStringC1EPKc void (const char *)
+func _ZN7BStringC1EPKci void (const char *, int32)
+func _ZN7BStringC1ERKS_ void (const BString &)
+func _ZN7BStringD1Ev void ()
+func _ZN7BStringaSENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE BString &(std::string_view)
+func _ZN7BStringaSEOS_ BString &(BString &&) noexcept
+func _ZN7BStringaSEPKc BString &(const char *)
+func _ZN7BStringaSERKS_ BString &(const BString &)
+func _ZN7BStringlsEPKc BString &(const char *)
+func _ZN7BStringlsEd BString &(double)
+func _ZN7BStringlsEi BString &(int32)
+func _ZN7BStringlsEj BString &(uint32)
+func _ZN7BStringlsEl BString &(int64)
+func _ZN7BStringlsEm BString &(uint64)
+func _ZN8BHandler10FilterListEv BList *()
+func _ZN8BHandler10LockLooperEv bool ()
+func _ZN8BHandler11InstantiateEP8BMessage BArchivable *(BMessage *)
+func _ZN8BHandler11SendNoticesEjPK8BMessage void (uint32, const BMessage *)
+func _ZN8BHandler12RemoveFilterEP14BMessageFilter bool (BMessageFilter *)
+func _ZN8BHandler12StopWatchingEPS_j status_t (BHandler *, uint32)
+func _ZN8BHandler12StopWatchingERK10BMessengerj status_t (const BMessenger &, uint32)
+func _ZN8BHandler12UnlockLooperEv void ()
+func _ZN8BHandler13SetFilterListEP5BList void (BList *)
+func _ZN8BHandler13StartWatchingEPS_j status_t (BHandler *, uint32)
+func _ZN8BHandler13StartWatchingERK10BMessengerj status_t (const BMessenger &, uint32)
+func _ZN8BHandler14SetNextHandlerEPS_ void (BHandler *)
+func _ZN8BHandler15MessageReceivedEP8BMessage void (BMessage *)
+func _ZN8BHandler15StopWatchingAllEPS_ status_t (BHandler *)
+func _ZN8BHandler15StopWatchingAllERK10BMessenger status_t (const BMessenger &)
+func _ZN8BHandler16ResolveSpecifierEP8BMessageiS1_iPKc BHandler *(BMessage *, int32, BMessage *, int32, const char *)
+func _ZN8BHandler16StartWatchingAllEPS_ status_t (BHandler *)
+func _ZN8BHandler16StartWatchingAllERK10BMessenger status_t (const BMessenger &)
+func _ZN8BHandler18GetSupportedSuitesEP8BMessage status_t (BMessage *)
+func _ZN8BHandler21LockLooperWithTimeoutEl status_t (bigtime_t)
+func _ZN8BHandler7PerformEjPv status_t (perform_code, void *)
+func _ZN8BHandler7SetNameEPKc void (const char *)
+func _ZN8BHandler9AddFilterEP14BMessageFilter void (BMessageFilter *)
+func _ZN8BHandlerC1EP8BMessage void (BMessage *)
+func _ZN8BHandlerC1EPKc void (const char *)
+func _ZN8BHandlerD1Ev void () noexcept
+func _ZN8BInvoker10InvokeKindEPb uint32 (bool *)
+func _ZN8BInvoker10SetMessageEP8BMessage status_t (BMessage *)
+func _ZN8BInvoker10SetTimeoutEl status_t (bigtime_t)
+func _ZN8BInvoker12InvokeNotifyEP8BMessagej status_t (BMessage *, uint32)
+func _ZN8BInvoker15EndInvokeNotifyEv void ()
+func _ZN8BInvoker17BeginInvokeNotifyEj void (uint32)
+func _ZN8BInvoker18SetHandlerForReplyEP8BHandler status_t (BHandler *)
+func _ZN8BInvoker6InvokeEP8BMessage status_t (BMessage *)
+func _ZN8BInvoker9SetTargetE10BMessenger status_t (BMessenger)
+func _ZN8BInvoker9SetTargetEPK8BHandlerPK7BLooper status_t (const BHandler *, const BLooper *)
+func _ZN8BInvokerC1EP8BMessagePK8BHandlerPK7BLooper void (BMessage *, const BHandler *, const BLooper *)
+func _ZN8BInvokerC1EP8BMessageRK10BMessenger void (BMessage *, const BMessenger &)
+func _ZN8BInvokerC1Ev void ()
+func _ZN8BInvokerD1Ev void ()
+func _ZN8BMessage10AddMessageEPKcPKS_ status_t (const char *, const BMessage *)
+func _ZN8BMessage10AddNodeRefEPKcPK8node_ref status_t (const char *, const node_ref *)
+func _ZN8BMessage10AddPointerEPKcPKv status_t (const char *, const void *)
+func _ZN8BMessage10RemoveDataEPKci status_t (const char *, int32)
+func _ZN8BMessage10RemoveNameEPKc status_t (const char *)
+func _ZN8BMessage10ReplaceRefEPKcPK9entry_ref status_t (const char *, const entry_ref *)
+func _ZN8BMessage10ReplaceRefEPKciPK9entry_ref status_t (const char *, int32, const entry_ref *)
+func _ZN8BMessage10TakeHandleEPKcPm status_t (const char *, uint64 *)
+func _ZN8BMessage10TakeHandleEPKciPm status_t (const char *, int32, uint64 *)
+func _ZN8BMessage11ReplaceBoolEPKcb status_t (const char *, bool)
+func _ZN8BMessage11ReplaceBoolEPKcib status_t (const char *, int32, bool)
+func _ZN8BMessage11ReplaceDataEPKcjPKvl status_t (const char *, type_code, const void *, ssize_t)
+func _ZN8BMessage11ReplaceDataEPKcjiPKvl status_t (const char *, type_code, int32, const void *, ssize_t)
+func _ZN8BMessage11ReplaceFlatEPKcPK12BFlattenable status_t (const char *, const BFlattenable *)
+func _ZN8BMessage11ReplaceFlatEPKciPK12BFlattenable status_t (const char *, int32, const BFlattenable *)
+func _ZN8BMessage11ReplaceInt8EPKca status_t (const char *, int8)
+func _ZN8BMessage11ReplaceInt8EPKcia status_t (const char *, int32, int8)
+func _ZN8BMessage11ReplaceRectEPKc5BRect status_t (const char *, BRect)
+func _ZN8BMessage11ReplaceRectEPKci5BRect status_t (const char *, int32, BRect)
+func _ZN8BMessage11ReplaceSizeEPKc5BSize status_t (const char *, BSize)
+func _ZN8BMessage11ReplaceSizeEPKci5BSize status_t (const char *, int32, BSize)
+func _ZN8BMessage12AddAlignmentENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE10BAlignment status_t (std::string_view, BAlignment)
+func _ZN8BMessage12AddAlignmentEPKc10BAlignment status_t (const char *, BAlignment)
+func _ZN8BMessage12AddMessengerEPKc10BMessenger status_t (const char *, BMessenger)
+func _ZN8BMessage12AddSpecifierEPKS_ status_t (const BMessage *)
+func _ZN8BMessage12AddSpecifierEPKc status_t (const char *)
+func _ZN8BMessage12AddSpecifierEPKcS1_ status_t (const char *, const char *)
+func _ZN8BMessage12AddSpecifierEPKci status_t (const char *, int32)
+func _ZN8BMessage12AddSpecifierEPKcii status_t (const char *, int32, int32)
+func _ZN8BMessage12PopSpecifierEv status_t ()
+func _ZN8BMessage12ReplaceColorEPKc9rgb_color status_t (const char *, rgb_color)
+func _ZN8BMessage12ReplaceColorEPKci9rgb_color status_t (const char *, int32, rgb_color)
+func _ZN8BMessage12ReplaceFloatEPKcf status_t (const char *, float)
+func _ZN8BMessage12ReplaceFloatEPKcif status_t (const char *, int32, float)
+func _ZN8BMessage12ReplaceInt16EPKcis status_t (const char *, int32, int16)
+func _ZN8BMessage12ReplaceInt16EPKcs status_t (const char *, int16)
+func _ZN8BMessage12ReplaceInt32EPKci status_t (const char *, int32)
+func _ZN8BMessage12ReplaceInt32EPKcii status_t (const char *, int32, int32)
+func _ZN8BMessage12ReplaceInt64EPKcil status_t (const char *, int32, int64)
+func _ZN8BMessage12ReplaceInt64EPKcl status_t (const char *, int64)
+func _ZN8BMessage12ReplacePointEPKc6BPoint status_t (const char *, BPoint)
+func _ZN8BMessage12ReplacePointEPKci6BPoint status_t (const char *, int32, BPoint)
+func _ZN8BMessage12ReplaceUInt8EPKch status_t (const char *, uint8)
+func _ZN8BMessage12ReplaceUInt8EPKcih status_t (const char *, int32, uint8)
+func _ZN8BMessage12SetAlignmentEPKc10BAlignment status_t (const char *, BAlignment)
+func _ZN8BMessage13ReplaceDoubleEPKcd status_t (const char *, double)
+func _ZN8BMessage13ReplaceDoubleEPKcid status_t (const char *, int32, double)
+func _ZN8BMessage13ReplaceStringEPKcRK7BString status_t (const char *, const BString &)
+func _ZN8BMessage13ReplaceStringEPKcS1_ status_t (const char *, const char *)
+func _ZN8BMessage13ReplaceStringEPKciRK7BString status_t (const char *, int32, const BString &)
+func _ZN8BMessage13ReplaceStringEPKciS1_ status_t (const char *, int32, const char *)
+func _ZN8BMessage13ReplaceUInt16EPKcit status_t (const char *, int32, uint16)
+func _ZN8BMessage13ReplaceUInt16EPKct status_t (const char *, uint16)
+func _ZN8BMessage13ReplaceUInt32EPKcij status_t (const char *, int32, uint32)
+func _ZN8BMessage13ReplaceUInt32EPKcj status_t (const char *, uint32)
+func _ZN8BMessage13ReplaceUInt64EPKcim status_t (const char *, int32, uint64)
+func _ZN8BMessage13ReplaceUInt64EPKcm status_t (const char *, uint64)
+func _ZN8BMessage14ReplaceMessageEPKcPKS_ status_t (const char *, const BMessage *)
+func _ZN8BMessage14ReplaceMessageEPKciPKS_ status_t (const char *, int32, const BMessage *)
+func _ZN8BMessage14ReplaceNodeRefEPKcPK8node_ref status_t (const char *, const node_ref *)
+func _ZN8BMessage14ReplaceNodeRefEPKciPK8node_ref status_t (const char *, int32, const node_ref *)
+func _ZN8BMessage14ReplacePointerEPKcPKv status_t (const char *, const void *)
+func _ZN8BMessage14ReplacePointerEPKciPKv status_t (const char *, int32, const void *)
+func _ZN8BMessage16ReplaceAlignmentEPKc10BAlignment status_t (const char *, BAlignment)
+func _ZN8BMessage16ReplaceAlignmentEPKci10BAlignment status_t (const char *, int32, BAlignment)
+func _ZN8BMessage16ReplaceMessengerEPKc10BMessenger status_t (const char *, BMessenger)
+func _ZN8BMessage16ReplaceMessengerEPKci10BMessenger status_t (const char *, int32, BMessenger)
+func _ZN8BMessage19SetCurrentSpecifierEi status_t (int32)
+func _ZN8BMessage6AddRefEPKcPK9entry_ref status_t (const char *, const entry_ref *)
+func _ZN8BMessage6AppendERKS_ status_t (const BMessage &)
+func _ZN8BMessage6RenameEPKcS1_ status_t (const char *, const char *)
+func _ZN8BMessage7AddBoolENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEb status_t (std::string_view, bool)
+func _ZN8BMessage7AddBoolEPKcb status_t (const char *, bool)
+func _ZN8BMessage7AddDataEPKcjPKvlbi status_t (const char *, type_code, const void *, ssize_t, bool, int32)
+func _ZN8BMessage7AddFlatEPKcPK12BFlattenablei status_t (const char *, const BFlattenable *, int32)
+func _ZN8BMessage7AddInt8ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEa status_t (std::string_view, int8)
+func _ZN8BMessage7AddInt8EPKca status_t (const char *, int8)
+func _ZN8BMessage7AddRectENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE5BRect status_t (std::string_view, BRect)
+func _ZN8BMessage7AddRectEPKc5BRect status_t (const char *, BRect)
+func _ZN8BMessage7AddSizeENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE5BSize status_t (std::string_view, BSize)
+func _ZN8BMessage7AddSizeEPKc5BSize status_t (const char *, BSize)
+func _ZN8BMessage7SetBoolEPKcb status_t (const char *, bool)
+func _ZN8BMessage7SetInt8EPKca status_t (const char *, int8)
+func _ZN8BMessage7SetRectEPKc5BRect status_t (const char *, BRect)
+func _ZN8BMessage7SetSizeEPKc5BSize status_t (const char *, BSize)
+func _ZN8BMessage8AddColorENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE9rgb_color status_t (std::string_view, rgb_color)
+func _ZN8BMessage8AddColorEPKc9rgb_color status_t (const char *, rgb_color)
+func _ZN8BMessage8AddFloatENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEf status_t (std::string_view, float)
+func _ZN8BMessage8AddFloatEPKcf status_t (const char *, float)
+func _ZN8BMessage8AddInt16ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEs status_t (std::string_view, int16)
+func _ZN8BMessage8AddInt16EPKcs status_t (const char *, int16)
+func _ZN8BMessage8AddInt32ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi status_t (std::string_view, int32)
+func _ZN8BMessage8AddInt32EPKci status_t (const char *, int32)
+func _ZN8BMessage8AddInt64ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEl status_t (std::string_view, int64)
+func _ZN8BMessage8AddInt64EPKcl status_t (const char *, int64)
+func _ZN8BMessage8AddPointENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE6BPoint status_t (std::string_view, BPoint)
+func _ZN8BMessage8AddPointEPKc6BPoint status_t (const char *, BPoint)
+func _ZN8BMessage8AddUInt8ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEh status_t (std::string_view, uint8)
+func _ZN8BMessage8AddUInt8EPKch status_t (const char *, uint8)
+func _ZN8BMessage8SetColorEPKc9rgb_color status_t (const char *, rgb_color)
+func _ZN8BMessage8SetFloatEPKcf status_t (const char *, float)
+func _ZN8BMessage8SetInt16EPKcs status_t (const char *, int16)
+func _ZN8BMessage8SetInt32EPKci status_t (const char *, int32)
+func _ZN8BMessage8SetInt64EPKcl status_t (const char *, int64)
+func _ZN8BMessage8SetPointEPKc6BPoint status_t (const char *, BPoint)
+func _ZN8BMessage8SetUInt8EPKch status_t (const char *, uint8)
+func _ZN8BMessage9AddDoubleENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEd status_t (std::string_view, double)
+func _ZN8BMessage9AddDoubleEPKcd status_t (const char *, double)
+func _ZN8BMessage9AddHandleEPKcm status_t (const char *, uint64)
+func _ZN8BMessage9AddStringENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_ status_t (std::string_view, std::string_view)
+func _ZN8BMessage9AddStringEPKcRK7BString status_t (const char *, const BString &)
+func _ZN8BMessage9AddStringEPKcS1_ status_t (const char *, const char *)
+func _ZN8BMessage9AddUInt16ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEt status_t (std::string_view, uint16)
+func _ZN8BMessage9AddUInt16EPKct status_t (const char *, uint16)
+func _ZN8BMessage9AddUInt32ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEj status_t (std::string_view, uint32)
+func _ZN8BMessage9AddUInt32EPKcj status_t (const char *, uint32)
+func _ZN8BMessage9AddUInt64ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEm status_t (std::string_view, uint64)
+func _ZN8BMessage9AddUInt64EPKcm status_t (const char *, uint64)
+func _ZN8BMessage9MakeEmptyEv status_t ()
+func _ZN8BMessage9SendReplyEPS_P8BHandlerl status_t (BMessage *, BHandler *, bigtime_t)
+func _ZN8BMessage9SendReplyEPS_RK10BMessengerl status_t (BMessage *, const BMessenger &, bigtime_t)
+func _ZN8BMessage9SendReplyEPS_S0_ll status_t (BMessage *, BMessage *, bigtime_t, bigtime_t)
+func _ZN8BMessage9SendReplyEjP8BHandler status_t (uint32, BHandler *)
+func _ZN8BMessage9SendReplyEjPS_ status_t (uint32, BMessage *)
+func _ZN8BMessage9SetDoubleEPKcd status_t (const char *, double)
+func _ZN8BMessage9SetStringEPKcRK7BString status_t (const char *, const BString &)
+func _ZN8BMessage9SetStringEPKcS1_ status_t (const char *, const char *)
+func _ZN8BMessage9SetUInt16EPKct status_t (const char *, uint16)
+func _ZN8BMessage9SetUInt32EPKcj status_t (const char *, uint32)
+func _ZN8BMessage9SetUInt64EPKcm status_t (const char *, uint64)
+func _ZN8BMessage9UnflattenEP7BDataIO status_t (BDataIO *)
+func _ZN8BMessage9UnflattenEPKvm status_t (const void *, size_t)
+func _ZN8BMessageC1EOS_ void (BMessage &&) noexcept
+func _ZN8BMessageC1ERKS_ void (const BMessage &)
+func _ZN8BMessageC1Ej void (uint32)
+func _ZN8BMessageC1Ev void ()
+func _ZN8BMessageD1Ev void ()
+func _ZN8BMessageaSEOS_ BMessage &(BMessage &&) noexcept
+func _ZN8BMessageaSERKS_ BMessage &(const BMessage &)
+func _ZN8node_refC1ERKS_ void (const node_ref &)
+func _ZN8node_refC1Eim void (dev_t, ino_t)
+func _ZN8node_refD1Ev void ()
+func _ZN8node_refaSERKS_ node_ref &(const node_ref &)
+func _ZN9BMallocIO12SetBlockSizeEm void (size_t)
+func _ZN9BMallocIO4SeekElj off_t (off_t, uint32)
+func _ZN9BMallocIO6ReadAtElPvm ssize_t (off_t, void *, size_t)
+func _ZN9BMallocIO7SetSizeEl status_t (off_t)
+func _ZN9BMallocIO7WriteAtElPKvm ssize_t (off_t, const void *, size_t)
+func _ZN9BMallocIOC1Ev void ()
+func _ZN9BMallocIOD1Ev void () noexcept
+func _ZN9BMemoryIO4SeekElj off_t (off_t, uint32)
+func _ZN9BMemoryIO6ReadAtElPvm ssize_t (off_t, void *, size_t)
+func _ZN9BMemoryIO7SetSizeEl status_t (off_t)
+func _ZN9BMemoryIO7WriteAtElPKvm ssize_t (off_t, const void *, size_t)
+func _ZN9BMemoryIOC1EPKvm void (const void *, size_t)
+func _ZN9BMemoryIOC1EPvm void (void *, size_t)
+func _ZN9BMemoryIOD1Ev void () noexcept
+func _ZN9entry_ref8set_nameEPKc status_t (const char *)
+func _ZN9entry_refC1EOS_ void (entry_ref &&) noexcept
+func _ZN9entry_refC1ERKS_ void (const entry_ref &)
+func _ZN9entry_refC1EimPKc void (dev_t, ino_t, const char *)
+func _ZN9entry_refD1Ev void ()
+func _ZN9entry_refaSEOS_ entry_ref &(entry_ref &&) noexcept
+func _ZN9entry_refaSERKS_ entry_ref &(const entry_ref &)
+func _ZNK10BMessenger10LockTargetEv bool () const
+func _ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl status_t (BMessage *, BHandler *, bigtime_t) const
+func _ZNK10BMessenger11SendMessageEP8BMessageRKS_l status_t (BMessage *, const BMessenger &, bigtime_t) const
+func _ZNK10BMessenger11SendMessageEP8BMessageS1_ll status_t (BMessage *, BMessage *, bigtime_t, bigtime_t) const
+func _ZNK10BMessenger11SendMessageEjP8BHandler status_t (uint32, BHandler *) const
+func _ZNK10BMessenger11SendMessageEjP8BMessage status_t (uint32, BMessage *) const
+func _ZNK10BMessenger12ForScriptingEv BMessenger () const
+func _ZNK10BMessenger13IsTargetLocalEv bool () const
+func _ZNK10BMessenger13SetConnectionEb void (bool) const
+func _ZNK10BMessenger21LockTargetWithTimeoutEl status_t (bigtime_t) const
+func _ZNK10BMessenger4TeamEv team_id () const
+func _ZNK10BMessenger6TargetEPP7BLooper BHandler *(BLooper **) const
+func _ZNK10BMessenger7IsValidEv bool () const
+func _ZNK10BMessenger9HashValueEv uint32 () const
+func _ZNK10BMessengereqERKS_ bool (const BMessenger &) const
+func _ZNK11BArchivable7ArchiveEP8BMessageb status_t (BMessage *, bool) const
+func _ZNK11BPositionIO7GetSizeEPl status_t (off_t *) const
+func _ZNK11BPositionIO8PositionEv off_t () const
+func _ZNK12BApplication11IsLaunchingEv bool () const
+func _ZNK12BApplication12CountLoopersEv int32 () const
+func _ZNK12BApplication7ArchiveEP8BMessageb status_t (BMessage *, bool) const
+func _ZNK12BApplication8LooperAtEi BLooper *(int32) const
+func _ZNK12BApplication9InitCheckEv status_t () const
+func _ZNK12BApplication9SignatureEv const char *() const
+func _ZNK12BFlattenable11IsFixedSizeEv bool () const
+func _ZNK12BFlattenable13FlattenedSizeEv ssize_t () const
+func _ZNK12BFlattenable14AllowsTypeCodeEj bool (type_code) const
+func _ZNK12BFlattenable7FlattenEPvl status_t (void *, ssize_t) const
+func _ZNK12BFlattenable8TypeCodeEv type_code () const
+func _ZNK13BMessageQueue11FindMessageEi BMessage *(int32) const
+func _ZNK13BMessageQueue11FindMessageEji BMessage *(uint32, int32) const
+func _ZNK13BMessageQueue13CountMessagesEv int32 () const
+func _ZNK13BMessageQueue13IsNextMessageEPK8BMessage bool (const BMessage *) const
+func _ZNK13BMessageQueue7IsEmptyEv bool () const
+func _ZNK13BMessageQueue8IsLockedEv bool () const
+func _ZNK13BPropertyInfo10PropertiesEv const property_info *() const
+func _ZNK13BPropertyInfo11CountValuesEv int32 () const
+func _ZNK13BPropertyInfo11IsFixedSizeEv bool () const
+func _ZNK13BPropertyInfo13FlattenedSizeEv ssize_t () const
+func _ZNK13BPropertyInfo13PrintToStreamEv void () const
+func _ZNK13BPropertyInfo15CountPropertiesEv int32 () const
+func _ZNK13BPropertyInfo6ValuesEv const value_info *() const
+func _ZNK13BPropertyInfo7FlattenEPvl status_t (void *, ssize_t) const
+func _ZNK13BPropertyInfo8TypeCodeEv type_code () const
+func _ZNK13BPropertyInfo9FindMatchEP8BMessageiS1_iPKcPv int32 (BMessage *, int32, BMessage *, int32, const char *, void *) const
+func _ZNK14BMessageFilter13MessageSourceEv message_source () const
+func _ZNK14BMessageFilter15MessageDeliveryEv message_delivery () const
+func _ZNK14BMessageFilter17FiltersAnyCommandEv bool () const
+func _ZNK14BMessageFilter6LooperEv BLooper *() const
+func _ZNK14BMessageFilter7CommandEv uint32 () const
+func _ZNK14BMessageRunner7GetInfoEPlPi status_t (bigtime_t *, int32 *) const
+func _ZNK14BMessageRunner9InitCheckEv status_t () const
+func _ZNK5BList10CountItemsEv int32 () const
+func _ZNK5BList10ItemAtFastEi void *(int32) const
+func _ZNK5BList5ItemsEv void *() const
+func _ZNK5BList6ItemAtEi void *(int32) const
+func _ZNK5BList7IndexOfEPKv int32 (const void *) const
+func _ZNK5BListeqERKS_ bool (const BList &) const
+func _ZNK5BRect13PrintToStreamEv void () const
+func _ZNK6BPoint13PrintToStreamEv void () const
+func _ZNK7BLocker10CountLocksEv int32 () const
+func _ZNK7BLocker13LockingThreadEv thread_id () const
+func _ZNK7BLocker17CountLockRequestsEv int32 () const
+func _ZNK7BLocker8IsLockedEv bool () const
+func _ZNK7BLooper10CountLocksEv int32 () const
+func _ZNK7BLooper12MessageQueueEv BMessageQueue *() const
+func _ZNK7BLooper13CountHandlersEv int32 () const
+func _ZNK7BLooper13LockingThreadEv thread_id () const
+func _ZNK7BLooper14CurrentMessageEv BMessage *() const
+func _ZNK7BLooper16CommonFilterListEv BList *() const
+func _ZNK7BLooper16IsMessageWaitingEv bool () const
+func _ZNK7BLooper16PreferredHandlerEv BHandler *() const
+func _ZNK7BLooper17CountLockRequestsEv int32 () const
+func _ZNK7BLooper4TeamEv team_id () const
+func _ZNK7BLooper6ThreadEv thread_id () const
+func _ZNK7BLooper7ArchiveEP8BMessageb status_t (BMessage *, bool) const
+func _ZNK7BLooper7IndexOfEP8BHandler int32 (BHandler *) const
+func _ZNK7BLooper8IsLockedEv bool () const
+func _ZNK7BLooper9HandlerAtEi BHandler *(int32) const
+func _ZNK7BString10CountCharsEv int32 () const
+func _ZNK7BString10StartsWithENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE bool (std::string_view) const
+func _ZNK7BString6ByteAtEi char (int32) const
+func _ZNK7BString6LengthEv int32 () const
+func _ZNK7BString6StringEv const char *() const
+func _ZNK7BString7CompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE int (std::string_view) const
+func _ZNK7BString8EndsWithENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE bool (std::string_view) const
+func _ZNK7BString8FindLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE int32 (std::string_view) const
+func _ZNK7BString8ICompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE int (std::string_view) const
+func _ZNK7BString9FindFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi int32 (std::string_view, int32) const
+func _ZNK8BHandler11NextHandlerEv BHandler *() const
+func _ZNK8BHandler4NameEv const char *() const
+func _ZNK8BHandler6LooperEv BLooper *() const
+func _ZNK8BHandler7ArchiveEP8BMessageb status_t (BMessage *, bool) const
+func _ZNK8BHandler9IsWatchedEv bool () const
+func _ZNK8BInvoker13IsTargetLocalEv bool () const
+func _ZNK8BInvoker15HandlerForReplyEv BHandler *() const
+func _ZNK8BInvoker6TargetEPP7BLooper BHandler *(BLooper **) const
+func _ZNK8BInvoker7CommandEv uint32 () const
+func _ZNK8BInvoker7MessageEv BMessage *() const
+func _ZNK8BInvoker7TimeoutEv bigtime_t () const
+func _ZNK8BInvoker9MessengerEv BMessenger () const
+func _ZNK8BMessage10CountNamesEj int32 (type_code) const
+func _ZNK8BMessage10FindDoubleENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPd status_t (std::string_view, double *) const
+func _ZNK8BMessage10FindDoubleEPKcPd status_t (const char *, double *) const
+func _ZNK8BMessage10FindDoubleEPKciPd status_t (const char *, int32, double *) const
+func _ZNK8BMessage10FindHandleEPKcPm status_t (const char *, uint64 *) const
+func _ZNK8BMessage10FindHandleEPKciPm status_t (const char *, int32, uint64 *) const
+func _ZNK8BMessage10FindStringENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPS4_ status_t (std::string_view, std::string_view *) const
+func _ZNK8BMessage10FindStringEPKcP7BString status_t (const char *, BString *) const
+func _ZNK8BMessage10FindStringEPKcPS1_ status_t (const char *, const char **) const
+func _ZNK8BMessage10FindStringEPKciP7BString status_t (const char *, int32, BString *) const
+func _ZNK8BMessage10FindStringEPKciPS1_ status_t (const char *, int32, const char **) const
+func _ZNK8BMessage10FindUInt16ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPt status_t (std::string_view, uint16 *) const
+func _ZNK8BMessage10FindUInt16EPKcPt status_t (const char *, uint16 *) const
+func _ZNK8BMessage10FindUInt16EPKciPt status_t (const char *, int32, uint16 *) const
+func _ZNK8BMessage10FindUInt32ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPj status_t (std::string_view, uint32 *) const
+func _ZNK8BMessage10FindUInt32EPKcPj status_t (const char *, uint32 *) const
+func _ZNK8BMessage10FindUInt32EPKciPj status_t (const char *, int32, uint32 *) const
+func _ZNK8BMessage10FindUInt64ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPm status_t (std::string_view, uint64 *) const
+func _ZNK8BMessage10FindUInt64EPKcPm status_t (const char *, uint64 *) const
+func _ZNK8BMessage10FindUInt64EPKciPm status_t (const char *, int32, uint64 *) const
+func _ZNK8BMessage10GetPointerEPKcPKv void *(const char *, const void *) const
+func _ZNK8BMessage10HasMessageEPKci bool (const char *, int32) const
+func _ZNK8BMessage10HasNodeRefEPKci bool (const char *, int32) const
+func _ZNK8BMessage10HasPointerEPKci bool (const char *, int32) const
+func _ZNK8BMessage10WasDroppedEv bool () const
+func _ZNK8BMessage11FindMessageEPKcPS_ status_t (const char *, BMessage *) const
+func _ZNK8BMessage11FindMessageEPKciPS_ status_t (const char *, int32, BMessage *) const
+func _ZNK8BMessage11FindNodeRefEPKcP8node_ref status_t (const char *, node_ref *) const
+func _ZNK8BMessage11FindNodeRefEPKciP8node_ref status_t (const char *, int32, node_ref *) const
+func _ZNK8BMessage11FindPointerEPKcPPv status_t (const char *, void **) const
+func _ZNK8BMessage11FindPointerEPKciPPv status_t (const char *, int32, void **) const
+func _ZNK8BMessage11HasSameDataERKS_bb bool (const BMessage &, bool, bool) const
+func _ZNK8BMessage12GetAlignmentEPKc10BAlignment BAlignment (const char *, BAlignment) const
+func _ZNK8BMessage12GetAlignmentEPKci10BAlignment BAlignment (const char *, int32, BAlignment) const
+func _ZNK8BMessage12HasAlignmentEPKci bool (const char *, int32) const
+func _ZNK8BMessage12HasMessengerEPKci bool (const char *, int32) const
+func _ZNK8BMessage12WasDeliveredEv bool () const
+func _ZNK8BMessage13FindAlignmentENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEP10BAlignment status_t (std::string_view, BAlignment *) const
+func _ZNK8BMessage13FindAlignmentEPKcP10BAlignment status_t (const char *, BAlignment *) const
+func _ZNK8BMessage13FindAlignmentEPKciP10BAlignment status_t (const char *, int32, BAlignment *) const
+func _ZNK8BMessage13FindMessengerEPKcP10BMessenger status_t (const char *, BMessenger *) const
+func _ZNK8BMessage13FindMessengerEPKciP10BMessenger status_t (const char *, int32, BMessenger *) const
+func _ZNK8BMessage13FlattenedSizeEv ssize_t () const
+func _ZNK8BMessage13HasSpecifiersEv bool () const
+func _ZNK8BMessage13PrintToStreamEv void () const
+func _ZNK8BMessage13ReturnAddressEv BMessenger () const
+func _ZNK8BMessage14IsSourceRemoteEv bool () const
+func _ZNK8BMessage15IsSourceWaitingEv bool () const
+func _ZNK8BMessage19GetCurrentSpecifierEPiPS_S0_PPKc status_t (int32 *, BMessage *, int32 *, const char **) const
+func _ZNK8BMessage6HasRefEPKci bool (const char *, int32) const
+func _ZNK8BMessage7FindRefEPKcP9entry_ref status_t (const char *, entry_ref *) const
+func _ZNK8BMessage7FindRefEPKciP9entry_ref status_t (const char *, int32, entry_ref *) const
+func _ZNK8BMessage7FlattenEP7BDataIOPl status_t (BDataIO *, ssize_t *) const
+func _ZNK8BMessage7FlattenEPcl status_t (char *, ssize_t) const
+func _ZNK8BMessage7GetBoolEPKcb bool (const char *, bool) const
+func _ZNK8BMessage7GetBoolEPKcib bool (const char *, int32, bool) const
+func _ZNK8BMessage7GetInfoEPKcPjPb status_t (const char *, type_code *, bool *) const
+func _ZNK8BMessage7GetInfoEPKcPjPi status_t (const char *, type_code *, int32 *) const
+func _ZNK8BMessage7GetInfoEPKcPjPiPb status_t (const char *, type_code *, int32 *, bool *) const
+func _ZNK8BMessage7GetInfoEjiPPcPjPi status_t (type_code, int32, char **, type_code *, int32 *) const
+func _ZNK8BMessage7GetInt8EPKca int8 (const char *, int8) const
+func _ZNK8BMessage7GetInt8EPKcia int8 (const char *, int32, int8) const
+func _ZNK8BMessage7GetRectEPKc5BRect BRect (const char *, BRect) const
+func _ZNK8BMessage7GetRectEPKci5BRect BRect (const char *, int32, BRect) const
+func _ZNK8BMessage7GetSizeEPKc5BSize BSize (const char *, BSize) const
+func _ZNK8BMessage7GetSizeEPKci5BSize BSize (const char *, int32, BSize) const
+func _ZNK8BMessage7HasBoolEPKci bool (const char *, int32) const
+func _ZNK8BMessage7HasDataEPKcji bool (const char *, type_code, int32) const
+func _ZNK8BMessage7HasFlatEPKcPK12BFlattenable bool (const char *, const BFlattenable *) const
+func _ZNK8BMessage7HasFlatEPKciPK12BFlattenable bool (const char *, int32, const BFlattenable *) const
+func _ZNK8BMessage7HasInt8EPKci bool (const char *, int32) const
+func _ZNK8BMessage7HasRectEPKci bool (const char *, int32) const
+func _ZNK8BMessage7HasSizeEPKci bool (const char *, int32) const
+func _ZNK8BMessage7IsEmptyEv bool () const
+func _ZNK8BMessage7IsReplyEv bool () const
+func _ZNK8BMessage8FindBoolENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPb status_t (std::string_view, bool *) const
+func _ZNK8BMessage8FindBoolEPKcPb status_t (const char *, bool *) const
+func _ZNK8BMessage8FindBoolEPKciPb status_t (const char *, int32, bool *) const
+func _ZNK8BMessage8FindDataEPKcjPPKvPl status_t (const char *, type_code, const void **, ssize_t *) const
+func _ZNK8BMessage8FindDataEPKcjiPPKvPl status_t (const char *, type_code, int32, const void **, ssize_t *) const
+func _ZNK8BMessage8FindFlatEPKcP12BFlattenable status_t (const char *, BFlattenable *) const
+func _ZNK8BMessage8FindFlatEPKciP12BFlattenable status_t (const char *, int32, BFlattenable *) const
+func _ZNK8BMessage8FindInt8ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPa status_t (std::string_view, int8 *) const
+func _ZNK8BMessage8FindInt8EPKcPa status_t (const char *, int8 *) const
+func _ZNK8BMessage8FindInt8EPKciPa status_t (const char *, int32, int8 *) const
+func _ZNK8BMessage8FindRectENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEP5BRect status_t (std::string_view, BRect *) const
+func _ZNK8BMessage8FindRectEPKcP5BRect status_t (const char *, BRect *) const
+func _ZNK8BMessage8FindRectEPKciP5BRect status_t (const char *, int32, BRect *) const
+func _ZNK8BMessage8FindSizeENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEP5BSize status_t (std::string_view, BSize *) const
+func _ZNK8BMessage8FindSizeEPKcP5BSize status_t (const char *, BSize *) const
+func _ZNK8BMessage8FindSizeEPKciP5BSize status_t (const char *, int32, BSize *) const
+func _ZNK8BMessage8GetColorEPKc9rgb_color rgb_color (const char *, rgb_color) const
+func _ZNK8BMessage8GetColorEPKci9rgb_color rgb_color (const char *, int32, rgb_color) const
+func _ZNK8BMessage8GetFloatEPKcf float (const char *, float) const
+func _ZNK8BMessage8GetFloatEPKcif float (const char *, int32, float) const
+func _ZNK8BMessage8GetInt16EPKcis int16 (const char *, int32, int16) const
+func _ZNK8BMessage8GetInt16EPKcs int16 (const char *, int16) const
+func _ZNK8BMessage8GetInt32EPKci int32 (const char *, int32) const
+func _ZNK8BMessage8GetInt32EPKcii int32 (const char *, int32, int32) const
+func _ZNK8BMessage8GetInt64EPKcil int64 (const char *, int32, int64) const
+func _ZNK8BMessage8GetInt64EPKcl int64 (const char *, int64) const
+func _ZNK8BMessage8GetPointEPKc6BPoint BPoint (const char *, BPoint) const
+func _ZNK8BMessage8GetPointEPKci6BPoint BPoint (const char *, int32, BPoint) const
+func _ZNK8BMessage8GetUInt8EPKch uint8 (const char *, uint8) const
+func _ZNK8BMessage8GetUInt8EPKcih uint8 (const char *, int32, uint8) const
+func _ZNK8BMessage8HasColorEPKci bool (const char *, int32) const
+func _ZNK8BMessage8HasFloatEPKci bool (const char *, int32) const
+func _ZNK8BMessage8HasInt16EPKci bool (const char *, int32) const
+func _ZNK8BMessage8HasInt32EPKci bool (const char *, int32) const
+func _ZNK8BMessage8HasInt64EPKci bool (const char *, int32) const
+func _ZNK8BMessage8HasPointEPKci bool (const char *, int32) const
+func _ZNK8BMessage8HasUInt8EPKci bool (const char *, int32) const
+func _ZNK8BMessage8IsSystemEv bool () const
+func _ZNK8BMessage8PreviousEv const BMessage *() const
+func _ZNK8BMessage9DropPointEP6BPoint BPoint (BPoint *) const
+func _ZNK8BMessage9FindColorENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEP9rgb_color status_t (std::string_view, rgb_color *) const
+func _ZNK8BMessage9FindColorEPKcP9rgb_color status_t (const char *, rgb_color *) const
+func _ZNK8BMessage9FindColorEPKciP9rgb_color status_t (const char *, int32, rgb_color *) const
+func _ZNK8BMessage9FindFloatENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPf status_t (std::string_view, float *) const
+func _ZNK8BMessage9FindFloatEPKcPf status_t (const char *, float *) const
+func _ZNK8BMessage9FindFloatEPKciPf status_t (const char *, int32, float *) const
+func _ZNK8BMessage9FindInt16ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPs status_t (std::string_view, int16 *) const
+func _ZNK8BMessage9FindInt16EPKcPs status_t (const char *, int16 *) const
+func _ZNK8BMessage9FindInt16EPKciPs status_t (const char *, int32, int16 *) const
+func _ZNK8BMessage9FindInt32ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPi status_t (std::string_view, int32 *) const
+func _ZNK8BMessage9FindInt32EPKcPi status_t (const char *, int32 *) const
+func _ZNK8BMessage9FindInt32EPKciPi status_t (const char *, int32, int32 *) const
+func _ZNK8BMessage9FindInt64ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPl status_t (std::string_view, int64 *) const
+func _ZNK8BMessage9FindInt64EPKcPl status_t (const char *, int64 *) const
+func _ZNK8BMessage9FindInt64EPKciPl status_t (const char *, int32, int64 *) const
+func _ZNK8BMessage9FindPointENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEP6BPoint status_t (std::string_view, BPoint *) const
+func _ZNK8BMessage9FindPointEPKcP6BPoint status_t (const char *, BPoint *) const
+func _ZNK8BMessage9FindPointEPKciP6BPoint status_t (const char *, int32, BPoint *) const
+func _ZNK8BMessage9FindUInt8ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPh status_t (std::string_view, uint8 *) const
+func _ZNK8BMessage9FindUInt8EPKcPh status_t (const char *, uint8 *) const
+func _ZNK8BMessage9FindUInt8EPKciPh status_t (const char *, int32, uint8 *) const
+func _ZNK8BMessage9GetDoubleEPKcd double (const char *, double) const
+func _ZNK8BMessage9GetDoubleEPKcid double (const char *, int32, double) const
+func _ZNK8BMessage9GetStringEPKcS1_ const char *(const char *, const char *) const
+func _ZNK8BMessage9GetStringEPKciS1_ const char *(const char *, int32, const char *) const
+func _ZNK8BMessage9GetUInt16EPKcit uint16 (const char *, int32, uint16) const
+func _ZNK8BMessage9GetUInt16EPKct uint16 (const char *, uint16) const
+func _ZNK8BMessage9GetUInt32EPKcij uint32 (const char *, int32, uint32) const
+func _ZNK8BMessage9GetUInt32EPKcj uint32 (const char *, uint32) const
+func _ZNK8BMessage9GetUInt64EPKcim uint64 (const char *, int32, uint64) const
+func _ZNK8BMessage9GetUInt64EPKcm uint64 (const char *, uint64) const
+func _ZNK8BMessage9HasDoubleEPKci bool (const char *, int32) const
+func _ZNK8BMessage9HasHandleEPKci bool (const char *, int32) const
+func _ZNK8BMessage9HasStringEPKci bool (const char *, int32) const
+func _ZNK8BMessage9HasUInt16EPKci bool (const char *, int32) const
+func _ZNK8BMessage9HasUInt32EPKci bool (const char *, int32) const
+func _ZNK8BMessage9HasUInt64EPKci bool (const char *, int32) const
+func _ZNK9BMallocIO12BufferLengthEv size_t () const
+func _ZNK9BMallocIO6BufferEv const void *() const
+func _ZNK9BMallocIO8PositionEv off_t () const
+func _ZNK9BMemoryIO8PositionEv off_t () const
+func _ZNK9entry_refeqERKS_ bool (const entry_ref &) const
+inline BAlignment::BAlignment() 7db68a38
+inline BAlignment::BAlignment(alignment, vertical_alignment) 60540b65
+inline BAlignment::Horizontal() const 7882f45b
+inline BAlignment::IsHorizontalSet() const fa13005e
+inline BAlignment::IsVerticalSet() const 52b05e46
+inline BAlignment::SetHorizontal(alignment) 02a2811f
+inline BAlignment::SetVertical(vertical_alignment) 0d1814b0
+inline BAlignment::Vertical() const 5a25af08
+inline BAlignment::operator==(BAlignment const&) const 2eea4e18
+inline BAutolock::BAutolock(BLocker&) f0868de5
+inline BAutolock::BAutolock(BLocker*) 7c217b28
+inline BAutolock::IsLocked() const 0565a2e3
+inline BAutolock::Lock() a14a19f8
+inline BAutolock::Unlock() c17082c2
+inline BAutolock::~BAutolock() bde79182
+inline BList::FirstItem() const 024597ea
+inline BList::HasItem(void const*) const 76802a73
+inline BList::IsEmpty() const 5144df2a
+inline BList::LastItem() const aa4ffeb5
+inline BLocker::BLocker() ab778008
+inline BLocker::Name() const 647fb2a4
+inline BLocker::lock() 3e2e0b66
+inline BLocker::try_lock() 50dd9476
+inline BLocker::unlock() cc8eb752
+inline BLooper::lock() 3e2e0b66
+inline BLooper::try_lock() 50dd9476
+inline BLooper::unlock() cc8eb752
+inline BMessenger::BMessenger() 15e2aba5
+inline BPoint::BPoint() 792256a4
+inline BPoint::BPoint(float, float) 9e4604af
+inline BPoint::Set(float, float) e677d7b1
+inline BPoint::operator+(BPoint const&) const 49fcaa8e
+inline BPoint::operator+=(BPoint const&) c4d3e14b
+inline BPoint::operator-() const 93820dde
+inline BPoint::operator-(BPoint const&) const 12aa26a7
+inline BPoint::operator-=(BPoint const&) 69eceee9
+inline BPoint::operator==(BPoint const&) const 074a6140
+inline BRect::BRect() 09111f80
+inline BRect::BRect(BPoint, BPoint) 14816ace
+inline BRect::BRect(BPoint, BSize) e40931e6
+inline BRect::BRect(float) 5312757b
+inline BRect::BRect(float, float) 40615619
+inline BRect::BRect(float, float, float, float) ab07fd28
+inline BRect::Contains(BPoint) const cc547906
+inline BRect::Contains(BRect) const 8d0edba1
+inline BRect::Height() const 1bfaaab7
+inline BRect::InsetBy(BPoint) cc968242
+inline BRect::InsetBy(float, float) 6bc00f6b
+inline BRect::InsetByCopy(BPoint) const 7dd352d9
+inline BRect::InsetByCopy(float, float) const 023143e8
+inline BRect::InsetBySelf(BPoint) bbe69a81
+inline BRect::InsetBySelf(float, float) 893c6884
+inline BRect::IntegerHeight() const 3e660845
+inline BRect::IntegerWidth() const 403256f4
+inline BRect::Intersects(BRect) const 0039350a
+inline BRect::IsValid() const aa9bcdae
+inline BRect::LeftBottom() const 851de445
+inline BRect::LeftTop() const bf3b02eb
+inline BRect::OffsetBy(BPoint) 76b84815
+inline BRect::OffsetBy(float, float) 0079d410
+inline BRect::OffsetByCopy(BPoint) const 93b2ae32
+inline BRect::OffsetByCopy(float, float) const 946bae92
+inline BRect::OffsetBySelf(BPoint) 1bac93b1
+inline BRect::OffsetBySelf(float, float) 99d2eb02
+inline BRect::OffsetTo(BPoint) 1c6bddd8
+inline BRect::OffsetTo(float, float) 6d017a84
+inline BRect::OffsetToCopy(BPoint) const 9a2c197a
+inline BRect::OffsetToCopy(float, float) const ab6a8374
+inline BRect::OffsetToSelf(BPoint) 5adff95c
+inline BRect::OffsetToSelf(float, float) 0a69968d
+inline BRect::RightBottom() const 1b51835f
+inline BRect::RightTop() const fd68b2c0
+inline BRect::Set(float, float, float, float) 699b7d71
+inline BRect::SetLeftBottom(BPoint) 15bf747c
+inline BRect::SetLeftTop(BPoint) 9d3efacd
+inline BRect::SetRightBottom(BPoint) 2ab12553
+inline BRect::SetRightTop(BPoint) 83e1a86b
+inline BRect::Size() const 4d727f6a
+inline BRect::Up(float) 82e193c8
+inline BRect::Width() const 8f2bea11
+inline BRect::operator&(BRect) const 59dd8130
+inline BRect::operator==(BRect const&) const 42cc36a1
+inline BRect::operator|(BRect) const f0b8766b
+inline BSize::BSize() ca520119
+inline BSize::BSize(float, float) 46fef0f2
+inline BSize::Height() const 9e6700b0
+inline BSize::IntegerHeight() const e6ee7bf5
+inline BSize::IntegerWidth() const 548eed48
+inline BSize::IsHeightSet() const fc7836ad
+inline BSize::IsWidthSet() const acaa3190
+inline BSize::Set(float, float) 6353c08d
+inline BSize::SetHeight(float) 73d7388b
+inline BSize::SetWidth(float) d888e18d
+inline BSize::Width() const 57b06c50
+inline BSize::operator==(BSize const&) const ccb4fec6
+inline BString::BString() bab9946a
+inline BString::IsEmpty() const 6583f5fd
+inline BString::operator std::__1::basic_string_view<char, std::__1::char_traits<char>>() const f5f57de0
+inline BString::operator+=(char) 25b73f32
+inline BString::operator+=(std::__1::basic_string_view<char, std::__1::char_traits<char>>) 161a77bf
+inline BString::operator<<(char) c8b3025a
+inline BString::operator<<(std::__1::basic_string_view<char, std::__1::char_traits<char>>) 1ad8b327
+inline BString::operator[](int) const d11c093a
+inline atomic_add(int*, int) f80e3266
+inline atomic_add64(long*, long) 16628fa9
+inline atomic_and(int*, int) c0bf73be
+inline atomic_and64(long*, long) 63509265
+inline atomic_get(int const*) 15e499c4
+inline atomic_get64(long const*) 9023c19f
+inline atomic_get_and_set(int*, int) 84ebf525
+inline atomic_get_and_set64(long*, long) ef52b1ff
+inline atomic_or(int*, int) 22d08058
+inline atomic_or64(long*, long) b9383563
+inline atomic_set(int*, int) 58075a54
+inline atomic_set64(long*, long) c4e894d1
+inline atomic_test_and_set(int*, int, int) 427e214f
+inline atomic_test_and_set64(long*, long, long) 750c01da
+inline entry_ref::entry_ref() 5284e8c2
+inline make_color(unsigned char, unsigned char, unsigned char, unsigned char) 77cd3beb
+inline node_ref::node_ref() 91de0f29
+inline node_ref::operator<(node_ref const&) const 6ead45e3
+inline node_ref::operator==(node_ref const&) const d3b7e4cf
+inline rgb_color::operator==(rgb_color const&) const 6af40943
+inline rgb_color::set_to(unsigned char, unsigned char, unsigned char, unsigned char) 519f194c
+typedef bigtime_t int64
+typedef filter_hook filter_result (*)(BMessage *, BHandler **, BMessageFilter *)
+typedef instantiation_func BArchivable *(*)(BMessage *)
+typedef int16 int16_t
+typedef int32 int32_t
+typedef int64 int64_t
+typedef int8 int8_t
+typedef nanotime_t int64
+typedef perform_code uint32
+typedef status_t int32
+typedef type_code uint32
+typedef uchar unsigned char
+typedef uint16 uint16_t
+typedef uint32 uint32_t
+typedef uint64 uint64_t
+typedef uint8 uint8_t
+var be_app BApplication *
+var be_app_messenger BMessenger

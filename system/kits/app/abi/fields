@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Classes with another number of fields than one private pointer (LLD-11.1 §4.2, rule 2), and why.
+BMessage 2 `what` is public, as in BeOS

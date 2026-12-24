@@ -25,6 +25,8 @@ struct Runner final : Counted {
 	bigtime_t when = 0;
 	int32 left = 0; // negative: for ever
 	bool listed = false;
+	// Of the start; one that did not start has none left.
+	status_t status = B_OK;
 };
 Runner::~Runner() = default;
 
@@ -139,25 +141,25 @@ status_t start(Runners& all) // under the lock
 status_t start_runner(const BMessenger& target, const BMessage* message, bigtime_t interval,
                       int32 count, const BMessenger& reply_to, Ref<Runner>& runner)
 {
-	if (message == nullptr || count == 0) {
-		return B_BAD_VALUE;
-	}
-	if (!target.IsValid()) {
-		return B_BAD_VALUE;
-	}
 	try {
 		runner = Ref<Runner>::adopt(new Runner);
+		runner->status = B_BAD_VALUE;
+		if (message == nullptr || count == 0 || !target.IsValid()) {
+			return B_BAD_VALUE;
+		}
+		runner->status = B_NO_MEMORY; // until it runs
 		runner->message = *message;
 		runner->target = MessengerAccess::target(target);
 		runner->back = MessengerAccess::target(reply_to);
 		runner->tag = Ref<RunnerTag>::adopt(new RunnerTag);
 		runner->interval = std::max(interval, kMinInterval);
 		runner->when = system_time() + runner->interval;
-		runner->left = count;
 		Runners& all = runners();
 		const BenaphoreGuard hold(all.lock);
 		const status_t status = start(all);
+		runner->status = status;
 		if (status == B_OK) {
+			runner->left = count;
 			push(all, runner);
 			signal_raise(all.signal, 1);
 		}
@@ -177,8 +179,8 @@ void BMessageRunner::Start(const BMessenger& target, const BMessage* message, bi
                            int32 count, const BMessenger& reply_to)
 {
 	Ref<Runner> runner;
-	fStatus = start_runner(target, message, interval, count, reply_to, runner);
-	fRunner = fStatus == B_OK ? runner.leave() : nullptr;
+	(void)start_runner(target, message, interval, count, reply_to, runner); // the runner knows
+	fRunner = runner.get() != nullptr ? runner.leave() : nullptr;
 }
 BMessageRunner::BMessageRunner(const BMessenger& target, const BMessage* message,
                                bigtime_t interval, int32 count)
@@ -209,12 +211,12 @@ BMessageRunner::~BMessageRunner()
 }
 status_t BMessageRunner::InitCheck() const
 {
-	return fStatus;
+	return fRunner == nullptr ? B_NO_MEMORY : fRunner->status;
 }
 
 status_t BMessageRunner::SetInterval(bigtime_t interval)
 {
-	if (fRunner == nullptr) {
+	if (InitCheck() != B_OK) {
 		return B_NO_INIT;
 	}
 	Runners& all = runners();
@@ -231,7 +233,7 @@ status_t BMessageRunner::SetInterval(bigtime_t interval)
 }
 status_t BMessageRunner::SetCount(int32 count)
 {
-	if (fRunner == nullptr) {
+	if (InitCheck() != B_OK) {
 		return B_NO_INIT;
 	}
 	Runners& all = runners();
@@ -247,7 +249,7 @@ status_t BMessageRunner::SetCount(int32 count)
 }
 status_t BMessageRunner::GetInfo(bigtime_t* interval, int32* count) const
 {
-	if (fRunner == nullptr) {
+	if (InitCheck() != B_OK) {
 		return B_NO_INIT;
 	}
 	const BenaphoreGuard hold(runners().lock);

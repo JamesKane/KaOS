@@ -214,7 +214,7 @@ ticked.
 | [x] | P2.spikes | S6, S8, S9 host legs | M | M9.done, M10.done | HLD-02 §7.1 |
 | [x] | P2.libsys | libsys-host: servers run on the host | L | P2.llds.tools, P2.llds.load, M8.done, M6.done, M7.done, M10.done, M11.done | LLD-12.2 |
 | [x] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds.start, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
-| [ ] | P2.messaging | `BMessage`, the libbe transport, loopers, locks and ports, scripting; `tools/kit-abi` with libbe as the first kit | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.boundcall, P2.toolchain | HLD-04, LLD-04.1 to 04.5, LLD-11.1 |
+| [x] | P2.messaging | `BMessage`, the libbe transport, loopers, locks and ports, scripting; `tools/kit-abi` with libbe as the first kit | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.boundcall, P2.toolchain | HLD-04, LLD-04.1 to 04.5, LLD-11.1 |
 | [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
 | [x] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05, LLD-05.1 to 05.3 |
 | [x] | P2.drivers | Console, virtio block, net and rng drivers, `goldfish_rtc` | L | P2.devices, P2.toolchain | HLD-05, LLD-05.4 to 05.6 |
@@ -463,3 +463,6 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-163 | closed | P2.llds.transport | `KAOS_META_BOUNDED`: without it one program that takes calls and never answers holds each thread that sends to it, the registrar's too (LLD-04.2 §1) | P2.boundcall |
 | D-164 | open | P2.messaging | `instantiate_object()` with an id finds an installed add-on by its signature and loads it (LLD-04.1 §4.7) | P2.registrar |
 | D-165 | open | P2.messaging | `BStringList` with `AddStrings()` and `FindStrings()`, and the rest of `BString`'s calls (LLD-04.1 §4.8) | P2.storage |
+| D-166 | open | P2.messaging | `hey` finds programs by signature: `programs_of()` in `system/tools/hey/main.cpp`, and the test `hey.app` (LLD-04.5 §4.6) | P2.registrar |
+| D-167 | open | P2.messaging | `hey`'s `file()`: `open_ref()` in `system/tools/hey/main.cpp` (LLD-04.5 §4.6) | P2.storage |
+| D-168 | open | P2.messaging | An image that is not from `/system` and needs `KAOS_PRIVATE` is refused, and the test `abi.private` (LLD-11.1 §4.7) | P2.storage |

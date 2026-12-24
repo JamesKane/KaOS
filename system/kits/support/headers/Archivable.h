@@ -15,6 +15,8 @@ class B_PUBLIC BArchivable
 	BArchivable();
 	explicit BArchivable(BMessage* archive);
 	virtual ~BArchivable();
+	BArchivable(const BArchivable& other);
+	BArchivable& operator=(const BArchivable& other);
 
 	/* Adds the name of the object's class, so call the base class first. */
 	virtual status_t Archive(BMessage* into, bool deep = true) const;

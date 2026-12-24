@@ -8,7 +8,7 @@
 
 #include <Locker.h>
 
-class BAutolock
+class B_ABI_PLAIN BAutolock
 {
   public:
 	explicit BAutolock(BLocker* locker) : fLocker(locker), fLocked(locker->Lock()) {}

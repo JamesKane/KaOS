@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# abi.cast, alone.
+service abicast
+	image      system/test/abicast
+	signature  application/x-vnd.kaos-test-abicast
+	policy     once
+	endpoint   none
+	faults     init
+	authority  log
+	ready      3600

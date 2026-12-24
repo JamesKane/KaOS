@@ -83,6 +83,8 @@ BArchivable::BArchivable(BMessage*)
 {
 }
 BArchivable::~BArchivable() = default;
+BArchivable::BArchivable(const BArchivable&) = default;
+BArchivable& BArchivable::operator=(const BArchivable&) = default;
 
 status_t BArchivable::Archive(BMessage* into, bool) const
 {

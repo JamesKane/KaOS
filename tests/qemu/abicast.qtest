@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# abi.cast (LLD-11.1 §8): dynamic_cast and catch between a program, libbe, a small kit and an
+# add-on. The control: classes without a function out of line, so that each image has its own.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/abicast.manifest
+cmdline   kaos.test.only=init
+timeout   90
+expect    ^abicast: selftest=ok$
+expect    ^init: abicast ended with code 0$
+forbid    ^PANIC
+forbid    selftest=FAIL
+forbid    ^init: \S+ ended (by signal|with code [1-9])
+control   no-key bootfs tests/qemu/manifests/abicast-no-key.manifest because ^abicast: wrong: the add-on.s Socket is none in the program

@@ -546,15 +546,16 @@ BList* BLooper::CommonFilterList() const
 
 // ---- BMessageQueue ------------------------------------------------------------------------------
 
-BMessageQueue::BMessageQueue() : fQueue(new Queue), fOwn(true)
+BMessageQueue::BMessageQueue() : fQueue(new Queue)
 {
+	fQueue->of_program = true;
 }
-BMessageQueue::BMessageQueue(Queue* looper_s) : fQueue(looper_s), fOwn(false)
+BMessageQueue::BMessageQueue(Queue* looper_s) : fQueue(looper_s)
 {
 }
 BMessageQueue::~BMessageQueue()
 {
-	if (fOwn) {
+	if (fQueue->of_program) {
 		delete fQueue;
 	}
 }

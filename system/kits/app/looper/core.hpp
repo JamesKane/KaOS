@@ -149,6 +149,7 @@ class Queue
 	uint32 asleep = 0;        // the looper sleeps, or is about to
 	kaos_handle_t signal = 0; // to wake it with
 	const char* name = "";
+	bool of_program = false; // its BMessageQueue deletes it
 
   private:
 	void unlink(BMessage* before, BMessage* message);

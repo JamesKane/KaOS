@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# kit-abi.rules, .classes, .exports and .same (LLD-11.1 §8): small kits with one difference each.
+#
+#   kit-abi-selftest <libbe.kit.json> rules|classes|exports|same [--control]
+#
+# The description gives the compiler and its options. With --control what is expected of each row is
+# turned round (rules, classes), or the tool or the linker has the flaw (exports, same); then every
+# row must be wrong.
+
+import importlib.machinery
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import os
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+loader = importlib.machinery.SourceFileLoader("kit_abi", str(HERE.parent / "kit-abi"))
+sys.dont_write_bytecode = True
+kit_abi = importlib.util.module_from_spec(importlib.util.spec_from_loader("kit_abi", loader))
+loader.exec_module(kit_abi)
+
+BASE = """#pragma once
+#include <SupportDefs.h>
+#define LIMIT 7
+enum colour : int32 { RED = 1, GREEN = 2 };
+typedef int32 number;
+struct B_PUBLIC B_ABI_PLAIN Pair { int32 a; int32 b; int32 Sum() const { return a + b; } };
+class B_PUBLIC Base { public: Base(); virtual ~Base(); virtual void One(); virtual void Two();
+  Base(const Base&) = delete; int32 Plain() noexcept; private: void* fData; };
+class B_PUBLIC B_ABI_OPEN Final { public: Final(); virtual ~Final(); virtual void One();
+  Final(const Final&) = delete; private: void* fData; };
+class B_PUBLIC Derived : public Base { public: Derived(); ~Derived() override; };
+"""
+CODE = """#include "Kit.h"
+Base::Base() : fData(nullptr) {} Base::~Base() = default; void Base::One() {} void Base::Two() {}
+int32 Base::Plain() noexcept { return fData == nullptr; }
+Final::Final() : fData(nullptr) {} Final::~Final() = default; void Final::One() { fData = this; }
+Derived::Derived() = default; Derived::~Derived() = default;
+"""
+
+# What changes in the header, in the source, in abi/changes; after 1.0 or not; what must be said.
+RULES = [
+    ("nothing", [], [], "", False, None),
+    ("a new class", [("class B_PUBLIC Derived", "class B_PUBLIC New { void* fP; public: New(const New&); };\nclass B_PUBLIC Derived")], [], "", False, None),
+    ("a new function", [("int32 Plain()", "int32 More(); int32 Plain()")], [], "", False, None),
+    ("a new enum value", [("GREEN = 2", "GREEN = 2, BLUE = 3")], [], "", False, None),
+    ("a new constant", [("#define LIMIT 7", "#define LIMIT 7\n#define OTHER 8")], [], "", False, None),
+    ("a new slot at the end, open", [("virtual void One();\n  Final", "virtual void One(); virtual void New();\n  Final")],
+     [("Final::Final()", "void Final::New() {}\nFinal::Final()")], "", False, None),
+    ("a new slot at the end, not open", [("virtual void Two();", "virtual void Two(); virtual void New();")],
+     [("Base::Base()", "void Base::New() {}\nBase::Base()")], "", False, "breaks: vtable Base 0 4"),
+    ("a new slot in the middle, open", [("virtual ~Final(); ", "virtual ~Final(); virtual void New(); ")],
+     [("Final::Final()", "void Final::New() {}\nFinal::Final()")], "", False, "breaks: vtable Final 0 2"),
+    ("two slots the other way", [("virtual void One(); virtual void Two();", "virtual void Two(); virtual void One();")], [], "",
+     False, "breaks: vtable Base 0 2"),
+    ("a field more", [("void* fData; };\nclass B_PUBLIC B_ABI_OPEN", "void* fData; void* fMore; };\nclass B_PUBLIC B_ABI_OPEN")], [], "", False,
+     "breaks: class Base size=16"),
+    ("a field of another type", [("struct B_PUBLIC B_ABI_PLAIN Pair { int32 a;", "struct B_PUBLIC B_ABI_PLAIN Pair { uint32 a;")],
+     [], "", False, "breaks: field Pair 0 4 a int32"),
+    ("two fields the other way", [("int32 a; int32 b;", "int32 b; int32 a;")], [], "", False, "breaks: field Pair 0 4 a"),
+    ("no base any more", [("Derived : public Base", "Derived"), ("~Derived() override", "virtual ~Derived()")], [], "", False,
+     "breaks: base Derived 0 Base"),
+    ("another result", [("int32 Plain()", "uint32 Plain()")], [("int32 Base::Plain()", "uint32 Base::Plain()")], "", False,
+     "breaks: func _ZN4Base5PlainEv"),
+    ("noexcept gone", [("Plain() noexcept", "Plain()")], [("Plain() noexcept", "Plain()")], "", False,
+     "breaks: func _ZN4Base5PlainEv"),
+    ("a function gone", [("int32 Plain() noexcept;", "")], [("int32 Base::Plain() noexcept { return fData == nullptr; }", "")],
+     "", False, "breaks: symbol _ZN4Base5PlainEv"),
+    ("an enum value changed", [("GREEN = 2", "GREEN = 3")], [], "", False, "breaks: enum colour i32 GREEN 2"),
+    ("the enum's type changed", [("colour : int32", "colour : int64")], [], "", False, "breaks: enum colour i32 GREEN 2"),
+    ("a constant changed", [("LIMIT 7", "LIMIT 8")], [], "", False, "breaks: const LIMIT 7"),
+    ("a type changed", [("typedef int32 number", "typedef int64 number")], [], "", False, "breaks: typedef number"),
+    ("an inline body", [("a + b", "b + a")], [], "", False, "needs a word: inline Pair::Sum() const"),
+    ("an inline body's spaces", [("return a + b", "return  a +\n b /* so */")], [], "", False, None),
+    ("an inline body with a word", [("a + b", "b + a")], [], "inline Pair::Sum() const 2027-01-10 the same sum", True, None),
+    ("open goes", [("B_ABI_OPEN ", "")], [], "", False, None),
+    ("open comes", [("class B_PUBLIC Base", "class B_PUBLIC B_ABI_OPEN Base")], [], "", False, "breaks: class Base"),
+    ("plain goes", [("struct B_PUBLIC B_ABI_PLAIN Pair", "struct B_PUBLIC Pair")], [], "", False, "breaks: class Pair"),
+    ("a break with a line", [("LIMIT 7", "LIMIT 8")], [], "break const LIMIT 7 2027-01-10 more room", False, None),
+    ("a break with a line after 1.0", [("LIMIT 7", "LIMIT 8")], [], "break const LIMIT 7 2027-01-10 more room", True,
+     "breaks: const LIMIT 7"),
+    ("a line for nothing", [], [], "break const LIMIT 7 2027-01-10 more room", False, "nothing changed so"),
+]
+
+# A header that breaks a rule for classes, its source, and what must be said.
+CLASSES = [
+    ("rule 1", "class B_PUBLIC X { public: virtual ~X() {} private: void* fP; X(const X&); };", "", "no source of kit makes the table of X"),
+    ("rule 2", "class B_PUBLIC X { public: X(const X&); private: void* fP; int32 fQ; };", "", "rule 2: X has 2 fields"),
+    ("rule 2, plain", "struct B_PUBLIC B_ABI_PLAIN X { int32 a; int32 b; };", "", None),
+    ("rule 3", "#include <string>\nstruct B_PUBLIC B_ABI_PLAIN X { int32 a; std::string b; };", "", "rule 3: X"),
+    ("rule 3, deep", "#include <string>\nstruct B_ABI_PLAIN Y { std::string b; };\nstruct B_PUBLIC B_ABI_PLAIN X { Y y; };", "", "rule 3: X"),
+    ("rule 6", "class B_PUBLIC X { public: X(); private: void* fP; };", "", "rule 6: X"),
+    ("rule 7, DEBUG", "struct B_PUBLIC B_ABI_PLAIN X { int32 a;\n#ifdef DEBUG\n int32 b;\n#endif\n};", "", "rule 7: X"),
+    ("rule 7, NDEBUG", "struct B_PUBLIC B_ABI_PLAIN X { int32 a;\n#ifdef NDEBUG\n int32 b;\n#endif\n};", "", "rule 7: X"),
+    ("BPrivate", "namespace BPrivate { struct Y { int32 a; }; }", "", "BPrivate::Y is defined in a public header"),
+    ("BPrivate, only named", "namespace BPrivate { struct Y; }\nclass B_PUBLIC X { public: X(const X&); private: BPrivate::Y* fP; };", "", None),
+]
+
+
+class Small:
+    """A kit in a directory of its own."""
+
+    def __init__(self, description, where, header, code, reverse=False):
+        where.mkdir(parents=True)
+        self.where = where
+        d = json.loads(Path(description).read_text())
+        (where / "Kit.h").write_text(header)
+        (where / "Kit.cpp").write_text(code)
+        (where / "Second.h").write_text("#pragma once\n#include <SupportDefs.h>\n#define SECOND 2\ntypedef int64 second;\n")
+        (where / "Second.cpp").write_text('#include "Second.h"\n')
+        headers, sources = [where / "Kit.h", where / "Second.h"], [where / "Kit.cpp", where / "Second.cpp"]
+        if reverse:
+            headers, sources = headers[::-1], sources[::-1]
+        d.update(lib="kit", abi=str(where / "abi"), headers=[str(h) for h in headers], alone=[], private=[],
+                 sources=[str(s) for s in sources], objects=[str(where / "Kit.o")])
+        d["flags"].append(f"-I{where}")
+        (where / "kit.json").write_text(json.dumps(d))
+        self.kit = kit_abi.Kit(str(where / "kit.json"))
+
+    def build(self):
+        kit_abi.run([self.kit.cxx, *self.kit.flags, "-w", "-fPIC", "-c", self.where / "Kit.cpp", "-o",
+                     self.where / "Kit.o"])
+        return self
+
+    def lines(self):
+        """The dump, and the symbols of the objects as lines."""
+        self.build()
+        return kit_abi.dump(self.kit) + [f"symbol {s}" for s in sorted(kit_abi.marked(self.kit))]
+
+
+def replaced(text, changes):
+    for a, b in changes:
+        if text.count(a) != 1:
+            raise SystemExit(f"the row's text is there {text.count(a)} times: {a}")
+        text = text.replace(a, b)
+    return text
+
+
+def fits(errors, want):
+    return not errors if want is None else any(want in e for e in errors)
+
+
+def rules(description, d, control):
+    old = Small(description, d / "old", BASE, CODE).lines()
+    for n, (name, header, code, changes, released, want) in enumerate(RULES):
+        new = Small(description, d / str(n), replaced(BASE, header), replaced(CODE, code)).lines()
+        errors = kit_abi.judge(kit_abi.compare(old, new), kit_abi.read_changes(changes), released)
+        yield name, fits(errors, want) != control, errors
+
+
+def classes(description, d, control):
+    for n, (name, header, code, want) in enumerate(CLASSES):
+        small = Small(description, d / str(n), "#pragma once\n#include <SupportDefs.h>\n" + header + "\n",
+                      '#include "Kit.h"\n' + code)
+        notes = {}
+        try:
+            kit_abi.dump(small.kit, notes)
+            errors = kit_abi.check_rules(small.kit, notes)
+        except kit_abi.Stop as stop:
+            errors = [str(stop)]
+        yield name, fits(errors, want) != control, errors
+
+
+def exports(description, d, control):
+    small = Small(description, d / "kit", BASE, CODE).build()
+    kit = small.kit
+    if not control:
+        errors = kit_abi.check_exports(kit, False)
+        yield "marked and not listed", fits(errors, "marked and not listed: _ZN4Base3OneEv"), errors
+        errors = kit_abi.check_exports(kit, True)
+        yield "written", fits(errors, None) and fits(kit_abi.check_exports(kit, False), None), errors
+    else:
+        kit_abi.check_exports(kit, True)
+    good = kit.exports.read_text()
+
+    def link(*flags):
+        script = small.where / "kit.map"
+        script.write_text(kit_abi.version_script(kit.exports))
+        r = subprocess.run([kit.cxx, *kit.flags, "-shared", "-nostdlib", *kit.objects, "-o", small.where / "libkit.so",
+                            f"-Wl,--version-script={script}", "-Wl,-z,undefs", *flags], capture_output=True, text=True)
+        return [] if r.returncode == 0 else [r.stderr]
+
+    if not control:
+        errors = link("-Wl,--no-undefined-version")
+        yield "linked", fits(errors, None), errors
+        out = kit_abi.run([kit.tool("llvm-readelf"), "-V", small.where / "libkit.so"]).stdout
+        yield "its version", "KAOS_1.0" in out, [out]
+        kit.exports.write_text(good + "_ZN4Base3OneEv  Base::One()\n")
+        try:
+            kit_abi.read_exports(kit.exports)
+            errors = []
+        except kit_abi.Stop as stop:
+            errors = [str(stop)]
+        yield "listed twice", fits(errors, "is listed twice"), errors
+    kit.exports.write_text(good.replace("[KAOS_1.0]", "[KAOS_1.0]\n_ZN4Base4GoneEv  Base::Gone()"))
+    if not control:
+        errors = kit_abi.check_exports(kit, False)
+        yield "listed and not defined", fits(errors, "listed and not defined: _ZN4Base4GoneEv"), errors
+    errors = link("-Wl,--undefined-version" if control else "-Wl,--no-undefined-version")
+    yield "the linker refuses it", fits(errors, "_ZN4Base4GoneEv"), errors
+    if control:
+        return
+
+    # A release: the next version is open, inherits, and takes what is new; an old one stays.
+    kit.exports.write_text(good)
+    kit.dump.write_text(kit_abi.dump_text(kit, kit_abi.dump(kit)))
+    kit.changes.write_text("# kept\ninline Pair::Sum() const 2027-01-10 the same sum\n")
+    kit_abi.release(kit, "KAOS_1.0")
+    kept = kit.abi / "released" / "1.0"
+    yield "released", (kept / "kit.exports").read_text() == good and (kept / "kit.abi").exists() and \
+        kit.changes.read_text() == "# kept\n", []
+    errors = link("-Wl,--no-undefined-version")
+    yield "an empty version", fits(errors, None), errors
+    source = small.where / "Kit.cpp"
+    source.write_text(replaced(CODE, [("int32 Base::Plain() noexcept { return fData == nullptr; }",
+        'int32 Base::Plain() noexcept { return fData == nullptr; }\n'
+        'extern "C" B_PUBLIC int32 old_plain(Base*) { return 1; }\n'
+        '__asm__(".symver old_plain, _ZN4Base5PlainEv@KAOS_1.0, remove");\n')]))
+    small.build()
+    text = kit.exports.read_text()
+    text = text.replace("_ZN4Base5PlainEv ", "_ZN4Base5PlainEv@KAOS_1.0 ")
+    kit.exports.write_text(text)
+    errors = kit_abi.check_exports(kit, True) + kit_abi.check_exports(kit, False) + link("-Wl,--no-undefined-version")
+    out = kit_abi.run([kit.tool("llvm-readelf"), "-W", "--dyn-syms", small.where / "libkit.so"]).stdout
+    yield "two versions of a function", fits(errors, None) and "_ZN4Base5PlainEv@KAOS_1.0" in out and \
+        "_ZN4Base5PlainEv@@KAOS_1.1" in out, [*errors, out]
+    try:
+        kit_abi.release(kit, "KAOS_1.0")
+        errors = []
+    except kit_abi.Stop as stop:
+        errors = [str(stop)]
+    yield "released twice", fits(errors, "is not the open version"), errors
+
+
+def same(description, d, control):
+    one = Small(description, d / "one", BASE, CODE)
+    two = Small(description, d / "two", BASE, CODE, reverse=True)
+    first = kit_abi.dump(one.kit, unsorted=control)
+    if not control:
+        yield "the same twice", first == kit_abi.dump(one.kit), []
+    yield "in another order", first == kit_abi.dump(two.kit, unsorted=control), []
+
+
+def main():
+    description, part = sys.argv[1:3]
+    control = "--control" in sys.argv
+    rows = wrong = 0
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
+        for name, good, errors in {"rules": rules, "classes": classes, "exports": exports,
+                                   "same": same}[part](description, Path(d), control):
+            rows += 1
+            if not good:
+                wrong += 1
+                if not control:
+                    print(f"FAIL {name}: {errors}")
+    if rows == wrong:
+        print(f"kit-abi.{part}: every row is wrong")
+    print(f"kit-abi.{part}: {rows} rows, {wrong} wrong")
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.setrecursionlimit(20000)
+    sys.exit(main())

@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# kit-abi (LLD-11.1): what a kit's C++ ABI is, and what changed in it.
+#
+#   kit-abi exports <kit> [--update]    the symbols that are marked are those that are listed
+#   kit-abi dump    <kit> [-o file] [--update]
+#   kit-abi check   <kit> [--control]   exports, the dump in the tree, the rules, the comparison
+#   kit-abi headers <kit> [--control]   each public header stands alone
+#   kit-abi script  <list>              the linker's version script
+#   kit-abi release <kit> <version>     KAOS_1.n is fixed for ever
+#
+# <kit> is a description that the build writes: build/<preset>/system/kits/<lib>.kit.json, or a
+# library's name, which is looked for there. Clang's own dumps are read; their form is not promised
+# by anybody, so a line that is not understood stops the tool.
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+FIRST = "KAOS_1.0"
+PRIVATE = "KAOS_PRIVATE"
+
+
+class Stop(Exception):
+    pass
+
+
+def run(command, **more):
+    r = subprocess.run([str(c) for c in command], capture_output=True, text=True, **more)
+    if r.returncode != 0:
+        raise Stop(f"{Path(str(command[0])).name} failed:\n{r.stderr[-4000:]}")
+    return r
+
+
+class Kit:
+    def __init__(self, name):
+        path = Path(name)
+        if not path.is_file():
+            found = sorted(ROOT.glob(f"build/*/system/kits/{name}.kit.json"))
+            if not found:
+                raise Stop(f"no description of {name}; build it first")
+            path = max(found, key=lambda p: p.stat().st_mtime)
+        d = json.loads(path.read_text())
+        self.lib = d["lib"]
+        self.abi = Path(d["abi"])
+        self.headers = [Path(h).resolve() for h in d["headers"]]
+        self.alone = [Path(h).resolve() for h in d.get("alone", [])]  # libroot's, for `headers`
+        self.sources = d["sources"]
+        self.objects = d["objects"]
+        self.cxx = d["cxx"]
+        self.flags = d["flags"]  # for a public header
+        self.private = d["private"]  # and for a source
+        self.host, self.host_cxx = d.get("host", []), d.get("host_cxx")
+        self.bin = Path(self.cxx).resolve().parent if "bin" not in d else Path(d["bin"])
+        self.exports = self.abi / f"{self.lib}.exports"
+        self.dump = self.abi / f"{self.lib}.abi"
+        self.changes = self.abi / "changes"
+
+    def tool(self, name):
+        return self.bin / name
+
+    def compile(self, text, *flags):
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
+            source = Path(d) / "all.cpp"
+            source.write_text(text)
+            return run([self.cxx, *self.flags, *flags, source], cwd=d).stdout
+
+
+# ---- Exports (§3.1, §4.1) -------------------------------------------------------------------------
+
+def read_exports(path):
+    """[(section, {symbol: demangled})] in the order of the file."""
+    sections = []
+    if not path.exists():
+        return sections
+    for n, line in enumerate(path.read_text().splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        if m := re.fullmatch(r"\[(KAOS_\d+\.\d+|private)\]", line):
+            sections.append((m[1], {}))
+            continue
+        symbol, _, name = line.partition(" ")
+        if not sections:
+            raise Stop(f"{path}:{n}: a symbol outside of a section")
+        if any(symbol in s for _, s in sections):
+            raise Stop(f"{path}:{n}: {symbol} is listed twice")
+        sections[-1][1][symbol] = name.strip()
+    return sections
+
+
+def write_exports(kit, sections):
+    out = ["# SPDX-License-Identifier: BSD-2-Clause", "# Copyright (c) 2026, The KaOS Authors", "#",
+           f"# What {kit.lib}.so.1 exports (LLD-11.1 §3.1). Written by `tools/kit-abi exports --update`."]
+    for section, symbols in sections:
+        out += ["", f"[{section}]"]
+        width = min(60, max((len(s) for s in symbols), default=0))
+        out += [f"{s:{width}}  {symbols[s]}" for s in sorted(symbols)]
+    kit.exports.parent.mkdir(parents=True, exist_ok=True)
+    kit.exports.write_text("\n".join(out) + "\n")
+
+
+def demangle(kit, symbols):
+    """Names for people. The pinned tools have no c++filt, but nm reads names."""
+    if not symbols:
+        return {}
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
+        source, made = Path(d) / "names.s", Path(d) / "names.o"
+        source.write_text("".join(f'.globl "{s}"\n.set "{s}", {n + 1}\n' for n, s in enumerate(symbols)))
+        run([kit.cxx, "--target=riscv64-unknown-kaos", "-c", "-o", made, source])
+        out = run([kit.tool("llvm-nm"), "-C", made]).stdout
+    names = {}
+    for line in out.splitlines():
+        at, _, name = line.split(" ", 2)
+        names[symbols[int(at, 16) - 1]] = name
+    if len(names) != len(symbols):
+        raise Stop("nm did not give each name")
+    return names
+
+
+def marked(kit):
+    """Defined global symbols of default visibility in the kit's object files."""
+    out = run([kit.tool("llvm-readelf"), "-sW", *kit.objects]).stdout
+    found = set()
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) >= 8 and f[0].rstrip(":").isdigit() and f[4] in ("GLOBAL", "WEAK") and \
+                f[5] == "DEFAULT" and f[6] != "UND":
+            found.add(f[7].split("@@")[0])  # the version for new programs is the list's business
+    return found
+
+
+def check_exports(kit, update):
+    sections = read_exports(kit.exports)
+    listed = {s for _, symbols in sections for s in symbols}
+    there = marked(kit)
+    names = demangle(kit, sorted(there - listed))
+    errors = []
+    if update and names:
+        if not any(s != "private" for s, _ in sections):
+            sections.insert(0, (FIRST, {}))
+        if not any(s == "private" for s, _ in sections):
+            sections.append(("private", {}))
+        newest = [symbols for s, symbols in sections if s != "private"][-1]
+        private = next(symbols for s, symbols in sections if s == "private")
+        for symbol, name in names.items():
+            (private if name.startswith("BPrivate::") else newest)[symbol] = name
+        write_exports(kit, sections)
+        print(f"kit-abi: {len(names)} new symbols in {kit.exports}")
+    elif names:
+        errors += [f"marked and not listed: {s}  {n}" for s, n in names.items()]
+    errors += [f"listed and not defined: {s}" for s in sorted(listed - there)]
+    return errors
+
+
+def version_script(path):
+    out = []
+    before = ""
+    for section, symbols in read_exports(path):
+        node = PRIVATE if section == "private" else section
+        # An old version beside a new one, name@NODE: LLD keeps it if `name` fits this node. As a
+        # wildcard it does, after the new one got its own by its exact name.
+        body = "".join(f"    {s};\n" if "@" not in s else f"    [{s[0]}]{s[1:].split('@')[0]};\n"
+                       for s in sorted(symbols))
+        last = "" if section == "private" else before
+        out.append(f"{node} {{\n  global:\n{body}}}{last};\n")
+        if section != "private":
+            before = f" {node}"
+    if not out:
+        raise Stop(f"{path} lists nothing")
+    out[0] = out[0].replace("}", "  local: *;\n}", 1)
+    return "".join(out)
+
+
+def check_twice():
+    """Two kits with one symbol: the first in the search order would win, silently."""
+    owner, errors = {}, []
+    for path in sorted(ROOT.glob("system/kits/*/abi/*.exports")):
+        for _, symbols in read_exports(path):
+            for s in symbols:
+                if s in owner:
+                    errors.append(f"{s} is exported by {owner[s]} and {path.stem}")
+                owner[s] = path.stem
+    return errors
+
+
+# ---- The dump (§3.2, §4.3) ------------------------------------------------------------------------
+
+FUNCTIONS = ("FunctionDecl", "CXXMethodDecl", "CXXConstructorDecl", "CXXDestructorDecl",
+             "CXXConversionDecl")
+TOKENS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|\w+|[^\s\w]')
+
+
+class Lines(dict):
+    """A set that keeps the order in which its lines came."""
+
+    def add(self, line):
+        self[line] = None
+
+
+class Headers:
+    """The declarations of the kit's headers, from Clang's JSON."""
+
+    def __init__(self, kit, tree):
+        self.kit = kit
+        self.files = {str(h) for h in kit.headers}
+        self.texts = {}
+        self.file = ""
+        self.records, self.enums, self.functions, self.lines = {}, [], {}, Lines()
+        self.defined_in_private = []
+        self.locate(tree)
+        self.declarations(tree, "")
+
+    # A file is only named where it changes, in the order of the text.
+    def bare(self, loc):
+        if "file" in loc:
+            self.file = loc["file"]
+        return (self.file, loc.get("offset"), loc.get("tokLen", 0))
+
+    def place(self, loc):
+        if "spellingLoc" in loc:
+            self.bare(loc["spellingLoc"])
+            return self.bare(loc["expansionLoc"])
+        return self.bare(loc)
+
+    def locate(self, node):
+        if "loc" in node:
+            node["_at"] = self.place(node["loc"]) if node["loc"] else ("", None, 0)
+        if "range" in node:
+            begin, end = node["range"].get("begin", {}), node["range"].get("end", {})
+            node["_from"] = self.place(begin) if begin else ("", None, 0)
+            node["_to"] = self.place(end) if end else ("", None, 0)
+        for child in node.get("inner", ()):
+            if child:
+                self.locate(child)
+
+    def tokens(self, node):
+        name, begin, _ = node["_from"]
+        _, end, length = node["_to"]
+        if name not in self.texts:
+            self.texts[name] = Path(name).read_bytes()
+        text = self.texts[name][begin:end + length].decode()
+        text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+        return " ".join(TOKENS.findall(re.sub(r"//[^\n]*", " ", text)))
+
+    def hash(self, node):
+        return hashlib.sha256(self.tokens(node).encode()).hexdigest()[:8]
+
+    def mark(self, name):
+        """open, plain or nothing. The JSON has no text of an annotation; the header has it."""
+        for a in self.records[name].get("inner", ()):
+            if a.get("kind") == "AnnotateAttr":
+                if m := re.search(r"abi_(open|plain)|B_ABI_(OPEN|PLAIN)", self.tokens(a)):
+                    return (m[1] or m[2]).lower()
+        return ""
+
+    def declarations(self, node, scope):
+        for d in node.get("inner", ()):
+            kind = d.get("kind")
+            if kind == "LinkageSpecDecl":
+                self.declarations(d, scope)
+            elif kind == "NamespaceDecl":
+                self.declarations(d, f"{scope}{d.get('name', '(anonymous)')}::")
+            elif d.get("_at", ("",))[0] in self.files and not d.get("isImplicit"):
+                self.declaration(d, kind, scope)
+
+    def declaration(self, d, kind, scope):
+        name = scope + d.get("name", "")
+        in_private = scope.startswith("BPrivate::") and not scope.startswith("BPrivate::v1::")
+        if kind == "CXXRecordDecl":
+            if d.get("completeDefinition") and "name" in d:
+                if in_private:
+                    self.defined_in_private.append(name)
+                self.records[name] = d
+                self.declarations(d, name + "::")
+        elif kind in ("ClassTemplateDecl", "FunctionTemplateDecl", "ClassTemplateSpecializationDecl"):
+            self.lines.add(f"inline {name}<> {self.hash(d)}")
+        elif kind in FUNCTIONS:
+            if in_private:
+                self.defined_in_private.append(name)
+            if d.get("explicitlyDeleted"):
+                return
+            has_body = "explicitlyDefaulted" in d or any(
+                c.get("kind") in ("CompoundStmt", "CXXTryStmt") for c in d.get("inner", ()))
+            mangled = d.get("mangledName")
+            if mangled is None:
+                raise Stop(f"a function without a mangled name: {name}")
+            if has_body or mangled not in self.functions:
+                self.functions[mangled] = (d["type"]["qualType"], self.hash(d) if has_body else None)
+        elif kind == "EnumDecl":
+            if in_private:
+                self.defined_in_private.append(name)
+            named = "name" in d
+            outer = name + "::" if d.get("scopedEnumTag") else scope
+            self.enums += [(name if named else "-", outer + c["name"]) for c in d.get("inner", ())
+                           if c.get("kind") == "EnumConstantDecl"]
+        elif kind in ("TypedefDecl", "TypeAliasDecl"):
+            self.lines.add(f"typedef {name} {d['type']['qualType']}")
+        elif kind == "VarDecl":
+            if "init" in d:
+                self.lines.add(f"const {name} {self.tokens(d)}")
+            else:
+                self.lines.add(f"var {name} {d['type']['qualType']}")
+        elif kind not in ("FieldDecl", "AccessSpecDecl", "FriendDecl", "EmptyDecl", "UsingDecl",
+                          "StaticAssertDecl", "VisibilityAttr", "AnnotateAttr", "UsingShadowDecl",
+                          "FinalAttr", "AlignedAttr", "FullComment", "ConstructorUsingShadowDecl",
+                          "OverrideAttr"):
+            raise Stop(f"a declaration of a new kind, {kind}: {name}")
+
+
+def fields_of(record):
+    return [f for f in record.get("inner", ()) if f.get("kind") == "FieldDecl"]
+
+
+def macros(kit, everything):
+    """Object-like and function-like macros of the kit's headers that are there at the end."""
+    out = kit.compile(everything, "-E", "-dD")
+    files = {str(h) for h in kit.headers}
+    where, found = "", {}
+    for line in out.splitlines():
+        if m := re.match(r'# \d+ "([^"]*)"', line):
+            where = str(Path(m[1]).resolve()) if m[1].startswith("/") else m[1]
+        elif m := re.match(r"#define (\w+)(\([^)]*\))?\s*(.*)", line):
+            if where in files and (m[2] or m[3]):
+                found[m[1]] = (m[2] or "") + " " + " ".join(TOKENS.findall(m[3]))
+        elif m := re.match(r"#undef (\w+)", line):
+            found.pop(m[1], None)
+    return [f"const {name}{text}" for name, text in found.items()]
+
+
+def layouts(kit, everything, names, *flags):
+    """{class: [text]} of Clang's record layouts."""
+    out = kit.compile(everything + "".join(f"static_assert(sizeof({n}) != 0);\n" for n in names),
+                      "-fsyntax-only", "-Xclang", "-fdump-record-layouts-complete", *flags)
+    found = {}
+    for block in out.split("*** Dumping AST Record Layout\n")[1:]:
+        lines = block.split("\n\n")[0].splitlines()
+        m = re.match(r"\s*0 \| (?:class|struct|union) (.*?)(?: \(empty\))?$", lines[0])
+        if m and m[1] in names:
+            found[m[1]] = lines
+    if missing := set(names) - set(found):
+        raise Stop(f"no layout for {sorted(missing)}")
+    return found
+
+
+def vtables(kit):
+    """{class: [(part, slot, function)]} from the sources, where the tables are made."""
+    def one(source):
+        return run([kit.cxx, *kit.flags, *kit.private, "-w", "-S", "-emit-llvm", "-o", os.devnull,
+                    "-Xclang", "-fdump-vtable-layouts", source]).stdout
+
+    found = {}
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        outs = list(pool.map(one, kit.sources))
+    for out in outs:
+        for block in re.split(r"(?=^Vtable for ')", out, flags=re.M)[1:]:
+            name = re.match(r"Vtable for '([^']+)' \((\d+) entries\)\.", block)
+            slots, part, first, entries = [], 0, None, 0
+            for line in block.splitlines()[1:]:
+                m = re.match(r"\s*(\d+) \| (.*)", line)
+                if not m:
+                    if entries >= int(name[2]):
+                        break
+                    continue
+                entries += 1
+                at, text = int(m[1]), m[2]
+                if t := re.fullmatch(r"offset_to_top \((-?\d+)\)", text):
+                    part, first = -int(t[1]), at + 2
+                elif not text.endswith(" RTTI"):
+                    # Whose function it is does not matter: a class may override one more.
+                    text = re.sub(r"[\w:]+::~\w+\(\)", "~()", text)
+                    text = re.sub(r"(?:\w+::)+(?=(?:operator\b.*|\w+)\()", "", text)
+                    slots.append((part, at - first, text))
+            found[name[1]] = slots
+    return found
+
+
+def dump(kit, notes=None, unsorted=False):
+    """The lines of the ABI, sorted. `notes`: what the rules want to know."""
+    everything = "".join(f'#include "{h}"\n' for h in (kit.headers if unsorted else sorted(kit.headers)))
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        tree = pool.submit(kit.compile, everything, "-fsyntax-only", "-Xclang", "-ast-dump=json")
+        tables = pool.submit(vtables, kit)
+        h = Headers(kit, json.loads(tree.result()))
+        tables = tables.result()
+    names = list(h.records) if unsorted else sorted(h.records)
+    layout = layouts(kit, everything, names)
+
+    # What the compiler has to calculate.
+    ask, wanted = [], {}
+
+    def value(key, expression):
+        wanted[f"kv_{len(ask)}"] = key
+        ask.append(f'extern "C" const long long kv_{len(ask)} = (long long)({expression});\n')
+
+    for name in names:
+        value(("size", name), f"sizeof({name})")
+        value(("align", name), f"alignof({name})")
+        value(("copies", name), f"__is_constructible({name}, const {name}&)")
+        for f in fields_of(h.records[name]):
+            if f.get("isBitfield") or "name" not in f:
+                raise Stop(f"{name}: a field without a name or an address")
+            value(("offset", name, f["name"]), f"__builtin_offsetof({name}, {f['name']})")
+            value(("field", name, f["name"]), f"sizeof((({name}*)nullptr)->{f['name']})")
+    for enum, constant in h.enums:
+        value(("enum", enum, constant), constant)
+        value(("enum_size", enum, constant), f"sizeof({constant})")
+        value(("signed", enum, constant), f"(__underlying_type(__typeof__({constant})))-1 < 0")
+    ir = kit.compile(everything + "".join(ask), "-w", "-S", "-emit-llvm", "-o", "-",
+                     "-fno-access-control")
+    known = {wanted[m[1]]: int(m[2]) for m in re.finditer(r"^@(kv_\d+) = .*constant i64 (-?\d+)", ir,
+                                                          flags=re.M)}
+    if len(known) != len(wanted):
+        raise Stop(f"not constant: {sorted(set(wanted.values()) - set(known))[:5]}")
+
+    lines = h.lines
+    for line in macros(kit, everything):
+        lines.add(line)
+    for name in names:
+        r = h.records[name]
+        lines.add(" ".join(filter(None, [f"class {name} size={known['size', name]}",
+                                         f"align={known['align', name]}", h.mark(name)])))
+        for line in layout[name][1:]:
+            if m := re.match(r"\s*(\d+) \| {3}(?:class|struct) (\S.*?) \((?:primary |virtual )?base\)",
+                             line):
+                lines.add(f"base {name} {m[1]} {m[2]}")
+        for f in fields_of(r):
+            n = f["name"]
+            lines.add(f"field {name} {known['offset', name, n]} {known['field', name, n]} {n} "
+                      f"{f['type']['qualType']}")
+        if r.get("definitionData", {}).get("isPolymorphic"):
+            if name not in tables:
+                raise Stop(f"no source of {kit.lib} makes the table of {name}: has it a virtual "
+                           "function that is not inline?")
+            for part, slot, text in tables[name]:
+                lines.add(f"vtable {name} {part} {slot} {text}")
+    for enum, constant in h.enums:
+        size = known["enum_size", enum, constant] * 8
+        sign = "i" if known["signed", enum, constant] else "u"
+        lines.add(f"enum {enum} {sign}{size} {constant} {known['enum', enum, constant]}")
+    readable = demangle(kit, sorted(h.functions))
+    for mangled, (kind, body) in h.functions.items():
+        lines.add(f"func {mangled} {kind}" if body is None else f"inline {readable[mangled]} {body}")
+    if notes is not None:
+        notes.update(headers=h, known=known, names=names, layout=layout, everything=everything)
+
+    if unsorted:
+        return list(lines)  # the flaw of kit-abi.same's control
+
+    def order(line):  # by class, then by place
+        kind, rest = line.split(" ", 1)
+        f = rest.split(" ")
+        rank = ("class", "base", "field", "vtable")
+        if kind in rank:
+            return (0, f[0], rank.index(kind), tuple(int(x) for x in f[1:3] if x.isdigit()), line)
+        return (1, kind, 0, (), line)
+
+    return sorted(lines, key=order)
+
+
+# ---- The rules for a class (§4.2) -----------------------------------------------------------------
+
+def check_rules(kit, notes):
+    h, known, errors = notes["headers"], notes["known"], []
+    allowed = {}
+    reasons = kit.abi / "fields"
+    if reasons.exists():
+        for line in reasons.read_text().splitlines():
+            if line.strip() and not line.startswith("#"):
+                name, count, reason = line.split(None, 2)
+                allowed[name] = int(count)
+    for name in notes["names"]:
+        r = h.records[name]
+        fields = fields_of(r)
+        plain = h.mark(name) == "plain"
+        if not plain and len(fields) != allowed.get(name, len(fields) if len(fields) < 2 else 1):
+            errors.append(f"rule 2: {name} has {len(fields)} fields: one pointer, B_ABI_PLAIN, or a "
+                          "line in abi/fields")
+        for line in notes["layout"][name]:
+            if "std::" in line:
+                errors.append(f"rule 3: {name} has a type of the standard library in it: "
+                              f"{line.split('|')[1].strip()}")
+                break
+        copy = r.get("definitionData", {}).get("copyCtor", {})
+        if not plain and known["copies", name] and not copy.get("userDeclared"):
+            errors.append(f"rule 6: {name} is copied by a function that the compiler writes")
+    for unused in set(allowed) - set(notes["names"]):
+        errors.append(f"abi/fields names {unused}, which is not there")
+    for name in h.defined_in_private:
+        errors.append(f"§4.6: {name} is defined in a public header")
+    debug = layouts(kit, notes["everything"], notes["names"], "-DDEBUG", "-UNDEBUG", "-DKAOS_BE_DEBUG")
+    release = layouts(kit, notes["everything"], notes["names"], "-DNDEBUG", "-UDEBUG")
+    errors += [f"rule 7: {n} depends on DEBUG or NDEBUG" for n in notes["names"]
+               if debug[n] != notes["layout"][n] or release[n] != notes["layout"][n]]
+    return errors
+
+
+# ---- The comparison (§4.4) ------------------------------------------------------------------------
+
+def key_of(line):
+    kind, rest = line.split(" ", 1)
+    f = rest.split(" ")
+    if kind == "class" or kind in ("typedef", "const", "var", "func"):
+        return (kind, f[0])
+    if kind == "base":
+        return (kind, f[0], f[2])
+    if kind == "field":
+        return (kind, f[0], f[3])
+    if kind == "vtable":
+        return (kind, f[0], f[1], f[2])
+    if kind == "enum":
+        return (kind, f[0], f[2])
+    if kind == "inline":
+        return (kind, rest.rsplit(" ", 1)[0])
+    if kind == "symbol":
+        return (kind, f[0])
+    raise Stop(f"a line of no kind: {line}")
+
+
+def compare(old, new):
+    """[(verdict, lines, why)]; verdict: break, inline. What is good is not in it."""
+    a, b = {key_of(x): x for x in old}, {key_of(x): x for x in new}
+    marks = {k[1]: v.split()[4:] for k, v in b.items() if k[0] == "class"}
+    longest = {}
+    for k in a:
+        if k[0] == "vtable":
+            longest[k[1:3]] = max(longest.get(k[1:3], -1), int(k[3]))
+    found = []
+    for k, line in a.items():
+        now = b.get(k)
+        if now == line:
+            continue
+        if now is None:
+            found.append(("break", [line], "it is gone"))
+        elif k[0] == "inline":
+            found.append(("inline", [line, now], "programs keep the old body"))
+        elif k[0] == "class" and now == line.removesuffix(" open"):
+            continue  # nobody can have relied on it
+        else:
+            found.append(("break", [line, now], "it was another"))
+    for k, line in b.items():
+        if k in a:
+            continue
+        if k[0] in ("base", "field") and ("class", k[1]) in a:
+            found.append(("break", [line], "a class of old has it anew"))
+        if k[0] == "vtable" and ("class", k[1]) in a:
+            at_end = int(k[3]) > longest.get(k[1:3], -1)
+            if not (at_end and longest.get(k[1:3], -1) >= 0 and marks.get(k[1]) == ["open"]):
+                found.append(("break", [line], "a new slot in a class that others derive from"))
+    return found
+
+
+def read_changes(text):
+    entries = []
+    for line in text.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        m = re.fullmatch(r"(break|inline)\s+(.*?)\s+(\d{4}-\d\d-\d\d)\s+(\S.*)", line)
+        if not m:
+            raise Stop(f"abi/changes: not a line of it: {line}")
+        entries.append((m[1], ("inline " if m[1] == "inline" else "") + m[2], line))
+    return entries
+
+
+def judge(differences, entries, released):
+    errors, used = [], set()
+    for verdict, lines, why in differences:
+        fits = [e for e in entries if e[0] == verdict and
+                any(x == e[1] or x.startswith(e[1] + " ") for x in lines)]
+        used |= {e[2] for e in fits}
+        if not fits or (released and verdict == "break"):
+            errors.append(f"{'breaks' if verdict == 'break' else 'needs a word'}: "
+                          f"{'  ->  '.join(lines)}: {why}")
+    errors += [f"abi/changes: nothing changed so: {e[2]}" for e in entries if e[2] not in used]
+    return errors
+
+
+def symbols_as_lines(sections):
+    return [f"symbol {s}" for section, symbols in sections if section != "private" for s in symbols]
+
+
+def git(*args):
+    r = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def baseline(kit):
+    """(what, dump, exports, changes that were there then), or None: nothing to compare with."""
+    releases = sorted((kit.abi / "released").glob("*"), key=lambda p: [int(x) for x in p.name.split(".")])
+    if releases:
+        last = releases[-1]
+        return (f"release {last.name}", (last / kit.dump.name).read_text(),
+                read_exports(last / kit.exports.name), "", True)
+    commits = git("log", "--format=%H", "-n", "2", "--", str(kit.dump), str(kit.exports), str(kit.changes))
+    if not commits:
+        return None
+    commits = commits.split()
+    dirty = git("status", "--porcelain", "--", str(kit.abi)) != ""
+    if not dirty and len(commits) < 2:
+        return None
+    commit = commits[0] if dirty else commits[1]  # what the last commit changed is looked at again
+
+    def then(path):
+        return git("show", f"{commit}:{path.relative_to(ROOT)}") or ""
+
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
+        listed = Path(d) / "list"
+        listed.write_text(then(kit.exports))
+        return commit[:12], then(kit.dump), read_exports(listed), then(kit.changes), False
+
+
+def dump_text(kit, lines):
+    return (f"# SPDX-License-Identifier: BSD-2-Clause\n# Copyright (c) 2026, The KaOS Authors\n#\n"
+            f"# The ABI of {kit.lib}.so.1 (LLD-11.1 §3.2). Written by `tools/kit-abi dump --update`.\n"
+            + "\n".join(lines) + "\n")
+
+
+def without_comments(text):
+    return [x for x in text.splitlines() if x and not x.startswith("#")]
+
+
+def check(kit, control):
+    notes = {}
+    lines = dump(kit, notes)
+    if control:  # a virtual function in the middle of a table
+        name = next(x.split()[1] for x in lines if re.match(r"vtable \S+ 0 [4-9] ", x))
+        moved = []
+        for x in lines:
+            f = x.split(" ", 4)
+            if f[:3] == ["vtable", name, "0"] and int(f[3]) >= 3:
+                x = " ".join([*f[:3], str(int(f[3]) + 1), f[4]])
+            moved.append(x)
+        return judge(compare(lines, [*moved, f"vtable {name} 0 3 void New()"]), [], False)
+    errors = check_exports(kit, False) + check_twice() + check_rules(kit, notes)
+    kept = without_comments(kit.dump.read_text()) if kit.dump.exists() else []
+    if kept != lines:
+        for x in sorted(set(kept) - set(lines))[:10]:
+            errors.append(f"in {kit.dump.name} and not so: {x}")
+        for x in sorted(set(lines) - set(kept))[:10]:
+            errors.append(f"not in {kit.dump.name}: {x}")
+        errors.append(f"{kit.dump.name} is old: tools/kit-abi dump {kit.lib} --update")
+    before = baseline(kit)
+    entries = kit.changes.read_text() if kit.changes.exists() else ""
+    if before is None:
+        read_changes(entries)
+        print(f"kit-abi: {kit.lib}: nothing before it to compare with")
+        return errors
+    what, old_dump, old_exports, old_changes, released = before
+    old_entries = set(old_changes.splitlines())
+    fresh = "\n".join(x for x in entries.splitlines() if x not in old_entries)
+    differences = compare(without_comments(old_dump) + symbols_as_lines(old_exports),
+                          lines + symbols_as_lines(read_exports(kit.exports)))
+    print(f"kit-abi: {kit.lib}: {len(lines)} lines, compared with {what}")
+    return errors + judge(differences, read_changes(fresh), released)
+
+
+def release(kit, version):
+    if not re.fullmatch(r"KAOS_\d+\.\d+", version):
+        raise Stop(f"not a version: {version}")
+    major, minor = version.removeprefix("KAOS_").split(".")
+    to = kit.abi / "released" / f"{major}.{minor}"
+    sections = read_exports(kit.exports)
+    if to.exists() or not sections or [s for s, _ in sections if s != "private"][-1] != version:
+        raise Stop(f"{version} is not the open version of {kit.lib}")
+    to.mkdir(parents=True)
+    for path in (kit.dump, kit.exports):
+        (to / path.name).write_bytes(path.read_bytes())
+    at = max(i for i, (s, _) in enumerate(sections) if s != "private") + 1
+    sections.insert(at, (f"KAOS_{major}.{int(minor) + 1}", {}))
+    write_exports(kit, sections)
+    if kit.changes.exists():
+        kit.changes.write_text("".join(x + "\n" for x in kit.changes.read_text().splitlines()
+                                       if x.startswith("#")))
+
+
+# ---- Headers (§4.6) -------------------------------------------------------------------------------
+
+def check_headers(kit, control):
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
+        headers = kit.headers + kit.alone
+        if control:
+            bad = Path(d) / "Lonely.h"
+            bad.write_text("#ifndef LONELY_H\n#define LONELY_H\nstruct Lonely { int32 a; };\n#endif\n")
+            headers = [bad]
+        jobs = []
+        for h in headers:
+            source = Path(d) / f"{h.stem}.cpp"
+            source.write_text(f'#include "{h}"\n#include "{h}"\n')
+            strict = ["-std=c++23", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"]
+            for flags in ([], ["-fno-exceptions"], ["-DKAOS_NAMESPACED"]):
+                jobs.append((h, [kit.cxx, *kit.flags, *flags, *strict, source]))
+            if kit.host_cxx:
+                jobs.append((h, [kit.host_cxx, *kit.host, *strict, source]))
+
+        def one(job):
+            r = subprocess.run([str(x) for x in job[1]], capture_output=True, text=True)
+            return None if r.returncode == 0 else f"{job[0].name} does not stand alone: {r.stderr[:600]}"
+
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+            errors = [e for e in pool.map(one, jobs) if e]
+    print(f"kit-abi: {len(headers)} headers, {len(jobs)} translations")
+    return errors
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("command", choices=["exports", "dump", "check", "headers", "script", "release"])
+    p.add_argument("kit")
+    p.add_argument("version", nargs="?")
+    p.add_argument("--update", action="store_true")
+    p.add_argument("--control", action="store_true")
+    p.add_argument("-o", "--output")
+    a = p.parse_args()
+    errors = []
+    try:
+        if a.command == "script":
+            text = version_script(Path(a.kit))
+            Path(a.output).write_text(text) if a.output else print(text, end="")
+            return 0
+        kit = Kit(a.kit)
+        if a.command == "exports":
+            errors = check_exports(kit, a.update) + check_twice()
+        elif a.command == "dump":
+            text = dump_text(kit, dump(kit))
+            if a.update:
+                kit.dump.parent.mkdir(parents=True, exist_ok=True)
+                kit.dump.write_text(text)
+            elif a.output:
+                Path(a.output).write_text(text)
+            else:
+                print(text, end="")
+        elif a.command == "check":
+            errors = check(kit, a.control)
+        elif a.command == "headers":
+            errors = check_headers(kit, a.control)
+        else:
+            release(kit, a.version or "")
+    except Stop as stop:
+        errors = [str(stop)]
+    for e in errors:
+        print(f"FAIL {e}")
+    if errors:
+        print(f"kit-abi: {len(errors)} error(s)")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.setrecursionlimit(20000)
+    sys.exit(main())

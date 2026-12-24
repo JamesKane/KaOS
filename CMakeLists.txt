@@ -185,7 +185,7 @@ if("sysroot" IN_LIST KAOS_SUBBUILDS)
   if("llvm-kaos" IN_LIST KAOS_SUBBUILDS)
     set(llvm_dep llvm-kaos)
   endif()
-  set(kaos_args -DKAOS_TOOLCHAIN=${KAOS_TOOLCHAIN} -DKAOS_SYSROOT=${KAOS_SYSROOT}
+  set(kaos_args -DKAOS_LLVM_ROOT=${KAOS_LLVM_ROOT} -DKAOS_TOOLCHAIN=${KAOS_TOOLCHAIN} -DKAOS_SYSROOT=${KAOS_SYSROOT}
     -DKAOS_LLVM_SRC=${KAOS_LLVM_SRC} -DKERNEL_CXX_HEADERS=${KERNEL_CXX_HEADERS})
   kaos_subbuild(sysroot TOOLCHAIN toolchain-rv64-kaos.cmake DEPENDS kernel-cxx-headers ${llvm_dep} ARGS ${kaos_args})
   if("system" IN_LIST KAOS_SUBBUILDS)

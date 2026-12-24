@@ -1,0 +1,789 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What libbe.so.1 exports (LLD-11.1 §3.1). Written by `tools/kit-abi exports --update`.
+
+[KAOS_1.0]
+_Z18instantiate_objectP8BMessage                              instantiate_object(BMessage*)
+_Z18instantiate_objectP8BMessagePi                            instantiate_object(BMessage*, int*)
+_Z22validate_instantiationPK8BMessagePKc                      validate_instantiation(BMessage const*, char const*)
+_Z23find_instantiation_funcP8BMessage                         find_instantiation_func(BMessage*)
+_Z23find_instantiation_funcPKc                                find_instantiation_func(char const*)
+_ZN10BMessenger5SetToEPK8BHandlerPK7BLooper                   BMessenger::SetTo(BHandler const*, BLooper const*)
+_ZN10BMessengerC1EOS_                                         BMessenger::BMessenger(BMessenger&&)
+_ZN10BMessengerC1EPK8BHandlerPK7BLooperPi                     BMessenger::BMessenger(BHandler const*, BLooper const*, int*)
+_ZN10BMessengerC1ERKS_                                        BMessenger::BMessenger(BMessenger const&)
+_ZN10BMessengerC2EOS_                                         BMessenger::BMessenger(BMessenger&&)
+_ZN10BMessengerC2EPK8BHandlerPK7BLooperPi                     BMessenger::BMessenger(BHandler const*, BLooper const*, int*)
+_ZN10BMessengerC2ERKS_                                        BMessenger::BMessenger(BMessenger const&)
+_ZN10BMessengerD1Ev                                           BMessenger::~BMessenger()
+_ZN10BMessengerD2Ev                                           BMessenger::~BMessenger()
+_ZN10BMessengeraSEOS_                                         BMessenger::operator=(BMessenger&&)
+_ZN10BMessengeraSERKS_                                        BMessenger::operator=(BMessenger const&)
+_ZN11BArchivable11InstantiateEP8BMessage                      BArchivable::Instantiate(BMessage*)
+_ZN11BArchivable7PerformEjPv                                  BArchivable::Perform(unsigned int, void*)
+_ZN11BArchivableC1EP8BMessage                                 BArchivable::BArchivable(BMessage*)
+_ZN11BArchivableC1ERKS_                                       BArchivable::BArchivable(BArchivable const&)
+_ZN11BArchivableC1Ev                                          BArchivable::BArchivable()
+_ZN11BArchivableC2EP8BMessage                                 BArchivable::BArchivable(BMessage*)
+_ZN11BArchivableC2ERKS_                                       BArchivable::BArchivable(BArchivable const&)
+_ZN11BArchivableC2Ev                                          BArchivable::BArchivable()
+_ZN11BArchivableD0Ev                                          BArchivable::~BArchivable()
+_ZN11BArchivableD1Ev                                          BArchivable::~BArchivable()
+_ZN11BArchivableD2Ev                                          BArchivable::~BArchivable()
+_ZN11BArchivableaSERKS_                                       BArchivable::operator=(BArchivable const&)
+_ZN11BPositionIO13ReadAtExactlyElPvmPm                        BPositionIO::ReadAtExactly(long, void*, unsigned long, unsigned long*)
+_ZN11BPositionIO14WriteAtExactlyElPKvmPm                      BPositionIO::WriteAtExactly(long, void const*, unsigned long, unsigned long*)
+_ZN11BPositionIO4ReadEPvm                                     BPositionIO::Read(void*, unsigned long)
+_ZN11BPositionIO5WriteEPKvm                                   BPositionIO::Write(void const*, unsigned long)
+_ZN11BPositionIO7SetSizeEl                                    BPositionIO::SetSize(long)
+_ZN11BPositionIOC2Ev                                          BPositionIO::BPositionIO()
+_ZN11BPositionIOD0Ev                                          BPositionIO::~BPositionIO()
+_ZN11BPositionIOD1Ev                                          BPositionIO::~BPositionIO()
+_ZN11BPositionIOD2Ev                                          BPositionIO::~BPositionIO()
+_ZN12BApplication10ReadyToRunEv                               BApplication::ReadyToRun()
+_ZN12BApplication11InstantiateEP8BMessage                     BApplication::Instantiate(BMessage*)
+_ZN12BApplication12AppActivatedEb                             BApplication::AppActivated(bool)
+_ZN12BApplication12ArgvReceivedEiPPc                          BApplication::ArgvReceived(int, char**)
+_ZN12BApplication12RefsReceivedEP8BMessage                    BApplication::RefsReceived(BMessage*)
+_ZN12BApplication12SetPulseRateEl                             BApplication::SetPulseRate(long)
+_ZN12BApplication13QuitRequestedEv                            BApplication::QuitRequested()
+_ZN12BApplication14AboutRequestedEv                           BApplication::AboutRequested()
+_ZN12BApplication14RegisterLooperEP7BLooper                   BApplication::RegisterLooper(BLooper*)
+_ZN12BApplication15DispatchMessageEP8BMessageP8BHandler       BApplication::DispatchMessage(BMessage*, BHandler*)
+_ZN12BApplication15MessageReceivedEP8BMessage                 BApplication::MessageReceived(BMessage*)
+_ZN12BApplication16ResolveSpecifierEP8BMessageiS1_iPKc        BApplication::ResolveSpecifier(BMessage*, int, BMessage*, int, char const*)
+_ZN12BApplication16UnregisterLooperEP7BLooper                 BApplication::UnregisterLooper(BLooper*)
+_ZN12BApplication18GetSupportedSuitesEP8BMessage              BApplication::GetSupportedSuites(BMessage*)
+_ZN12BApplication3RunEv                                       BApplication::Run()
+_ZN12BApplication4QuitEv                                      BApplication::Quit()
+_ZN12BApplication5PulseEv                                     BApplication::Pulse()
+_ZN12BApplication7PerformEjPv                                 BApplication::Perform(unsigned int, void*)
+_ZN12BApplicationC1EP8BMessage                                BApplication::BApplication(BMessage*)
+_ZN12BApplicationC1EPKc                                       BApplication::BApplication(char const*)
+_ZN12BApplicationC1EPKcPi                                     BApplication::BApplication(char const*, int*)
+_ZN12BApplicationC2EP8BMessage                                BApplication::BApplication(BMessage*)
+_ZN12BApplicationC2EPKc                                       BApplication::BApplication(char const*)
+_ZN12BApplicationC2EPKcPi                                     BApplication::BApplication(char const*, int*)
+_ZN12BApplicationD0Ev                                         BApplication::~BApplication()
+_ZN12BApplicationD1Ev                                         BApplication::~BApplication()
+_ZN12BApplicationD2Ev                                         BApplication::~BApplication()
+_ZN12BFlattenableD0Ev                                         BFlattenable::~BFlattenable()
+_ZN12BFlattenableD1Ev                                         BFlattenable::~BFlattenable()
+_ZN12BFlattenableD2Ev                                         BFlattenable::~BFlattenable()
+_ZN13BMessageQueue10AddMessageEP8BMessage                     BMessageQueue::AddMessage(BMessage*)
+_ZN13BMessageQueue11NextMessageEv                             BMessageQueue::NextMessage()
+_ZN13BMessageQueue13RemoveMessageEP8BMessage                  BMessageQueue::RemoveMessage(BMessage*)
+_ZN13BMessageQueue4LockEv                                     BMessageQueue::Lock()
+_ZN13BMessageQueue6UnlockEv                                   BMessageQueue::Unlock()
+_ZN13BMessageQueueC1EPN8BPrivate5QueueE                       BMessageQueue::BMessageQueue(BPrivate::Queue*)
+_ZN13BMessageQueueC1Ev                                        BMessageQueue::BMessageQueue()
+_ZN13BMessageQueueC2EPN8BPrivate5QueueE                       BMessageQueue::BMessageQueue(BPrivate::Queue*)
+_ZN13BMessageQueueC2Ev                                        BMessageQueue::BMessageQueue()
+_ZN13BMessageQueueD0Ev                                        BMessageQueue::~BMessageQueue()
+_ZN13BMessageQueueD1Ev                                        BMessageQueue::~BMessageQueue()
+_ZN13BMessageQueueD2Ev                                        BMessageQueue::~BMessageQueue()
+_ZN13BPropertyInfo11FindCommandEjiPK13property_info           BPropertyInfo::FindCommand(unsigned int, int, property_info const*)
+_ZN13BPropertyInfo13FindSpecifierEjPK13property_info          BPropertyInfo::FindSpecifier(unsigned int, property_info const*)
+_ZN13BPropertyInfo9UnflattenEjPKvl                            BPropertyInfo::Unflatten(unsigned int, void const*, long)
+_ZN13BPropertyInfoC1EPK13property_infoPK10value_infob         BPropertyInfo::BPropertyInfo(property_info const*, value_info const*, bool)
+_ZN13BPropertyInfoC2EPK13property_infoPK10value_infob         BPropertyInfo::BPropertyInfo(property_info const*, value_info const*, bool)
+_ZN13BPropertyInfoD0Ev                                        BPropertyInfo::~BPropertyInfo()
+_ZN13BPropertyInfoD1Ev                                        BPropertyInfo::~BPropertyInfo()
+_ZN13BPropertyInfoD2Ev                                        BPropertyInfo::~BPropertyInfo()
+_ZN14BMessageFilter6FilterEP8BMessagePP8BHandler              BMessageFilter::Filter(BMessage*, BHandler**)
+_ZN14BMessageFilterC1E16message_delivery14message_sourcePF13filter_resultP8BMessagePP8BHandlerPS_E  BMessageFilter::BMessageFilter(message_delivery, message_source, filter_result (*)(BMessage*, BHandler**, BMessageFilter*))
+_ZN14BMessageFilterC1E16message_delivery14message_sourcejPF13filter_resultP8BMessagePP8BHandlerPS_E  BMessageFilter::BMessageFilter(message_delivery, message_source, unsigned int, filter_result (*)(BMessage*, BHandler**, BMessageFilter*))
+_ZN14BMessageFilterC1ERKS_                                    BMessageFilter::BMessageFilter(BMessageFilter const&)
+_ZN14BMessageFilterC1EjPF13filter_resultP8BMessagePP8BHandlerPS_E  BMessageFilter::BMessageFilter(unsigned int, filter_result (*)(BMessage*, BHandler**, BMessageFilter*))
+_ZN14BMessageFilterC2E16message_delivery14message_sourcePF13filter_resultP8BMessagePP8BHandlerPS_E  BMessageFilter::BMessageFilter(message_delivery, message_source, filter_result (*)(BMessage*, BHandler**, BMessageFilter*))
+_ZN14BMessageFilterC2E16message_delivery14message_sourcejPF13filter_resultP8BMessagePP8BHandlerPS_E  BMessageFilter::BMessageFilter(message_delivery, message_source, unsigned int, filter_result (*)(BMessage*, BHandler**, BMessageFilter*))
+_ZN14BMessageFilterC2ERKS_                                    BMessageFilter::BMessageFilter(BMessageFilter const&)
+_ZN14BMessageFilterC2EjPF13filter_resultP8BMessagePP8BHandlerPS_E  BMessageFilter::BMessageFilter(unsigned int, filter_result (*)(BMessage*, BHandler**, BMessageFilter*))
+_ZN14BMessageFilterD0Ev                                       BMessageFilter::~BMessageFilter()
+_ZN14BMessageFilterD1Ev                                       BMessageFilter::~BMessageFilter()
+_ZN14BMessageFilterD2Ev                                       BMessageFilter::~BMessageFilter()
+_ZN14BMessageFilteraSERKS_                                    BMessageFilter::operator=(BMessageFilter const&)
+_ZN14BMessageRunner11SetIntervalEl                            BMessageRunner::SetInterval(long)
+_ZN14BMessageRunner12StartSendingERK10BMessengerPK8BMessageli  BMessageRunner::StartSending(BMessenger const&, BMessage const*, long, int)
+_ZN14BMessageRunner12StartSendingERK10BMessengerPK8BMessageliS2_  BMessageRunner::StartSending(BMessenger const&, BMessage const*, long, int, BMessenger const&)
+_ZN14BMessageRunner5StartERK10BMessengerPK8BMessageliS2_      BMessageRunner::Start(BMessenger const&, BMessage const*, long, int, BMessenger const&)
+_ZN14BMessageRunner8SetCountEi                                BMessageRunner::SetCount(int)
+_ZN14BMessageRunnerC1ERK10BMessengerPK8BMessageli             BMessageRunner::BMessageRunner(BMessenger const&, BMessage const*, long, int)
+_ZN14BMessageRunnerC1ERK10BMessengerPK8BMessageliS2_          BMessageRunner::BMessageRunner(BMessenger const&, BMessage const*, long, int, BMessenger const&)
+_ZN14BMessageRunnerC1ERK10BMessengerRK8BMessageli             BMessageRunner::BMessageRunner(BMessenger const&, BMessage const&, long, int)
+_ZN14BMessageRunnerC1ERK10BMessengerRK8BMessageliS2_          BMessageRunner::BMessageRunner(BMessenger const&, BMessage const&, long, int, BMessenger const&)
+_ZN14BMessageRunnerC2ERK10BMessengerPK8BMessageli             BMessageRunner::BMessageRunner(BMessenger const&, BMessage const*, long, int)
+_ZN14BMessageRunnerC2ERK10BMessengerPK8BMessageliS2_          BMessageRunner::BMessageRunner(BMessenger const&, BMessage const*, long, int, BMessenger const&)
+_ZN14BMessageRunnerC2ERK10BMessengerRK8BMessageli             BMessageRunner::BMessageRunner(BMessenger const&, BMessage const&, long, int)
+_ZN14BMessageRunnerC2ERK10BMessengerRK8BMessageliS2_          BMessageRunner::BMessageRunner(BMessenger const&, BMessage const&, long, int, BMessenger const&)
+_ZN14BMessageRunnerD0Ev                                       BMessageRunner::~BMessageRunner()
+_ZN14BMessageRunnerD1Ev                                       BMessageRunner::~BMessageRunner()
+_ZN14BMessageRunnerD2Ev                                       BMessageRunner::~BMessageRunner()
+_ZN5BList10RemoveItemEPv                                      BList::RemoveItem(void*)
+_ZN5BList10RemoveItemEi                                       BList::RemoveItem(int)
+_ZN5BList11RemoveItemsEii                                     BList::RemoveItems(int, int)
+_ZN5BList11ReplaceItemEiPv                                    BList::ReplaceItem(int, void*)
+_ZN5BList4RoomEi                                              BList::Room(int)
+_ZN5BList7AddItemEPv                                          BList::AddItem(void*)
+_ZN5BList7AddItemEPvi                                         BList::AddItem(void*, int)
+_ZN5BList7AddListEPKS_                                        BList::AddList(BList const*)
+_ZN5BList7AddListEPKS_i                                       BList::AddList(BList const*, int)
+_ZN5BList8MoveItemEii                                         BList::MoveItem(int, int)
+_ZN5BList9DoForEachEPFbPvE                                    BList::DoForEach(bool (*)(void*))
+_ZN5BList9DoForEachEPFbPvS0_ES0_                              BList::DoForEach(bool (*)(void*, void*), void*)
+_ZN5BList9MakeEmptyEv                                         BList::MakeEmpty()
+_ZN5BList9SortItemsEPFiPKvS1_E                                BList::SortItems(int (*)(void const*, void const*))
+_ZN5BList9SwapItemsEii                                        BList::SwapItems(int, int)
+_ZN5BListC1EOS_                                               BList::BList(BList&&)
+_ZN5BListC1ERKS_                                              BList::BList(BList const&)
+_ZN5BListC1Ei                                                 BList::BList(int)
+_ZN5BListC2EOS_                                               BList::BList(BList&&)
+_ZN5BListC2ERKS_                                              BList::BList(BList const&)
+_ZN5BListC2Ei                                                 BList::BList(int)
+_ZN5BListD0Ev                                                 BList::~BList()
+_ZN5BListD1Ev                                                 BList::~BList()
+_ZN5BListD2Ev                                                 BList::~BList()
+_ZN5BListaSEOS_                                               BList::operator=(BList&&)
+_ZN5BListaSERKS_                                              BList::operator=(BList const&)
+_ZN6BPoint11ConstrainToE5BRect                                BPoint::ConstrainTo(BRect)
+_ZN7BDataIO11ReadExactlyEPvmPm                                BDataIO::ReadExactly(void*, unsigned long, unsigned long*)
+_ZN7BDataIO12WriteExactlyEPKvmPm                              BDataIO::WriteExactly(void const*, unsigned long, unsigned long*)
+_ZN7BDataIO4ReadEPvm                                          BDataIO::Read(void*, unsigned long)
+_ZN7BDataIO5FlushEv                                           BDataIO::Flush()
+_ZN7BDataIO5WriteEPKvm                                        BDataIO::Write(void const*, unsigned long)
+_ZN7BDataIOC1Ev                                               BDataIO::BDataIO()
+_ZN7BDataIOC2Ev                                               BDataIO::BDataIO()
+_ZN7BDataIOD0Ev                                               BDataIO::~BDataIO()
+_ZN7BDataIOD1Ev                                               BDataIO::~BDataIO()
+_ZN7BDataIOD2Ev                                               BDataIO::~BDataIO()
+_ZN7BLocker15LockWithTimeoutEl                                BLocker::LockWithTimeout(long)
+_ZN7BLocker4LockEv                                            BLocker::Lock()
+_ZN7BLocker6UnlockEv                                          BLocker::Unlock()
+_ZN7BLockerC1EPKc                                             BLocker::BLocker(char const*)
+_ZN7BLockerC1EPKcb                                            BLocker::BLocker(char const*, bool)
+_ZN7BLockerC1Eb                                               BLocker::BLocker(bool)
+_ZN7BLockerC2EPKc                                             BLocker::BLocker(char const*)
+_ZN7BLockerC2EPKcb                                            BLocker::BLocker(char const*, bool)
+_ZN7BLockerC2Eb                                               BLocker::BLocker(bool)
+_ZN7BLockerD0Ev                                               BLocker::~BLocker()
+_ZN7BLockerD1Ev                                               BLocker::~BLocker()
+_ZN7BLockerD2Ev                                               BLocker::~BLocker()
+_ZN7BLooper10AddHandlerEP8BHandler                            BLooper::AddHandler(BHandler*)
+_ZN7BLooper11InstantiateEP8BMessage                           BLooper::Instantiate(BMessage*)
+_ZN7BLooper11PostMessageEP8BMessage                           BLooper::PostMessage(BMessage*)
+_ZN7BLooper11PostMessageEP8BMessageP8BHandlerS3_              BLooper::PostMessage(BMessage*, BHandler*, BHandler*)
+_ZN7BLooper11PostMessageEj                                    BLooper::PostMessage(unsigned int)
+_ZN7BLooper11PostMessageEjP8BHandlerS1_                       BLooper::PostMessage(unsigned int, BHandler*, BHandler*)
+_ZN7BLooper13QuitRequestedEv                                  BLooper::QuitRequested()
+_ZN7BLooper13RemoveHandlerEP8BHandler                         BLooper::RemoveHandler(BHandler*)
+_ZN7BLooper15AddCommonFilterEP14BMessageFilter                BLooper::AddCommonFilter(BMessageFilter*)
+_ZN7BLooper15DispatchMessageEP8BMessageP8BHandler             BLooper::DispatchMessage(BMessage*, BHandler*)
+_ZN7BLooper15LockWithTimeoutEl                                BLooper::LockWithTimeout(long)
+_ZN7BLooper15LooperForThreadEl                                BLooper::LooperForThread(long)
+_ZN7BLooper15MessageFromPortEl                                BLooper::MessageFromPort(long)
+_ZN7BLooper15MessageReceivedEP8BMessage                       BLooper::MessageReceived(BMessage*)
+_ZN7BLooper16ResolveSpecifierEP8BMessageiS1_iPKc              BLooper::ResolveSpecifier(BMessage*, int, BMessage*, int, char const*)
+_ZN7BLooper18GetSupportedSuitesEP8BMessage                    BLooper::GetSupportedSuites(BMessage*)
+_ZN7BLooper18RemoveCommonFilterEP14BMessageFilter             BLooper::RemoveCommonFilter(BMessageFilter*)
+_ZN7BLooper19SetCommonFilterListEP5BList                      BLooper::SetCommonFilterList(BList*)
+_ZN7BLooper19SetPreferredHandlerEP8BHandler                   BLooper::SetPreferredHandler(BHandler*)
+_ZN7BLooper20DetachCurrentMessageEv                           BLooper::DetachCurrentMessage()
+_ZN7BLooper3RunEv                                             BLooper::Run()
+_ZN7BLooper4LockEv                                            BLooper::Lock()
+_ZN7BLooper4LoopEv                                            BLooper::Loop()
+_ZN7BLooper4QuitEv                                            BLooper::Quit()
+_ZN7BLooper6UnlockEv                                          BLooper::Unlock()
+_ZN7BLooper7PerformEjPv                                       BLooper::Perform(unsigned int, void*)
+_ZN7BLooperC1EP8BMessage                                      BLooper::BLooper(BMessage*)
+_ZN7BLooperC1EPKcii                                           BLooper::BLooper(char const*, int, int)
+_ZN7BLooperC2EP8BMessage                                      BLooper::BLooper(BMessage*)
+_ZN7BLooperC2EPKcii                                           BLooper::BLooper(char const*, int, int)
+_ZN7BLooperD0Ev                                               BLooper::~BLooper()
+_ZN7BLooperD1Ev                                               BLooper::~BLooper()
+_ZN7BLooperD2Ev                                               BLooper::~BLooper()
+_ZN7BString10LockBufferEi                                     BString::LockBuffer(int)
+_ZN7BString10ReplaceAllENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_  BString::ReplaceAll(std::__1::basic_string_view<char, std::__1::char_traits<char>>, std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString11SetToFormatEPKcz                                 BString::SetToFormat(char const*, ...)
+_ZN7BString12UnlockBufferEi                                   BString::UnlockBuffer(int)
+_ZN7BString4TrimEv                                            BString::Trim()
+_ZN7BString5SetToENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::SetTo(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString5SetToEPKc                                         BString::SetTo(char const*)
+_ZN7BString5SetToEPKci                                        BString::SetTo(char const*, int)
+_ZN7BString6AppendENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::Append(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString6AppendEci                                         BString::Append(char, int)
+_ZN7BString6InsertENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BString::Insert(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int)
+_ZN7BString6RemoveEii                                         BString::Remove(int, int)
+_ZN7BString6SpliceEiiNSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::Splice(int, int, std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString7PrependENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::Prepend(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString7ToLowerEv                                         BString::ToLower()
+_ZN7BString7ToUpperEv                                         BString::ToUpper()
+_ZN7BString8TruncateEi                                        BString::Truncate(int)
+_ZN7BStringC1ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::BString(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BStringC1EOS_                                             BString::BString(BString&&)
+_ZN7BStringC1EPKc                                             BString::BString(char const*)
+_ZN7BStringC1EPKci                                            BString::BString(char const*, int)
+_ZN7BStringC1ERKS_                                            BString::BString(BString const&)
+_ZN7BStringC2ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::BString(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BStringC2EOS_                                             BString::BString(BString&&)
+_ZN7BStringC2EPKc                                             BString::BString(char const*)
+_ZN7BStringC2EPKci                                            BString::BString(char const*, int)
+_ZN7BStringC2ERKS_                                            BString::BString(BString const&)
+_ZN7BStringD1Ev                                               BString::~BString()
+_ZN7BStringD2Ev                                               BString::~BString()
+_ZN7BStringaSENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::operator=(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BStringaSEOS_                                             BString::operator=(BString&&)
+_ZN7BStringaSEPKc                                             BString::operator=(char const*)
+_ZN7BStringaSERKS_                                            BString::operator=(BString const&)
+_ZN7BStringlsEPKc                                             BString::operator<<(char const*)
+_ZN7BStringlsEd                                               BString::operator<<(double)
+_ZN7BStringlsEi                                               BString::operator<<(int)
+_ZN7BStringlsEj                                               BString::operator<<(unsigned int)
+_ZN7BStringlsEl                                               BString::operator<<(long)
+_ZN7BStringlsEm                                               BString::operator<<(unsigned long)
+_ZN8BHandler10FilterListEv                                    BHandler::FilterList()
+_ZN8BHandler10LockLooperEv                                    BHandler::LockLooper()
+_ZN8BHandler11InstantiateEP8BMessage                          BHandler::Instantiate(BMessage*)
+_ZN8BHandler11SendNoticesEjPK8BMessage                        BHandler::SendNotices(unsigned int, BMessage const*)
+_ZN8BHandler12RemoveFilterEP14BMessageFilter                  BHandler::RemoveFilter(BMessageFilter*)
+_ZN8BHandler12StopWatchingEPS_j                               BHandler::StopWatching(BHandler*, unsigned int)
+_ZN8BHandler12StopWatchingERK10BMessengerj                    BHandler::StopWatching(BMessenger const&, unsigned int)
+_ZN8BHandler12UnlockLooperEv                                  BHandler::UnlockLooper()
+_ZN8BHandler13SetFilterListEP5BList                           BHandler::SetFilterList(BList*)
+_ZN8BHandler13StartWatchingEPS_j                              BHandler::StartWatching(BHandler*, unsigned int)
+_ZN8BHandler13StartWatchingERK10BMessengerj                   BHandler::StartWatching(BMessenger const&, unsigned int)
+_ZN8BHandler14SetNextHandlerEPS_                              BHandler::SetNextHandler(BHandler*)
+_ZN8BHandler15MessageReceivedEP8BMessage                      BHandler::MessageReceived(BMessage*)
+_ZN8BHandler15StopWatchingAllEPS_                             BHandler::StopWatchingAll(BHandler*)
+_ZN8BHandler15StopWatchingAllERK10BMessenger                  BHandler::StopWatchingAll(BMessenger const&)
+_ZN8BHandler16ResolveSpecifierEP8BMessageiS1_iPKc             BHandler::ResolveSpecifier(BMessage*, int, BMessage*, int, char const*)
+_ZN8BHandler16StartWatchingAllEPS_                            BHandler::StartWatchingAll(BHandler*)
+_ZN8BHandler16StartWatchingAllERK10BMessenger                 BHandler::StartWatchingAll(BMessenger const&)
+_ZN8BHandler18GetSupportedSuitesEP8BMessage                   BHandler::GetSupportedSuites(BMessage*)
+_ZN8BHandler21LockLooperWithTimeoutEl                         BHandler::LockLooperWithTimeout(long)
+_ZN8BHandler7PerformEjPv                                      BHandler::Perform(unsigned int, void*)
+_ZN8BHandler7SetNameEPKc                                      BHandler::SetName(char const*)
+_ZN8BHandler9AddFilterEP14BMessageFilter                      BHandler::AddFilter(BMessageFilter*)
+_ZN8BHandlerC1EP8BMessage                                     BHandler::BHandler(BMessage*)
+_ZN8BHandlerC1EPKc                                            BHandler::BHandler(char const*)
+_ZN8BHandlerC2EP8BMessage                                     BHandler::BHandler(BMessage*)
+_ZN8BHandlerC2EPKc                                            BHandler::BHandler(char const*)
+_ZN8BHandlerD0Ev                                              BHandler::~BHandler()
+_ZN8BHandlerD1Ev                                              BHandler::~BHandler()
+_ZN8BHandlerD2Ev                                              BHandler::~BHandler()
+_ZN8BInvoker10InvokeKindEPb                                   BInvoker::InvokeKind(bool*)
+_ZN8BInvoker10SetMessageEP8BMessage                           BInvoker::SetMessage(BMessage*)
+_ZN8BInvoker10SetTimeoutEl                                    BInvoker::SetTimeout(long)
+_ZN8BInvoker12InvokeNotifyEP8BMessagej                        BInvoker::InvokeNotify(BMessage*, unsigned int)
+_ZN8BInvoker15EndInvokeNotifyEv                               BInvoker::EndInvokeNotify()
+_ZN8BInvoker17BeginInvokeNotifyEj                             BInvoker::BeginInvokeNotify(unsigned int)
+_ZN8BInvoker18SetHandlerForReplyEP8BHandler                   BInvoker::SetHandlerForReply(BHandler*)
+_ZN8BInvoker6InvokeEP8BMessage                                BInvoker::Invoke(BMessage*)
+_ZN8BInvoker9SetTargetE10BMessenger                           BInvoker::SetTarget(BMessenger)
+_ZN8BInvoker9SetTargetEPK8BHandlerPK7BLooper                  BInvoker::SetTarget(BHandler const*, BLooper const*)
+_ZN8BInvokerC1EP8BMessagePK8BHandlerPK7BLooper                BInvoker::BInvoker(BMessage*, BHandler const*, BLooper const*)
+_ZN8BInvokerC1EP8BMessageRK10BMessenger                       BInvoker::BInvoker(BMessage*, BMessenger const&)
+_ZN8BInvokerC1Ev                                              BInvoker::BInvoker()
+_ZN8BInvokerC2EP8BMessagePK8BHandlerPK7BLooper                BInvoker::BInvoker(BMessage*, BHandler const*, BLooper const*)
+_ZN8BInvokerC2EP8BMessageRK10BMessenger                       BInvoker::BInvoker(BMessage*, BMessenger const&)
+_ZN8BInvokerC2Ev                                              BInvoker::BInvoker()
+_ZN8BInvokerD0Ev                                              BInvoker::~BInvoker()
+_ZN8BInvokerD1Ev                                              BInvoker::~BInvoker()
+_ZN8BInvokerD2Ev                                              BInvoker::~BInvoker()
+_ZN8BMessage10AddMessageEPKcPKS_                              BMessage::AddMessage(char const*, BMessage const*)
+_ZN8BMessage10AddNodeRefEPKcPK8node_ref                       BMessage::AddNodeRef(char const*, node_ref const*)
+_ZN8BMessage10AddPointerEPKcPKv                               BMessage::AddPointer(char const*, void const*)
+_ZN8BMessage10RemoveDataEPKci                                 BMessage::RemoveData(char const*, int)
+_ZN8BMessage10RemoveNameEPKc                                  BMessage::RemoveName(char const*)
+_ZN8BMessage10ReplaceRefEPKcPK9entry_ref                      BMessage::ReplaceRef(char const*, entry_ref const*)
+_ZN8BMessage10ReplaceRefEPKciPK9entry_ref                     BMessage::ReplaceRef(char const*, int, entry_ref const*)
+_ZN8BMessage10TakeHandleEPKcPm                                BMessage::TakeHandle(char const*, unsigned long*)
+_ZN8BMessage10TakeHandleEPKciPm                               BMessage::TakeHandle(char const*, int, unsigned long*)
+_ZN8BMessage11ReplaceBoolEPKcb                                BMessage::ReplaceBool(char const*, bool)
+_ZN8BMessage11ReplaceBoolEPKcib                               BMessage::ReplaceBool(char const*, int, bool)
+_ZN8BMessage11ReplaceDataEPKcjPKvl                            BMessage::ReplaceData(char const*, unsigned int, void const*, long)
+_ZN8BMessage11ReplaceDataEPKcjiPKvl                           BMessage::ReplaceData(char const*, unsigned int, int, void const*, long)
+_ZN8BMessage11ReplaceFlatEPKcPK12BFlattenable                 BMessage::ReplaceFlat(char const*, BFlattenable const*)
+_ZN8BMessage11ReplaceFlatEPKciPK12BFlattenable                BMessage::ReplaceFlat(char const*, int, BFlattenable const*)
+_ZN8BMessage11ReplaceInt8EPKca                                BMessage::ReplaceInt8(char const*, signed char)
+_ZN8BMessage11ReplaceInt8EPKcia                               BMessage::ReplaceInt8(char const*, int, signed char)
+_ZN8BMessage11ReplaceRectEPKc5BRect                           BMessage::ReplaceRect(char const*, BRect)
+_ZN8BMessage11ReplaceRectEPKci5BRect                          BMessage::ReplaceRect(char const*, int, BRect)
+_ZN8BMessage11ReplaceSizeEPKc5BSize                           BMessage::ReplaceSize(char const*, BSize)
+_ZN8BMessage11ReplaceSizeEPKci5BSize                          BMessage::ReplaceSize(char const*, int, BSize)
+_ZN8BMessage12AddAlignmentENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE10BAlignment  BMessage::AddAlignment(std::__1::basic_string_view<char, std::__1::char_traits<char>>, BAlignment)
+_ZN8BMessage12AddAlignmentEPKc10BAlignment                    BMessage::AddAlignment(char const*, BAlignment)
+_ZN8BMessage12AddMessengerEPKc10BMessenger                    BMessage::AddMessenger(char const*, BMessenger)
+_ZN8BMessage12AddSpecifierEPKS_                               BMessage::AddSpecifier(BMessage const*)
+_ZN8BMessage12AddSpecifierEPKc                                BMessage::AddSpecifier(char const*)
+_ZN8BMessage12AddSpecifierEPKcS1_                             BMessage::AddSpecifier(char const*, char const*)
+_ZN8BMessage12AddSpecifierEPKci                               BMessage::AddSpecifier(char const*, int)
+_ZN8BMessage12AddSpecifierEPKcii                              BMessage::AddSpecifier(char const*, int, int)
+_ZN8BMessage12PopSpecifierEv                                  BMessage::PopSpecifier()
+_ZN8BMessage12ReplaceColorEPKc9rgb_color                      BMessage::ReplaceColor(char const*, rgb_color)
+_ZN8BMessage12ReplaceColorEPKci9rgb_color                     BMessage::ReplaceColor(char const*, int, rgb_color)
+_ZN8BMessage12ReplaceFloatEPKcf                               BMessage::ReplaceFloat(char const*, float)
+_ZN8BMessage12ReplaceFloatEPKcif                              BMessage::ReplaceFloat(char const*, int, float)
+_ZN8BMessage12ReplaceInt16EPKcis                              BMessage::ReplaceInt16(char const*, int, short)
+_ZN8BMessage12ReplaceInt16EPKcs                               BMessage::ReplaceInt16(char const*, short)
+_ZN8BMessage12ReplaceInt32EPKci                               BMessage::ReplaceInt32(char const*, int)
+_ZN8BMessage12ReplaceInt32EPKcii                              BMessage::ReplaceInt32(char const*, int, int)
+_ZN8BMessage12ReplaceInt64EPKcil                              BMessage::ReplaceInt64(char const*, int, long)
+_ZN8BMessage12ReplaceInt64EPKcl                               BMessage::ReplaceInt64(char const*, long)
+_ZN8BMessage12ReplacePointEPKc6BPoint                         BMessage::ReplacePoint(char const*, BPoint)
+_ZN8BMessage12ReplacePointEPKci6BPoint                        BMessage::ReplacePoint(char const*, int, BPoint)
+_ZN8BMessage12ReplaceUInt8EPKch                               BMessage::ReplaceUInt8(char const*, unsigned char)
+_ZN8BMessage12ReplaceUInt8EPKcih                              BMessage::ReplaceUInt8(char const*, int, unsigned char)
+_ZN8BMessage12SetAlignmentEPKc10BAlignment                    BMessage::SetAlignment(char const*, BAlignment)
+_ZN8BMessage13ReplaceDoubleEPKcd                              BMessage::ReplaceDouble(char const*, double)
+_ZN8BMessage13ReplaceDoubleEPKcid                             BMessage::ReplaceDouble(char const*, int, double)
+_ZN8BMessage13ReplaceStringEPKcRK7BString                     BMessage::ReplaceString(char const*, BString const&)
+_ZN8BMessage13ReplaceStringEPKcS1_                            BMessage::ReplaceString(char const*, char const*)
+_ZN8BMessage13ReplaceStringEPKciRK7BString                    BMessage::ReplaceString(char const*, int, BString const&)
+_ZN8BMessage13ReplaceStringEPKciS1_                           BMessage::ReplaceString(char const*, int, char const*)
+_ZN8BMessage13ReplaceUInt16EPKcit                             BMessage::ReplaceUInt16(char const*, int, unsigned short)
+_ZN8BMessage13ReplaceUInt16EPKct                              BMessage::ReplaceUInt16(char const*, unsigned short)
+_ZN8BMessage13ReplaceUInt32EPKcij                             BMessage::ReplaceUInt32(char const*, int, unsigned int)
+_ZN8BMessage13ReplaceUInt32EPKcj                              BMessage::ReplaceUInt32(char const*, unsigned int)
+_ZN8BMessage13ReplaceUInt64EPKcim                             BMessage::ReplaceUInt64(char const*, int, unsigned long)
+_ZN8BMessage13ReplaceUInt64EPKcm                              BMessage::ReplaceUInt64(char const*, unsigned long)
+_ZN8BMessage14ReplaceMessageEPKcPKS_                          BMessage::ReplaceMessage(char const*, BMessage const*)
+_ZN8BMessage14ReplaceMessageEPKciPKS_                         BMessage::ReplaceMessage(char const*, int, BMessage const*)
+_ZN8BMessage14ReplaceNodeRefEPKcPK8node_ref                   BMessage::ReplaceNodeRef(char const*, node_ref const*)
+_ZN8BMessage14ReplaceNodeRefEPKciPK8node_ref                  BMessage::ReplaceNodeRef(char const*, int, node_ref const*)
+_ZN8BMessage14ReplacePointerEPKcPKv                           BMessage::ReplacePointer(char const*, void const*)
+_ZN8BMessage14ReplacePointerEPKciPKv                          BMessage::ReplacePointer(char const*, int, void const*)
+_ZN8BMessage16ReplaceAlignmentEPKc10BAlignment                BMessage::ReplaceAlignment(char const*, BAlignment)
+_ZN8BMessage16ReplaceAlignmentEPKci10BAlignment               BMessage::ReplaceAlignment(char const*, int, BAlignment)
+_ZN8BMessage16ReplaceMessengerEPKc10BMessenger                BMessage::ReplaceMessenger(char const*, BMessenger)
+_ZN8BMessage16ReplaceMessengerEPKci10BMessenger               BMessage::ReplaceMessenger(char const*, int, BMessenger)
+_ZN8BMessage19SetCurrentSpecifierEi                           BMessage::SetCurrentSpecifier(int)
+_ZN8BMessage6AddRefEPKcPK9entry_ref                           BMessage::AddRef(char const*, entry_ref const*)
+_ZN8BMessage6AppendERKS_                                      BMessage::Append(BMessage const&)
+_ZN8BMessage6RenameEPKcS1_                                    BMessage::Rename(char const*, char const*)
+_ZN8BMessage7AddBoolENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEb  BMessage::AddBool(std::__1::basic_string_view<char, std::__1::char_traits<char>>, bool)
+_ZN8BMessage7AddBoolEPKcb                                     BMessage::AddBool(char const*, bool)
+_ZN8BMessage7AddDataEPKcjPKvlbi                               BMessage::AddData(char const*, unsigned int, void const*, long, bool, int)
+_ZN8BMessage7AddFlatEPKcPK12BFlattenablei                     BMessage::AddFlat(char const*, BFlattenable const*, int)
+_ZN8BMessage7AddInt8ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEa  BMessage::AddInt8(std::__1::basic_string_view<char, std::__1::char_traits<char>>, signed char)
+_ZN8BMessage7AddInt8EPKca                                     BMessage::AddInt8(char const*, signed char)
+_ZN8BMessage7AddRectENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE5BRect  BMessage::AddRect(std::__1::basic_string_view<char, std::__1::char_traits<char>>, BRect)
+_ZN8BMessage7AddRectEPKc5BRect                                BMessage::AddRect(char const*, BRect)
+_ZN8BMessage7AddSizeENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE5BSize  BMessage::AddSize(std::__1::basic_string_view<char, std::__1::char_traits<char>>, BSize)
+_ZN8BMessage7AddSizeEPKc5BSize                                BMessage::AddSize(char const*, BSize)
+_ZN8BMessage7SetBoolEPKcb                                     BMessage::SetBool(char const*, bool)
+_ZN8BMessage7SetInt8EPKca                                     BMessage::SetInt8(char const*, signed char)
+_ZN8BMessage7SetRectEPKc5BRect                                BMessage::SetRect(char const*, BRect)
+_ZN8BMessage7SetSizeEPKc5BSize                                BMessage::SetSize(char const*, BSize)
+_ZN8BMessage8AddColorENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE9rgb_color  BMessage::AddColor(std::__1::basic_string_view<char, std::__1::char_traits<char>>, rgb_color)
+_ZN8BMessage8AddColorEPKc9rgb_color                           BMessage::AddColor(char const*, rgb_color)
+_ZN8BMessage8AddFloatENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEf  BMessage::AddFloat(std::__1::basic_string_view<char, std::__1::char_traits<char>>, float)
+_ZN8BMessage8AddFloatEPKcf                                    BMessage::AddFloat(char const*, float)
+_ZN8BMessage8AddInt16ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEs  BMessage::AddInt16(std::__1::basic_string_view<char, std::__1::char_traits<char>>, short)
+_ZN8BMessage8AddInt16EPKcs                                    BMessage::AddInt16(char const*, short)
+_ZN8BMessage8AddInt32ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BMessage::AddInt32(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int)
+_ZN8BMessage8AddInt32EPKci                                    BMessage::AddInt32(char const*, int)
+_ZN8BMessage8AddInt64ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEl  BMessage::AddInt64(std::__1::basic_string_view<char, std::__1::char_traits<char>>, long)
+_ZN8BMessage8AddInt64EPKcl                                    BMessage::AddInt64(char const*, long)
+_ZN8BMessage8AddPointENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE6BPoint  BMessage::AddPoint(std::__1::basic_string_view<char, std::__1::char_traits<char>>, BPoint)
+_ZN8BMessage8AddPointEPKc6BPoint                              BMessage::AddPoint(char const*, BPoint)
+_ZN8BMessage8AddUInt8ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEh  BMessage::AddUInt8(std::__1::basic_string_view<char, std::__1::char_traits<char>>, unsigned char)
+_ZN8BMessage8AddUInt8EPKch                                    BMessage::AddUInt8(char const*, unsigned char)
+_ZN8BMessage8SetColorEPKc9rgb_color                           BMessage::SetColor(char const*, rgb_color)
+_ZN8BMessage8SetFloatEPKcf                                    BMessage::SetFloat(char const*, float)
+_ZN8BMessage8SetInt16EPKcs                                    BMessage::SetInt16(char const*, short)
+_ZN8BMessage8SetInt32EPKci                                    BMessage::SetInt32(char const*, int)
+_ZN8BMessage8SetInt64EPKcl                                    BMessage::SetInt64(char const*, long)
+_ZN8BMessage8SetPointEPKc6BPoint                              BMessage::SetPoint(char const*, BPoint)
+_ZN8BMessage8SetUInt8EPKch                                    BMessage::SetUInt8(char const*, unsigned char)
+_ZN8BMessage9AddDoubleENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEd  BMessage::AddDouble(std::__1::basic_string_view<char, std::__1::char_traits<char>>, double)
+_ZN8BMessage9AddDoubleEPKcd                                   BMessage::AddDouble(char const*, double)
+_ZN8BMessage9AddHandleEPKcm                                   BMessage::AddHandle(char const*, unsigned long)
+_ZN8BMessage9AddStringENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_  BMessage::AddString(std::__1::basic_string_view<char, std::__1::char_traits<char>>, std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN8BMessage9AddStringEPKcRK7BString                          BMessage::AddString(char const*, BString const&)
+_ZN8BMessage9AddStringEPKcS1_                                 BMessage::AddString(char const*, char const*)
+_ZN8BMessage9AddUInt16ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEt  BMessage::AddUInt16(std::__1::basic_string_view<char, std::__1::char_traits<char>>, unsigned short)
+_ZN8BMessage9AddUInt16EPKct                                   BMessage::AddUInt16(char const*, unsigned short)
+_ZN8BMessage9AddUInt32ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEj  BMessage::AddUInt32(std::__1::basic_string_view<char, std::__1::char_traits<char>>, unsigned int)
+_ZN8BMessage9AddUInt32EPKcj                                   BMessage::AddUInt32(char const*, unsigned int)
+_ZN8BMessage9AddUInt64ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEm  BMessage::AddUInt64(std::__1::basic_string_view<char, std::__1::char_traits<char>>, unsigned long)
+_ZN8BMessage9AddUInt64EPKcm                                   BMessage::AddUInt64(char const*, unsigned long)
+_ZN8BMessage9MakeEmptyEv                                      BMessage::MakeEmpty()
+_ZN8BMessage9SendReplyEPS_P8BHandlerl                         BMessage::SendReply(BMessage*, BHandler*, long)
+_ZN8BMessage9SendReplyEPS_RK10BMessengerl                     BMessage::SendReply(BMessage*, BMessenger const&, long)
+_ZN8BMessage9SendReplyEPS_S0_ll                               BMessage::SendReply(BMessage*, BMessage*, long, long)
+_ZN8BMessage9SendReplyEjP8BHandler                            BMessage::SendReply(unsigned int, BHandler*)
+_ZN8BMessage9SendReplyEjPS_                                   BMessage::SendReply(unsigned int, BMessage*)
+_ZN8BMessage9SetDoubleEPKcd                                   BMessage::SetDouble(char const*, double)
+_ZN8BMessage9SetStringEPKcRK7BString                          BMessage::SetString(char const*, BString const&)
+_ZN8BMessage9SetStringEPKcS1_                                 BMessage::SetString(char const*, char const*)
+_ZN8BMessage9SetUInt16EPKct                                   BMessage::SetUInt16(char const*, unsigned short)
+_ZN8BMessage9SetUInt32EPKcj                                   BMessage::SetUInt32(char const*, unsigned int)
+_ZN8BMessage9SetUInt64EPKcm                                   BMessage::SetUInt64(char const*, unsigned long)
+_ZN8BMessage9UnflattenEP7BDataIO                              BMessage::Unflatten(BDataIO*)
+_ZN8BMessage9UnflattenEPKvm                                   BMessage::Unflatten(void const*, unsigned long)
+_ZN8BMessageC1EOS_                                            BMessage::BMessage(BMessage&&)
+_ZN8BMessageC1ERKS_                                           BMessage::BMessage(BMessage const&)
+_ZN8BMessageC1Ej                                              BMessage::BMessage(unsigned int)
+_ZN8BMessageC1Ev                                              BMessage::BMessage()
+_ZN8BMessageC2EOS_                                            BMessage::BMessage(BMessage&&)
+_ZN8BMessageC2ERKS_                                           BMessage::BMessage(BMessage const&)
+_ZN8BMessageC2Ej                                              BMessage::BMessage(unsigned int)
+_ZN8BMessageC2Ev                                              BMessage::BMessage()
+_ZN8BMessageD0Ev                                              BMessage::~BMessage()
+_ZN8BMessageD1Ev                                              BMessage::~BMessage()
+_ZN8BMessageD2Ev                                              BMessage::~BMessage()
+_ZN8BMessageaSEOS_                                            BMessage::operator=(BMessage&&)
+_ZN8BMessageaSERKS_                                           BMessage::operator=(BMessage const&)
+_ZN8node_refC1ERKS_                                           node_ref::node_ref(node_ref const&)
+_ZN8node_refC1Eim                                             node_ref::node_ref(int, unsigned long)
+_ZN8node_refC2ERKS_                                           node_ref::node_ref(node_ref const&)
+_ZN8node_refC2Eim                                             node_ref::node_ref(int, unsigned long)
+_ZN8node_refD1Ev                                              node_ref::~node_ref()
+_ZN8node_refD2Ev                                              node_ref::~node_ref()
+_ZN8node_refaSERKS_                                           node_ref::operator=(node_ref const&)
+_ZN9BMallocIO12SetBlockSizeEm                                 BMallocIO::SetBlockSize(unsigned long)
+_ZN9BMallocIO4SeekElj                                         BMallocIO::Seek(long, unsigned int)
+_ZN9BMallocIO6ReadAtElPvm                                     BMallocIO::ReadAt(long, void*, unsigned long)
+_ZN9BMallocIO7SetSizeEl                                       BMallocIO::SetSize(long)
+_ZN9BMallocIO7WriteAtElPKvm                                   BMallocIO::WriteAt(long, void const*, unsigned long)
+_ZN9BMallocIOC1Ev                                             BMallocIO::BMallocIO()
+_ZN9BMallocIOC2Ev                                             BMallocIO::BMallocIO()
+_ZN9BMallocIOD0Ev                                             BMallocIO::~BMallocIO()
+_ZN9BMallocIOD1Ev                                             BMallocIO::~BMallocIO()
+_ZN9BMallocIOD2Ev                                             BMallocIO::~BMallocIO()
+_ZN9BMemoryIO4SeekElj                                         BMemoryIO::Seek(long, unsigned int)
+_ZN9BMemoryIO6ReadAtElPvm                                     BMemoryIO::ReadAt(long, void*, unsigned long)
+_ZN9BMemoryIO7SetSizeEl                                       BMemoryIO::SetSize(long)
+_ZN9BMemoryIO7WriteAtElPKvm                                   BMemoryIO::WriteAt(long, void const*, unsigned long)
+_ZN9BMemoryIOC1EPKvm                                          BMemoryIO::BMemoryIO(void const*, unsigned long)
+_ZN9BMemoryIOC1EPvm                                           BMemoryIO::BMemoryIO(void*, unsigned long)
+_ZN9BMemoryIOC2EPKvm                                          BMemoryIO::BMemoryIO(void const*, unsigned long)
+_ZN9BMemoryIOC2EPvm                                           BMemoryIO::BMemoryIO(void*, unsigned long)
+_ZN9BMemoryIOD0Ev                                             BMemoryIO::~BMemoryIO()
+_ZN9BMemoryIOD1Ev                                             BMemoryIO::~BMemoryIO()
+_ZN9BMemoryIOD2Ev                                             BMemoryIO::~BMemoryIO()
+_ZN9entry_ref8set_nameEPKc                                    entry_ref::set_name(char const*)
+_ZN9entry_refC1EOS_                                           entry_ref::entry_ref(entry_ref&&)
+_ZN9entry_refC1ERKS_                                          entry_ref::entry_ref(entry_ref const&)
+_ZN9entry_refC1EimPKc                                         entry_ref::entry_ref(int, unsigned long, char const*)
+_ZN9entry_refC2EOS_                                           entry_ref::entry_ref(entry_ref&&)
+_ZN9entry_refC2ERKS_                                          entry_ref::entry_ref(entry_ref const&)
+_ZN9entry_refC2EimPKc                                         entry_ref::entry_ref(int, unsigned long, char const*)
+_ZN9entry_refD1Ev                                             entry_ref::~entry_ref()
+_ZN9entry_refD2Ev                                             entry_ref::~entry_ref()
+_ZN9entry_refaSEOS_                                           entry_ref::operator=(entry_ref&&)
+_ZN9entry_refaSERKS_                                          entry_ref::operator=(entry_ref const&)
+_ZNK10BMessenger10LockTargetEv                                BMessenger::LockTarget() const
+_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl           BMessenger::SendMessage(BMessage*, BHandler*, long) const
+_ZNK10BMessenger11SendMessageEP8BMessageRKS_l                 BMessenger::SendMessage(BMessage*, BMessenger const&, long) const
+_ZNK10BMessenger11SendMessageEP8BMessageS1_ll                 BMessenger::SendMessage(BMessage*, BMessage*, long, long) const
+_ZNK10BMessenger11SendMessageEjP8BHandler                     BMessenger::SendMessage(unsigned int, BHandler*) const
+_ZNK10BMessenger11SendMessageEjP8BMessage                     BMessenger::SendMessage(unsigned int, BMessage*) const
+_ZNK10BMessenger12ForScriptingEv                              BMessenger::ForScripting() const
+_ZNK10BMessenger13IsTargetLocalEv                             BMessenger::IsTargetLocal() const
+_ZNK10BMessenger13SetConnectionEb                             BMessenger::SetConnection(bool) const
+_ZNK10BMessenger21LockTargetWithTimeoutEl                     BMessenger::LockTargetWithTimeout(long) const
+_ZNK10BMessenger4TeamEv                                       BMessenger::Team() const
+_ZNK10BMessenger6TargetEPP7BLooper                            BMessenger::Target(BLooper**) const
+_ZNK10BMessenger7IsValidEv                                    BMessenger::IsValid() const
+_ZNK10BMessenger9HashValueEv                                  BMessenger::HashValue() const
+_ZNK10BMessengereqERKS_                                       BMessenger::operator==(BMessenger const&) const
+_ZNK11BArchivable7ArchiveEP8BMessageb                         BArchivable::Archive(BMessage*, bool) const
+_ZNK11BPositionIO7GetSizeEPl                                  BPositionIO::GetSize(long*) const
+_ZNK12BApplication11IsLaunchingEv                             BApplication::IsLaunching() const
+_ZNK12BApplication12CountLoopersEv                            BApplication::CountLoopers() const
+_ZNK12BApplication7ArchiveEP8BMessageb                        BApplication::Archive(BMessage*, bool) const
+_ZNK12BApplication8LooperAtEi                                 BApplication::LooperAt(int) const
+_ZNK12BApplication9InitCheckEv                                BApplication::InitCheck() const
+_ZNK12BApplication9SignatureEv                                BApplication::Signature() const
+_ZNK12BFlattenable14AllowsTypeCodeEj                          BFlattenable::AllowsTypeCode(unsigned int) const
+_ZNK13BMessageQueue11FindMessageEi                            BMessageQueue::FindMessage(int) const
+_ZNK13BMessageQueue11FindMessageEji                           BMessageQueue::FindMessage(unsigned int, int) const
+_ZNK13BMessageQueue13CountMessagesEv                          BMessageQueue::CountMessages() const
+_ZNK13BMessageQueue13IsNextMessageEPK8BMessage                BMessageQueue::IsNextMessage(BMessage const*) const
+_ZNK13BMessageQueue7IsEmptyEv                                 BMessageQueue::IsEmpty() const
+_ZNK13BMessageQueue8IsLockedEv                                BMessageQueue::IsLocked() const
+_ZNK13BPropertyInfo10PropertiesEv                             BPropertyInfo::Properties() const
+_ZNK13BPropertyInfo11CountValuesEv                            BPropertyInfo::CountValues() const
+_ZNK13BPropertyInfo11IsFixedSizeEv                            BPropertyInfo::IsFixedSize() const
+_ZNK13BPropertyInfo13FlattenedSizeEv                          BPropertyInfo::FlattenedSize() const
+_ZNK13BPropertyInfo13PrintToStreamEv                          BPropertyInfo::PrintToStream() const
+_ZNK13BPropertyInfo15CountPropertiesEv                        BPropertyInfo::CountProperties() const
+_ZNK13BPropertyInfo6ValuesEv                                  BPropertyInfo::Values() const
+_ZNK13BPropertyInfo7FlattenEPvl                               BPropertyInfo::Flatten(void*, long) const
+_ZNK13BPropertyInfo8TypeCodeEv                                BPropertyInfo::TypeCode() const
+_ZNK13BPropertyInfo9FindMatchEP8BMessageiS1_iPKcPv            BPropertyInfo::FindMatch(BMessage*, int, BMessage*, int, char const*, void*) const
+_ZNK14BMessageFilter13MessageSourceEv                         BMessageFilter::MessageSource() const
+_ZNK14BMessageFilter15MessageDeliveryEv                       BMessageFilter::MessageDelivery() const
+_ZNK14BMessageFilter17FiltersAnyCommandEv                     BMessageFilter::FiltersAnyCommand() const
+_ZNK14BMessageFilter6LooperEv                                 BMessageFilter::Looper() const
+_ZNK14BMessageFilter7CommandEv                                BMessageFilter::Command() const
+_ZNK14BMessageRunner7GetInfoEPlPi                             BMessageRunner::GetInfo(long*, int*) const
+_ZNK14BMessageRunner9InitCheckEv                              BMessageRunner::InitCheck() const
+_ZNK5BList10CountItemsEv                                      BList::CountItems() const
+_ZNK5BList10ItemAtFastEi                                      BList::ItemAtFast(int) const
+_ZNK5BList5ItemsEv                                            BList::Items() const
+_ZNK5BList6ItemAtEi                                           BList::ItemAt(int) const
+_ZNK5BList7IndexOfEPKv                                        BList::IndexOf(void const*) const
+_ZNK5BListeqERKS_                                             BList::operator==(BList const&) const
+_ZNK5BRect13PrintToStreamEv                                   BRect::PrintToStream() const
+_ZNK6BPoint13PrintToStreamEv                                  BPoint::PrintToStream() const
+_ZNK7BLocker10CountLocksEv                                    BLocker::CountLocks() const
+_ZNK7BLocker13LockingThreadEv                                 BLocker::LockingThread() const
+_ZNK7BLocker17CountLockRequestsEv                             BLocker::CountLockRequests() const
+_ZNK7BLocker8IsLockedEv                                       BLocker::IsLocked() const
+_ZNK7BLooper10CountLocksEv                                    BLooper::CountLocks() const
+_ZNK7BLooper12MessageQueueEv                                  BLooper::MessageQueue() const
+_ZNK7BLooper13CountHandlersEv                                 BLooper::CountHandlers() const
+_ZNK7BLooper13LockingThreadEv                                 BLooper::LockingThread() const
+_ZNK7BLooper14CurrentMessageEv                                BLooper::CurrentMessage() const
+_ZNK7BLooper16CommonFilterListEv                              BLooper::CommonFilterList() const
+_ZNK7BLooper16IsMessageWaitingEv                              BLooper::IsMessageWaiting() const
+_ZNK7BLooper16PreferredHandlerEv                              BLooper::PreferredHandler() const
+_ZNK7BLooper17CountLockRequestsEv                             BLooper::CountLockRequests() const
+_ZNK7BLooper4TeamEv                                           BLooper::Team() const
+_ZNK7BLooper6ThreadEv                                         BLooper::Thread() const
+_ZNK7BLooper7ArchiveEP8BMessageb                              BLooper::Archive(BMessage*, bool) const
+_ZNK7BLooper7IndexOfEP8BHandler                               BLooper::IndexOf(BHandler*) const
+_ZNK7BLooper8IsLockedEv                                       BLooper::IsLocked() const
+_ZNK7BLooper9HandlerAtEi                                      BLooper::HandlerAt(int) const
+_ZNK7BString10CountCharsEv                                    BString::CountChars() const
+_ZNK7BString10StartsWithENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::StartsWith(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
+_ZNK7BString6ByteAtEi                                         BString::ByteAt(int) const
+_ZNK7BString6LengthEv                                         BString::Length() const
+_ZNK7BString6StringEv                                         BString::String() const
+_ZNK7BString7CompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::Compare(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
+_ZNK7BString8EndsWithENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::EndsWith(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
+_ZNK7BString8FindLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::FindLast(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
+_ZNK7BString8ICompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::ICompare(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
+_ZNK7BString9FindFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BString::FindFirst(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int) const
+_ZNK8BHandler11NextHandlerEv                                  BHandler::NextHandler() const
+_ZNK8BHandler4NameEv                                          BHandler::Name() const
+_ZNK8BHandler6LooperEv                                        BHandler::Looper() const
+_ZNK8BHandler7ArchiveEP8BMessageb                             BHandler::Archive(BMessage*, bool) const
+_ZNK8BHandler9IsWatchedEv                                     BHandler::IsWatched() const
+_ZNK8BInvoker13IsTargetLocalEv                                BInvoker::IsTargetLocal() const
+_ZNK8BInvoker15HandlerForReplyEv                              BInvoker::HandlerForReply() const
+_ZNK8BInvoker6TargetEPP7BLooper                               BInvoker::Target(BLooper**) const
+_ZNK8BInvoker7CommandEv                                       BInvoker::Command() const
+_ZNK8BInvoker7MessageEv                                       BInvoker::Message() const
+_ZNK8BInvoker7TimeoutEv                                       BInvoker::Timeout() const
+_ZNK8BInvoker9MessengerEv                                     BInvoker::Messenger() const
+_ZNK8BMessage10CountNamesEj                                   BMessage::CountNames(unsigned int) const
+_ZNK8BMessage10FindDoubleENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPd  BMessage::FindDouble(std::__1::basic_string_view<char, std::__1::char_traits<char>>, double*) const
+_ZNK8BMessage10FindDoubleEPKcPd                               BMessage::FindDouble(char const*, double*) const
+_ZNK8BMessage10FindDoubleEPKciPd                              BMessage::FindDouble(char const*, int, double*) const
+_ZNK8BMessage10FindHandleEPKcPm                               BMessage::FindHandle(char const*, unsigned long*) const
+_ZNK8BMessage10FindHandleEPKciPm                              BMessage::FindHandle(char const*, int, unsigned long*) const
+_ZNK8BMessage10FindStringENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPS4_  BMessage::FindString(std::__1::basic_string_view<char, std::__1::char_traits<char>>, std::__1::basic_string_view<char, std::__1::char_traits<char>>*) const
+_ZNK8BMessage10FindStringEPKcP7BString                        BMessage::FindString(char const*, BString*) const
+_ZNK8BMessage10FindStringEPKcPS1_                             BMessage::FindString(char const*, char const**) const
+_ZNK8BMessage10FindStringEPKciP7BString                       BMessage::FindString(char const*, int, BString*) const
+_ZNK8BMessage10FindStringEPKciPS1_                            BMessage::FindString(char const*, int, char const**) const
+_ZNK8BMessage10FindUInt16ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPt  BMessage::FindUInt16(std::__1::basic_string_view<char, std::__1::char_traits<char>>, unsigned short*) const
+_ZNK8BMessage10FindUInt16EPKcPt                               BMessage::FindUInt16(char const*, unsigned short*) const
+_ZNK8BMessage10FindUInt16EPKciPt                              BMessage::FindUInt16(char const*, int, unsigned short*) const
+_ZNK8BMessage10FindUInt32ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPj  BMessage::FindUInt32(std::__1::basic_string_view<char, std::__1::char_traits<char>>, unsigned int*) const
+_ZNK8BMessage10FindUInt32EPKcPj                               BMessage::FindUInt32(char const*, unsigned int*) const
+_ZNK8BMessage10FindUInt32EPKciPj                              BMessage::FindUInt32(char const*, int, unsigned int*) const
+_ZNK8BMessage10FindUInt64ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPm  BMessage::FindUInt64(std::__1::basic_string_view<char, std::__1::char_traits<char>>, unsigned long*) const
+_ZNK8BMessage10FindUInt64EPKcPm                               BMessage::FindUInt64(char const*, unsigned long*) const
+_ZNK8BMessage10FindUInt64EPKciPm                              BMessage::FindUInt64(char const*, int, unsigned long*) const
+_ZNK8BMessage10GetPointerEPKcPKv                              BMessage::GetPointer(char const*, void const*) const
+_ZNK8BMessage10HasMessageEPKci                                BMessage::HasMessage(char const*, int) const
+_ZNK8BMessage10HasNodeRefEPKci                                BMessage::HasNodeRef(char const*, int) const
+_ZNK8BMessage10HasPointerEPKci                                BMessage::HasPointer(char const*, int) const
+_ZNK8BMessage10WasDroppedEv                                   BMessage::WasDropped() const
+_ZNK8BMessage11FindMessageEPKcPS_                             BMessage::FindMessage(char const*, BMessage*) const
+_ZNK8BMessage11FindMessageEPKciPS_                            BMessage::FindMessage(char const*, int, BMessage*) const
+_ZNK8BMessage11FindNodeRefEPKcP8node_ref                      BMessage::FindNodeRef(char const*, node_ref*) const
+_ZNK8BMessage11FindNodeRefEPKciP8node_ref                     BMessage::FindNodeRef(char const*, int, node_ref*) const
+_ZNK8BMessage11FindPointerEPKcPPv                             BMessage::FindPointer(char const*, void**) const
+_ZNK8BMessage11FindPointerEPKciPPv                            BMessage::FindPointer(char const*, int, void**) const
+_ZNK8BMessage11HasSameDataERKS_bb                             BMessage::HasSameData(BMessage const&, bool, bool) const
+_ZNK8BMessage12GetAlignmentEPKc10BAlignment                   BMessage::GetAlignment(char const*, BAlignment) const
+_ZNK8BMessage12GetAlignmentEPKci10BAlignment                  BMessage::GetAlignment(char const*, int, BAlignment) const
+_ZNK8BMessage12HasAlignmentEPKci                              BMessage::HasAlignment(char const*, int) const
+_ZNK8BMessage12HasMessengerEPKci                              BMessage::HasMessenger(char const*, int) const
+_ZNK8BMessage12WasDeliveredEv                                 BMessage::WasDelivered() const
+_ZNK8BMessage13FindAlignmentENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEP10BAlignment  BMessage::FindAlignment(std::__1::basic_string_view<char, std::__1::char_traits<char>>, BAlignment*) const
+_ZNK8BMessage13FindAlignmentEPKcP10BAlignment                 BMessage::FindAlignment(char const*, BAlignment*) const
+_ZNK8BMessage13FindAlignmentEPKciP10BAlignment                BMessage::FindAlignment(char const*, int, BAlignment*) const
+_ZNK8BMessage13FindMessengerEPKcP10BMessenger                 BMessage::FindMessenger(char const*, BMessenger*) const
+_ZNK8BMessage13FindMessengerEPKciP10BMessenger                BMessage::FindMessenger(char const*, int, BMessenger*) const
+_ZNK8BMessage13FlattenedSizeEv                                BMessage::FlattenedSize() const
+_ZNK8BMessage13HasSpecifiersEv                                BMessage::HasSpecifiers() const
+_ZNK8BMessage13PrintToStreamEv                                BMessage::PrintToStream() const
+_ZNK8BMessage13ReturnAddressEv                                BMessage::ReturnAddress() const
+_ZNK8BMessage14IsSourceRemoteEv                               BMessage::IsSourceRemote() const
+_ZNK8BMessage15IsSourceWaitingEv                              BMessage::IsSourceWaiting() const
+_ZNK8BMessage19GetCurrentSpecifierEPiPS_S0_PPKc               BMessage::GetCurrentSpecifier(int*, BMessage*, int*, char const**) const
+_ZNK8BMessage6HasRefEPKci                                     BMessage::HasRef(char const*, int) const
+_ZNK8BMessage7FindRefEPKcP9entry_ref                          BMessage::FindRef(char const*, entry_ref*) const
+_ZNK8BMessage7FindRefEPKciP9entry_ref                         BMessage::FindRef(char const*, int, entry_ref*) const
+_ZNK8BMessage7FlattenEP7BDataIOPl                             BMessage::Flatten(BDataIO*, long*) const
+_ZNK8BMessage7FlattenEPcl                                     BMessage::Flatten(char*, long) const
+_ZNK8BMessage7GetBoolEPKcb                                    BMessage::GetBool(char const*, bool) const
+_ZNK8BMessage7GetBoolEPKcib                                   BMessage::GetBool(char const*, int, bool) const
+_ZNK8BMessage7GetInfoEPKcPjPb                                 BMessage::GetInfo(char const*, unsigned int*, bool*) const
+_ZNK8BMessage7GetInfoEPKcPjPi                                 BMessage::GetInfo(char const*, unsigned int*, int*) const
+_ZNK8BMessage7GetInfoEPKcPjPiPb                               BMessage::GetInfo(char const*, unsigned int*, int*, bool*) const
+_ZNK8BMessage7GetInfoEjiPPcPjPi                               BMessage::GetInfo(unsigned int, int, char**, unsigned int*, int*) const
+_ZNK8BMessage7GetInt8EPKca                                    BMessage::GetInt8(char const*, signed char) const
+_ZNK8BMessage7GetInt8EPKcia                                   BMessage::GetInt8(char const*, int, signed char) const
+_ZNK8BMessage7GetRectEPKc5BRect                               BMessage::GetRect(char const*, BRect) const
+_ZNK8BMessage7GetRectEPKci5BRect                              BMessage::GetRect(char const*, int, BRect) const
+_ZNK8BMessage7GetSizeEPKc5BSize                               BMessage::GetSize(char const*, BSize) const
+_ZNK8BMessage7GetSizeEPKci5BSize                              BMessage::GetSize(char const*, int, BSize) const
+_ZNK8BMessage7HasBoolEPKci                                    BMessage::HasBool(char const*, int) const
+_ZNK8BMessage7HasDataEPKcji                                   BMessage::HasData(char const*, unsigned int, int) const
+_ZNK8BMessage7HasFlatEPKcPK12BFlattenable                     BMessage::HasFlat(char const*, BFlattenable const*) const
+_ZNK8BMessage7HasFlatEPKciPK12BFlattenable                    BMessage::HasFlat(char const*, int, BFlattenable const*) const
+_ZNK8BMessage7HasInt8EPKci                                    BMessage::HasInt8(char const*, int) const
+_ZNK8BMessage7HasRectEPKci                                    BMessage::HasRect(char const*, int) const
+_ZNK8BMessage7HasSizeEPKci                                    BMessage::HasSize(char const*, int) const
+_ZNK8BMessage7IsEmptyEv                                       BMessage::IsEmpty() const
+_ZNK8BMessage7IsReplyEv                                       BMessage::IsReply() const
+_ZNK8BMessage8FindBoolENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPb  BMessage::FindBool(std::__1::basic_string_view<char, std::__1::char_traits<char>>, bool*) const
+_ZNK8BMessage8FindBoolEPKcPb                                  BMessage::FindBool(char const*, bool*) const
+_ZNK8BMessage8FindBoolEPKciPb                                 BMessage::FindBool(char const*, int, bool*) const
+_ZNK8BMessage8FindDataEPKcjPPKvPl                             BMessage::FindData(char const*, unsigned int, void const**, long*) const
+_ZNK8BMessage8FindDataEPKcjiPPKvPl                            BMessage::FindData(char const*, unsigned int, int, void const**, long*) const
+_ZNK8BMessage8FindFlatEPKcP12BFlattenable                     BMessage::FindFlat(char const*, BFlattenable*) const
+_ZNK8BMessage8FindFlatEPKciP12BFlattenable                    BMessage::FindFlat(char const*, int, BFlattenable*) const
+_ZNK8BMessage8FindInt8ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPa  BMessage::FindInt8(std::__1::basic_string_view<char, std::__1::char_traits<char>>, signed char*) const
+_ZNK8BMessage8FindInt8EPKcPa                                  BMessage::FindInt8(char const*, signed char*) const
+_ZNK8BMessage8FindInt8EPKciPa                                 BMessage::FindInt8(char const*, int, signed char*) const
+_ZNK8BMessage8FindRectENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEP5BRect  BMessage::FindRect(std::__1::basic_string_view<char, std::__1::char_traits<char>>, BRect*) const
+_ZNK8BMessage8FindRectEPKcP5BRect                             BMessage::FindRect(char const*, BRect*) const
+_ZNK8BMessage8FindRectEPKciP5BRect                            BMessage::FindRect(char const*, int, BRect*) const
+_ZNK8BMessage8FindSizeENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEP5BSize  BMessage::FindSize(std::__1::basic_string_view<char, std::__1::char_traits<char>>, BSize*) const
+_ZNK8BMessage8FindSizeEPKcP5BSize                             BMessage::FindSize(char const*, BSize*) const
+_ZNK8BMessage8FindSizeEPKciP5BSize                            BMessage::FindSize(char const*, int, BSize*) const
+_ZNK8BMessage8GetColorEPKc9rgb_color                          BMessage::GetColor(char const*, rgb_color) const
+_ZNK8BMessage8GetColorEPKci9rgb_color                         BMessage::GetColor(char const*, int, rgb_color) const
+_ZNK8BMessage8GetFloatEPKcf                                   BMessage::GetFloat(char const*, float) const
+_ZNK8BMessage8GetFloatEPKcif                                  BMessage::GetFloat(char const*, int, float) const
+_ZNK8BMessage8GetInt16EPKcis                                  BMessage::GetInt16(char const*, int, short) const
+_ZNK8BMessage8GetInt16EPKcs                                   BMessage::GetInt16(char const*, short) const
+_ZNK8BMessage8GetInt32EPKci                                   BMessage::GetInt32(char const*, int) const
+_ZNK8BMessage8GetInt32EPKcii                                  BMessage::GetInt32(char const*, int, int) const
+_ZNK8BMessage8GetInt64EPKcil                                  BMessage::GetInt64(char const*, int, long) const
+_ZNK8BMessage8GetInt64EPKcl                                   BMessage::GetInt64(char const*, long) const
+_ZNK8BMessage8GetPointEPKc6BPoint                             BMessage::GetPoint(char const*, BPoint) const
+_ZNK8BMessage8GetPointEPKci6BPoint                            BMessage::GetPoint(char const*, int, BPoint) const
+_ZNK8BMessage8GetUInt8EPKch                                   BMessage::GetUInt8(char const*, unsigned char) const
+_ZNK8BMessage8GetUInt8EPKcih                                  BMessage::GetUInt8(char const*, int, unsigned char) const
+_ZNK8BMessage8HasColorEPKci                                   BMessage::HasColor(char const*, int) const
+_ZNK8BMessage8HasFloatEPKci                                   BMessage::HasFloat(char const*, int) const
+_ZNK8BMessage8HasInt16EPKci                                   BMessage::HasInt16(char const*, int) const
+_ZNK8BMessage8HasInt32EPKci                                   BMessage::HasInt32(char const*, int) const
+_ZNK8BMessage8HasInt64EPKci                                   BMessage::HasInt64(char const*, int) const
+_ZNK8BMessage8HasPointEPKci                                   BMessage::HasPoint(char const*, int) const
+_ZNK8BMessage8HasUInt8EPKci                                   BMessage::HasUInt8(char const*, int) const
+_ZNK8BMessage8IsSystemEv                                      BMessage::IsSystem() const
+_ZNK8BMessage8PreviousEv                                      BMessage::Previous() const
+_ZNK8BMessage9DropPointEP6BPoint                              BMessage::DropPoint(BPoint*) const
+_ZNK8BMessage9FindColorENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEP9rgb_color  BMessage::FindColor(std::__1::basic_string_view<char, std::__1::char_traits<char>>, rgb_color*) const
+_ZNK8BMessage9FindColorEPKcP9rgb_color                        BMessage::FindColor(char const*, rgb_color*) const
+_ZNK8BMessage9FindColorEPKciP9rgb_color                       BMessage::FindColor(char const*, int, rgb_color*) const
+_ZNK8BMessage9FindFloatENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPf  BMessage::FindFloat(std::__1::basic_string_view<char, std::__1::char_traits<char>>, float*) const
+_ZNK8BMessage9FindFloatEPKcPf                                 BMessage::FindFloat(char const*, float*) const
+_ZNK8BMessage9FindFloatEPKciPf                                BMessage::FindFloat(char const*, int, float*) const
+_ZNK8BMessage9FindInt16ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPs  BMessage::FindInt16(std::__1::basic_string_view<char, std::__1::char_traits<char>>, short*) const
+_ZNK8BMessage9FindInt16EPKcPs                                 BMessage::FindInt16(char const*, short*) const
+_ZNK8BMessage9FindInt16EPKciPs                                BMessage::FindInt16(char const*, int, short*) const
+_ZNK8BMessage9FindInt32ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPi  BMessage::FindInt32(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int*) const
+_ZNK8BMessage9FindInt32EPKcPi                                 BMessage::FindInt32(char const*, int*) const
+_ZNK8BMessage9FindInt32EPKciPi                                BMessage::FindInt32(char const*, int, int*) const
+_ZNK8BMessage9FindInt64ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPl  BMessage::FindInt64(std::__1::basic_string_view<char, std::__1::char_traits<char>>, long*) const
+_ZNK8BMessage9FindInt64EPKcPl                                 BMessage::FindInt64(char const*, long*) const
+_ZNK8BMessage9FindInt64EPKciPl                                BMessage::FindInt64(char const*, int, long*) const
+_ZNK8BMessage9FindPointENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEP6BPoint  BMessage::FindPoint(std::__1::basic_string_view<char, std::__1::char_traits<char>>, BPoint*) const
+_ZNK8BMessage9FindPointEPKcP6BPoint                           BMessage::FindPoint(char const*, BPoint*) const
+_ZNK8BMessage9FindPointEPKciP6BPoint                          BMessage::FindPoint(char const*, int, BPoint*) const
+_ZNK8BMessage9FindUInt8ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEPh  BMessage::FindUInt8(std::__1::basic_string_view<char, std::__1::char_traits<char>>, unsigned char*) const
+_ZNK8BMessage9FindUInt8EPKcPh                                 BMessage::FindUInt8(char const*, unsigned char*) const
+_ZNK8BMessage9FindUInt8EPKciPh                                BMessage::FindUInt8(char const*, int, unsigned char*) const
+_ZNK8BMessage9GetDoubleEPKcd                                  BMessage::GetDouble(char const*, double) const
+_ZNK8BMessage9GetDoubleEPKcid                                 BMessage::GetDouble(char const*, int, double) const
+_ZNK8BMessage9GetStringEPKcS1_                                BMessage::GetString(char const*, char const*) const
+_ZNK8BMessage9GetStringEPKciS1_                               BMessage::GetString(char const*, int, char const*) const
+_ZNK8BMessage9GetUInt16EPKcit                                 BMessage::GetUInt16(char const*, int, unsigned short) const
+_ZNK8BMessage9GetUInt16EPKct                                  BMessage::GetUInt16(char const*, unsigned short) const
+_ZNK8BMessage9GetUInt32EPKcij                                 BMessage::GetUInt32(char const*, int, unsigned int) const
+_ZNK8BMessage9GetUInt32EPKcj                                  BMessage::GetUInt32(char const*, unsigned int) const
+_ZNK8BMessage9GetUInt64EPKcim                                 BMessage::GetUInt64(char const*, int, unsigned long) const
+_ZNK8BMessage9GetUInt64EPKcm                                  BMessage::GetUInt64(char const*, unsigned long) const
+_ZNK8BMessage9HasDoubleEPKci                                  BMessage::HasDouble(char const*, int) const
+_ZNK8BMessage9HasHandleEPKci                                  BMessage::HasHandle(char const*, int) const
+_ZNK8BMessage9HasStringEPKci                                  BMessage::HasString(char const*, int) const
+_ZNK8BMessage9HasUInt16EPKci                                  BMessage::HasUInt16(char const*, int) const
+_ZNK8BMessage9HasUInt32EPKci                                  BMessage::HasUInt32(char const*, int) const
+_ZNK8BMessage9HasUInt64EPKci                                  BMessage::HasUInt64(char const*, int) const
+_ZNK9BMallocIO12BufferLengthEv                                BMallocIO::BufferLength() const
+_ZNK9BMallocIO6BufferEv                                       BMallocIO::Buffer() const
+_ZNK9BMallocIO8PositionEv                                     BMallocIO::Position() const
+_ZNK9BMemoryIO8PositionEv                                     BMemoryIO::Position() const
+_ZNK9entry_refeqERKS_                                         entry_ref::operator==(entry_ref const&) const
+_ZTI11BArchivable                                             typeinfo for BArchivable
+_ZTI11BPositionIO                                             typeinfo for BPositionIO
+_ZTI12BApplication                                            typeinfo for BApplication
+_ZTI12BFlattenable                                            typeinfo for BFlattenable
+_ZTI13BMessageQueue                                           typeinfo for BMessageQueue
+_ZTI13BPropertyInfo                                           typeinfo for BPropertyInfo
+_ZTI14BMessageFilter                                          typeinfo for BMessageFilter
+_ZTI14BMessageRunner                                          typeinfo for BMessageRunner
+_ZTI5BList                                                    typeinfo for BList
+_ZTI7BDataIO                                                  typeinfo for BDataIO
+_ZTI7BLocker                                                  typeinfo for BLocker
+_ZTI7BLooper                                                  typeinfo for BLooper
+_ZTI8BHandler                                                 typeinfo for BHandler
+_ZTI8BInvoker                                                 typeinfo for BInvoker
+_ZTI8BMessage                                                 typeinfo for BMessage
+_ZTI9BMallocIO                                                typeinfo for BMallocIO
+_ZTI9BMemoryIO                                                typeinfo for BMemoryIO
+_ZTS11BArchivable                                             typeinfo name for BArchivable
+_ZTS11BPositionIO                                             typeinfo name for BPositionIO
+_ZTS12BApplication                                            typeinfo name for BApplication
+_ZTS12BFlattenable                                            typeinfo name for BFlattenable
+_ZTS13BMessageQueue                                           typeinfo name for BMessageQueue
+_ZTS13BPropertyInfo                                           typeinfo name for BPropertyInfo
+_ZTS14BMessageFilter                                          typeinfo name for BMessageFilter
+_ZTS14BMessageRunner                                          typeinfo name for BMessageRunner
+_ZTS5BList                                                    typeinfo name for BList
+_ZTS7BDataIO                                                  typeinfo name for BDataIO
+_ZTS7BLocker                                                  typeinfo name for BLocker
+_ZTS7BLooper                                                  typeinfo name for BLooper
+_ZTS8BHandler                                                 typeinfo name for BHandler
+_ZTS8BInvoker                                                 typeinfo name for BInvoker
+_ZTS8BMessage                                                 typeinfo name for BMessage
+_ZTS9BMallocIO                                                typeinfo name for BMallocIO
+_ZTS9BMemoryIO                                                typeinfo name for BMemoryIO
+_ZTV11BArchivable                                             vtable for BArchivable
+_ZTV11BPositionIO                                             vtable for BPositionIO
+_ZTV12BApplication                                            vtable for BApplication
+_ZTV12BFlattenable                                            vtable for BFlattenable
+_ZTV13BMessageQueue                                           vtable for BMessageQueue
+_ZTV13BPropertyInfo                                           vtable for BPropertyInfo
+_ZTV14BMessageFilter                                          vtable for BMessageFilter
+_ZTV14BMessageRunner                                          vtable for BMessageRunner
+_ZTV5BList                                                    vtable for BList
+_ZTV7BDataIO                                                  vtable for BDataIO
+_ZTV7BLocker                                                  vtable for BLocker
+_ZTV7BLooper                                                  vtable for BLooper
+_ZTV8BHandler                                                 vtable for BHandler
+_ZTV8BInvoker                                                 vtable for BInvoker
+_ZTV8BMessage                                                 vtable for BMessage
+_ZTV9BMallocIO                                                vtable for BMallocIO
+_ZTV9BMemoryIO                                                vtable for BMemoryIO
+be_app                                                        be_app
+be_app_messenger                                              be_app_messenger
+
+[private]
+_ZN8BPrivate13messenger_forEP8BHandlermb  BPrivate::messenger_for(BHandler*, unsigned long, bool)
+_ZN8BPrivate14message_originERK8BMessage  BPrivate::message_origin(BMessage const&)
+_ZN8BPrivate14messenger_overEm            BPrivate::messenger_over(unsigned long)
+_ZN8BPrivate4mintERK10BMessengerPm        BPrivate::mint(BMessenger const&, unsigned long*)
+_ZN8BPrivate6revokeERK10BMessenger        BPrivate::revoke(BMessenger const&)

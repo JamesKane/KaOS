@@ -41,7 +41,6 @@ class B_PUBLIC BMessageQueue
 
   private:
 	BPrivate::Queue* fQueue;
-	bool fOwn;
 };
 
 #endif /* _MESSAGE_QUEUE_H */
