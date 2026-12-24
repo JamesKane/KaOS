@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -241,6 +242,8 @@ class VirtioDisk final : public VirtioModel
 	static constexpr uint32_t kSectors = 8192;
 	uint32_t deaf_from_open = 0; // after its GET_ID, it hears nothing until so many more resets
 	uint32_t bad_sector = ~0U;   // it cannot be read or written
+	// It answers nothing for so long: from its first request on, or from the first read on.
+	std::chrono::milliseconds quiet_from_start{0}, quiet_from_read{0};
 
 	explicit VirtioDisk(uint32_t sectors = kSectors)
 	    : VirtioModel(2, 1U << 2 | 1U << 6 | 1U << 9 | 1U << 13 | 1U << 14, 1), sectors_(sectors)
@@ -261,13 +264,33 @@ class VirtioDisk final : public VirtioModel
 	}
 	uint32_t flushes = 0;
 	std::vector<uint8_t>& bytes() { return bytes_; } // before the machine starts
+	void step() override
+	{
+		std::unique_lock l(mu_);
+		if (waiting_ && Clock::now() >= quiet_until_) {
+			waiting_ = false;
+			notified(0);
+			tell(l);
+		}
+	}
 
   private:
 	void set(uint32_t at, uint32_t v) { std::memcpy(&config[at], &v, 4); }
-	void reset() override { deaf_ -= deaf_ != 0 ? 1 : 0; }
+	void reset() override
+	{
+		deaf_ -= deaf_ != 0 ? 1 : 0;
+		waiting_ = false;
+	}
 	void notified(uint32_t) override
 	{
 		if (deaf_ != 0) {
+			return;
+		}
+		if (quiet_from_start.count() != 0) {
+			quiet_until_ = Clock::now() + std::exchange(quiet_from_start, {});
+		}
+		if (Clock::now() < quiet_until_) {
+			waiting_ = true;
 			return;
 		}
 		std::vector<std::pair<uint16_t, Chain>> all;
@@ -286,6 +309,9 @@ class VirtioDisk final : public VirtioModel
 			return fail("a disk's request");
 		}
 		const auto type = get<uint32_t>(c[0].address);
+		if (type == 0 && quiet_from_read.count() != 0) { // this one is still answered
+			quiet_until_ = Clock::now() + std::exchange(quiet_from_read, {});
+		}
 		uint64_t at = get<uint64_t>(c[0].address + 8) * 512;
 		uint32_t wrote = 1;
 		uint8_t status = 0;
@@ -326,8 +352,11 @@ class VirtioDisk final : public VirtioModel
 		put<uint8_t>(c.back().address, status);
 		give(0, head, wrote);
 	}
+	using Clock = std::chrono::steady_clock;
 	std::vector<uint8_t> bytes_;
 	uint32_t sectors_;
+	bool waiting_ = false; // requests of a quiet time
+	Clock::time_point quiet_until_{};
 	uint32_t deaf_ = 0;
 };
 

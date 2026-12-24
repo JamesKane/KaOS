@@ -11,6 +11,7 @@
 #include "uart.hpp"
 #include "virtio_model.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <kaos/drivertable/drivertable.hpp>
@@ -238,9 +239,10 @@ class DeviceBoot
 				d.virtio->source = d.page + 1;
 				board_.virtios.emplace(d.page, d.virtio);
 			}
-			if (d.program != "fake") {
-				o.bootfs.push_back("file system/test/" + name(d.program) + " " + name(d.program) +
-				                   " exec");
+			const std::string image =
+			    "file system/test/" + name(d.program) + " " + name(d.program) + " exec";
+			if (std::find(o.bootfs.begin(), o.bootfs.end(), image) == o.bootfs.end()) {
+				o.bootfs.push_back(image);
 			}
 		}
 		for (const FakeDevice& d : devices) {

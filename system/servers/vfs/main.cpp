@@ -33,6 +33,29 @@ constexpr uint32_t kEvery =
     uint32_t{KAOS_VFS_SYSTEM} | KAOS_VFS_MAY_MOUNT | KAOS_VFS_BY_ID | KAOS_VFS_DEVICES;
 constexpr uint8_t kPriority = 90;
 
+// Two names of devices in order, a number in them by its value: disk 2 is before disk 10.
+bool before(std::string_view a, std::string_view b)
+{
+	const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+	const auto digits = [&](std::string_view s, size_t from) {
+		size_t end = from;
+		while (end < s.size() && digit(s[end])) {
+			end++;
+		}
+		return end - from;
+	};
+	size_t i = 0;
+	while (i < a.size() && i < b.size() && a[i] == b[i]) {
+		i++;
+	}
+	size_t number = i; // where the number that they differ in begins, if it is one
+	while (number != 0 && digit(a[number - 1])) {
+		number--;
+	}
+	const size_t in_a = digits(a, number), in_b = digits(b, number);
+	return in_a != 0 && in_b != 0 && in_a != in_b ? in_a < in_b : a.substr(i) < b.substr(i);
+}
+
 } // namespace
 
 bool Vfs::own(uint32_t id, fsserver::Volume& volume)
@@ -159,6 +182,12 @@ void Vfs::list_devices()
 	for (const auto& [name, id] : now) {
 		(void)dev_.add(name, KAOS_MODE_DEVICE | 0666U, id);
 	}
+	disk_order_.clear();
+	for (const auto& [id, name] : raw) {
+		disk_order_.push_back(id);
+	}
+	std::ranges::sort(disk_order_,
+	                  [&](uint32_t a, uint32_t b) { return before(raw.at(a), raw.at(b)); });
 	// A disk that is new is looked at; the volumes of one that is gone go.
 	std::vector<uint32_t> lost;
 	for (const auto& [id, name] : disks_) {

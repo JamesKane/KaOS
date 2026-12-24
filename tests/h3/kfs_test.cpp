@@ -31,7 +31,8 @@ constexpr const char* kUuid = "10111213-1415-1617-1819-1a1b1c1d1e1f"; // of the 
 
 // A disk with one partition, and in it a KFS volume `work` with a few files. `system`: its
 // superblock says that it is the one with the system; `var`: it has that directory too.
-std::shared_ptr<VirtioDisk> made(bool system = false, bool var = false)
+std::shared_ptr<VirtioDisk> made(bool system = false, bool var = false,
+                                 const char* marker_text = "the system of the volume")
 {
 	auto disk = std::make_shared<VirtioDisk>(kDiskSectors);
 	partition_fixture::Disk image(512, kDiskSectors);
@@ -49,7 +50,7 @@ std::shared_ptr<VirtioDisk> made(bool system = false, bool var = false)
 		    fs.format(options).done() && fs.mount().done() &&
 		    fs.create(kfs::kRootIno, "system", kfs::kModeDir | 0755, dir).done() &&
 		    fs.create(dir, "marker", kfs::kModeFile | 0644, marker).done() &&
-		    fs.write(marker, 0, "the system of the volume").done() &&
+		    fs.write(marker, 0, marker_text).done() &&
 		    fs.create(kfs::kRootIno, "home", kfs::kModeDir | 0755, home).done() &&
 		    fs.create(home, "note", kfs::kModeFile | 0644, note).done() &&
 		    fs.write(note, 0, "a note").done() &&
@@ -100,16 +101,24 @@ struct After {
 // the client, if it is not the tests' service.
 bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenario,
              const char* control = nullptr, bool off = false, const std::string& root = "",
-             std::string* log = nullptr, const std::string& program = "", const Files& files = {})
+             std::string* log = nullptr, const std::string& program = "", const Files& files = {},
+             const std::shared_ptr<VirtioDisk>& second = nullptr)
 {
 	if (disk == nullptr) {
 		return false;
 	}
 	Options o;
+	// A disk's quiet time is this host's, so the machine's clock has to be too.
+	for (const auto& each : {disk, second}) {
+		if (each != nullptr &&
+		    (each->quiet_from_start.count() != 0 || each->quiet_from_read.count() != 0)) {
+			o.clock = kaos::syshost::ClockMode::Real;
+		}
+	}
 	const bool flawed = control != nullptr && flaw(control);
-	const bool of_vfs = flawed && std::string(control) == "any-root";
+	const bool of_vfs = flawed && std::string(control).starts_with("any-");
 	const std::string server = flawed && !of_vfs ? "kfs-real-" + std::string(control) : "kfs-real";
-	const std::string vfs = of_vfs                    ? "vfs-any-root"
+	const std::string vfs = of_vfs                    ? "vfs-" + std::string(control)
 	                        : scenario == "crash-vfs" ? "vfs-orders"
 	                                                  : "vfs"; // a variant has a path of its own
 	o.bootfs = {"file system/servers/" + vfs + " " + vfs + " exec",
@@ -131,12 +140,17 @@ bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenari
 	if (off) {
 		table += service("registrar", "ready run=turn-off wait", "\tpolicy restart\n\tneeds t\n");
 	}
-	DeviceBoot b({{.name = "virtio_block",
-	               .extra = "\tclass block\n\tdma yes\n",
-	               .line = true,
-	               .program = "virtio_block",
-	               .virtio = disk}},
-	             table, {}, o, false, files);
+	std::vector<FakeDevice> disks{{.name = "virtio_block",
+	                               .extra = "\tclass block\n\tdma yes\n",
+	                               .line = true,
+	                               .program = "virtio_block",
+	                               .virtio = disk}};
+	if (second != nullptr) {
+		disks.push_back(disks.front());
+		disks.back().page = 1;
+		disks.back().virtio = second;
+	}
+	DeviceBoot b(disks, table, {}, o, false, files);
 	if (!off) {
 		const bool passed = b.passes(scenario);
 		if (log != nullptr) {
@@ -284,6 +298,38 @@ KTEST_CASE(kfs, root_flag)
 KTEST_CASE(kfs, root_uuid)
 {
 	CHECK(kfs_run(made(), "kfs-root", nullptr, false, std::string("\targ root=") + kUuid + "\n"));
+}
+// Two that say SYSTEM: the first in LIST's order is taken, also when its disk is slow.
+KTEST_CASE(kfs, root_order)
+{
+	const auto first = made(true), second = made(true, false, "another system");
+	first->quiet_from_read = std::chrono::milliseconds(700);
+	CHECK(kfs_run(first, "kfs-root-order", "any-order", false, "\targ root=flag\n", nullptr, "", {},
+	              second));
+}
+// ... but not for ever: at the end of the wait it is the one that is there.
+KTEST_CASE(kfs, root_order_late)
+{
+	const auto first = made(true, false, "another system"), second = made(true);
+	first->quiet_from_read = std::chrono::milliseconds(3000);
+	CHECK(kfs_run(first, "kfs-root-order", nullptr, false,
+	              "\targ root=flag\n\targ boot-wait=1500\n", nullptr, "", {}, second));
+}
+// A disk that comes late is waited for.
+KTEST_CASE(kfs, root_late)
+{
+	const auto disk = made(true);
+	disk->quiet_from_start = std::chrono::milliseconds(1500);
+	std::string log;
+	CHECK(kfs_run(disk, "kfs-root", nullptr, false, "\targ root=flag\n", &log));
+	CHECK(count(log, "/system is the boot image") == 0);
+}
+// Its server ends three times: the volume is given up, and `/system` is the boot image's.
+KTEST_CASE(kfs, root_lost)
+{
+	std::string log;
+	CHECK(kfs_run(made(true), "kfs-root-lost", nullptr, false, "\targ root=flag\n", &log));
+	CHECK(count(log, "/system is the boot image: the volume with the system is gone") == 1);
 }
 // The named volume never comes, and one that says SYSTEM is there: after the wait `/system` is
 // the boot image's, and the vfs is ready then.

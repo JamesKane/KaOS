@@ -21,6 +21,7 @@
 #include <kaos/service/lock.hpp>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace kaos::vfs {
@@ -42,6 +43,8 @@ inline constexpr uint64_t kProbeTime = 10 * kSecond, kProberTime = 5 * kSecond,
                           kCallTime = 5 * kSecond, kStartTime = 60 * kSecond,
                           kServerStop = 8 * kSecond, kEndsWindow = 60 * kSecond;
 inline constexpr uint64_t kBootWait = 30 * kSecond; // for the disk with the system
+// By flag: when one is there, others whose drivers started with it have so long to come too.
+inline constexpr uint64_t kRootSettle = 300'000'000;
 inline constexpr uint32_t kWorkers = 4, kProbeMisses = 3, kEndsMax = 3;
 
 // One of the vfs's own volumes: the library's core and transport over it, on an endpoint of its
@@ -228,16 +231,21 @@ class Vfs
 	enum class RootWant : uint8_t { None, Flag, Uuid };
 	void root_wanted();
 	bool is_root(const Remote& r) const;
-	void root_candidate(Remote& r);
+	Remote* first_root(bool late);
+	void root_look(uint64_t now, bool late);
+	void ask_root(Remote& r);
+	void root_lost();
 	void root_wait();
 	void root_timers(uint64_t now);
-	void system_from_boot(const char* why);
+	void system_from_boot(uint32_t level, const char* why);
 	void system_is_there();
 
 	RootWant root_want_ = RootWant::None;
 	uint8_t root_uuid_[16]{};
-	uint64_t root_wait_ = kBootWait, root_by_ = 0, root_say_at_ = 0;
-	uint32_t root_volume_ = 0; // the one that is asked, and then the one that it is
+	uint64_t root_wait_ = kBootWait, root_by_ = 0, root_say_at_ = 0, root_settled_ = 0;
+	uint32_t root_volume_ = 0;   // the one that is asked, and then the one that it is
+	bool root_settling_ = false; // until root_settled_
+	bool root_late_ = false;     // the time is over: what is there now is the choice
 	bool system_there_ = false, boot_volume_ = false;
 	kaos_handle_t started_ = 0;
 
@@ -265,6 +273,8 @@ class Vfs
 	bool can_launch_ = false;
 	kaos_handle_t loader_ = 0, sched_ = 0;
 	std::unordered_map<uint32_t, std::string> disks_; // the block devices that were looked at
+	std::vector<uint32_t> disk_order_;     // by their names, which the tree gives (LLD-05.1 §4.8)
+	std::unordered_set<uint32_t> looking_; // whose table is being read
 	std::vector<Part> parts_;
 	std::vector<std::unique_ptr<Remote>> remotes_; // volume kOwn is the first
 	kaos_handle_t stop_ = 0, stopped_ = 0;

@@ -292,6 +292,11 @@ endforeach()
 kaos_host_server(vfs-any-root SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
   DEFINES KAOS_VFS_FLAW_ANY_ROOT)
+kaos_host_server(vfs-any-order SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
+  DEFINES KAOS_VFS_FLAW_ROOT_ORDER)
+add_dependencies(h3_kfs prog_vfs-any-order)
+kaos_h3_control(h3_kfs any-order kfs root_order "FAIL line [0-9]+: text_of")
 kaos_host_server(vfs-orders SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
   DEFINES KAOS_VFS_TEST_ORDERS)

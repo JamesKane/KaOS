@@ -2592,6 +2592,24 @@ void kfs_root()
 	NEED(text_of(s, "/work/system/added") == "by /system", 0);
 }
 // No volume is the one with the system: `/system` is the boot image's, and there is no `/home`.
+void kfs_root_order()
+{
+	Space s;
+	wait_top(s, {"work", "work 1", "home"});
+	NEED(text_of(s, "/system/marker") == "the system of the volume", 0);
+}
+void kfs_root_lost()
+{
+	Space s;
+	wait_top(s, {"work", "home"});
+	NEED(text_of(s, "/system/marker") == "the system of the volume", 0);
+	for (uint32_t round = 0; round < 3; round++) {
+		until_done([&] { return bool(s.open("/work/hello")); });
+		NEED(!s.open("/work/die!"), round);
+	}
+	wait_top(s, {});
+	NEED(!s.open("/system/marker") && s.open("/system/servers/vfs"), 0);
+}
 void kfs_noroot()
 {
 	Space s;
@@ -2645,6 +2663,8 @@ const Scenario kFileScenarios[] = {
     {"kfs-mounted", kfs_mounted},
     {"kfs-root", kfs_root},
     {"kfs-noroot", kfs_noroot},
+    {"kfs-root-order", kfs_root_order},
+    {"kfs-root-lost", kfs_root_lost},
     {"kfs-power", kfs_power},
     {"kfs-query", kfs_query},
     {"kfs-notices", kfs_notices},

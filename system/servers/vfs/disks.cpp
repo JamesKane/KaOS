@@ -287,6 +287,7 @@ uint64_t Vfs::launch(const Caller& me, const char* image, const char* argument,
 
 void Vfs::look(uint32_t device, std::string name)
 {
+	looking_.insert(device);
 	post([this, device, name = std::move(name)](const Caller& me) {
 		const auto found = std::make_shared<std::vector<Part>>();
 		const auto table = std::make_unique<partition::Table>();
@@ -318,7 +319,8 @@ void Vfs::look(uint32_t device, std::string name)
 				}
 			}
 		}
-		result([this, found, damaged, name] {
+		result([this, device, found, damaged, name] {
+			looking_.erase(device);
 			if (damaged) {
 				say(3, "/dev/" + name + ": its partition table is damaged: nothing is mounted");
 			}
@@ -508,7 +510,6 @@ void Vfs::serving(Remote& r, const Label& label)
 	r.mount = mounts_.back().id;
 	r.name = name;
 	say(5, "volume " + std::to_string(r.id) + " is mounted at /" + name);
-	root_candidate(r);
 }
 
 // The server's domain has ended.
@@ -566,6 +567,9 @@ void Vfs::drop(Remote& r, uint32_t part_state, const char* why)
 		r.team = {};
 	}
 	unmount(r.id, why != nullptr);
+	if (r.id == root_volume_) {
+		root_lost();
+	}
 	for (auto& [badge, c] : clients_) {
 		if (const auto it = c.others.find(r.id); it != c.others.end()) {
 			service::close(it->second);
@@ -680,6 +684,7 @@ uint64_t Vfs::next_timer() const
 	};
 	sooner(root_by_);
 	sooner(root_say_at_);
+	sooner(root_settling_ ? root_settled_ : 0);
 	for (const auto& each : remotes_) {
 		const Remote& r = *each;
 		sooner(r.state == Remote::State::Waiting ? std::max<uint64_t>(r.start_at, 1) : 0);

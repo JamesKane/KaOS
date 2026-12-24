@@ -143,14 +143,69 @@ bool Vfs::is_root(const Remote& r) const
 #endif
 }
 
-// A volume was mounted. If it is the one that is waited for, a worker asks its server for the
-// directories, and `/system` is then its own.
-void Vfs::root_candidate(Remote& r)
+// By flag: the first in the order of the disks' names that says SYSTEM. While an earlier disk may
+// still have one, there is no answer yet, unless it is `late`.
+Remote* Vfs::first_root([[maybe_unused]] bool late)
 {
-	if (system_there_ || root_want_ == RootWant::None || root_volume_ != 0 || r.not_root ||
-	    !is_root(r)) {
+	for (const uint32_t device : disk_order_) {
+#if !defined(KAOS_VFS_FLAW_ROOT_ORDER)
+		if (!late && looking_.contains(device)) {
+			return nullptr;
+		}
+#endif
+		for (const Part& p : parts_) {
+			if (p.device != device) {
+				continue;
+			}
+			Remote* const r = remote(p.volume);
+			// Before it is mounted, the prober has said what it is.
+			const bool may_be = p.state == KAOS_VFS_PART_NEW ||
+			                    (r != nullptr && r->mount == 0 && (p.label.flags & 1U) != 0);
+#if !defined(KAOS_VFS_FLAW_ROOT_ORDER)
+			if (!late && may_be) {
+				return nullptr;
+			}
+#endif
+			if (!may_be && r != nullptr && r->mount != 0 && !r->not_root && is_root(*r)) {
+				return r;
+			}
+		}
+	}
+	return nullptr;
+}
+
+// Is the one that is waited for there?
+void Vfs::root_look([[maybe_unused]] uint64_t t, [[maybe_unused]] bool late)
+{
+	if (system_there_ || stopping_ || root_want_ == RootWant::None || root_volume_ != 0) {
 		return;
 	}
+	Remote* found = nullptr;
+	if (root_want_ == RootWant::Flag) {
+		found = first_root(late);
+	} else {
+		for (const auto& each : remotes_) {
+			const bool good = each->mount != 0 && !each->not_root && is_root(*each);
+			found = found == nullptr && good ? each.get() : found;
+		}
+	}
+#if !defined(KAOS_VFS_FLAW_ROOT_ORDER)
+	if (found != nullptr && !late && root_want_ == RootWant::Flag) {
+		root_settled_ = root_settled_ == 0 ? t + kRootSettle : root_settled_;
+		root_settling_ = t < root_settled_;
+		found = root_settling_ ? nullptr : found;
+	} else {
+		root_settling_ = root_settling_ && t < root_settled_;
+	}
+#endif
+	if (found != nullptr) {
+		ask_root(*found);
+	}
+}
+
+// A worker asks its server for the directories, and `/system` is then its own.
+void Vfs::ask_root(Remote& r)
+{
 	root_volume_ = r.id;
 	const uint32_t id = r.id;
 	const kaos_handle_t master = copy_of(r.master);
@@ -216,17 +271,26 @@ void Vfs::root_candidate(Remote& r)
 
 // Nothing is waited for, or nothing came: `/system` is the boot image's directory of that name
 // (LLD-06.7 §4), and there is no `/home`.
-void Vfs::system_from_boot(const char* why)
+void Vfs::system_from_boot(uint32_t level, const char* why)
 {
 	Ino system = 0;
 	if (!boot_volume_) {
 		say(3, "the boot image is no volume: there is no /system");
 	} else if (boot_.lookup(boot_.root(), "system", system).done() &&
 	           mount("system", KAOS_VOLUME_BOOTFS, system, kAll)) {
-		// When a volume was waited for, the console says it too: errors go there.
-		say(root_by_ != 0 ? 3 : 5, std::string("/system is the boot image: ") + why);
+		say(level, std::string("/system is the boot image: ") + why);
 	}
 	system_is_there();
+}
+
+// The volume with the system is given up: with the boot image's `/system` a program can still be
+// started, and somebody can look what is wrong. If the volume comes back it is one like others.
+void Vfs::root_lost()
+{
+	root_volume_ = 0;
+	if (system_there_ && !stopping_) {
+		system_from_boot(3, "the volume with the system is gone");
+	}
 }
 
 // `init` may be told that the vfs is ready.
@@ -234,6 +298,7 @@ void Vfs::system_is_there()
 {
 	system_there_ = true;
 	root_by_ = root_say_at_ = 0;
+	root_settling_ = false;
 	(void)kcall(KAOS_SYS_SIGNAL_RAISE, started_, 1);
 }
 
@@ -241,7 +306,7 @@ void Vfs::system_is_there()
 void Vfs::root_wait()
 {
 	if (root_want_ == RootWant::None || !can_launch_) {
-		return system_from_boot("no volume of a disk is mounted");
+		return system_from_boot(5, "no volume of a disk is mounted");
 	}
 	root_by_ = now() + root_wait_;
 	root_say_at_ = now() + std::min(root_wait_, 5 * kSecond);
@@ -252,8 +317,14 @@ void Vfs::root_timers(uint64_t t)
 	if (system_there_) {
 		return;
 	}
-	if (root_by_ != 0 && t >= root_by_) {
-		return system_from_boot("the volume with the system did not come");
+	const bool over = root_by_ != 0 && t >= root_by_;
+	root_look(t, over);
+	if (over && root_volume_ != 0 && !root_late_) { // one is being asked: that is soon over
+		root_late_ = true;
+		root_by_ = t + 2 * kCallTime;
+	} else if (over) {
+		// The console says it too: errors go there.
+		return system_from_boot(3, "the volume with the system did not come");
 	}
 	if (root_say_at_ != 0 && t >= root_say_at_) {
 		root_say_at_ = 0;
