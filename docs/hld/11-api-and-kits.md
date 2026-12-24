@@ -168,8 +168,8 @@ Verdicts: **K** kept (same class and meaning, modernised signatures), **C** chan
   feature recorded here.
 - **Exceptions.** Kits are compiled with exceptions enabled and **are exception-neutral**:
   an exception from an application's hook propagates through kit frames correctly, and
-  `BLooper` catches anything escaping a handler, reports it to the `debug_server`, and
-  ends the team (a looper's state is unknown after it). **Kit APIs never throw** (R-11.3);
+  anything that escapes a handler ends the team with a crash report that shows the line that threw
+  (a looper's state is unknown after it; [LLD-04.3](../lld/04.3-loopers.md) §4.5). **Kit APIs never throw** (R-11.3);
   allocation failure inside a kit returns `B_NO_MEMORY`.
 - **RTTI** is on: `BArchivable` instantiation and `dynamic_cast` in handlers need it.
 - **No static initialisation order dependencies** across libraries: globals such as
@@ -256,7 +256,7 @@ nobody can name correctly in advance, and BeOS broke binaries anyway.
   four-character values, because flattened messages and attributes on disk use them.
   `B_REF_TYPE` and `B_NODE_REF_TYPE` flatten to a **capability slot** in a message, never a
   forgeable id (HLD-04).
-- `B_CAPABILITY_TYPE` (`'CAPS'`) is **N**: a capability carried in a `BMessage`.
+- `B_HANDLE_TYPE` (`'HNDL'`) is **N**: any other capability carried in a `BMessage` (HLD-04 §4.2).
 - System message constants (`B_QUIT_REQUESTED`, `B_REFS_RECEIVED`, `B_MOUSE_DOWN` …) keep
   BeOS values.
 - New in KaOS: the error **`B_WOULD_DEADLOCK`**, the value of `EDEADLK` (HLD-04-D10), and the

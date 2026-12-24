@@ -193,7 +193,7 @@ ticked.
 | [x] | P2.llds.start | LLDs Accepted: the rest of the HLD-03 set (`init`, registrar, policy, priorities, crash report) | L | P2.llds.load | Charter §6, HLD-03 |
 | [x] | P2.llds.boards | LLDs Accepted: SD images (12.3), the board harness (12.4) | M | P0.exit | Charter §6, HLD-12 |
 | [x] | P2.llds.drivers | LLDs Accepted: the HLD-05 set for P2 | L | P0.exit | Charter §6, HLD-05 |
-| [ ] | P2.llds.messaging | LLDs Accepted: the HLD-04 set but the transport; the C++ ABI (11.1) | L | P0.exit | Charter §6, HLD-04, HLD-11 |
+| [x] | P2.llds.messaging | LLDs Accepted: the HLD-04 set but the transport; the C++ ABI (11.1) | L | P0.exit | Charter §6, HLD-04, HLD-11 |
 | [ ] | P2.llds.transport | LLD Accepted: the libbe transport, one connection per (team, looper), with the choice of ring behind one interface | M | P2.llds.messaging | HLD-04 §4.12 |
 | [ ] | P2.llds.storage | LLDs Accepted: the HLD-06 set, 12.5 | L | P0.exit | Charter §6, HLD-06 |
 | [x] | P2.llds.libroot | LLDs Accepted: libroot (10.1 to 10.4) | L | P0.exit | Charter §6, HLD-10 |
@@ -203,7 +203,7 @@ ticked.
 | [x] | P2.hw | Hardware objects' P2 half: spec, division, `Part`, `DMA_DIRECT` with `K.49` and quarantine, `Supply`, `LINE_MASK`/`MODERATE` | L | P1.exit, P2.spikes | LLD-02.6, HLD-02 §4.1 |
 | [x] | P2.reach | `Contiguous` with reach, the contiguous pool, `WITHIN_REACH`, the attribute pool (`WC`, `Uncached`) | M | P1.exit | LLD-02.4 |
 | [ ] | P2.memops | `mem SCAN`, `DISCARD`, `SUPPLY` with `MOVE`, `sv::clear_ad` | M | P1.exit | HLD-02 §4.3, LLD-02.4 |
-| [ ] | P2.revoke | `badge_revoke` (call 40), with the endpoint's list of its badges | S | P1.exit | LLD-02.1, HLD-04 |
+| [ ] | P2.revoke | `badge_revoke` (call 40), with the endpoint's list of its badges; `cap_info` on a `Badge` (D-159) | S | P1.exit | LLD-02.1, HLD-04, LLD-04.3 §3.1 |
 | [ ] | P2.timelines | Timeline-mode `Signal`, `signal_ctl` `ADVANCE`/`POISON` | M | P1.exit | LLD-02.9 §4.3 |
 | [ ] | P2.deadline | `Deadline` contexts and lending | M | P1.exit | LLD-02.5 |
 | [ ] | P2.budgets | Object budgets enforced; pressure | M | P1.exit | LLD-02.3 §4.13, LLD-02.4 |
@@ -213,7 +213,7 @@ ticked.
 | [x] | P2.spikes | S6, S8, S9 host legs | M | M9.done, M10.done | HLD-02 §7.1 |
 | [x] | P2.libsys | libsys-host: servers run on the host | L | P2.llds.tools, P2.llds.load, M8.done, M6.done, M7.done, M10.done, M11.done | LLD-12.2 |
 | [x] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds.start, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
-| [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.toolchain | HLD-04 |
+| [ ] | P2.messaging | `BMessage`, the libbe transport, loopers, locks and ports, scripting; `tools/kit-abi` with libbe as the first kit | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.toolchain | HLD-04, LLD-04.1 to 04.5, LLD-11.1 |
 | [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
 | [x] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05, LLD-05.1 to 05.3 |
 | [x] | P2.drivers | Console, virtio block, net and rng drivers, `goldfish_rtc` | L | P2.devices, P2.toolchain | HLD-05, LLD-05.4 to 05.6 |
@@ -427,7 +427,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-128 | open | P2.llds.start | The service table's part on the volume: `EXTEND`, `TAKE_START`, the service starter (LLD-03.2 §4.5) | P2.registrar |
 | D-129 | closed | P2.llds.start | `RESET` and `POWER_OFF` on the `device_manager`'s control signal (LLD-03.2 §4.8). Done: `manager.power` (H3) | P2.devices |
 | D-130 | open | P2.llds.start | Reset by the watchdog and power-off by the PMIC on the RV2, for D-129 (LLD-03.2 §4.8) | P2.k1drivers |
-| D-131 | open | P2.llds.start | What LLD-04.x must give the registrar: the badge a message came on, a messenger over a given endpoint (Q-LLD-03.4.2) | P2.llds.messaging |
+| D-131 | closed | P2.llds.start | What LLD-04.x must give the registrar: the badge a message came on, a messenger over a given endpoint (Q-LLD-03.4.2) | P2.llds.messaging |
 | D-132 | open | P2.llds.start | What LLD-06.2 must give: a `KAOS_BADGE_INIT` badge as a session, the system namespace, an export of one file, the directory of a ref (Q-LLD-03.4.2) | P2.llds.storage |
 | D-133 | open | P2.llds.start | Live attach for a debugger, on the interposer (LLD-03.7 §4.6) | P2.stop |
 | D-134 | open | P2.llds.start | Measure frame pointers on the X60; above 2 %, only the system keeps them (Q-LLD-03.7.1) | P2.serial |
@@ -454,3 +454,8 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-155 | open | P2.llds.boards | The root volume grows to the card's size (Q-LLD-12.3.5) | P2.sdroot |
 | D-156 | open | P2.drivers | `fake_display` (LLD-12.2 §4.9), once LLD-05.7 has the display protocol | P3.display |
 | D-157 | open | P2.drivers | `tools/host-run`: the keyboard's input to the program that it runs (LLD-12.2 §5.3) | P2.shell |
+| D-158 | open | P2.llds.messaging | Clang's driver exports a program's `Instantiate` functions (LLD-04.1 §4.7, LLD-10.5 §2.2) | P2.messaging |
+| D-159 | open | P2.llds.messaging | `cap_info` on a `Badge` gives the endpoint's koid and the value: two messengers cannot be compared without it (LLD-04.3 §3.1) | P2.revoke |
+| D-160 | open | P2.llds.messaging | Named ports for other teams, by the registrar (LLD-04.4 §4.6); LLD-03.4 has no request for it yet | P2.registrar |
+| D-161 | open | P2.llds.messaging | `runtime_loader` refuses `KAOS_PRIVATE` to an image that is not from `/system` (LLD-11.1 §3.1) | P2.storage |
+| D-162 | open | P2.llds.messaging | `B_CAN_INTERRUPT`, and `EINTR` for `sem_wait`, with the test `sync.interrupt` (LLD-04.4 §4.3, §4.4): they need libroot's signals | P2.libroot |

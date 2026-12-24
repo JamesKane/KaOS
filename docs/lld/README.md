@@ -56,6 +56,10 @@ Written in batches; [the build order](../plan/build-order.md) has a row for each
 | [03.5](03.5-policy-and-manifest.md) | Manifests, policy, consent | P2.registrar | Accepted |
 | [03.6](03.6-priorities.md) | BeOS priorities, scheduling contexts, real-time shares | P2.libroot, P2.registrar | Accepted |
 | [03.7](03.7-crash-reports-and-log.md) | `debug_server`, crash reports, the system log | P2.init, P2.stop | Accepted |
+| [04.1](04.1-flat-message.md) | The flat `BMessage`: layout, the check, capabilities, archives | P2.messaging | Accepted |
+| [04.3](04.3-loopers.md) | Loopers, messengers, grants, wait cycles, runners, `BApplication` | P2.messaging, P2.registrar | Accepted |
+| [04.4](04.4-sync-objects.md) | Benaphores, `BLocker`, semaphores, ports, `send_data` | P2.messaging, P2.libroot | Accepted |
+| [04.5](04.5-scripting.md) | Scripting: specifiers, suites, `BPropertyInfo`, `hey` | P2.messaging, P2.registrar | Accepted |
 | [05.1](05.1-device-manager.md) | The `device_manager`: graph, feeds, starting and restarting drivers, `/dev` nodes | P2.devices | Accepted |
 | [05.2](05.2-libdriver.md) | `libdriver`: registers, DMA, a driver's life, the host model | P2.devices | Accepted |
 | [05.3](05.3-driver-manifest.md) | The driver manifest and the boot image's driver table | P2.devices | Accepted |
@@ -68,6 +72,7 @@ Written in batches; [the build order](../plan/build-order.md) has a row for each
 | [10.3](10.3-spawn.md) | `posix_spawn`, children, `waitpid`, process groups | P2.libroot | Accepted |
 | [10.4](10.4-pipes-and-ptys.md) | Pipes, terminals, `poll` | P2.libroot, P2.shell | Accepted |
 | [10.5](10.5-clang-lld-port.md) | The Clang and LLD port, the sysroot, `runtime_loader` | P2.toolchain | Accepted |
+| [11.1](11.1-kit-abi.md) | The kits' C++ ABI: exports and versions, the dump, what may change | P2.messaging | Accepted |
 | [12.2](12.2-libsys-host.md) | libsys-host: user-space programs on the host | P2.libsys | Accepted |
 | [12.3](12.3-sd-images.md) | SD card images: partitions, the boot script, the RV2's devicetree | P2.boardkit, P2.sdroot | Accepted |
 | [12.4](12.4-board-harness.md) | The board harness: delivery, recovery, verdicts | P2.boardkit, P2.firstboot, P2.k1 | Accepted |

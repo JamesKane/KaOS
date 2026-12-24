@@ -288,7 +288,9 @@ application's `BApplication` looper is obtained only from the registrar
 (`BRoster`'s lookup by signature or team), which checks the requester's manifest
 (`script:`) and policy. Tracker, Deskbar and trusted tools get them by default; so does a
 program for the applications it launched. A messenger a program received in a message
-(a reply target, a drag source) is usable without asking: whoever sent it chose to.
+(a reply target, a drag source) can be answered without asking, but not scripted: every message carries a
+return address, and its sender did not choose to be read by whoever gets it
+([LLD-04.3](../lld/04.3-loopers.md) §4.2; changed 2026-12-23).
 
 ### 4.5 The registrar
 
