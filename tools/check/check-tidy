@@ -58,7 +58,8 @@ def for_kaos(cdb_dir):
     headers = cdb_dir.parent / "sysroot/root/headers"
     args = ["-D__KAOS__"]
     if cdb_dir.name == "system":
-        args += [f"-isystem{headers / d}" for d in ("c++/v1", "posix", "kernel", "support", "")]
+        args += [f"-isystem{headers / d}" for d in ("c++/v1", "posix", "app", "interface", "kernel", "storage",
+                                                   "support", "")]
     return [f"--extra-arg={a}" for a in args]
 
 

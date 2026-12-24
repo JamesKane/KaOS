@@ -881,6 +881,85 @@ if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
     PASS_REGULAR_EXPRESSION "ERROR: AddressSanitizer")
 endif()
 
+# ---- libbe's messages (LLD-04.1 §8); the test has the kernel's calls on handles ----
+include(${S}/system/kits/sources.cmake)
+function(kaos_message_kit target) # and flaws
+  add_library(${target} STATIC ${KAOS_BE_MESSAGE_SOURCES})
+  target_include_directories(${target} PUBLIC ${KAOS_KIT_HEADERS} ${S}/kernel/include)
+  target_compile_options(${target} PRIVATE -fvisibility=hidden -Wweak-vtables)
+  target_compile_definitions(${target} PRIVATE KAOS_BE_COUNTS=1 ${ARGN})
+endfunction()
+kaos_message_kit(message_kit)
+kaos_add_ktest(message_test SOURCES ${S}/tests/host/kits/message_test.cpp LIBS message_kit LABELS h1)
+foreach(c IN ITEMS
+    "swapped|KAOS_BE_FLAW_SWAPPED=1|flat|golden|not what the design says"
+    "padding|KAOS_BE_FLAW_PADDING=1|flat|roundtrip|received.b, caps, back. == B_OK"
+    "unchecked|KAOS_BE_FLAW_RULE=field_padding|flat|canonical|two forms of one message"
+    "no-index|KAOS_BE_FLAW_NO_INDEX=1|message|many_names|names are searched in order"
+    "take|KAOS_BE_FLAW_TAKE=1|message|handles|a handle that was taken is closed")
+  string(REPLACE "|" ";" c "${c}")
+  list(POP_FRONT c name def suite case regex)
+  kaos_message_kit(message_kit_${name} ${def})
+  add_executable(message_test_flaw_${name} ${S}/tests/host/kits/message_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(message_test_flaw_${name} PRIVATE kaos_ktest message_kit_${name})
+  add_test(NAME message_test.control-${name}
+    COMMAND $<TARGET_FILE:message_test_flaw_${name}> --suite ${suite} --case ${case})
+  set_tests_properties(message_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
+# BLocker and archives. A class is found among the symbols that the program exports.
+foreach(t kaos_host_kernel_kit kaos_host_kernel_kit_slow)
+  add_library(${t} STATIC ${S}/tests/host/kits/host_kernel_kit.cpp)
+  target_link_libraries(${t} PUBLIC kaos_root_sync)
+  target_include_directories(${t} PRIVATE ${KAOS_KIT_HEADERS})
+endforeach()
+target_compile_definitions(kaos_host_kernel_kit_slow PRIVATE KAOS_FLAW_STAYS_SLOW)
+kaos_add_ktest(kit_support_test SOURCES ${S}/tests/host/kits/support_test.cpp ${KAOS_BE_SUPPORT_SOURCES}
+  LIBS message_kit kaos_host_kernel_kit ${CMAKE_DL_LIBS} LABELS h1)
+set_target_properties(kit_support_test PROPERTIES ENABLE_EXPORTS ON)
+add_executable(kit_support_test_flaw_slow ${S}/tests/host/kits/support_test.cpp ${KAOS_BE_SUPPORT_SOURCES}
+  $<TARGET_OBJECTS:kaos_ktest_hosted>)
+target_link_libraries(kit_support_test_flaw_slow PRIVATE kaos_ktest message_kit kaos_host_kernel_kit_slow ${CMAKE_DL_LIBS})
+add_test(NAME kit_support_test.control-slow
+  COMMAND $<TARGET_FILE:kit_support_test_flaw_slow> --suite locker --case alone)
+set_tests_properties(kit_support_test.control-slow PROPERTIES LABELS "ktest;h1"
+  PASS_REGULAR_EXPRESSION "a locker that nobody wants makes system calls")
+add_test(NAME golden-messages COMMAND ${Python3_EXECUTABLE} ${S}/tests/host/kits/golden.py --check
+  ${S}/tests/host/kits/golden.inc)
+set_tests_properties(golden-messages PROPERTIES LABELS h1)
+
+if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
+  foreach(variant message_fuzz message_fuzz_flaw)
+    add_executable(${variant} ${S}/tests/host/kits/message_fuzz.cpp ${KAOS_BE_MESSAGE_SOURCES})
+    target_include_directories(${variant} PRIVATE ${KAOS_KIT_HEADERS} ${S}/kernel/include)
+    target_compile_options(${variant} PRIVATE ${fuzz_flags})
+    target_link_options(${variant} PRIVATE ${fuzz_flags})
+  endforeach()
+  target_compile_definitions(message_fuzz_flaw PRIVATE KAOS_BE_FLAW_RULE=item_inside)
+  set(message_seed ${CMAKE_BINARY_DIR}/fuzz/message-seed)
+  execute_process(COMMAND ${Python3_EXECUTABLE} ${S}/tests/host/kits/golden.py --seeds ${message_seed}
+    COMMAND_ERROR_IS_FATAL ANY)
+  foreach(t smoke full control)
+    set(corpus ${CMAKE_BINARY_DIR}/fuzz/message-${t})
+    file(MAKE_DIRECTORY ${corpus})
+    set(exe message_fuzz)
+    set(runs 20000)
+    set(cap "")
+    if(t STREQUAL "full")
+      set(runs 10000000)
+      set(cap -max_total_time=120)
+    elseif(t STREQUAL "control")
+      set(exe message_fuzz_flaw)
+    endif()
+    add_test(NAME message_fuzz.${t}
+      COMMAND ${fuzz_launch} $<TARGET_FILE:${exe}> ${fuzz_args} -max_len=4096 ${cap} -runs=${runs} -seed=1
+              -artifact_prefix=${corpus}/ ${corpus} ${message_seed})
+  endforeach()
+  set_tests_properties(message_fuzz.smoke PROPERTIES LABELS "fuzz;h1")
+  set_tests_properties(message_fuzz.full PROPERTIES LABELS "fuzz-full" RESOURCE_LOCK kaos_model_full)
+  set_tests_properties(message_fuzz.control PROPERTIES LABELS "fuzz;h1"
+    PASS_REGULAR_EXPRESSION "ERROR: AddressSanitizer")
+endif()
+
 # ---- libroot's locks, semaphores and ports (LLD-04.4 §8) on the host's futex ----
 add_library(kaos_root_sync INTERFACE)
 target_include_directories(kaos_root_sync INTERFACE ${S}/system/runtime/libroot/os)

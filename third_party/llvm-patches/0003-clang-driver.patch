@@ -17,7 +17,7 @@ Frame pointers are kept by default: the crash reports walk them.
  clang/lib/Driver/Driver.cpp                   |   4 +
  clang/lib/Driver/ToolChains/Arch/RISCV.cpp    |   4 +
  clang/lib/Driver/ToolChains/CommonArgs.cpp    |   3 +-
- clang/lib/Driver/ToolChains/KaOS.cpp          | 361 ++++++++++++++++++
+ clang/lib/Driver/ToolChains/KaOS.cpp          | 364 ++++++++++++++++++
  clang/lib/Driver/ToolChains/KaOS.h            | 114 ++++++
  .../Inputs/basic_kaos_tree/headers/app/.keep  |   0
  .../basic_kaos_tree/headers/c++/v1/.keep      |   0
@@ -29,8 +29,8 @@ Frame pointers are kept by default: the crash reports walk them.
  .../Driver/Inputs/basic_kaos_tree/lib/crt1.o  |   0
  .../Driver/Inputs/basic_kaos_tree/lib/crtS.o  |   0
  .../lib/libclang_rt.builtins.a                |   0
- clang/test/Driver/kaos.cpp                    | 137 +++++++
- 18 files changed, 629 insertions(+), 1 deletion(-)
+ clang/test/Driver/kaos.cpp                    | 139 +++++++
+ 18 files changed, 634 insertions(+), 1 deletion(-)
  create mode 100644 clang/lib/Driver/ToolChains/KaOS.cpp
  create mode 100644 clang/lib/Driver/ToolChains/KaOS.h
  create mode 100644 clang/test/Driver/Inputs/basic_kaos_tree/headers/app/.keep
@@ -137,7 +137,7 @@ new file mode 100644
 index 000000000..812dead5a
 --- /dev/null
 +++ b/clang/lib/Driver/ToolChains/KaOS.cpp
-@@ -0,0 +1,361 @@
+@@ -0,0 +1,364 @@
 +//===--- KaOS.cpp - KaOS ToolChain Implementation ---------------*- C++ -*-===//
 +//
 +// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
@@ -239,6 +239,9 @@ index 000000000..812dead5a
 +    } else if (!Shared) {
 +      CmdArgs.push_back("-dynamic-linker");
 +      CmdArgs.push_back("/system/lib/runtime_loader");
++      // An archived object is restored by its class, which is found by name.
++      CmdArgs.push_back(
++          "--export-dynamic-symbol=_ZN*11InstantiateEP8BMessage");
 +    }
 +    // The ABI note in the start files takes this value.
 +    if (WantStartFiles)
@@ -654,7 +657,7 @@ new file mode 100644
 index 000000000..690d61399
 --- /dev/null
 +++ b/clang/test/Driver/kaos.cpp
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,139 @@
 +// UNSUPPORTED: system-windows
 +
 +// The driver for KaOS. Every line of a link is checked in order.
@@ -686,6 +689,7 @@ index 000000000..690d61399
 +// EXE-SAME: "-z" "separate-code" "-z" "nocopyreloc" "-z" "max-page-size=4096"
 +// EXE-SAME: "--pack-dyn-relocs=relr" "--no-undefined"
 +// EXE-SAME: "-dynamic-linker" "/system/lib/runtime_loader"
++// EXE-SAME: "--export-dynamic-symbol=_ZN*11InstantiateEP8BMessage"
 +// EXE-SAME: "--defsym=__kaos_isa_need=0x7" "-o" "a"
 +// EXE-SAME: "[[SYSROOT]]/lib/crt1.o" "[[SYSROOT]]/lib/clang_rt.crtbegin.o"
 +// EXE-SAME: "-L[[SYSROOT]]/lib" "{{[^"]*}}.o"
@@ -703,6 +707,7 @@ index 000000000..690d61399
 +// SHARED: ld.lld" "--sysroot={{[^"]*}}" "-shared"
 +// SHARED-NOT: "-pie"
 +// SHARED-NOT: "-dynamic-linker"
++// SHARED-NOT: "--export-dynamic-symbol{{[^"]*}}"
 +// SHARED-SAME: "{{[^"]*}}/lib/crtS.o" "{{[^"]*}}/lib/clang_rt.crtbegin.o"
 +// SHARED-SAME: "{{[^"]*}}/lib/clang_rt.crtend.o"{{$}}
 +

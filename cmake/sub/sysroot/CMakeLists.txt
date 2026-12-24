@@ -113,7 +113,7 @@ ExternalProject_Add(llvm-libc
 
 # The kernel's ABI, libroot's own headers and the kits', beside LLVM libc's.
 set(kit_headers "")
-foreach(kit IN ITEMS kernel support)
+foreach(kit IN ITEMS app interface kernel storage support)
   list(APPEND kit_headers COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${KAOS_SRC}/system/kits/${kit}/headers ${KAOS_SYSROOT}/headers/${kit})
 endforeach()

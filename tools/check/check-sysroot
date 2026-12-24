@@ -181,6 +181,9 @@ def driver_line(t, control):
             for got, want in zip(text.splitlines(), golden + [""] * len(LINES)) if got != want]
 
 
+KITS = ("app", "interface", "kernel", "storage", "support")
+
+
 def public_headers(t):
     posix = t.sysroot / "headers/posix"
     for h in sorted(posix.rglob("*.h")):
@@ -189,6 +192,14 @@ def public_headers(t):
             yield r
     for h in sorted((t.sysroot / "headers/kaos").rglob("*.h")):
         yield str(h.relative_to(t.sysroot / "headers"))
+    for kit in KITS:
+        yield from sorted(h.name for h in (t.sysroot / "headers" / kit).glob("*.h"))
+
+
+def only_cxx(t, name):
+    """A header of a kit is for C too if it asks which language it is read in."""
+    found = [h for h in (t.sysroot / "headers" / kit / name for kit in KITS) if h.exists()]
+    return bool(found) and "__cplusplus" not in found[0].read_text()
 
 
 def headers(t, control):
@@ -200,6 +211,8 @@ def headers(t, control):
     bad = []
     for lang, std in (("c", "c17"), ("c++", "c++23")):
         for n in names:
+            if lang == "c" and only_cxx(t, n):
+                continue
             src = t.file("one." + ("c" if lang == "c" else "cpp"), f"#include <{n}>\n#include <{n}>\n")
             r = t.run("clang", "-fsyntax-only", f"-x{lang}", f"-std={std}", *WARN, *flags, src)
             if r.returncode != 0:

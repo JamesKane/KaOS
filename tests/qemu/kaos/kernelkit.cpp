@@ -282,7 +282,7 @@ void kills()
 				(void)find_thread("nobody");
 			}
 		});
-		snooze(300 * (i % 5));
+		snooze(300L * (i % 5));
 		CHECK(kill_thread(t) == B_OK && result(t) == B_INTERRUPTED);
 	}
 	CHECK(get_sem_count(g_sem, &count) == B_OK && count == 0);

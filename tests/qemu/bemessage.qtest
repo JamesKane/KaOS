@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# libbe's messages (LLD-04.1 §8): the flat form's bytes on RV64, the kernel's handles in a message,
+# a program's own class made again from its archive, a BLocker between threads. The controls:
+# a libbe that closes the handle it gives away, and a program that does not export its classes.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/bemessage.manifest
+cmdline   kaos.test.only=init
+timeout   90
+expect    ^bemessage: selftest=ok$
+expect    ^init: bemessage ended with code 0$
+forbid    ^PANIC
+forbid    selftest=FAIL
+forbid    ^init: \S+ ended (by signal|with code [1-9])
+control   take bootfs tests/qemu/manifests/bemessage-take.manifest because ^bemessage: wrong: a handle that was taken is closed
+control   hidden bootfs tests/qemu/manifests/bemessage-hidden.manifest because ^bemessage: wrong: the program.s own class is not found

@@ -455,9 +455,11 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-155 | open | P2.llds.boards | The root volume grows to the card's size (Q-LLD-12.3.5) | P2.sdroot |
 | D-156 | open | P2.drivers | `fake_display` (LLD-12.2 §4.9), once LLD-05.7 has the display protocol | P3.display |
 | D-157 | open | P2.drivers | `tools/host-run`: the keyboard's input to the program that it runs (LLD-12.2 §5.3) | P2.shell |
-| D-158 | open | P2.llds.messaging | Clang's driver exports a program's `Instantiate` functions (LLD-04.1 §4.7, LLD-10.5 §2.2) | P2.messaging |
+| D-158 | closed | P2.llds.messaging | Clang's driver exports a program's `Instantiate` functions (LLD-04.1 §4.7, LLD-10.5 §2.2) Done: patch 0003, tested by `driver.line` and `qemu.bemessage` | P2.messaging |
 | D-159 | closed | P2.llds.messaging | `cap_info` on a `Badge` gives the endpoint's koid and the value: two messengers cannot be compared without it (LLD-04.3 §3.1) | P2.revoke |
 | D-160 | open | P2.llds.messaging | Named ports for other teams, by the registrar (LLD-04.4 §4.6); LLD-03.4 has no request for it yet | P2.registrar |
 | D-161 | open | P2.llds.messaging | `runtime_loader` refuses `KAOS_PRIVATE` to an image that is not from `/system` (LLD-11.1 §3.1) | P2.storage |
 | D-162 | open | P2.llds.messaging | `B_CAN_INTERRUPT`, and `EINTR` for `sem_wait`, with the test `sync.interrupt` (LLD-04.4 §4.3, §4.4): they need libroot's signals | P2.libroot |
 | D-163 | closed | P2.llds.transport | `KAOS_META_BOUNDED`: without it one program that takes calls and never answers holds each thread that sends to it, the registrar's too (LLD-04.2 §1) | P2.boundcall |
+| D-164 | open | P2.messaging | `instantiate_object()` with an id finds an installed add-on by its signature and loads it (LLD-04.1 §4.7) | P2.registrar |
+| D-165 | open | P2.messaging | `BStringList` with `AddStrings()` and `FindStrings()`, and the rest of `BString`'s calls (LLD-04.1 §4.8) | P2.storage |

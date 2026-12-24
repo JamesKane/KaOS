@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Off in the kits' tests, and why:
+#   bugprone-signed-bitwise  BeOS's flags are enumerations, and its types int32
+#   bugprone-random-generator-seed  a test that fails has to fail again
+#   bugprone-use-after-move, clang-analyzer-cplusplus.Move  what a moved message says is tested
+InheritParentConfig: true
+Checks: >-
+  -bugprone-signed-bitwise,
+  -bugprone-random-generator-seed,
+  -bugprone-use-after-move,
+  -clang-analyzer-cplusplus.Move
