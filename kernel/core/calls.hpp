@@ -455,6 +455,61 @@ template <CallPlatform P> class Calls
 		t.step_index = index;
 		t.step_gen = gen;
 	}
+	// LLD-02.4 §4.19. The answer is given before the entries are seen to: if it cannot be, the
+	// marks are as they were, and the call may be made again.
+	static Result mem_scan(ThreadSlot& t, const Args& a, vm::MemorySlot& m, uint32_t index,
+	                       uint64_t gen, bool mine)
+	{
+		constexpr uint64_t kKinds = uint64_t{KAOS_MEM_SCAN_ACCESSED} | KAOS_MEM_SCAN_DIRTY;
+		uint32_t s = KAOS_OK;
+		if (!mine) {
+			if ((a.a4 & kKinds) == 0 || (a.a4 & ~(kKinds | KAOS_MEM_SCAN_CLEAR)) != 0 ||
+			    a.a3 == 0 || a.a3 > KAOS_MEM_SCAN_MAX || a.a5 % 8 != 0) {
+				return KAOS_INVALID;
+			}
+			uint64_t bits[2 * Vm::kScanWords]{};
+			uint64_t* const accessed = bits;
+			uint64_t* const dirty = bits + Vm::kScanWords;
+			s = Vm::scan(m, a.a2, a.a3, a.a4, accessed, dirty);
+			if (s != KAOS_OK && s != vm::kAgain) {
+				return s;
+			}
+			// One bit a page for each kind that was asked for, ACCESSED first, each in whole words.
+			const uint64_t words = (a.a3 + 63) / 64;
+			const bool both = (a.a4 & kKinds) == kKinds;
+			const uint64_t* const first = (a.a4 & KAOS_MEM_SCAN_ACCESSED) != 0 ? accessed : dirty;
+			if (!P::copy_out(a.a5, first, words * 8) ||
+			    (both && !P::copy_out(a.a5 + words * 8, dirty, words * 8))) {
+				Vm::scan_undo(m, a.a2, a.a3, a.a4, accessed, dirty);
+				return KAOS_BAD_ADDRESS;
+			}
+			if (s == vm::kAgain) {
+				begin_step(t, StepKind::Operate, index, gen);
+			}
+		}
+		if (s == KAOS_OK && mine) {
+			s = Vm::scan_maps(m, a.a2, a.a3, a.a4);
+			if (s != vm::kAgain) {
+				t.step_kind = StepKind::None;
+			}
+		}
+		return {s, s == KAOS_OK ? a.a3 : 0, s == KAOS_OK ? Vm::refs(m) : 0};
+	}
+	static Result mem_discard(ThreadSlot& t, const Args& a, vm::MemorySlot& m, uint32_t index,
+	                          uint64_t gen, bool mine)
+	{
+		uint64_t gone = mine ? t.step_cursor >> 32 : 0, kept = mine ? uint32_t(t.step_cursor) : 0;
+		const uint32_t s = Vm::discard(m, a.a2, a.a3, mine, gone, kept);
+		if (s == vm::kAgain) {
+			begin_step(t, StepKind::Operate, index, gen);
+			t.step_cursor = gone << 32 | kept;
+			return s;
+		}
+		if (mine) {
+			t.step_kind = StepKind::None;
+		}
+		return {s, s == KAOS_OK ? gone : 0, s == KAOS_OK ? kept : 0};
+	}
 	// LLD-02.1 §4.2, `mem`.
 	static Result mem_ctl(uint32_t core, ThreadSlot& t, const Args& a)
 	{
@@ -496,6 +551,20 @@ template <CallPlatform P> class Calls
 			                              a.a4, a.a5, at, filled);
 			t.step_cursor = filled << 32 | at;
 			return {s, filled};
+		}
+		case KAOS_MEM_OP_SCAN:
+		case KAOS_MEM_OP_DISCARD: {
+			Pinned p;
+			if (const Status s = find(t, a.a1, Kind::memory, KAOS_RIGHT_MANAGE, p);
+			    s != Status::ok) {
+				return s;
+			}
+			vm::MemorySlot& m = vm::memory_of(*p.obj);
+			const uint32_t index = k().index_of(*p.obj);
+			const bool mine =
+			    t.step_kind == StepKind::Operate && t.step_index == index && t.step_gen == p.gen;
+			return a.a0 == KAOS_MEM_OP_SCAN ? mem_scan(t, a, m, index, p.gen, mine)
+			                                : mem_discard(t, a, m, index, p.gen, mine);
 		}
 		case KAOS_MEM_OP_SYNC_ICACHE: {
 			Pinned d;

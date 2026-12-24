@@ -3,7 +3,8 @@
 //
 // The page index of a Memory (LLD-02.4 §3.4): a radix tree whose nodes are frames of 512 entries.
 // Level 1 holds page frames, level L nodes of level L - 1; the root is at `height`. An entry is a
-// frame number, 0 a hole. All under the object's lock, but for drop_step, which is alone.
+// frame number, 0 a hole. A page's entry may also have kSoftA and kSoftD (§4.19): they go with
+// the page. All under the object's lock, but for drop_step, which is alone.
 //
 // `A` gives and takes the frames, charged to whom it knows: `Pfn take(bool zero)` (kNoPfn: none)
 // and `void give(Pfn)` (the object's unit goes).
@@ -17,6 +18,9 @@ inline constexpr unsigned kFanoutBits = 9;
 inline constexpr u32 kFanout = 1U << kFanoutBits;
 inline constexpr u64 kMemMaxPages = u64{1} << 27; // 512 GiB: three levels
 inline constexpr u32 kPageUnits = 64;             // pages a step (§2.1's kZeroStep, kUnmapStep)
+inline constexpr u64 kSoftA = u64{1} << 60;       // a page's entry: used since SCAN cleared it
+inline constexpr u64 kSoftD = u64{1} << 61;       // written since then
+inline constexpr u64 kSoftBits = kSoftA | kSoftD;
 
 constexpr u8 index_height(u64 max_pages)
 {
@@ -40,6 +44,76 @@ template <MemWorld W, class A> struct PageIndex {
 			n = Pfn(W::node_load(n, digit(page, l)));
 		}
 		return n;
+	}
+
+	// The node that has `page`'s entry, or kNoPfn.
+	static Pfn leaf(Pfn root, u8 height, u64 page)
+	{
+		Pfn n = root;
+		for (u8 l = height; n != kNoPfn && l > 1; l--) {
+			n = Pfn(W::node_load(n, digit(page, l)));
+		}
+		return n;
+	}
+	// A page's whole entry: its frame and its soft bits. 0: a hole.
+	static u64 entry(Pfn root, u8 height, u64 page)
+	{
+		const Pfn n = leaf(root, height, page);
+		return n != kNoPfn ? W::node_load(n, digit(page, 1)) : 0;
+	}
+	// Sets `bits` at a page that is there.
+	static void mark(Pfn root, u8 height, u64 page, u64 bits)
+	{
+		const Pfn n = leaf(root, height, page);
+		if (n == kNoPfn) {
+			return;
+		}
+		const u64 e = W::node_load(n, digit(page, 1));
+		if (Pfn(e) != kNoPfn && (e & bits) != bits) {
+			W::node_store(n, digit(page, 1), e | bits);
+		}
+	}
+	// The soft bits of the pages from `first` on, bit i of `accessed` and `dirty` for page
+	// first + i, up to 64 of them; those in `clear` are taken away.
+	static void soft(Pfn root, u8 height, u64 first, u32 pages, u64 clear, u64& accessed,
+	                 u64& dirty)
+	{
+		accessed = dirty = 0;
+		Pfn n = kNoPfn;
+		for (u32 i = 0; i < pages; i++) {
+			const u64 page = first + i;
+			if (i == 0 || digit(page, 1) == 0) {
+				n = leaf(root, height, page);
+			}
+			if (n == kNoPfn) {
+				continue;
+			}
+			const u64 e = W::node_load(n, digit(page, 1));
+			if (Pfn(e) == kNoPfn) {
+				continue;
+			}
+			accessed |= u64{(e & kSoftA) != 0} << i;
+			dirty |= u64{(e & kSoftD) != 0} << i;
+			if ((e & clear) != 0) {
+				W::node_store(n, digit(page, 1), e & ~clear);
+			}
+		}
+	}
+	// Takes the page at `page` out and gives it back, unless it has one of `keep`'s bits. 0: a
+	// hole; 1: gone; 2: kept. Nodes stay: they are filled again, or go with the object.
+	static u32 discard(Pfn root, u8 height, u64 page, u64 keep, A& frames)
+	{
+		const Pfn n = leaf(root, height, page);
+		const u64 e = n != kNoPfn ? W::node_load(n, digit(page, 1)) : 0;
+		if (Pfn(e) == kNoPfn) {
+			return 0;
+		}
+		if ((e & keep) != 0) {
+			return 2;
+		}
+		W::node_store(n, digit(page, 1), 0);
+		frames.give(Pfn(e));
+		return 1;
 	}
 
 	// Puts `p` in the hole at `page`. False: no frame for a node; the index is as it was, but for

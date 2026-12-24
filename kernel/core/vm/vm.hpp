@@ -68,6 +68,8 @@ struct VmFlaws {
 	bool supply_past_shrink = false;  // a SUPPLY does not look at a shrink's end
 	bool fault_past_shrink = false;   // nor does a fault
 	bool unlink_keeps_cursor = false; // a walk is not told that its next mapping goes
+	bool scan_keeps_write = false;    // a SCAN that clears leaves the entries writable
+	bool discard_dirty = false;       // DISCARD takes a Paged object's dirty pages too
 };
 template <class W> consteval VmFlaws vm_flaws_of()
 {
@@ -86,6 +88,12 @@ template <class W> consteval VmFlaws vm_flaws_of()
 #endif
 #ifdef KAOS_VM_FLAW_SUPPLY_PAST_SHRINK
 		f.supply_past_shrink = true;
+#endif
+#ifdef KAOS_VM_FLAW_SCAN_KEEPS_WRITE
+		f.scan_keeps_write = true;
+#endif
+#ifdef KAOS_VM_FLAW_DISCARD_DIRTY
+		f.discard_dirty = true;
 #endif
 		return f;
 	}
@@ -280,6 +288,9 @@ template <VmPlatform P> class Vm
 			}
 			if (!mem::loan<F>(p)) {
 				return KAOS_LIMIT;
+			}
+			if (m.backing == Backing::Paged) { // the device may write it, and no entry tells
+				Index::mark(m.root, m.height, page, mem::kSoftBits);
 			}
 			m.loaned++;
 			put(done, p);
@@ -547,6 +558,148 @@ template <VmPlatform P> class Vm
 		return at == pages ? uint32_t{KAOS_OK} : kAgain;
 	}
 
+	// ---- §4.19: SCAN and DISCARD ------------------------------------------------------------
+
+	// What is counted for a Paged object's pages: a page is `accessed` from the fault that gave
+	// an entry to it, and `dirty` from the fault of the first store. So an entry is writable only
+	// while its page is dirty, and to forget that a page was used is to take its entries away.
+	// Nothing here asks what the hardware does with a leaf's A and D (LLD-01.5 §4.4).
+	static constexpr uint32_t kScanWords = KAOS_MEM_SCAN_MAX / 64;
+	static constexpr uint64_t soft_of(uint64_t what)
+	{
+		return ((what & KAOS_MEM_SCAN_ACCESSED) != 0 ? mem::kSoftA : 0) |
+		       ((what & KAOS_MEM_SCAN_DIRTY) != 0 ? mem::kSoftD : 0);
+	}
+	// SCAN's first step: the marks of `pages` pages from `first` on, a bit a page, and with CLEAR
+	// those that were asked for are gone. kAgain: there are mappings, and scan_maps goes on.
+	static uint32_t scan(MemorySlot& m, uint64_t first, uint64_t pages, uint64_t what,
+	                     uint64_t* accessed, uint64_t* dirty)
+	{
+		const bool clear = (what & KAOS_MEM_SCAN_CLEAR) != 0;
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		if (m.backing != Backing::Paged) {
+			return KAOS_INVALID;
+		}
+		if (first > m.size || pages > m.size - first) {
+			return KAOS_OUT_OF_RANGE;
+		}
+		if (clear && m.op != Op::None) {
+			return KAOS_BUSY;
+		}
+		for (uint64_t at = 0; at < pages; at += 64) {
+			const auto n = uint32_t(pages - at < 64 ? pages - at : 64);
+			Index::soft(m.root, m.height, first + at, n, clear ? soft_of(what) : 0,
+			            accessed[at / 64], dirty[at / 64]);
+		}
+		if (!clear || m.maps_head == 0) {
+			return KAOS_OK;
+		}
+		begin_walk(m, Op::ScanMaps, first);
+		return kAgain;
+	}
+	// The marks that scan() took are back: its answer could not be given.
+	static void scan_undo(MemorySlot& m, uint64_t first, uint64_t pages, uint64_t what,
+	                      const uint64_t* accessed, const uint64_t* dirty)
+	{
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		if ((what & KAOS_MEM_SCAN_CLEAR) == 0) {
+			return;
+		}
+		for (uint64_t i = 0; i < pages && first + i < m.size; i++) {
+			const uint64_t bits =
+			    ((what & KAOS_MEM_SCAN_ACCESSED) != 0 && (accessed[i / 64] >> i % 64 & 1) != 0
+			         ? mem::kSoftA
+			         : 0) |
+			    ((what & KAOS_MEM_SCAN_DIRTY) != 0 && (dirty[i / 64] >> i % 64 & 1) != 0
+			         ? mem::kSoftD
+			         : 0);
+			if (bits != 0) {
+				Index::mark(m.root, m.height, first + i, bits);
+			}
+		}
+		if (m.op == Op::ScanMaps) {
+			end_op(m);
+		}
+	}
+	// A later step of a SCAN that cleared: the next store to each page, or with ACCESSED its next
+	// use, is a fault again. A store that got through before its entry was reached is in the page
+	// before the call returns, and the pager copies after that.
+	static uint32_t scan_maps(MemorySlot& m, uint64_t first, uint64_t pages, uint64_t what)
+	{
+		{
+			const ObjectGuard g(&m.header.lock, obj::kRankObject);
+			if (m.op != Op::ScanMaps) {
+				return KAOS_INVALID;
+			}
+		}
+		if (!kFlaws.scan_keeps_write &&
+		    !range_walk(m, first, pages, (what & KAOS_MEM_SCAN_ACCESSED) != 0)) {
+			return kAgain;
+		}
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		end_op(m);
+		return KAOS_OK;
+	}
+	static uint32_t refs(const MemorySlot& m) { return W::load32(&m.header.refs, Order::relaxed); }
+
+	// One step of DISCARD. `mine`: an earlier step of this call has set `op`. `gone` and `kept`
+	// count on: the pages given back, and a Paged object's dirty ones, which stay.
+	//
+	// The pages go first and their entries after them. Until its entry is gone a page can still
+	// be read where it was mapped, as before the call; a store to it is a fault, since a clean
+	// page has no writable entry, and fill() takes the entry of a page that is gone away itself.
+	static uint32_t discard(MemorySlot& m, uint64_t first, uint64_t pages, bool mine,
+	                        uint64_t& gone, uint64_t& kept)
+	{
+		{
+			const ObjectGuard g(&m.header.lock, obj::kRankObject);
+			if (!mine) {
+				if ((m.backing != Backing::Zero && m.backing != Backing::Paged) ||
+				    (m.mflags & kMemSealed) != 0 || pages == 0) {
+					return KAOS_INVALID;
+				}
+				if (first > m.size || pages > m.size - first) {
+					return KAOS_OUT_OF_RANGE;
+				}
+				if (m.op != Op::None) {
+					return KAOS_BUSY;
+				}
+				m.op = Op::DiscardDrop;
+				m.op_cursor = 0;
+				m.op_page = first;
+			} else if (m.op != Op::DiscardDrop && m.op != Op::DiscardMaps) {
+				return KAOS_INVALID;
+			}
+			if (m.op == Op::DiscardDrop) {
+				Frames frames{owner_of(m)};
+				const uint64_t keep =
+				    m.backing == Backing::Paged && !kFlaws.discard_dirty ? mem::kSoftD : 0;
+				const uint64_t end = first + pages < m.size ? first + pages : m.size;
+				for (uint32_t i = 0; i < mem::kPageUnits && m.op_page < end; i++, m.op_page++) {
+					const uint32_t was = Index::discard(m.root, m.height, m.op_page, keep, frames);
+					gone += was == 1;
+					kept += was == 2;
+					m.resident -= was == 1;
+				}
+				if (m.op_page < end) {
+					return kAgain;
+				}
+				if (m.maps_head == 0) {
+					end_op(m);
+					return KAOS_OK;
+				}
+				begin_walk(m, Op::DiscardMaps, first);
+				return kAgain;
+			}
+		}
+		if (!range_walk(m, first, pages, true)) {
+			return kAgain;
+		}
+		const ObjectGuard g(&m.header.lock, obj::kRankObject);
+		end_op(m);
+		return KAOS_OK;
+	}
+
 	static uint64_t abi_flags(const MemorySlot& m)
 	{
 		return (m.backing == Backing::Eager        ? uint64_t{KAOS_MEM_EAGER}
@@ -708,7 +861,9 @@ template <VmPlatform P> class Vm
 		auto&& ph = P::phys();
 		auto&& al = P::tables();
 		sv::Gather batch; // NOLINT(cppcoreguidelines-pro-type-member-init): its own rule
-		const sv::StepResult step = sv::protect(d.space, ph, al, from, to - from, r.prot, batch);
+		// A tracked page's entry gets its W back at its next store, if the record still has it.
+		const uint8_t now = (r.flags & kMapTracked) != 0 ? unwritable(r.prot) : r.prot;
+		const sv::StepResult step = sv::protect(d.space, ph, al, from, to - from, now, batch);
 		P::tlb().finish(batch, al, d.space.domain, [](uint64_t) {});
 		if ((r.prot & sv::ProtX) != 0) {
 			sync_icache(d.space);
@@ -756,7 +911,7 @@ template <VmPlatform P> class Vm
 			allow_more(d, r, page_va);
 			return Fault::Resolved;
 		}
-		const Fault f = fill(d, r, memory_of(*target.obj), page_va);
+		const Fault f = fill(d, r, memory_of(*target.obj), page_va, access == Access::Write);
 		if (f == Fault::Pager && want != nullptr) {
 			*want = {memory_of(*target.obj).pager, r.first + (page_va - r.va) / mem::kPageSize,
 			         access == Access::Write};
@@ -1321,6 +1476,9 @@ template <VmPlatform P> class Vm
 		r.maxprot = prot_of_rights(target.rights);
 		r.attr =
 		    is_window(target.kind) ? hw::window_of(*target.obj).attr : memory_of(*target.obj).attr;
+		r.flags = !is_window(target.kind) && memory_of(*target.obj).backing == Backing::Paged
+		              ? kMapTracked
+		              : 0;
 		Tree{Records{&d}}.insert(d.map_root, n);
 		d.map_count++;
 		if (hint == 0) {
@@ -1572,6 +1730,46 @@ template <VmPlatform P> class Vm
 	}
 	static constexpr uint32_t kWalkUnits = 16; // mappings a step
 
+	// One step of a walk that an operation has begun: the entries of `pages` pages from `first`
+	// on, in every mapping, are gone (`unmap`), or no longer writable. True: past the last mapping.
+	static bool range_walk(MemorySlot& m, uint64_t first, uint64_t pages, bool unmap)
+	{
+		uint32_t s = KAOS_OK;
+		const uint64_t end = first + pages;
+		return walk(m, first, s,
+		            [end, unmap](DomainSlot& d, const MapRecord& r, MemorySlot&, uint64_t& page) {
+			            const uint64_t most = r.first + r.pages, to = end < most ? end : most;
+			            if (page < to) {
+				            const uint64_t from = r.va + (page - r.first) * mem::kPageSize;
+				            const uint64_t len = (to - page) * mem::kPageSize;
+				            const uint64_t next =
+				                unmap ? unmap_leaves(d, from, len) : clean_leaves(d, from, len);
+				            page = r.first + (next - r.va) / mem::kPageSize;
+			            }
+			            if (page >= to) {
+				            page = most; // on to the next mapping
+			            }
+			            return uint32_t{KAOS_OK};
+		            });
+	}
+	// One step's entries in [va, va + len) without W, and no TLB has them writable. Where to go
+	// on.
+	static uint64_t clean_leaves(DomainSlot& d, uint64_t va, uint64_t len)
+	{
+		auto&& ph = P::phys();
+		auto&& al = P::tables();
+		sv::Gather batch; // NOLINT(cppcoreguidelines-pro-type-member-init): its own rule
+		const sv::StepResult step = sv::clear_ad(d.space, ph, al, va, len, batch);
+		P::tlb().finish(batch, al, d.space.domain, [](uint64_t) {});
+		return step.next;
+	}
+	// A record's rights for an entry that must fault at a store.
+	static constexpr uint8_t unwritable(uint8_t prot)
+	{
+		const auto less = uint8_t(prot & ~unsigned{sv::ProtW});
+		return (less & (unsigned{sv::ProtR} | sv::ProtX)) != 0 ? less : uint8_t{sv::ProtR};
+	}
+
 	// One step of the pages a sealed object must have. The lock is held.
 	static uint32_t back_step(MemorySlot& m)
 	{
@@ -1707,7 +1905,7 @@ template <VmPlatform P> class Vm
 	// The entry at `va`, where there is none, for `page`: filled if it is a hole. REVOKED: a slice
 	// whose parent is destroyed.
 	static uint32_t map_page(DomainSlot& d, const MapRecord& r, MemorySlot& m, const Source& from,
-	                         uint64_t page, uint64_t va)
+	                         uint64_t page, uint64_t va, bool unwritten = false)
 	{
 		auto&& ph = P::phys();
 		auto&& al = P::tables();
@@ -1724,7 +1922,8 @@ template <VmPlatform P> class Vm
 		if (!mem::map_ref<F>(p)) {
 			return KAOS_LIMIT;
 		}
-		if (sv::map(d.space, ph, al, va, mem::pa_of(p), mem::kPageSize, r.prot, sv::Attr(r.attr),
+		const uint8_t prot = unwritten ? unwritable(r.prot) : r.prot;
+		if (sv::map(d.space, ph, al, va, mem::pa_of(p), mem::kPageSize, prot, sv::Attr(r.attr),
 		            sv::MAP_NO_LARGE, P::svpbmt()) != sv::Status::ok) {
 			mem::map_unref<F>(p); // the object still holds it
 			return KAOS_NO_MEMORY;
@@ -1733,16 +1932,19 @@ template <VmPlatform P> class Vm
 	}
 
 	// The entry of one page, with all that its record now allows.
-	static void allow_more(DomainSlot& d, const MapRecord& r, uint64_t page_va)
+	static void allow_more(DomainSlot& d, const MapRecord& r, uint64_t page_va,
+	                       bool unwritten = false)
 	{
 		auto&& ph = P::phys();
 		auto&& al = P::tables();
 		sv::Gather batch; // NOLINT(cppcoreguidelines-pro-type-member-init): its own rule
-		(void)sv::protect(d.space, ph, al, page_va, mem::kPageSize, r.prot, batch);
+		const uint8_t prot = unwritten ? unwritable(r.prot) : r.prot;
+		(void)sv::protect(d.space, ph, al, page_va, mem::kPageSize, prot, batch);
 		P::tlb().finish(batch, al, d.space.domain, [](uint64_t) {});
 		(void)P::tlb().fix_spurious(d.space, ph, page_va, false, false); // this core's entry
 	}
-	static Fault fill(DomainSlot& d, const MapRecord& r, MemorySlot& m, uint64_t page_va)
+	static Fault fill(DomainSlot& d, const MapRecord& r, MemorySlot& m, uint64_t page_va,
+	                  bool write)
 	{
 		auto&& ph = P::phys();
 		const uint64_t page = r.first + (page_va - r.va) / mem::kPageSize;
@@ -1751,14 +1953,26 @@ template <VmPlatform P> class Vm
 		if (page >= (kFlaws.fault_past_shrink ? m.size : end_of(m))) {
 			return Fault::Bus;
 		}
-		if (sv::translate(d.space, ph, page_va).ok) { // there with less than the record now allows
-			allow_more(d, r, page_va);
+		// A Paged object's page: this is its use, and a store makes it dirty (§4.19). Its entry is
+		// writable from then on, and not before.
+		const bool tracked = m.backing == Backing::Paged;
+		uint64_t entry = 0;
+		if (tracked) {
+			Index::mark(m.root, m.height, page, mem::kSoftA | (write ? mem::kSoftD : 0));
+			entry = Index::entry(m.root, m.height, page);
+		}
+		const bool unwritten = tracked && (entry & mem::kSoftD) == 0;
+		const sv::Translation at = sv::translate(d.space, ph, page_va);
+		if (at.ok && tracked && (Pfn(entry) == mem::kNoPfn || mem::pa_of(Pfn(entry)) != at.pa)) {
+			(void)unmap_leaves(d, page_va, mem::kPageSize); // of a page that DISCARD took
+		} else if (at.ok) { // there with less than the record now allows
+			allow_more(d, r, page_va, unwritten);
 			return Fault::Resolved;
 		}
-		if (m.backing == Backing::Paged && Index::lookup(m.root, m.height, page) == mem::kNoPfn) {
+		if (tracked && Pfn(entry) == mem::kNoPfn) {
 			return Fault::Pager;
 		}
-		const uint32_t s = map_page(d, r, m, from, page, page_va);
+		const uint32_t s = map_page(d, r, m, from, page, page_va, unwritten);
 		return s == KAOS_OK          ? Fault::Resolved
 		       : s == KAOS_NO_MEMORY ? Fault::NoMemory
 		       : s == KAOS_LIMIT     ? Fault::Limit
@@ -1808,6 +2022,9 @@ template <VmPlatform P> class Vm
 			if (p == mem::kNoPfn) {
 				return KAOS_NO_MEMORY;
 			}
+		}
+		if (store && m.backing == Backing::Paged) { // written past its entries
+			Index::mark(m.root, m.height, index, mem::kSoftBits);
 		}
 		use(p != mem::kNoPfn ? static_cast<uint64_t*>(W::table_frame(p)) : nullptr);
 		return KAOS_OK;

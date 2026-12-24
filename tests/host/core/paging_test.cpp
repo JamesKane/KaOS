@@ -6,6 +6,7 @@
 #include "ipc_rig.hpp"
 
 #include <array>
+#include <bit>
 
 using core::vm::MemorySlot;
 using host::UserAction;
@@ -28,6 +29,14 @@ UserStep store(uint64_t va, uint64_t v)
 UserStep supply(uint64_t to, uint64_t first, uint64_t from, uint64_t from_first, uint64_t pages)
 {
 	return user_call(KAOS_SYS_MEM, KAOS_MEM_OP_SUPPLY, to, first, from, from_first, pages);
+}
+UserStep scan(uint64_t of, uint64_t first, uint64_t pages, uint64_t what, uint64_t out)
+{
+	return user_call(KAOS_SYS_MEM, KAOS_MEM_OP_SCAN, of, first, pages, what, out);
+}
+UserStep discard(uint64_t of, uint64_t first, uint64_t pages)
+{
+	return user_call(KAOS_SYS_MEM, KAOS_MEM_OP_DISCARD, of, first, pages);
 }
 UserStep create(uint64_t pages, uint64_t flags = 0, uint64_t max = 0, uint64_t pager = 0)
 {
@@ -288,6 +297,198 @@ KAOS_HOST_TEST(paging, supply, MachineBuilder::qemu_virt().cores(1))
 	CHECK(r.all_back());
 }
 
+// SCAN (§4.19): a page is accessed from its first use and dirty from its first store, in
+// whichever mapping; CLEAR makes the next of each be seen again.
+KAOS_HOST_TEST(paging, scan, MachineBuilder::qemu_virt().cores(1))
+{
+	constexpr uint64_t kOut = kVa + 0x400000, kA = KAOS_MEM_SCAN_ACCESSED, kD = KAOS_MEM_SCAN_DIRTY,
+	                   kClear = KAOS_MEM_SCAN_CLEAR;
+	Pager r(m);
+	Party &s = r.s, &c = r.party(), &o = r.party();
+	const uint64_t mem = r.paged(8);
+	r.map(*c.d, mem, 8);
+	r.map(*o.d, mem, 8);
+	r.map(*s.d, r.source, 64, kOut); // where the pager has its answers
+	CHECK(r.run(s, supply(mem, 0, r.source, 0, 6)).r1 == 6);
+	using Marks = std::pair<uint64_t, uint64_t>;
+	// One kind: its bits. Both: ACCESSED's words, then DIRTY's.
+	const auto marks = [&](uint64_t what, uint64_t first = 0, uint64_t pages = 8) {
+		CHECK(r.run(s, store(kOut, ~0ull)).status == 0);
+		CHECK(r.run(s, store(kOut + 8, ~0ull)).status == 0);
+		const Answer a = r.run(s, scan(mem, first, pages, what, kOut));
+		CHECK_MSG(a.status == KAOS_OK && a.r1 == pages && a.r2 >= 3, "a scan's answer");
+		return Marks{r.run(s, load(kOut)).status, r.run(s, load(kOut + 8)).status};
+	};
+	CHECK(marks(kA | kD) == Marks(0, 0)); // supplied, and not yet used
+	CHECK(r.run(c, load(kVa)).status == 1000);
+	CHECK(r.run(c, store(kVa + kPage, 77)).status == 0);
+	CHECK(marks(kA | kD) == Marks(3, 2));
+	CHECK(marks(kD).first == 2);
+	CHECK(marks(kD, 1, 3).first == 1); // from the first page asked for
+	CHECK(marks(kD | kClear).first == 2);
+	CHECK(marks(kD).first == 0);
+	CHECK(marks(kA).first == 3); // the other kind stays
+	// The entry was writable: the next store is seen all the same.
+	CHECK(r.run(c, store(kVa + kPage + 8, 78)).status == 0);
+	CHECK_MSG(marks(kD).first == 2, "a store after a scan that cleared was not seen");
+	// Another domain's store; and a read there is no store.
+	CHECK(r.run(o, load(kVa + 3 * kPage)).status == 1003);
+	CHECK(r.run(o, store(kVa + 2 * kPage, 79)).status == 0);
+	CHECK(marks(kA | kD | kClear) == Marks(0xF, 6));
+	CHECK(marks(kA | kD) == Marks(0, 0));
+	CHECK(r.run(c, load(kVa)).status == 1000 && r.run(c, load(kVa + kPage)).status == 77);
+	CHECK(r.run(c, load(kVa + kPage + 8)).status == 78);
+	CHECK(r.run(c, load(kVa + 2 * kPage)).status == 79);
+	CHECK(marks(kA | kD) == Marks(7, 0));
+	// A store that the kernel makes for a call.
+	const uint64_t mine = r.give(c, r.slot_of(r.source).header, kMem);
+	CHECK(r.run(c, user_call(KAOS_SYS_CAP_INFO, mine, kVa + 4 * kPage)).status == KAOS_OK);
+	CHECK(marks(kD).first == 0x10);
+	// vm_protect gives no entry its W back by itself.
+	const uint64_t self = r.give(c, c.d->header, kAll), other = r.give(o, o.d->header, kAll);
+	CHECK(marks(kD | kClear).first == 0x10);
+	CHECK(r.run(c, user_call(KAOS_SYS_VM_PROTECT, self, kVa, 8, KAOS_PROT_READ)).status == KAOS_OK);
+	CHECK(r.run(c, user_call(KAOS_SYS_VM_PROTECT, self, kVa, 8, KAOS_PROT_READ | KAOS_PROT_WRITE))
+	          .status == KAOS_OK);
+	CHECK(r.run(c, store(kVa + 4 * kPage + 64, 80)).status == 0);
+	CHECK(marks(kD).first == 0x10);
+
+	// An answer that cannot be given takes nothing away.
+	CHECK(r.run(s, scan(mem, 0, 8, kD | kClear, kOut + 64 * kPage)).status == KAOS_BAD_ADDRESS);
+	CHECK(marks(kD).first == 0x10);
+	const auto is = [&](UserStep step, uint64_t want, const char* what) {
+		const Answer a = r.run(s, step);
+		CHECK_MSG(a.status == want && a.r1 == 0, what);
+	};
+	is(scan(r.source, 0, 8, kD, kOut), KAOS_INVALID, "not Paged");
+	is(scan(mem, 0, 0, kD, kOut), KAOS_INVALID, "no pages");
+	is(scan(mem, 0, KAOS_MEM_SCAN_MAX + 1, kD, kOut), KAOS_INVALID, "too many");
+	is(scan(mem, 0, 8, kClear, kOut), KAOS_INVALID, "no kind");
+	is(scan(mem, 0, 8, kD | 4, kOut), KAOS_INVALID, "another bit");
+	is(scan(mem, 0, 8, kD, kOut + 4), KAOS_INVALID, "an odd address");
+	is(scan(mem, 1, 8, kD, kOut), KAOS_OUT_OF_RANGE, "past the end");
+	is(scan(r.give(s, r.slot_of(mem).header, KAOS_RIGHT_MAP_READ), 0, 8, kD, kOut), KAOS_NO_RIGHTS,
+	   "no MANAGE");
+	// More than a step's worth of pages and of entries.
+	const uint64_t big = r.paged(KAOS_MEM_SCAN_MAX);
+	r.map(*c.d, big, KAOS_MEM_SCAN_MAX, kVa + 0x40000000);
+	for (uint64_t at = 0; at < KAOS_MEM_SCAN_MAX; at += 64) {
+		CHECK(r.run(s, supply(big, at, r.source, 0, 64)).r1 == 64);
+	}
+	const auto far = [&](uint64_t page) { return kVa + 0x40000000 + page * kPage; };
+	for (uint64_t page = 0; page < KAOS_MEM_SCAN_MAX; page += 3) {
+		CHECK(r.run(c, page % 2 == 0 ? store(far(page), page) : load(far(page))).status ==
+		      (page % 2 == 0 ? 0 : 1000 + page % 64));
+	}
+	for (uint32_t round = 0; round < 3; round++) {
+		Answer a = r.run(s, scan(big, 0, KAOS_MEM_SCAN_MAX, kA | kD | kClear, kOut));
+		CHECK(a.status == KAOS_OK && a.r1 == KAOS_MEM_SCAN_MAX);
+		bool right = true;
+		for (uint64_t word = 0; word < KAOS_MEM_SCAN_MAX / 64; word++) {
+			const uint64_t used = r.run(s, load(kOut + word * 8)).status;
+			const uint64_t written =
+			    r.run(s, load(kOut + (KAOS_MEM_SCAN_MAX / 64 + word) * 8)).status;
+			for (uint64_t page = word * 64; page < word * 64 + 64; page++) {
+				const bool mark = round != 1 && page % 3 == 0;
+				right = right && (used >> page % 64 & 1) == uint64_t{mark} &&
+				        (written >> page % 64 & 1) == uint64_t{mark && page % 2 == 0};
+			}
+		}
+		CHECK_MSG(right, "the marks of 4,096 pages");
+		for (uint64_t page = 0; round == 1 && page < KAOS_MEM_SCAN_MAX; page += 3) {
+			CHECK(r.run(c, page % 2 == 0 ? store(far(page) + 8, 1) : load(far(page))).status ==
+			      (page % 2 == 0 ? 0 : 1000 + page % 64));
+		}
+	}
+	CHECK(r.run(c, load(far(6))).status == 6);
+	const Answer most = r.run(s, discard(big, 0, KAOS_MEM_SCAN_MAX));
+	CHECK(most.status == KAOS_OK && most.r1 == KAOS_MEM_SCAN_MAX && most.r2 == 0);
+	CHECK(r.slot_of(big).resident == 0);
+
+	// The references: one less when a mapping is gone.
+	const uint64_t before = r.run(s, scan(mem, 0, 8, kD, kOut)).r2;
+	CHECK(r.run(o, user_call(KAOS_SYS_VM_UNMAP, other, kVa, 8)).status == KAOS_OK);
+	CHECK(r.run(s, scan(mem, 0, 8, kD, kOut)).r2 == before - 1);
+	CHECK(r.all_back());
+}
+
+// DISCARD (§4.19): clean pages go, from the object and from every mapping; a Paged object's
+// dirty ones stay.
+KAOS_HOST_TEST(paging, discard, MachineBuilder::qemu_virt().cores(1))
+{
+	Pager r(m);
+	Party &s = r.s, &c = r.party(), &o = r.party();
+	const uint64_t mem = r.paged(8);
+	r.map(*c.d, mem, 8);
+	r.map(*o.d, mem, 8);
+	CHECK(r.run(s, supply(mem, 0, r.source, 0, 6)).r1 == 6);
+	CHECK(r.run(c, load(kVa)).status == 1000 && r.run(o, load(kVa)).status == 1000);
+	CHECK(r.run(c, store(kVa + kPage, 77)).status == 0);
+	Answer a = r.run(s, discard(mem, 0, 8));
+	CHECK_MSG(a.status == KAOS_OK && a.r2 == 1, "a dirty page was discarded");
+	CHECK(a.r1 == 5 && r.slot_of(mem).resident == 1);
+	CHECK(r.run(c, load(kVa + kPage)).status == 77);
+	// What was there is asked for again, in both domains, and is what the pager now brings.
+	CHECK(r.run(c, load(kVa)).status == 999);
+	a = r.run(s, recv(r.e));
+	CHECK(r.asks(a, c, 0, false));
+	CHECK(r.run(s, supply(mem, 0, r.source, 9, 1)).r1 == 1);
+	CHECK(r.run(s, reply(a.r4, KAOS_PAGE_RESUME)).status == KAOS_OK);
+	CHECK(!c.busy && c.last.status == 1009);
+	CHECK(r.run(o, load(kVa)).status == 1009);
+
+	// Between the steps: the page is gone and its entry is not. A read finds what was there; a
+	// store asks the pager, and the entry of the old page goes at that.
+	CHECK(r.run(c, load(kVa + 2 * kPage)).status == 999);
+	a = r.run(s, recv(r.e));
+	CHECK(r.run(s, supply(mem, 2, r.source, 2, 1)).r1 == 1);
+	CHECK(r.run(s, reply(a.r4, KAOS_PAGE_RESUME)).status == KAOS_OK);
+	CHECK(!c.busy && c.last.status == 1002);
+	uint64_t gone = 0, kept = 0;
+	uint32_t first = 0;
+	r.m.on_core(0, [&] { first = Vm::discard(r.slot_of(mem), 2, 1, false, gone, kept); });
+	CHECK(first == core::vm::kAgain && gone == 1 && r.slot_of(mem).op == core::vm::Op::DiscardMaps);
+	CHECK(r.run(s, discard(mem, 0, 8)).status == KAOS_BUSY);
+	CHECK(r.run(s, scan(mem, 0, 8, KAOS_MEM_SCAN_DIRTY | KAOS_MEM_SCAN_CLEAR, kVa)).status ==
+	      KAOS_BUSY);
+	CHECK(r.run(c, load(kVa + 2 * kPage)).status == 1002);
+	CHECK(r.run(c, store(kVa + 2 * kPage, 5)).status == 999);
+	a = r.run(s, recv(r.e));
+	CHECK(r.asks(a, c, 2, true));
+	CHECK(r.run(s, supply(mem, 2, r.source, 12, 1)).r1 == 1);
+	CHECK(r.run(s, reply(a.r4, KAOS_PAGE_RESUME)).status == KAOS_OK);
+	CHECK(!c.busy);
+	CHECK(r.run(c, load(kVa + 2 * kPage)).status == 5);
+	CHECK(r.run(c, load(kVa + 2 * kPage + 64)).status == 1012);
+	uint32_t last = 0;
+	r.m.on_core(0, [&] {
+		while ((last = Vm::discard(r.slot_of(mem), 2, 1, true, gone, kept)) == core::vm::kAgain) {
+		}
+	});
+	CHECK(last == KAOS_OK && r.slot_of(mem).op == core::vm::Op::None);
+	CHECK(r.run(c, load(kVa + 2 * kPage)).status == 5); // the new page is dirty, and stays
+
+	// Memory without a pager: every page goes and reads as zeroes again.
+	const uint64_t bare = r.run(s, create(8)).r1;
+	r.map(*c.d, bare, 8, kVa + 0x100000);
+	CHECK(r.run(c, store(kVa + 0x100000 + 3 * kPage, 9)).status == 0);
+	a = r.run(s, discard(bare, 0, 8));
+	CHECK(a.status == KAOS_OK && a.r1 == 1 && a.r2 == 0);
+	CHECK(r.run(c, load(kVa + 0x100000 + 3 * kPage)).status == 0);
+	const auto is = [&](UserStep step, uint64_t want, const char* what) {
+		const Answer e = r.run(s, step);
+		CHECK_MSG(e.status == want && e.r1 == 0, what);
+	};
+	is(discard(r.source, 0, 8), KAOS_INVALID, "Eager");
+	is(discard(mem, 0, 0), KAOS_INVALID, "no pages");
+	is(discard(mem, 1, 8), KAOS_OUT_OF_RANGE, "past the end");
+	is(discard(r.give(s, r.slot_of(mem).header, KAOS_RIGHT_MAP_READ), 0, 8), KAOS_NO_RIGHTS,
+	   "no MANAGE");
+	CHECK(r.run(s, user_call(KAOS_SYS_MEM, KAOS_MEM_OP_SEAL, bare)).status == KAOS_OK);
+	is(discard(bare, 0, 8), KAOS_INVALID, "sealed");
+	CHECK(r.all_back());
+}
+
 // Between a shrink's steps nothing is supplied above the new end.
 KAOS_HOST_TEST(paging, supply_shrink, MachineBuilder::qemu_virt().cores(1))
 {
@@ -422,5 +623,126 @@ KAOS_HOST_TEST(threaded, paging, MachineBuilder::qemu_virt().cores(4).mode(host:
 	CHECK_MSG(r.k.run_threaded([&] { return left == 0; }, 20'000'000), "a page never came");
 	CHECK(wrong == 0 && ended == 0 && asked >= kPages);
 	CHECK(core::vm::memory_of(*r.named(mem, &sd->table)).resident == kPages);
+	CHECK(r.all_back());
+}
+
+// Four cores: writers store on, and a cleaner scans, clears and copies what the scan called
+// dirty. When the writers have ended and the cleaner has gone round once more, its copy is the
+// memory: no store was lost between a scan and a copy (LLD-06.8 §4.5).
+KAOS_HOST_TEST(threaded, scan, MachineBuilder::qemu_virt().cores(4).mode(host::Mode::threaded))
+{
+	constexpr uint32_t kWriters = 3, kPages = 64, kStores = 600;
+	constexpr uint64_t kOut = kVa + 0x400000;
+	Rig r(m, 4);
+	r.k.slow_save = true;
+	DomainSlot *sd = nullptr, *cd = nullptr;
+	uint64_t e = 0, mem = 0, source = 0;
+	std::atomic<uint32_t> left = kWriters, wrong = 0, ended = 0, rounds = 0;
+	std::atomic<bool> cleaned = false;
+	std::array<uint64_t, kPages> copy{};
+	r.k.on_fault = [&](uint32_t, ThreadSlot& t, const crucible::Cause&) {
+		ended++;
+		Sched::exit_self(t, -1);
+	};
+	m.on_core(0, [&] {
+		sd = &r.domain();
+		cd = &r.domain();
+		(void)HostKernel::Ipc::endpoint_create(0, Threads::index_of(sd->header), 0, kBoth,
+		                                       sd->table, e);
+		const obj::ObjectHeader& o = *r.named(e, &sd->table);
+		core::vm::ObjRef eager{}, paged{};
+		(void)Vm::create(0, kPages, KAOS_MEM_EAGER, kPages, r.k.koids[0], eager);
+		while (!Vm::filled(Vm::at(eager))) {
+			(void)Vm::fill_step(Vm::at(eager));
+		}
+		(void)r.k.kernel.install(sd->table, Vm::at(eager).header, eager.gen, kMem, false, source);
+		(void)Vm::create(
+		    0, kPages, KAOS_MEM_PAGED, kPages, r.k.koids[0], paged,
+		    {r.k.kernel.index_of(o), uint8_t(obj::Kind::endpoint), {}, obj::generation(o.state)});
+		(void)r.k.kernel.install(sd->table, Vm::at(paged).header, paged.gen, kMem, false, mem);
+		uint64_t at = 0, filled = 0;
+		while (Vm::supply(Vm::at(paged), 0, Vm::at(eager), 0, kPages, at, filled) ==
+		       core::vm::kAgain) {
+		}
+		Pinned p, q;
+		(void)r.k.kernel.lookup(sd->table, mem, 0, 0, p);
+		(void)r.k.kernel.lookup(sd->table, source, 0, 0, q);
+		uint64_t va = 0;
+		bool prefill = false;
+		const uint64_t both = KAOS_PROT_READ | KAOS_PROT_WRITE;
+		(void)Vm::map(*cd, p, 0, kPages, kVa, true, both, va, prefill);
+		(void)Vm::map(*sd, p, 0, kPages, kVa, true, KAOS_PROT_READ, va, prefill);
+		(void)Vm::map(*sd, q, 0, kPages, kOut, true, both, va, prefill);
+	});
+	const auto regs = [](const Frame& f) { return &f.x[crucible::rv64::reg(10)]; };
+	const auto cleaner = [&, step = 0, bits = uint64_t{0}, page = 0u,
+	                      last = false](const Frame& f) mutable {
+		const uint64_t* a = regs(f);
+		if (step == 1) { // the scan's answer
+			wrong += a[0] != KAOS_OK || a[1] != kPages;
+			step = 2;
+			return load(kOut);
+		}
+		if (step == 2) {
+			bits = a[0];
+			rounds++;
+		} else if (step == 3) {
+			copy[page] = a[0];
+		}
+		if (step >= 2 && bits != 0) {
+			page = uint32_t(std::countr_zero(bits));
+			bits &= bits - 1;
+			step = 3;
+			return load(kVa + page * kPage);
+		}
+		if (step >= 2 && last) {
+			cleaned = true;
+			return user_call(KAOS_SYS_THREAD_EXIT, 0);
+		}
+		last = left == 0; // no store is made after this
+		step = 1;
+		return scan(mem, 0, kPages, KAOS_MEM_SCAN_DIRTY | KAOS_MEM_SCAN_CLEAR, kOut);
+	};
+	const auto writer = [&](uint32_t me) {
+		return [&, me, n = 0u](const Frame& /*f*/) mutable {
+			if (n == kStores) {
+				left--;
+				return user_call(KAOS_SYS_THREAD_EXIT, 0);
+			}
+			if (n == kStores / 2 && rounds < 2) { // the rest after the cleaner has been round
+				return load(kVa + me * kPage + 64);
+			}
+			const uint64_t page = (uint64_t{n} * 7 + me) % (kPages / kWriters) * kWriters + me;
+			return store(kVa + page * kPage, uint64_t{me} << 32 | ++n);
+		};
+	};
+	for (uint32_t i = 0; i <= kWriters; i++) {
+		const uint64_t pc = r.next_pc += 0x1000;
+		m.script_for_entry(pc, i == 0 ? std::make_unique<LambdaThread>(cleaner)
+		                              : std::make_unique<LambdaThread>(writer(i - 1)));
+		Party& p = r.parties.emplace_back();
+		m.on_core(0, [&] {
+			p.d = i == 0 ? sd : cd;
+			(void)Threads::thread_create(*p.d, *r.x, {.pc = pc, .msg_pfn = 0}, kAll, r.root,
+			                             r.keep());
+			p.t = &core::sched::thread_of(*r.named(r.handles.back()));
+		});
+	}
+	m.on_core(0, [&] {
+		for (const Party& p : r.parties) {
+			(void)Sched::start(*p.t);
+		}
+		Sched::schedule(0);
+	});
+	CHECK_MSG(r.k.run_threaded([&] { return cleaned.load(); }, 20'000'000), "the cleaner's end");
+	CHECK(wrong == 0 && ended == 0 && rounds >= 2);
+	uint32_t stale = 0;
+	m.on_core(0, [&] {
+		MemorySlot& slot = core::vm::memory_of(*r.named(mem, &sd->table));
+		for (uint32_t i = 0; i < kPages; i++) {
+			stale += *static_cast<uint64_t*>(World::table_frame(Vm::page_at(slot, i))) != copy[i];
+		}
+	});
+	CHECK_MSG(stale == 0, "a store after a scan that cleared was not seen");
 	CHECK(r.all_back());
 }

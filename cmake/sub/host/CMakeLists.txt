@@ -781,6 +781,19 @@ target_compile_definitions(paging_test_flaw_shrink PRIVATE KAOS_VM_FLAW_SUPPLY_P
 add_test(NAME paging_test.control-shrink COMMAND paging_test_flaw_shrink --suite paging --case supply_shrink)
 set_tests_properties(paging_test.control-shrink PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "a page supplied above the new end")
+# P2.memops: SCAN and DISCARD (LLD-02.4 §4.19).
+foreach(c "scan-keeps-write;KAOS_VM_FLAW_SCAN_KEEPS_WRITE;scan;a store after a scan that cleared was not seen"
+          "discard-dirty;KAOS_VM_FLAW_DISCARD_DIRTY;discard;a dirty page was discarded")
+  list(GET c 0 name)
+  list(GET c 1 def)
+  list(GET c 2 case)
+  list(GET c 3 regex)
+  add_executable(paging_test_flaw_${name} ${S}/tests/host/core/paging_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(paging_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
+  target_compile_definitions(paging_test_flaw_${name} PRIVATE ${def}=1)
+  add_test(NAME paging_test.control-${name} COMMAND paging_test_flaw_${name} --suite paging --case ${case})
+  set_tests_properties(paging_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
 
 # ---- M11.death: the end of a domain (LLD-02.3 §8.1). ----
 kaos_add_ktest(reap_test SOURCES ${S}/tests/host/core/reap_test.cpp LIBS kaos_core_host LABELS h1)

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// Paged memory (LLD-02.4 §4.17, §4.18): this program is the pager of one that a client on each
+// Paged memory (LLD-02.4 §4.17 to §4.19): this program is the pager of one that a client on each
 // core uses, supplies each page when it is asked for, and refuses one. Its own touch of the memory
-// is a bus fault. The memory's end is told as its session's, and every frame comes back.
+// is a bus fault. The memory's end is told as its session's, and every frame comes back. Before
+// that it scans and discards a memory of its own, with the hardware's entries.
 #include "loader.hpp"
 #include "pagepeer.hpp"
 
@@ -34,6 +35,41 @@ u32 supply(kaos_handle_t to, u64 first, kaos_handle_t from, u64 from_first, u64 
 	    call(KAOS_SYS_MEM, KAOS_MEM_OP_SUPPLY, to, first, from, from_first, pages);
 	check(r.status == KAOS_OK, "a supply");
 	return u32(r.r1);
+}
+u64 marks(kaos_handle_t of, u64 what)
+{
+	u64 bits = ~u64{0};
+	const kaos_sysret r =
+	    call(KAOS_SYS_MEM, KAOS_MEM_OP_SCAN, of, 0, kServed, what, reinterpret_cast<u64>(&bits));
+	check(r.status == KAOS_OK && r.r1 == kServed && r.r2 != 0, "a scan");
+	return bits;
+}
+// §4.19 on the machine's own entries: a store is seen once and again after each scan that
+// cleared, a use likewise, and only clean pages are discarded.
+void scans(kaos_handle_t whole)
+{
+	constexpr u64 kD = KAOS_MEM_SCAN_DIRTY, kA = KAOS_MEM_SCAN_ACCESSED,
+	              kClear = KAOS_MEM_SCAN_CLEAR;
+	const u64 at = map(whole, 0, kServed, kReadWrite);
+	auto* const word = reinterpret_cast<volatile u64*>(at);
+	const auto of = [](u64 page) { return page * (kPage / 8); };
+	(void)marks(whole, kA | kClear);
+	check(marks(whole, kA) == 0 && marks(whole, kD) == 0, "marks before any use");
+	check(word[of(3)] == content(3, 0), "a page of its own");
+	word[of(5) + 1] = 77;
+	check(marks(whole, kA) == 0x28 && marks(whole, kD) == 0x20, "a use and a store");
+	check(marks(whole, kD | kClear) == 0x20 && marks(whole, kD) == 0, "a scan that clears");
+	word[of(5) + 2] = 78; // its entry was writable
+	word[of(7)] = 79;
+	check(marks(whole, kD) == 0xA0, "a store after a scan that cleared");
+	check(marks(whole, kA | kClear) == 0xA8 && marks(whole, kA) == 0, "a scan that clears uses");
+	check(word[of(5) + 1] == 77 && word[of(5) + 2] == 78, "what was stored");
+	check(marks(whole, kA) == 0x20, "a use after a scan that cleared");
+	const kaos_sysret gone = call(KAOS_SYS_MEM, KAOS_MEM_OP_DISCARD, whole, 0, kServed);
+	check(gone.status == KAOS_OK && gone.r1 == kServed - 2 && gone.r2 == 2, "a discard");
+	check(word[of(7)] == 79 && word[of(5) + 1] == 77, "a dirty page was discarded");
+	check(!survives(try_load, at + 3 * kPage), "a discarded page was still there");
+	unmap(at, kServed);
 }
 Child peer(Loader& l, kaos_handle_t memory, kaos_handle_t e, u64 who, What what)
 {
@@ -112,6 +148,7 @@ extern "C" [[noreturn]] void p1_main(const kaos_start_info* start, const kaos_su
 	          content(kServed - 1, kPage / 8 - 1),
 	      "what was supplied");
 	unmap(mine, kServed);
+	scans(whole);
 	close(whole);
 	const u64 own = map(memory, 0, 1, KAOS_PROT_READ);
 	check(!survives(try_load, own), "a pager got a page of its own memory");

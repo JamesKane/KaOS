@@ -425,6 +425,20 @@ KAOS_HOST_TEST(sv, large_split, MachineBuilder::qemu_virt().cores(1))
 	CHECK(sv::protect(s, ph, tabs, 0x40'0000, 0x1000, sv::ProtR | sv::ProtW, g3).st ==
 	      sv::Status::ok);
 	CHECK(g3.n == 0);
+	// clear_ad (LLD-02.4's SCAN): W and D go, the rest stays, and only what changed is recorded.
+	sv::Gather g5;
+	const sv::StepResult cleaned = sv::clear_ad(s, ph, tabs, 0x40'0000, 0x3000, g5);
+	CHECK(cleaned.st == sv::Status::ok && cleaned.next == 0x40'3000);
+	CHECK(g5.n == 3 && g5.va[0] == 0x40'0000 && g5.va[2] == 0x40'2000 && g5.n_leaf_frames == 0);
+	for (u64 off : {0x0ull, 0x2000ull}) {
+		const sv::Translation t = sv::translate(s, ph, 0x40'0000 + off);
+		CHECK(t.ok && t.pa == kRam + 0x40'0000 + off &&
+		      (t.pte & (PTE_R | PTE_A | PTE_W | PTE_D)) == (PTE_R | PTE_A));
+	}
+	CHECK(sv::translate(s, ph, 0x40'3000).pte & PTE_W);
+	sv::Gather g6;
+	CHECK(sv::clear_ad(s, ph, tabs, 0x40'0000, 0x3000, g6).st == sv::Status::ok && g6.n == 0);
+	CHECK(sv::clear_ad(s, ph, tabs, 0x80'0000, 0x2000, g6).st == sv::Status::ok && g6.n == 0);
 	// A split the budget refuses changes nothing.
 	REQUIRE(sv::map(s, ph, tabs, 0x100'0000, kRam + 0x100'0000, 0x20'0000, sv::ProtR,
 	                sv::Attr::Cached, 0, false) == sv::Status::ok);

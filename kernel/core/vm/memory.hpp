@@ -41,10 +41,13 @@ inline constexpr uint8_t kMemWithinReach = 1 << 3; // `within` is a stream's
 // The step operation in progress on an object (§4.10): what its next step does.
 enum class Op : uint32_t {
 	None,
-	SealBack,   // a page in every hole
-	SealFill,   // every mapping's entries
-	ShrinkMaps, // the entries of the pages to go
-	ShrinkDrop, // those pages
+	SealBack,    // a page in every hole
+	SealFill,    // every mapping's entries
+	ShrinkMaps,  // the entries of the pages to go
+	ShrinkDrop,  // those pages
+	ScanMaps,    // SCAN with CLEAR: the entries of the pages whose marks it took (§4.19)
+	DiscardDrop, // DISCARD: the pages
+	DiscardMaps, // their entries
 };
 
 // The object lock (header.lock, rank 40) covers the body.
@@ -96,6 +99,8 @@ constexpr uint64_t map_id(uint32_t domain, Idx n)
 }
 
 inline constexpr uint8_t kMapListed = 1 << 0; // MapRecord::flags: on its target's list
+// Of Paged memory: an entry is writable only while its page's kSoftD is set (§4.19).
+inline constexpr uint8_t kMapTracked = 1 << 1;
 
 struct MapRecord {
 	uint64_t va;

@@ -394,7 +394,7 @@ template <TablePhys Phys, TableAlloc Alloc> Status split(Space& s, Phys& ph, All
 	return Status::ok;
 }
 
-enum class Op : u8 { unmap, protect };
+enum class Op : u8 { unmap, protect, clean };
 
 struct Walker {
 	Op op;
@@ -446,6 +446,11 @@ bool edit(Space& s, Phys& ph, Alloc& al, u64 table_pa, u8 level, u64 base, Walke
 					w.g->icache = true;
 				}
 				s.leaves--;
+			} else if (w.op == Op::clean) {
+				if (e & PTE_W) {
+					(void)swap(p, e & ~(PTE_W | PTE_D));
+					w.g->record(v);
+				}
 			} else {
 				const u64 neu = (e & ~(kPermBits | PTE_D)) | w.new_perm;
 				const u64 old = swap(p, neu);
@@ -529,6 +534,16 @@ StepResult protect(Space& s, Phys& ph, Alloc& al, u64 va, u64 len, u8 prot, Gath
 	return detail::edit_range(
 	    s, ph, al, va, len,
 	    {detail::Op::protect, 0, 0, e.bits & (detail::kPermBits | PTE_D), &g, 0, 0});
+}
+
+// LLD-02.4's SCAN: no leaf in [va, va + len) is writable any more, so the next store to each is
+// a fault that the core can count. `D` goes with `W`, as in every leaf (§4.4); `A` stays: who
+// wants to see the next use of a page unmaps it. Each leaf that changed records its VA.
+template <TablePhys Phys, TableAlloc Alloc>
+StepResult clear_ad(Space& s, Phys& ph, Alloc& al, u64 va, u64 len, Gather& g)
+{
+	g.space = &s;
+	return detail::edit_range(s, ph, al, va, len, {detail::Op::clean, 0, 0, 0, &g, 0, 0});
 }
 
 // After the flush (§4.5): the emptied tables go back to the domain. The leaf frames are the

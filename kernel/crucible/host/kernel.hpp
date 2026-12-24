@@ -83,8 +83,7 @@ class HostKernel
 		}
 		static void spin()
 		{
-			if (g != nullptr && g->side != nullptr &&
-			    g->parallel) { // the holder may wait for this core's answer
+			if (g != nullptr && g->parallel) { // the holder may wait for this core's answer
 				g->tlb.answer_remote();
 			}
 			std::this_thread::yield();
