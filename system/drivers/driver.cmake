@@ -8,7 +8,7 @@ include(${KAOS_SRC}/system/servers/sources.cmake)
 
 function(kaos_driver name)
   add_executable(${name} ${ARGN} ${L}/driver/src/device.cpp ${L}/driver/src/loop.cpp
-    ${L}/driver/src/provider_server.cpp ${L}/driver/src/sys_platform.cpp
+    ${L}/driver/src/provider_server.cpp ${L}/driver/src/generic_server.cpp ${L}/driver/src/sys_platform.cpp
     ${L}/logclient/src/logclient.cpp ${KAOS_SERVICE_SOURCES} ${KAOS_SRC}/lib/fdt/src/fdt.cpp
     ${KAOS_SRC}/lib/bootfs/src/boot.cpp ${KAOS_SRC}/lib/bootfs/src/tables.cpp)
   target_include_directories(${name} PRIVATE ${KAOS_SERVICE_INCLUDES} ${L}/driver/include

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# The device_manager, and the control of `random`.
+file system/init                 files/kaos-init exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/boot/services services/random config type=text/plain
+file system/boot/drivers ../images/drivers config
+file system/runtime_loader ../sysroot/root/lib/runtime_loader exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libroot.so.1 ../sysroot/root/lib/libroot.so.1 exec type=application/x-vnd.kaos-elf-executable
+file system/servers/loader ../system/files/loader exec type=application/x-vnd.kaos-elf-executable
+file system/servers/syslog_daemon ../system/files/syslog_daemon exec type=application/x-vnd.kaos-elf-executable
+file system/test/service ../system/files/service exec type=application/x-vnd.kaos-elf-executable
+file system/servers/device_manager ../system/files/device_manager exec type=application/x-vnd.kaos-elf-executable
+file system/add-ons/drivers/goldfish_rtc ../system/files/goldfish_rtc exec type=application/x-vnd.kaos-elf-executable
+file system/add-ons/drivers/virtio_rng ../system/files/virtio_rng-twice exec type=application/x-vnd.kaos-elf-executable
+file system/add-ons/drivers/uart16550 ../system/files/uart16550 exec type=application/x-vnd.kaos-elf-executable

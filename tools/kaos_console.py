@@ -50,6 +50,7 @@ class Qtest:
     long: bool = False
     reboot: bool = False            # a reset starts the machine again
     extra: list = field(default_factory=list)
+    sends: list = field(default_factory=list)       # (expects before it, lines)
     disk: int = 0                   # KiB of a virtio disk, made anew for each run
     uboot: list | None = None       # U-Boot and a card: [] or [board.toml, script] (LLD-12.3 §8.1)
     board_env: list = field(default_factory=list)   # the lines of the card's kaos/board.env
@@ -178,6 +179,13 @@ def parse_qtest(path, config=None):
             q.reboot = True
         elif word == "extra":
             q.extra += shlex.split(rest)
+        elif word == "send":
+            q.sends.append((len(q.expects), [rest]))
+        elif word == "send-lines":
+            n, _, text = rest.partition(" ")
+            if not n.isdigit() or not text:
+                raise RunnerError(f"{where}: send-lines <n> <text>")
+            q.sends.append((len(q.expects), [text.replace("{n}", str(i + 1)) for i in range(int(n))]))
         elif word == "disk":
             if not rest.isdigit() or int(rest) == 0:
                 raise RunnerError(f"{where}: disk needs a number of KiB, got {rest!r}")
@@ -210,7 +218,7 @@ KTEST_END = re.compile(r"^KTEST-END (\S+) pass=(\d+) fail=(\d+) skip=(\d+)")
 def check_board_test(q):
     """What a test on a board cannot have (LLD-12.4 §3.3), and what it must have (§4.6): the serial line
     loses lines, so a pass must rest on a line that says so."""
-    qemu = [n for n, v in (("extra", q.extra), ("disk", q.disk), ("firmware", q.firmware),
+    qemu = [n for n, v in (("extra", q.extra), ("disk", q.disk), ("send", q.sends), ("firmware", q.firmware),
                            ("initrd-offset", q.initrd_offset), ("uboot", q.uboot is not None)) if v]
     if qemu:
         raise RunnerError(f"{q.path}: boards, and {', '.join(qemu)}, which only QEMU has")

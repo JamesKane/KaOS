@@ -127,12 +127,8 @@ void log_append(const char* s, u32 n)
 	}
 }
 
-void write_locked(const char* s, u32 n)
+void to_sink(const char* s, u32 n)
 {
-	log_append(s, n);
-	if (g_yielded != 0) {
-		return;
-	}
 	switch (g_sink) {
 	case Sink::None:
 		return;
@@ -145,6 +141,17 @@ void write_locked(const char* s, u32 n)
 	case Sink::Legacy:
 		legacy_write(s, n);
 		return;
+	}
+}
+
+void write_locked(const char* s, u32 n)
+{
+	log_append(s, n);
+	if (g_yielded == 0) {
+		to_sink(s, n);
+		if (g_log) {
+			g_log.on_console();
+		}
 	}
 }
 
@@ -259,6 +266,11 @@ void resume()
 		uart_put(UART_LCR, g_lcr); // first: it chooses what the next register is
 		uart_put(UART_IER, 0);
 	}
+	if (g_yielded == 0) {
+		to_sink("\n", 1); // whatever it was in the middle of
+		constexpr char kLine[] = "-- console: driver ended --\n";
+		write_locked(kLine, sizeof kLine - 1);
+	}
 	unlock();
 }
 
@@ -270,6 +282,7 @@ void log_init(void* pages)
 	g_log_pages = static_cast<const kaos_log_header*>(pages);
 	g_log = core::debug::LogRing<KernelWorld>(pages);
 	log_append(g_early_log, g_early_used);
+	g_log.on_console();
 	unlock();
 }
 

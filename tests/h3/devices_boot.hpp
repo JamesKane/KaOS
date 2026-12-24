@@ -8,6 +8,7 @@
 #include "init_boot.hpp"
 #include "programs/fake.hpp"
 #include "support/fdt_builder.hpp"
+#include "uart.hpp"
 
 #include <array>
 #include <atomic>
@@ -30,8 +31,14 @@ class FakeBoard final : public Board
 		uint32_t page, what;
 		friend bool operator==(const Note&, const Note&) = default;
 	};
-	std::uint64_t read(std::uint64_t pa, std::uint32_t) override
+	std::uint64_t read(std::uint64_t pa, std::uint32_t size) override
 	{
+		const auto page = uint32_t((pa - fake::kFirstPage) / 4096);
+		if (const auto u = uarts.find(page); u != uarts.end()) {
+			uint64_t v = 0;
+			with(page, u->second, [&](Uart& of) { v = of.read(uint32_t(pa % 4096), size); });
+			return v;
+		}
 		const std::scoped_lock l(mu_);
 		Device& d = at(pa);
 		const auto offset = uint32_t(pa % 4096);
@@ -50,9 +57,14 @@ class FakeBoard final : public Board
 					   : 0;
 		}
 	}
-	void write(std::uint64_t pa, std::uint32_t, std::uint64_t value) override
+	void write(std::uint64_t pa, std::uint32_t size, std::uint64_t value) override
 	{
 		const auto page = uint32_t((pa - fake::kFirstPage) / 4096);
+		if (const auto u = uarts.find(page); u != uarts.end()) {
+			with(page, u->second,
+			     [&](Uart& of) { of.write(uint32_t(pa % 4096), size, uint32_t(value)); });
+			return;
+		}
 		const auto offset = uint32_t(pa % 4096), v = uint32_t(value);
 		int line = 0; // raised or lowered with nothing held
 		{
@@ -119,10 +131,31 @@ class FakeBoard final : public Board
 		return notes_;
 	}
 	SysHost* host = nullptr;
-	bool sticks = false;      // a device whose word 0 is set does not stop
-	uint32_t line_page = ~0U; // the device with an interrupt
+	std::map<uint32_t, Uart> uarts; // by page; made before the start
+	bool sticks = false;            // a device whose word 0 is set does not stop
+	uint32_t line_page = ~0U;       // the device with an interrupt
+
+	std::string sent(uint32_t page)
+	{
+		const std::scoped_lock l(mu_);
+		return uarts.at(page).sent;
+	}
 
   private:
+	template <class F> void with(uint32_t page, Uart& u, F&& f)
+	{
+		bool line = false;
+		{
+			const std::scoped_lock l(mu_);
+			f(u);
+			line = u.line();
+		}
+		if (line) {
+			host->raise(page + 1);
+		} else {
+			host->lower(page + 1);
+		}
+	}
 	struct Device {
 		std::array<uint32_t, 16> state{};
 		uint64_t address = 0;
@@ -151,7 +184,11 @@ struct FakeDevice {
 	std::vector<std::pair<uint32_t, uint32_t>> clocks{}; // of the device at a page, that one
 	std::string extra{};                                 // of its driver's manifest
 	bool disabled = false, coherent = true, line = false;
-	int card = -1; // `cd-gpios`: line 2 of the device at that page
+	int card = -1;                              // `cd-gpios`: line 2 of the device at that page
+	std::string program = "fake", compatible{}; // else test,<name>
+	std::vector<std::pair<std::string, uint32_t>> numbers{};
+	std::string clock_name{};
+	const Uart* uart = nullptr; // its registers
 };
 
 class DeviceBoot
@@ -174,11 +211,18 @@ class DeviceBoot
 		o.board = &board_;
 		o.devicetree = tree(devices);
 		const std::string table = "drivers-" + std::to_string(getpid());
-		write_table(devices, name("fake"), KAOS_HOST_STUBS "/" + table);
+		write_table(devices, name, KAOS_HOST_STUBS "/" + table);
 		o.bootfs = {"file system/boot/drivers " + table + " config",
 		            "file system/test/" + name("fake") + " " + name("fake") + " exec",
 		            "file system/servers/" + name("device_manager") + " " + name("device_manager") +
 		                " exec"};
+		for (const FakeDevice& d : devices) {
+			if (d.uart != nullptr) {
+				board_.uarts.emplace(d.page, *d.uart);
+				o.bootfs.push_back("file system/test/" + name(d.program) + " " + name(d.program) +
+				                   " exec");
+			}
+		}
 		for (const FakeDevice& d : devices) {
 			board_.line_page = d.line ? d.page : board_.line_page;
 		}
@@ -238,6 +282,7 @@ class DeviceBoot
 	{
 		test::FdtBuilder b;
 		b.begin("").u32s("#address-cells", {2}).u32s("#size-cells", {2});
+		// A port here is no console: the log would come back from its far end.
 		b.begin("chosen").str("bootargs", {""}).end();
 		b.begin("soc").u32s("#address-cells", {1}).u32s("#size-cells", {1}).empty("ranges");
 		b.u32s("interrupt-parent", {100});
@@ -247,7 +292,13 @@ class DeviceBoot
 			const auto at = uint32_t(fake::kFirstPage + uint64_t{d.page} * 4096);
 			char name[64];
 			(void)std::snprintf(name, sizeof name, "%s@%x", d.name.c_str(), at);
-			b.begin(name).str("compatible", {"test," + d.name}).u32s("reg", {at, 0x100});
+			b.begin(name).str("compatible", {compatible(d)}).u32s("reg", {at, 0x100});
+			for (const auto& [n, v] : d.numbers) {
+				b.u32s(n, {v});
+			}
+			if (!d.clock_name.empty()) {
+				b.str("clock-names", {d.clock_name});
+			}
 			b.u32s("phandle", {d.page + 1}).u32s("#clock-cells", {1}).u32s("#gpio-cells", {2});
 			b.empty("gpio-controller");
 			std::vector<uint8_t> words;
@@ -284,13 +335,18 @@ class DeviceBoot
 		b.end().end();
 		return b.finish();
 	}
-	static void write_table(const std::vector<FakeDevice>& devices, const std::string& program,
+	static std::string compatible(const FakeDevice& d)
+	{
+		return d.compatible.empty() ? "test," + d.name : d.compatible;
+	}
+	template <class F>
+	static void write_table(const std::vector<FakeDevice>& devices, F&& name,
 	                        const std::string& path)
 	{
 		std::map<std::string, std::string> manifests;
 		for (const FakeDevice& d : devices) {
-			manifests[d.name] = "driver " + d.name + "\n\timage system/test/" + program +
-			                    "\n\tmatch compatible test," + d.name + "\n" + d.extra;
+			manifests[d.name] = "driver " + d.name + "\n\timage system/test/" + name(d.program) +
+			                    "\n\tmatch compatible " + compatible(d) + "\n" + d.extra;
 		}
 		std::string text;
 		for (const auto& [n, m] : manifests) {

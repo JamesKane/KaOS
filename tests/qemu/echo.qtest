@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `console.echo` (LLD-05.4 §8): 400 lines typed at once come back whole and in lines of their own,
+# with the log between them.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/echo.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^application/x-vnd.kaos-test-vfs: type now$
+send-lines 400 this is line {n}, which somebody typed
+expect    ^application/x-vnd.kaos-test-vfs: scenario console-echo: ok$
+expect    ^init: the system turns off$
+count     400 ^<this is line [0-9]+, which somebody typed>$
+count     20 ^application/x-vnd.kaos-test-vfs: it typed [0-9]+$
+forbid    ^PANIC
+forbid    FAIL

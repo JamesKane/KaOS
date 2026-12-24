@@ -12,6 +12,7 @@
 //   uint8_t access(uint64_t tag);          what a tag needs, before serve(): KAOS_ACCESS_*
 //   void   closed(Client&);
 //   ProviderServer& provider();
+//   GenericServer& generic();              for the class in PROBE's answer
 //
 // and its service_main() is `return kaos::driver::run<MyDriver>();`.
 #pragma once
@@ -107,6 +108,11 @@ template <class D> int run()
 		}
 		if (ask.tag == KAOS_DEV_PROBE) {
 			ask.words[0] = KAOS_DEVICE_VERSION;
+			if constexpr (requires { d.mine.generic(); }) {
+				if (d.mine.generic().probe(ask)) { // the class and its version
+					return;
+				}
+			}
 			return ask.answer(KAOS_DEV_DONE, 1);
 		}
 		const uint64_t kind =

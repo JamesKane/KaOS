@@ -19,6 +19,7 @@ inline constexpr uint64_t kSecond = 1'000'000'000;
 kaos::devices::Client manager();
 // The manager has started again.
 void find_manager(uint64_t& generation);
+void end_manager_once(); // as `debug_server`; until the next one is there
 kaos::devices::DriverRecord driver(kstd::StrView path);
 kaos::devices::DriverRecord wait_for(kstd::StrView path, uint32_t state, uint32_t start = 0,
                                      uint64_t seconds = 100);

@@ -49,6 +49,13 @@ template <sync::World W> class LogRing
 		}
 	}
 
+	// All that is in it is on the kernel's console too: a driver that takes it goes on from here.
+	void on_console()
+	{
+		W::store(&reinterpret_cast<kaos_log_front*>(head_)->console_seq,
+		         W::load(&head_->next_seq, Order::relaxed), Order::release);
+	}
+
 	// The end of the log, whole records, at most `cap` bytes; its length. The writer's own.
 	uint32_t tail(char* out, uint32_t cap) const
 	{

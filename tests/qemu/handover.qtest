@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `console.handover` (LLD-05.4 §4.5, §8): the kernel writes the log to the port until uart16550 has
+# it, and again when that has been ended; each line is there once. The control's driver writes the
+# whole ring: lines come twice, or are told of as lost once it has gone round.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/handover.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^application/x-vnd.kaos-test-vfs: scenario port-lines: ok$
+expect    ^-- console: driver ended --$
+expect    ^application/x-vnd.kaos-test-debug_server: scenario handover: ok$
+expect    ^init: the system turns off$
+expect    ^-- console: driver ended --$
+count     1 ^init: loader is ready
+count     100 ^port: [0-9]+ of 100$
+count     10 ^application/x-vnd.kaos-test-vfs: between, [0-9]+$
+count     1 ^prompt>$
+count     1 ^application/x-vnd.kaos-test-vfs: after a prompt$
+count     500 ^application/x-vnd.kaos-test-debug_server: line [0-9]+ of 500$
+forbid    ^PANIC
+forbid    FAIL
+forbid    were lost --
+control   from-start bootfs tests/qemu/manifests/handover-from-start.manifest because loader is ready.*: 2 lines, want 1|were lost --

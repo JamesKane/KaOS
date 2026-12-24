@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Random numbers of a virtual machine's host (LLD-05.4 §4.4).
+driver virtio_rng
+	image     system/add-ons/drivers/virtio_rng
+	match     virtio 4
+	class     random
+	dma       yes

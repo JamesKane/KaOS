@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Serial ports of the ns16550 family (LLD-05.4 §4.3), and the console (§4.5).
+driver uart16550
+	image     system/add-ons/drivers/uart16550
+	match     compatible ns16550a
+	match     compatible spacemit,k1-uart
+	class     serial

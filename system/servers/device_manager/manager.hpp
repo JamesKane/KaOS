@@ -6,6 +6,7 @@
 #pragma once
 
 #include <kaos/devicegraph/graph.hpp>
+#include <kaos/devicegraph/stdout.hpp>
 #include <kaos/devices/device.h>
 #include <kaos/devices/manager.h>
 #include <kaos/devices/provider.h>

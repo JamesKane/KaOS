@@ -85,8 +85,8 @@ set(L ${S}/system/libs)
 set(service SOURCES ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.cpp
     ${P}/service_servers.cpp ${L}/launch/src/launch.cpp ${L}/imageload/src/client.cpp
     ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
-    ${L}/debugclient/src/debugclient.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp
-    ${L}/deviceclient/src/deviceclient.cpp ${KAOS_SERVICE_SOURCES}
+    ${L}/debugclient/src/debugclient.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp ${P}/service_generic.cpp
+    ${L}/deviceclient/src/deviceclient.cpp ${L}/deviceclient/src/device.cpp ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${L}/deviceclient/include ${S}/lib/sync/include LIBS kaos_bootfs)
 kaos_host_server(service ${service})
 kaos_host_server(service-undo ${service} DEFINES KAOS_KCALL_HOOK)
@@ -140,14 +140,18 @@ endforeach()
 
 # ---- The device_manager and libdriver (LLD-05.1, LLD-05.2) ----
 set(fake SOURCES ${P}/fake.cpp ${L}/driver/src/device.cpp ${L}/driver/src/loop.cpp
-    ${L}/driver/src/provider_server.cpp ${L}/driver/src/sys_platform.cpp
+    ${L}/driver/src/provider_server.cpp ${L}/driver/src/generic_server.cpp ${L}/driver/src/sys_platform.cpp
     ${L}/logclient/src/logclient.cpp ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${L}/driver/include ${S}/lib/sync/include
   LIBS kaos_bootfs kaos_fdt DEFINES KAOS_KCALL_HOOK)
 kaos_host_server(fake ${fake})
+set(uart16550 ${fake})
+list(TRANSFORM uart16550 REPLACE "^${P}/fake.cpp$" "${S}/system/drivers/uart16550/uart16550.cpp")
+list(REMOVE_ITEM uart16550 KAOS_KCALL_HOOK) # the last: what follows DEFINES
+kaos_host_server(uart16550 ${uart16550})
 kaos_add_h3(h3_devices SOURCES ${S}/tests/h3/devices_test.cpp ${L}/drivertable/src/table.cpp
     ${L}/drivertable/src/parse.cpp
-  PROGRAMS init ${KAOS_SERVERS} service fake
+  PROGRAMS init ${KAOS_SERVERS} service fake uart16550
   DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
 target_include_directories(h3_devices PRIVATE ${L}/servicetable/include ${L}/devices/include ${L}/drivertable/include
   ${S}/tests/host ${KAOS_SERVICE_INCLUDES})
@@ -168,15 +172,21 @@ foreach(c IN ITEMS
     "fake|no-stop|KAOS_DRIVER_FLAW_NO_STOP|driver|life"
     "fake|proved-anyway|KAOS_DRIVER_FLAW_PROVED_ANYWAY|driver|quiet"
     "fake|no-second-try|KAOS_DRIVER_FLAW_NO_SECOND_TRY|driver|peer"
-    "fake|events-lost|KAOS_DRIVER_FLAW_EVENTS_LOST|provider|events")
+    "fake|events-lost|KAOS_DRIVER_FLAW_EVENTS_LOST|provider|events"
+    "fake|no-arm|KAOS_GENERIC_FLAW_NO_ARM|device|stream"
+    "fake|no-cut|KAOS_GENERIC_FLAW_NO_CUT|device|sized"
+    "fake|open-region|KAOS_DRIVER_FLAW_ACCESS|device|calls"
+    "uart16550|any-rate|KAOS_UART_FLAW_ANY_RATE|serial|pc"
+    "uart16550|no-unit|KAOS_UART_FLAW_NO_UNIT|serial|k1"
+    "uart16550|readers|KAOS_UART_FLAW_READERS|serial|one_reader")
   string(REPLACE "|" ";" c "${c}")
   list(GET c 0 name)
   list(GET c 1 what)
   list(GET c 2 define)
   list(GET c 3 suite)
   list(GET c 4 case)
-  if(name STREQUAL "fake")
-    kaos_host_server(fake-${what} ${fake} ${define})
+  if(name MATCHES "^(fake|uart16550)$")
+    kaos_host_server(${name}-${what} ${${name}} ${define})
   else()
     kaos_host_server(${name}-${what} SOURCES ${KAOS_SERVER_${name}} ${KAOS_SERVICE_SOURCES}
       INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt

@@ -9,6 +9,7 @@
 #include <kaos/abi/ring.h>
 #include <kaos/abi/support.h>
 #include <kaos/logclient/protocol.h>
+#include <kaos/logclient/records.hpp>
 #include <kaos/service/time.hpp>
 
 namespace kaos::log {
@@ -141,65 +142,30 @@ class Rate
 class KernelLog
 {
   public:
-	// `pages` has KAOS_LOG_PAGES of them.
-	bool open(const void* pages)
-	{
-		head_ = static_cast<const kaos_log_header*>(pages);
-		slots_ = reinterpret_cast<const kaos_log_slot*>(static_cast<const char*>(pages) + 4096);
-		return head_->magic == KAOS_LOG_MAGIC && head_->nslots == KAOS_LOG_SLOTS &&
-		       head_->slot_size == KAOS_LOG_SLOT_SIZE;
-	}
+	bool open(const void* pages) { return records_.open(pages); }
 	// What is new. line(when, text) for each line; lost(n) for records that went before they were
 	// read.
 	template <class Line, class Lost> void read(Line line, Lost lost)
 	{
-		const uint64_t next = __atomic_load_n(&head_->next_seq, __ATOMIC_ACQUIRE);
-		uint64_t gone = 0;
-		if (next - next_ > KAOS_LOG_SLOTS) {
-			gone = next - KAOS_LOG_SLOTS - next_;
-			next_ = next - KAOS_LOG_SLOTS;
-		}
-		for (; next_ != next; next_++) {
-			kaos_log_slot s{};
-			if (!copy(next_, s)) {
-				gone++;
-				continue;
-			}
-			if (gone != 0) {
+		const uint64_t until = records_.end();
+		for (kaos_log_slot s{};;) {
+			uint64_t gone = 0;
+			switch (records_.next(until, s, gone)) {
+			case Records::Got::Nothing:
+				return;
+			case Records::Got::Lost:
 				flush(line);
 				lost(gone);
-				gone = 0;
+				break;
+			case Records::Got::Record:
+				if (s.kind == KAOS_LOG_KIND_TEXT) {
+					piece(s, line);
+				}
 			}
-			if (s.kind == KAOS_LOG_KIND_TEXT) {
-				piece(s, line);
-			}
-		}
-		if (gone != 0) {
-			flush(line);
-			lost(gone);
 		}
 	}
 
   private:
-	bool copy(uint64_t seq, kaos_log_slot& out) const
-	{
-		const kaos_log_slot& s = slots_[seq % KAOS_LOG_SLOTS];
-		uint64_t w[KAOS_LOG_SLOT_SIZE / 8];
-		const auto* const from = reinterpret_cast<const uint64_t*>(&s);
-		if (__atomic_load_n(&from[0], __ATOMIC_ACQUIRE) != seq) {
-			return false;
-		}
-		for (uint32_t i = 1; i < KAOS_LOG_SLOT_SIZE / 8; i++) {
-			w[i] = __atomic_load_n(&from[i], __ATOMIC_RELAXED);
-		}
-		w[0] = seq;
-		__atomic_thread_fence(__ATOMIC_ACQUIRE);
-		if (__atomic_load_n(&from[0], __ATOMIC_RELAXED) != seq) {
-			return false;
-		}
-		__builtin_memcpy(&out, w, sizeof out);
-		return out.len <= KAOS_LOG_TEXT_MAX;
-	}
 	// A piece ends its line with '\n'; one from another core in between ends it too.
 	template <class Line> void piece(const kaos_log_slot& s, Line& line)
 	{
@@ -228,9 +194,8 @@ class KernelLog
 		}
 	}
 
-	const kaos_log_header* head_ = nullptr;
-	const kaos_log_slot* slots_ = nullptr;
-	uint64_t next_ = 1, when_ = 0;
+	Records records_;
+	uint64_t when_ = 0;
 	uint32_t size_ = 0;
 	uint16_t core_ = 0;
 	char text_[1024]{};

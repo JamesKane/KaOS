@@ -221,7 +221,8 @@ def _pdeathsig():
 
 
 def run_qemu(cmd, matcher, log):
-    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    sends = list(matcher.q.sends)
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if sends else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             preexec_fn=_pdeathsig)
     lines = queue.Queue()
 
@@ -229,6 +230,14 @@ def run_qemu(cmd, matcher, log):
         for raw in iter(proc.stdout.readline, b""):
             lines.put(raw.decode("utf-8", "replace").replace("\r", "").rstrip("\n"))
         lines.put(None)
+
+    def write(texts):
+        try:
+            for text in texts:
+                proc.stdin.write((text + "\n").encode())
+            proc.stdin.flush()
+        except OSError:
+            pass    # QEMU ended; the matcher says what that means
 
     threading.Thread(target=reader, daemon=True).start()
     start = time.monotonic()
@@ -257,6 +266,10 @@ def run_qemu(cmd, matcher, log):
         log.write(f"{int(t * 1000)} {text}\n")
         log.flush()
         matcher.line(t, text)
+        due = [line for s in sends if matcher.cursor >= s[0] for line in s[1]]
+        sends = [s for s in sends if matcher.cursor < s[0]]
+        if due:
+            threading.Thread(target=write, args=(due,), daemon=True).start()
     end = time.monotonic() - start
     if proc.poll() is None:
         proc.kill()

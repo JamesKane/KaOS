@@ -463,6 +463,9 @@ field kaos_log_header.nslots 8 4
 field kaos_log_header.slot_size 12 4
 field kaos_log_header.next_seq 16 8
 field kaos_log_header.boot_ns 24 8
+size kaos_log_front 40
+field kaos_log_front.header 0 32
+field kaos_log_front.console_seq 32 8
 size kaos_log_slot 64
 field kaos_log_slot.seq 0 8
 field kaos_log_slot.time_ns 8 8

@@ -72,6 +72,15 @@ KAOS_ABI_OFFSET(struct kaos_log_header, slot_size, 12);
 KAOS_ABI_OFFSET(struct kaos_log_header, next_seq, 16);
 KAOS_ABI_OFFSET(struct kaos_log_header, boot_ns, 24);
 
+/* The header page's start, with what came later. */
+struct kaos_log_front {
+	struct kaos_log_header header; /* +0 */
+	uint64_t console_seq; /* +32 the first record that the kernel did not write to its console */
+};
+KAOS_ABI_SIZE(struct kaos_log_front, 40);
+KAOS_ABI_OFFSET(struct kaos_log_front, header, 0);
+KAOS_ABI_OFFSET(struct kaos_log_front, console_seq, 32);
+
 /*
  * Slot i holds the record with sequence s, s % 512 == i. A reader copies a slot and keeps it if
  * seq was the same, and neither 0 nor KAOS_LOG_SEQ_WRITING, before and after (acquire loads).

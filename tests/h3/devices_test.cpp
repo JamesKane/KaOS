@@ -231,3 +231,100 @@ KTEST_CASE(provider, events)
 	    DeviceBoot::client("events"), {{"fake", "events-lost"}});
 	CHECK(b.passes("events"));
 }
+
+// ---- The generic device protocol (LLD-05.4 §8) --------------------------------------------------
+
+namespace {
+
+std::vector<FakeDevice> pipe()
+{
+	return {{.name = "pipe", .words = {"class=5", "generic"}, .extra = "\tclass input\n"}};
+}
+
+} // namespace
+
+KTEST_CASE(device, calls)
+{
+	DeviceBoot b(pipe(), DeviceBoot::client("device-calls"), {{"fake", "open-region"}});
+	CHECK(b.passes("device-calls"));
+}
+KTEST_CASE(device, stream)
+{
+	DeviceBoot b(pipe(),
+	             DeviceBoot::client("stream-read") +
+	                 DeviceBoot::client("stream-write", "input_server"),
+	             {{"fake", "no-arm"}});
+	b.host().wait_log("scenario stream-write: ok");
+	CHECK(b.passes("stream-read"));
+}
+KTEST_CASE(device, ends)
+{
+	DeviceBoot b(pipe(), DeviceBoot::client("stream-ends") +
+	                         DeviceBoot::client("end-pipe", "input_server"));
+	CHECK(b.passes("stream-ends"));
+}
+KTEST_CASE(device, sized)
+{
+	DeviceBoot b({{.name = "disk", .words = {"class=4", "sized"}, .extra = "\tclass random\n"}},
+	             DeviceBoot::client("device-sized"), {{"fake", "no-cut"}});
+	CHECK(b.passes("device-sized"));
+}
+
+// ---- Serial ports: uart16550 over a model of both chips (LLD-05.4 §8)
+// ----------------------------
+
+namespace {
+
+std::vector<FakeDevice> pc()
+{
+	static const Uart kPc;
+	return {{.name = "port",
+	         .extra = "\tclass serial\n",
+	         .line = true,
+	         .program = "uart16550",
+	         .compatible = "ns16550a",
+	         .numbers = {{"clock-frequency", 3'686'400}},
+	         .uart = &kPc}};
+}
+// Its clock is a provider's: 15 MHz.
+std::vector<FakeDevice> k1()
+{
+	static const Uart kK1(true);
+	return {{.name = "port",
+	         .page = 1,
+	         .clocks = {{0, 14}},
+	         .extra = "\tclass serial\n",
+	         .line = true,
+	         .program = "uart16550",
+	         .compatible = "spacemit,k1-uart",
+	         .clock_name = "core",
+	         .uart = &kK1},
+	        {.name = "low", .page = 0, .words = {"class=8"}, .extra = kClocks}};
+}
+
+} // namespace
+
+KTEST_CASE(serial, pc)
+{
+	DeviceBoot b(pc(), DeviceBoot::client("serial-pc"), {{"uart16550", "any-rate"}});
+	CHECK(b.passes("serial-pc"));
+}
+KTEST_CASE(serial, k1)
+{
+	DeviceBoot b(k1(), DeviceBoot::client("serial-k1"), {{"uart16550", "no-unit"}});
+	CHECK(b.passes("serial-k1"));
+}
+KTEST_CASE(serial, one_reader)
+{
+	DeviceBoot b(pc(), DeviceBoot::client("one-reader"), {{"uart16550", "readers"}});
+	CHECK(b.passes("one-reader"));
+}
+KTEST_CASE(serial, found)
+{
+	Uart u;
+	u.as_firmware_left_it(24, 0x1A); // 9600 7E1
+	std::vector<FakeDevice> d = pc();
+	d[0].uart = &u;
+	DeviceBoot b(d, DeviceBoot::client("serial-found"));
+	CHECK(b.passes("serial-found"));
+}

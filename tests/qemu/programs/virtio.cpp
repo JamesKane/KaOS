@@ -104,7 +104,14 @@ class Virtio
 		ram = map(mem_, 0, 2, kReadWrite);
 		check(ram != 0, "a queue's mapping");
 		id = attach(mem_, 2, at);
-		line = made(op(KAOS_LEASE_OP_LINE, lease, kFirstLine + slot), "a line");
+		// The driver before this one may still be on its way out on another core: nobody waited
+		// for its lease's CLEAR, after which the line is free for sure.
+		kaos_sysret l = op(KAOS_LEASE_OP_LINE, lease, kFirstLine + slot);
+		for (const u64 t0 = Watch::now_ns();
+		     l.status == KAOS_BUSY && Watch::now_ns() - t0 < 1000 * kMs; yield()) {
+			l = op(KAOS_LEASE_OP_LINE, lease, kFirstLine + slot);
+		}
+		line = made(l, "a line");
 		set_ = made(call(KAOS_SYS_WAITSET_CREATE), "a wait set");
 		is(call(KAOS_SYS_WAITSET_WATCH, set_, line, KAOS_WS_FIRED, 1), KAOS_OK, "a watch");
 		begin();

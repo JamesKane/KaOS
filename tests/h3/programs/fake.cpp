@@ -19,9 +19,12 @@
 //   runs            it lets the device run as it attaches
 //   every-call      its n-th start ends n system calls after it has its registers, 40 s later:
 //                   two ends in a minute are no failure. It lets the device run as it attaches
+//   generic         calls 3 to 8 are for a stream that gives back what was written to it
+//   sized           for a disk of eight sectors, which all start as their numbers
 #include "fake.hpp"
 
 #include <cstring>
+#include <kaos/driver/generic_server.hpp>
 #include <kaos/driver/run.hpp>
 
 using namespace kaos::driver;
@@ -52,6 +55,95 @@ struct StateWord : Reg<fake::kStateAt, uint32_t, Access::ReadWrite, 4, 16> {};
 	}
 }
 
+// Of the words `generic` and `sized`. One client writes and another reads.
+class Pipe final : public GenericDevice
+{
+  public:
+	Info info() override { return {.device_class = KAOS_DEVICE_INPUT, .flags = 5}; }
+	Expected<uint32_t> read(const Client&, uint64_t, std::span<std::byte> to) override
+	{
+		if (size_ == 0) {
+			return {Status::WouldBlock, 0};
+		}
+		uint32_t n = 0;
+		for (; n < to.size() && size_ != 0; n++, size_--) {
+			to[n] = data_[first_++ % kSize];
+		}
+		return {Status::Ok, n};
+	}
+	Expected<uint32_t> write(const Client&, uint64_t, std::span<const std::byte> from) override
+	{
+		if (size_ == kSize) {
+			return {Status::WouldBlock, 0};
+		}
+		uint32_t n = 0;
+		for (; n < from.size() && size_ != kSize; n++, size_++) {
+			data_[(first_ + size_) % kSize] = from[n];
+		}
+		return {Status::Ok, n};
+	}
+	// 1: the bytes backwards, for anybody. 2: nothing, for CONTROL. 3: it blocks while there are
+	// any.
+	Expected<uint32_t> control(const Client&, uint32_t op, std::span<const std::byte> in,
+	                           std::span<std::byte> out) override
+	{
+		if (op == 1) {
+			for (size_t i = 0; i < in.size(); i++) {
+				out[i] = in[in.size() - 1 - i];
+			}
+			return {Status::Ok, static_cast<uint32_t>(in.size())};
+		}
+		return {op == 2                 ? Status::Ok
+		        : op == 3 && size_ != 0 ? Status::WouldBlock
+		        : op == 3               ? Status::Ok
+		                                : Status::Unsupported,
+		        0};
+	}
+	uint8_t access(uint32_t op) override { return op == 1 ? 0 : KAOS_ACCESS_CONTROL; }
+	bool empty() const { return size_ == 0; }
+	bool full() const { return size_ == kSize; }
+
+  private:
+	static constexpr uint32_t kSize = 1000;
+	std::byte data_[kSize]{};
+	uint32_t first_ = 0, size_ = 0;
+};
+class Sectors final : public GenericDevice
+{
+  public:
+	Sectors()
+	{
+		for (uint32_t i = 0; i < kSize; i++) {
+			data_[i] = static_cast<std::byte>(i / 512);
+		}
+	}
+	Info info() override
+	{
+		return {.device_class = KAOS_DEVICE_RANDOM, .size = kSize, .unit = 512};
+	}
+	Expected<uint32_t> read(const Client&, uint64_t offset, std::span<std::byte> to) override
+	{
+		if (offset + to.size() > kSize) {
+			return {Status::IoError, 0};
+		}
+		__builtin_memcpy(to.data(), data_ + offset, to.size());
+		return {Status::Ok, static_cast<uint32_t>(to.size())};
+	}
+	Expected<uint32_t> write(const Client&, uint64_t offset,
+	                         std::span<const std::byte> from) override
+	{
+		if (offset + from.size() > kSize) {
+			return {Status::IoError, 0};
+		}
+		__builtin_memcpy(data_ + offset, from.data(), from.size());
+		return {Status::Ok, static_cast<uint32_t>(from.size())};
+	}
+
+  private:
+	static constexpr uint32_t kSize = 8 * 512;
+	std::byte data_[kSize]{};
+};
+
 class Fake final : ProviderDevice
 {
   public:
@@ -69,9 +161,12 @@ class Fake final : ProviderDevice
 	}
 	static uint8_t access(uint64_t tag)
 	{
-		return tag == fake::kDie || tag == fake::kSwitch ? KAOS_ACCESS_WRITE : 0;
+		return tag == fake::kDie || tag == fake::kSwitch ? KAOS_ACCESS_WRITE
+		                                                 : GenericServer::access(tag);
 	}
 	void serve(kaos::service::Ask& ask, Client& c);
+	void closed(Client& c) { generic_.closed(c); }
+	GenericServer& generic() { return generic_; }
 	ProviderServer& provider() { return server_; }
 
   private:
@@ -152,6 +247,9 @@ class Fake final : ProviderDevice
 	ProviderServer server_{*this};
 	uint64_t bell_ = 0;
 	uint32_t events_ = 0, level_ = 0;
+	GenericServer generic_;
+	Pipe pipe_;
+	Sectors sectors_;
 };
 
 bool Fake::has(kstd::StrView name, uint64_t* value) const
@@ -225,6 +323,11 @@ Status Fake::attach(Device<SysPlatform>& d)
 {
 	const uint32_t start = d.header().start_number;
 	uint64_t n = 0;
+	if (has("sized")) {
+		generic_.add(0, sectors_);
+	} else {
+		generic_.add(0, pipe_);
+	}
 	r_.write<NoteWord>(uint32_t{fake::kNoteStart});
 	if ((has("slow", &n) && start > 1) || has("slow-first", &n)) {
 		SysPlatform::sleep_until(SysPlatform::now() + n * 1'000'000);
@@ -291,6 +394,15 @@ Status Fake::attach(Device<SysPlatform>& d)
 
 void Fake::serve(kaos::service::Ask& ask, Client& c)
 {
+	if ((has("generic") || has("sized")) && generic_.serve(ask, c)) {
+		if (!pipe_.empty()) {
+			generic_.readable(0);
+		}
+		if (!pipe_.full()) {
+			generic_.writable(0);
+		}
+		return;
+	}
 	uint64_t* const w = ask.words;
 	const uint64_t a = w[0], b = w[1];
 	const auto answer = [&](Status s, uint64_t w1 = 0, uint64_t w2 = 0) {

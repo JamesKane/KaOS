@@ -55,8 +55,8 @@ target_link_libraries(missing PRIVATE -Wl,--no-as-needed nothing)
 include(${KAOS_SRC}/system/servers/sources.cmake)
 set(P ${KAOS_SRC}/tests/h3/programs)
 add_executable(service ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.cpp
-  ${P}/service_servers.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp
-  ${L}/deviceclient/src/deviceclient.cpp ${L}/launch/src/launch.cpp ${L}/imageload/src/client.cpp
+  ${P}/service_servers.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp ${P}/service_generic.cpp
+  ${L}/deviceclient/src/deviceclient.cpp ${L}/deviceclient/src/device.cpp ${L}/launch/src/launch.cpp ${L}/imageload/src/client.cpp
   ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
   ${L}/debugclient/src/debugclient.cpp ${KAOS_SERVICE_SOURCES} ${KAOS_SRC}/lib/bootfs/src/boot.cpp
   ${KAOS_SRC}/lib/bootfs/src/tables.cpp)

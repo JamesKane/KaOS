@@ -142,32 +142,37 @@ void end_manager()
 	for (uint32_t twice = 0; twice < 2; twice++) {
 		(void)named("disk", KAOS_PART_RUNNING);
 		pause_ms(2000); // it is in use
-		for (uint32_t i = 0;; i++) {
-			words()[0] = i;
-			const kaos_sysret r = call(self().init, KAOS_INIT_SERVICE, 1);
-			NEED(r.status == KAOS_OK && r.r1 == KAOS_INIT_DONE, i);
-			if (kstd::StrView(reinterpret_cast<const char*>(&words()[6]), words()[5]) ==
-			    "device_manager") {
-				words()[0] = i;
-				break;
-			}
-		}
-		uint64_t before = 0, after = 0;
-		const uint64_t index = words()[0];
-		find_manager(before);
-		words()[0] = index;
-		const kaos_sysret r = call(self().init, KAOS_INIT_SERVICE_DOMAIN, 1);
-		NEED(r.status == KAOS_OK && r.r1 == KAOS_INIT_DONE, r.r1);
-		kaos_handle_t domain = words()[kaos_meta_words(r.r2) - 1];
-		NEED(kcall(KAOS_SYS_DOMAIN_KILL, domain, 9).status == KAOS_OK, 0);
-		service::close(domain);
-		do {
-			find_manager(after);
-		} while (after == before);
+		end_manager_once();
 	}
 }
 
 } // namespace
+
+void end_manager_once()
+{
+	for (uint32_t i = 0;; i++) {
+		words()[0] = i;
+		const kaos_sysret r = call(self().init, KAOS_INIT_SERVICE, 1);
+		NEED(r.status == KAOS_OK && r.r1 == KAOS_INIT_DONE, i);
+		if (kstd::StrView(reinterpret_cast<const char*>(&words()[6]), words()[5]) ==
+		    "device_manager") {
+			words()[0] = i;
+			break;
+		}
+	}
+	uint64_t before = 0, after = 0;
+	const uint64_t index = words()[0];
+	find_manager(before);
+	words()[0] = index;
+	const kaos_sysret r = call(self().init, KAOS_INIT_SERVICE_DOMAIN, 1);
+	NEED(r.status == KAOS_OK && r.r1 == KAOS_INIT_DONE, r.r1);
+	kaos_handle_t domain = words()[kaos_meta_words(r.r2) - 1];
+	NEED(kcall(KAOS_SYS_DOMAIN_KILL, domain, 9).status == KAOS_OK, 0);
+	service::close(domain);
+	do {
+		find_manager(after);
+	} while (after == before);
+}
 
 const Scenario kVirtioScenarios[] = {{"virtio-io", virtio_io},
                                      {"proof", proof},

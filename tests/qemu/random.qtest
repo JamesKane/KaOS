@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `random.qemu` (LLD-05.4 §4.4): virtio_rng from the product's table, read through the generic device
+# protocol by a client that waits. The control's driver hands out its bytes again, erased.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/random.manifest
+extra     -device virtio-rng-device
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^application/x-vnd.kaos-test-vfs: scenario random-qemu: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time
+control   twice bootfs tests/qemu/manifests/random-twice.manifest because FAIL line [0-9]+: k % 16

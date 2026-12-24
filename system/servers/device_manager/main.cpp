@@ -163,20 +163,7 @@ bool Manager::open()
 void Manager::open_log()
 {
 	uint32_t node = 0;
-	fdt::Prop p;
-	kstd::StrView path;
-	if (graph_.parts() == 0 || tree_.by_path("/chosen", node) != fdt::Error::Ok ||
-	    tree_.prop(node, "stdout-path", p) != fdt::Error::Ok || !fdt::as_string(p, path)) {
-		return;
-	}
-	path = path.substr(0, path.find(':'));
-	if (!path.starts_with("/")) {
-		if (tree_.by_path("/aliases", node) != fdt::Error::Ok ||
-		    tree_.prop(node, path, p) != fdt::Error::Ok || !fdt::as_string(p, path)) {
-			return;
-		}
-	}
-	if (tree_.by_path(path, node) != fdt::Error::Ok) {
+	if (graph_.parts() == 0 || !devicegraph::stdout_node(tree_, node)) {
 		return;
 	}
 	for (uint32_t i = 0; i < graph_.parts(); i++) {
