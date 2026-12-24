@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// A file system server's transport (LLD-06.2 §3.2, §3.4, §4.8): the endpoint's calls and the
+// sessions' ring pairs, in front of a Core. One thread. It waits in a wait set that may be the
+// caller's own, so that a program with several volumes, or with more to wait for, has one loop.
+#pragma once
+
+#include <kaos/fsserver/core.hpp>
+#include <kaos/ring/user_world.hpp>
+#include <kaos/service/ask.hpp>
+#include <kaos/service/shared.hpp>
+#include <memory>
+#include <optional>
+#include <unordered_map>
+#include <vector>
+
+namespace kaos::fsserver {
+
+class Service
+{
+  public:
+	// The endpoint is the caller's to close. Two cookies of the wait set are this service's:
+	// `cookie` and `cookie + 1`.
+	// `me`: the thread that runs it.
+	Service(Core& core, Volume& volume, kaos_handle_t endpoint, const Caller& me);
+	~Service();
+	Service(const Service&) = delete;
+	Service& operator=(const Service&) = delete;
+
+	bool watch(kaos_handle_t set, uint64_t cookie);
+	// An event with one of its cookies.
+	void fired(uint64_t cookie);
+	// With a wait set of its own, until stop().
+	void run();
+	void stop() { over_ = true; }
+
+	// A badge of the endpoint, for the program's own use (the vfs's master).
+	kaos_handle_t mint(uint64_t value) const;
+	Core& core() { return core_; }
+	// Called for a call that the library does not know (the vfs's own, on its volumes'
+	// endpoints). True: it has answered.
+	bool (*other)(void* self, service::Ask& ask) = nullptr;
+	void* other_self = nullptr;
+
+  private:
+	using In = ring::Consumer<ring::UserWorld>;
+	using Out = ring::Producer<ring::UserWorld>;
+	struct Pair {
+		service::Mapped mine, theirs;
+		kaos_handle_t bell = 0, ringer = 0;
+		std::optional<In> in;
+		std::optional<Out> out;
+		uint32_t depth = 0, filled = 0;
+		uint64_t client_area = 0, client_bytes = 0, server_area = 0, server_bytes = 0;
+		bool must_ring = false;
+		std::span<const uint8_t> from() const
+		{
+			return {reinterpret_cast<const uint8_t*>(theirs.at) + client_area, client_bytes};
+		}
+		std::span<uint8_t> to() const
+		{
+			return {reinterpret_cast<uint8_t*>(mine.at) + server_area, server_bytes};
+		}
+	};
+	struct Rings {
+		uint64_t badge = 0;
+		Pair pairs[KAOS_FS_PAIRS];
+	};
+	struct Waiting { // a LOCK that could not be had yet
+		uint64_t token = 0, badge = 0;
+		uint64_t words[2]{};
+	};
+
+	void receive();
+	void serve(service::Ask& ask);
+	void rings(service::Ask& ask);
+	void send(service::Ask& ask, Answer& a, const Pair* zero, uint64_t place);
+	void end(Pair& p);
+	void drop(uint64_t badge);
+	bool drain(uint64_t badge, Pair& p);
+	void bells();
+	void retry_locks();
+	Answer ask_core(const Request& r);
+
+	Core& core_;
+	Volume& volume_;
+	Caller me_;
+	kaos_handle_t endpoint_, signal_ = 0, own_set_ = 0;
+	uint64_t koid_ = 0, cookie_ = 0, seen_unlocks_ = 0;
+	bool over_ = false, more_ = true;
+	std::unordered_map<uint64_t, std::unique_ptr<Rings>> rings_; // by a session's place
+	std::vector<Waiting> waiting_;
+	std::vector<uint8_t> text_;
+};
+
+} // namespace kaos::fsserver

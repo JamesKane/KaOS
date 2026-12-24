@@ -41,7 +41,7 @@ bool run(kstd::StrView name)
 {
 	for (const Scenario* list :
 	     {kInitScenarios, kLaunchScenarios, kServerScenarios, kDeviceScenarios, kVirtioScenarios,
-	      kGenericScenarios, kBlockScenarios, kNetScenarios}) {
+	      kGenericScenarios, kBlockScenarios, kNetScenarios, kFileScenarios}) {
 		for (; list->name != nullptr; list++) {
 			if (name == list->name) {
 				list->run();

@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// One team's session with one file system server (LLD-06.2 §5.1): the calls of §3.2 as
+// functions, and a ring pair for reading and writing. No libroot, no libbe, no heap. Every
+// function answers a status_t. Any thread may use it: one at a time is inside, the others wait.
+// The server is not trusted with this program's memory: what it says of lengths is checked.
+#pragma once
+
+#include <kaos/caller.hpp>
+#include <kaos/fs/protocol.h>
+#include <kaos/ring/user_world.hpp>
+#include <kaos/service/lock.hpp>
+#include <kaos/service/shared.hpp>
+#include <optional>
+#include <span>
+#include <string_view>
+
+namespace kaos::fs {
+
+using status_t = int32_t;
+
+struct Walked {
+	uint32_t result = 0; // KAOS_FS_WALKED_*
+	bool created = false, parent = false;
+	uint64_t mount = 0; // MOUNT: its id
+	uint32_t links = 0; // LINK: how many were followed
+	kaos_node_info info{};
+	uint32_t text_size = 0;
+	char text[KAOS_FS_PATH_MAX + 1]{}; // what is left, or the name; with a NUL
+	std::string_view rest() const { return {text, text_size}; }
+};
+
+struct Described {
+	bool entry = false, floor = false;
+	uint32_t rights = 0;
+	uint64_t ino = 0, directory = 0;
+	uint32_t name_size = 0;
+	char name[KAOS_FS_NAME_MAX + 1]{};
+};
+
+class Session
+{
+  public:
+	explicit Session(kaos_handle_t badge = 0) : badge_(badge) {} // it is the session's to close
+	~Session() { close_all(); }
+	Session(const Session&) = delete;
+	Session& operator=(const Session&) = delete;
+	void adopt(kaos_handle_t badge);
+	void close_all();
+	kaos_handle_t badge() const { return badge_; }
+
+	status_t probe(const Caller& me, uint32_t& volume);
+	status_t walk(const Caller& me, uint32_t from, std::string_view path, uint32_t to,
+	              uint32_t rights, uint32_t flags, uint32_t mode, uint32_t links, Walked& out);
+	status_t dup(const Caller& me, uint32_t fid, uint32_t to, uint32_t rights);
+	status_t close(const Caller& me, uint32_t fid);
+	status_t stat(const Caller& me, uint32_t fid, kaos_node_info& out);
+	status_t set_stat(const Caller& me, uint32_t fid, uint32_t mask, const kaos_node_info& with);
+	status_t symlink(const Caller& me, uint32_t dir, std::string_view name,
+	                 std::string_view target);
+	status_t link(const Caller& me, uint32_t fid, uint32_t dir, std::string_view name);
+	status_t rename(const Caller& me, uint32_t from, std::string_view old_name, uint32_t to,
+	                std::string_view new_name, uint32_t flags);
+	status_t remove(const Caller& me, uint32_t dir, std::string_view name, uint32_t flags,
+	                uint64_t ino);
+	status_t read_link(const Caller& me, uint32_t fid, std::span<char> to, size_t& size);
+	// A badge that is the caller's to close.
+	status_t export_node(const Caller& me, uint32_t fid, uint32_t rights, kaos_handle_t& badge);
+	status_t export_entry(const Caller& me, uint32_t dir, std::string_view name, uint32_t rights,
+	                      kaos_handle_t& badge);
+	// The badge stays the caller's.
+	status_t redeem(const Caller& me, kaos_handle_t badge, uint32_t to, uint32_t rights, bool make,
+	                kaos_node_info* info);
+	status_t describe(const Caller& me, kaos_handle_t badge, Described& out);
+	status_t path(const Caller& me, uint32_t fid, std::span<char> to, size_t& size, bool& cut);
+	status_t lock(const Caller& me, uint32_t fid, uint32_t op, bool wait);
+	status_t info(const Caller& me, kaos_fs_info& out);
+	status_t by_id(const Caller& me, uint64_t ino, uint32_t to, uint32_t rights);
+	status_t attr_info(const Caller& me, uint32_t fid, std::string_view name, uint32_t& type,
+	                   uint64_t& size);
+	status_t attr_remove(const Caller& me, uint32_t fid, std::string_view name);
+	// 0 in `next` at the end.
+	status_t attr_list(const Caller& me, uint32_t fid, uint64_t cookie, uint64_t& next,
+	                   std::span<char> name, size_t& name_size, uint32_t& type, uint64_t& size);
+
+	// By the ring. As many bytes as one request can carry are done at a time; `done` says how
+	// many it were.
+	status_t read(const Caller& me, uint32_t fid, uint64_t offset, std::span<std::byte> to,
+	              size_t& done);
+	status_t write(const Caller& me, uint32_t fid, uint64_t offset, std::span<const std::byte> from,
+	               size_t& done);
+	status_t append(const Caller& me, uint32_t fid, std::span<const std::byte> from, uint64_t& end);
+	status_t sync(const Caller& me, uint32_t fid, bool data_only);
+	// Whole kaos_fs_dirent records; `next` is the cookie to go on with, 0 at the end.
+	status_t read_dir(const Caller& me, uint32_t fid, uint64_t cookie, std::span<std::byte> to,
+	                  size_t& done, uint64_t& next);
+	status_t attr_read(const Caller& me, uint32_t fid, std::string_view name, uint64_t offset,
+	                   std::span<std::byte> to, size_t& done, uint32_t& type, uint64_t& size);
+	status_t attr_write(const Caller& me, uint32_t fid, std::string_view name, uint32_t type,
+	                    uint64_t offset, std::span<const std::byte> from, bool truncate);
+
+	// How long a call or a request may take, in ns; 0: for ever. After B_TIMED_OUT the rings are
+	// closed: what became of the request is not known.
+	uint64_t patience = 0;
+	// The rings are opened again by the next request.
+	void reset_rings()
+	{
+		const service::Hold hold(lock_);
+		end_rings();
+	}
+	// For tests: the region, to write rubbish into.
+	std::span<std::byte> own_region() const { return {mine_.at, mine_.size}; }
+	kaos_handle_t own_memory() const { return mine_.memory; }
+
+  private:
+	using In = ring::Consumer<ring::UserWorld>;
+	using Out = ring::Producer<ring::UserWorld>;
+
+	status_t call(const Caller& me, uint64_t tag, uint32_t words, uint32_t caps, uint32_t& count,
+	              uint32_t& got);
+	// Words 0 to 3 are set; the text goes inline, or by the area if it is long.
+	status_t call_text(const Caller& me, uint64_t tag, std::string_view a, std::string_view b,
+	                   uint32_t caps, uint32_t& count, uint32_t& got);
+	status_t open_rings(const Caller& me);
+	void end_rings();
+	status_t ring(const Caller& me, kaos_fs_request& q, kaos_fs_completion& out);
+	std::byte* client_area() const { return mine_.at + kaos_fs_client_area(depth_); }
+	const std::byte* server_area() const { return theirs_.at + kaos_fs_server_area(depth_); }
+
+	kaos_handle_t badge_ = 0, signal_ = 0, set_ = 0, bell_ = 0, ringer_ = 0;
+	service::Lock lock_;
+	service::Mapped mine_, theirs_;
+	std::optional<Out> out_;
+	std::optional<In> in_;
+	uint32_t depth_ = 0;
+	uint64_t tags_ = 0;
+	bool gone_ = false;
+};
+
+// A reply's tag as a status_t; `word` is word 0 of an ERROR.
+status_t status_of_reply(uint64_t tag, uint64_t word);
+
+} // namespace kaos::fs

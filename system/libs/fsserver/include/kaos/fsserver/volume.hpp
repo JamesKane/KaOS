@@ -122,6 +122,8 @@ class Volume
 		return {};
 	}
 
+	// After a Miss: until something that was asked for may have come.
+	virtual void pump() {}
 	// A node that a fid or an export has stays, also without a name.
 	virtual void hold(Ino) {}
 	virtual void release(Ino) {}

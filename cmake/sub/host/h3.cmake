@@ -87,7 +87,9 @@ set(service SOURCES ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.c
     ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
     ${L}/debugclient/src/debugclient.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp ${P}/service_generic.cpp ${P}/service_block.cpp ${P}/service_net.cpp
     ${L}/deviceclient/src/deviceclient.cpp ${L}/deviceclient/src/device.cpp ${L}/deviceclient/src/disk.cpp ${L}/deviceclient/src/network.cpp ${KAOS_SERVICE_SOURCES}
-  INCLUDES ${KAOS_SERVICE_INCLUDES} ${L}/deviceclient/include ${S}/lib/sync/include LIBS kaos_bootfs kaos_ring
+    ${P}/service_files.cpp ${L}/fs/src/session.cpp ${L}/fsserver/src/core.cpp ${L}/fsserver/src/walk.cpp ${L}/fsserver/src/service.cpp
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${L}/deviceclient/include ${S}/lib/sync/include
+    ${L}/fs/include ${L}/fsserver/include ${S}/tests/libs/fstest ${S}/system/kits/support/headers LIBS kaos_bootfs kaos_ring
   DEFINES KAOS_DIES=40)
 kaos_host_server(service ${service})
 kaos_host_server(service-undo ${service} KAOS_KCALL_HOOK)
@@ -98,6 +100,13 @@ add_dependencies(prog_init stub_runtime_loader)
 kaos_add_h3(h3_init SOURCES ${S}/tests/h3/init_test.cpp
   PROGRAMS init ${KAOS_SERVERS} service service-undo debug_server-dies
   DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
+
+# ---- The file protocol between teams (LLD-06.2) ----
+kaos_add_h3(h3_files SOURCES ${S}/tests/h3/files_test.cpp PROGRAMS init service
+  DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
+kaos_host_server(service-slot-twice ${service} KAOS_FS_FLAW_SLOT_TWICE)
+add_dependencies(h3_files prog_service-slot-twice stub_runtime_loader)
+kaos_h3_control(h3_files slot-twice fs rubbish "FAIL |no end after|the server ended")
 
 # Its controls: a program built with a flaw takes the place of the right one.
 foreach(c IN ITEMS

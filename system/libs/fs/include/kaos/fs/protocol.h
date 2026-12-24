@@ -7,6 +7,7 @@
 #ifndef KAOS_FS_PROTOCOL_H
 #define KAOS_FS_PROTOCOL_H
 
+#include <kaos/abi/ring.h>
 #include <kaos/abi/types.h>
 #include <kaos/fs/node.h>
 
@@ -218,6 +219,22 @@ struct kaos_fs_dirent {   /* and the name, padded to 8 with 0 */
 	uint32_t reserved;
 	uint64_t reserved1;
 };
+
+/* One pair's regions (section 3.4). The client's: the producer part of the requests, a page with
+ * the consumer part of the completions, then its area. The server's: the producer part of the
+ * completions, a page with the consumer part of the requests, then its area. */
+static inline uint64_t kaos_fs_ring_bytes(uint64_t slot, uint64_t depth)
+{
+	return (KAOS_RING_OFF_SLOTS + slot * depth + 4095) & ~(uint64_t)4095;
+}
+static inline uint64_t kaos_fs_client_area(uint64_t depth) /* where it begins in the region */
+{
+	return kaos_fs_ring_bytes(sizeof(struct kaos_fs_request), depth) + 4096;
+}
+static inline uint64_t kaos_fs_server_area(uint64_t depth)
+{
+	return kaos_fs_ring_bytes(sizeof(struct kaos_fs_completion), depth) + 4096;
+}
 
 /* The state memory (section 3.5): what outlives a server. */
 #define KAOS_FS_STATE_MAGIC UINT64_C(0x4B414F5346535431) /* "KAOSFST1" */

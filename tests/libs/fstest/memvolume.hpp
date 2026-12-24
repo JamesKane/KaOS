@@ -14,6 +14,10 @@
 #include <set>
 #include <vector>
 
+// Records are filled by name here, the rest by their defaults.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wmissing-designated-field-initializers"
+
 namespace kaos::test {
 
 using fsserver::Ino;
@@ -34,6 +38,7 @@ class MemVolume final : public fsserver::Volume
 
 	MemVolume() { nodes_[1] = {.mode = KAOS_MODE_DIR | 0755, .links = 1, .parent = 1}; }
 
+	static constexpr uint64_t kAttrMax = 1 << 20;
 	bool read_only = false;
 	bool missing = false; // each node misses once after forget()
 	uint64_t capacity = ~uint64_t{0};
@@ -323,6 +328,10 @@ class MemVolume final : public fsserver::Volume
 			n->mode = (n->mode & KAOS_MODE_TYPE) | (c.mode & 07777);
 		}
 		if ((c.mask & KAOS_FS_SET_SIZE) != 0) {
+			if (c.size > n->data.size() &&
+			    c.size - n->data.size() > capacity - std::min(capacity, used())) {
+				return Step::fail(fsserver::kDeviceFull);
+			}
 			n->data.resize(c.size);
 			n->version++;
 		}
@@ -373,6 +382,9 @@ class MemVolume final : public fsserver::Volume
 		Node* n = nullptr;
 		if (const Step s = change(ino, n, false); !s.done()) {
 			return s;
+		}
+		if (offset > kAttrMax || from.size() > kAttrMax - offset) {
+			return Step::fail(fsserver::kDeviceFull); // as a real volume's limit
 		}
 		auto& [old_type, value] = n->attrs[std::string(name)];
 		old_type = type;
@@ -508,3 +520,5 @@ class MemVolume final : public fsserver::Volume
 };
 
 } // namespace kaos::test
+
+#pragma clang diagnostic pop
