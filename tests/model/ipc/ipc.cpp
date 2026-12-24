@@ -105,6 +105,57 @@ template <class W> Result take_vs_expire()
 	return ck::check(m);
 }
 
+// A BOUNDED call that is taken: its deadline against the reply, which has a capability. The caller
+// then makes a call without one.
+template <class W> Result bounded()
+{
+	using T = Kit<W>;
+	static Served<T> s;
+	static typename T::Name given;
+	static uint64_t token, first, reply;
+	Model m = model("ipc.bounded", {{K::signal, 1}, {K::endpoint, 1}, {K::reply_token, 1}});
+	blocked_ref_of(m, 1);
+	m.reset = [] {
+		T::reset();
+		s.make();
+		given = T::make(K::signal);
+		page(2)[0] = T::handle(given, kGrant);
+		(void)T::enter(1, KAOS_SYS_IPC_CALL, s.client, 1, KAOS_META_BOUNDED, kLater);
+		(void)T::enter(2, KAOS_SYS_IPC_RECV, s.server, 0);
+		token = kaos::crucible::frame_result(frame(2), 4);
+		first = reply = ~0ull;
+	};
+	m.threads = {[] {
+		             T::sleep();
+		             first = T::answer(0);
+		             ck::expect(T::ipc(KAOS_SYS_IPC_CALL, s.client, 2, 0, 0) == KAOS_OK &&
+					                T::answer(1) == 12,
+					            "an expiry ended a call without a deadline");
+	             },
+	             [] {
+		             reply = T::ipc(KAOS_SYS_IPC_REPLY, token, 7, message(1, 1));
+		             ck::expect(T::ipc(KAOS_SYS_IPC_RECV, s.server, 0) == KAOS_OK &&
+					                T::answer(1) == 2,
+					            "a wrong call");
+		             ck::expect(T::ipc(KAOS_SYS_IPC_REPLY, T::answer(4), 12, 0) == KAOS_OK,
+					            "a call without a deadline was over");
+	             },
+	             [] { T::S::expire(thread(1)); }};
+	m.final = [](std::span<const bool> done, std::span<const std::int64_t> c) -> Why {
+		if (Why y = settled(done, c)) {
+			return y;
+		}
+		if (first == KAOS_TIMED_OUT ? reply != KAOS_REVOKED
+		                            : first != KAOS_OK || reply != KAOS_OK) {
+			return "an answered call timed out, or neither";
+		}
+		return refs<T>(given) == (reply == KAOS_OK ? 2u : 1u)
+		           ? Why{}
+				   : Why{"a capability's reference was lost"};
+	};
+	return ck::check(m);
+}
+
 // A caller is killed while a server takes its call: it is on one queue or the other, or on none
 // and the killer's.
 template <class W> Result take_vs_kill()
@@ -334,6 +385,121 @@ template <class W> Result badge_gone(const char* name)
 	return ck::check(m);
 }
 
+// ---- badge_revoke (§4.18) ----------------------------------------------------------------
+
+template <class T> uint64_t mint(const Served<T>& s, uint64_t value)
+{
+	typename T::Pinned p;
+	uint64_t h = 0;
+	if (!T::pin(s.e, p) ||
+	    T::Ipc::badge_mint(self(), p, value, kCall | kGrant, T::table(), h) != obj::Status::ok) {
+		std::abort();
+	}
+	return h;
+}
+template <class T> void revoke(const Served<T>& s, uint64_t value)
+{
+	uint64_t cursor = 0, failed = 0;
+	for (;;) {
+		typename T::Pinned p;
+		if (!T::pin(s.e, p) || T::Ipc::badge_revoke(p, value, cursor, failed)) {
+			break;
+		}
+	}
+	T::reap();
+}
+
+// A call through a session that is revoked: refused, or ended in the queue, or gone before.
+template <class W> Result revoke_vs_call()
+{
+	using T = Kit<W>;
+	static Served<T> s;
+	static uint64_t h;
+	Model m = model("ipc.revoke-vs-call", {{K::endpoint, 1}, {K::badge, 1}, {K::reply_token, 1}});
+	blocked_ref_of(m, 1);
+	m.reset = [] {
+		T::reset();
+		s.make();
+		h = mint<T>(s, 77);
+	};
+	m.threads = {[] {
+		             ck::expect(T::ipc(KAOS_SYS_IPC_CALL, h, 1, 0, 0) == KAOS_REVOKED,
+					            "a revoked session's status");
+		             T::close(h);
+	             },
+	             [] {
+		             revoke<T>(s, 77);
+		             ck::expect(T::ipc(KAOS_SYS_IPC_RECV, s.server, 1) == KAOS_WOULD_BLOCK,
+					            "a revoked session's call or end");
+	             }};
+	m.final = [](std::span<const bool> done, std::span<const std::int64_t> c) -> Why {
+		if (Why y = settled(done, c)) {
+			return y;
+		}
+		return s.at().sessions == 0 && s.at().queued == 0 && s.at().badges_head == 0 &&
+		               T::slots_out(K::badge) == 0
+		           ? Why{}
+				   : Why{"a session was lost"};
+	};
+	return ck::check(m);
+}
+
+// The end of a session against its revocation: told, or not, and never both ended and told.
+template <class W> Result revoke_vs_close()
+{
+	using T = Kit<W>;
+	static Served<T> s;
+	static uint64_t h;
+	Model m = model("ipc.revoke-vs-close", {{K::endpoint, 1}, {K::badge, 1}});
+	m.reset = [] {
+		T::reset();
+		s.make();
+		h = mint<T>(s, 77);
+	};
+	m.threads = {[] { T::close(h); }, [] { revoke<T>(s, 77); }};
+	m.final = [](std::span<const bool> done, std::span<const std::int64_t>) -> Why {
+		if (Why y = unfinished(done)) {
+			return y;
+		}
+		return s.at().sessions == s.at().notices && T::slots_out(K::badge) == s.at().notices
+		           ? Why{}
+				   : Why{"a session ended and was told"};
+	};
+	return ck::check(m);
+}
+
+// Two revocations at once, and a badge between theirs that ends by itself.
+template <class W> Result revoke_walks()
+{
+	using T = Kit<W>;
+	static Served<T> s;
+	static std::array<uint64_t, 3> h;
+	Model m = model("ipc.revoke-walks", {{K::endpoint, 1}, {K::badge, 3}, {K::reply_token, 1}});
+	m.preemption_bound = 2;
+	m.reset = [] {
+		T::reset();
+		s.make();
+		h = {mint<T>(s, 77), mint<T>(s, 79), mint<T>(s, 78)}; // the last is the list's first
+	};
+	m.threads = {[] { revoke<T>(s, 77); }, [] { revoke<T>(s, 78); },
+	             [] {
+		             T::close(h[1]);
+		             ck::expect(T::ipc(KAOS_SYS_IPC_RECV, s.server, 1) == KAOS_OK &&
+					                T::answer(3) == 79,
+					            "a session's end");
+	             }};
+	m.final = [](std::span<const bool> done, std::span<const std::int64_t>) -> Why {
+		if (Why y = unfinished(done)) {
+			return y;
+		}
+		if (s.at().sessions != 0) {
+			return "a session outlived its revocation";
+		}
+		return s.at().walk_at == 0 ? Why{} : Why{"a walk went on"};
+	};
+	return ck::check(m);
+}
+
 template <class W> Result fifo()
 {
 	using T = Kit<W>;
@@ -551,6 +717,9 @@ const Case kCases[] = {
 	 take_vs_expire<IpcFlaw<I{.expire_unchecked = true}>>, "without a deadline"},
     {"ipc.take-vs-expire.flaw.serial-kept", E::flaw,
 	 take_vs_expire<World<Flaws{.serial_kept = true}>>, "without a deadline"},
+    {"ipc.bounded", E::pass, bounded<Sound>, nullptr, true},
+    {"ipc.bounded.flaw.expire-unchecked", E::flaw, bounded<IpcFlaw<I{.expire_unchecked = true}>>,
+	 "without a deadline"},
     {"ipc.take-vs-kill", E::pass, take_vs_kill<Sound>, nullptr, true},
     {"ipc.take-vs-kill.flaw.kill-unchecked", E::flaw,
 	 take_vs_kill<IpcFlaw<I{.kill_unchecked = true}>>, "stranded"},
@@ -582,6 +751,15 @@ const Case kCases[] = {
 	         "obj.badge-last-close");
      },
 	 "e.notices <= e.sessions"},
+    {"ipc.revoke-vs-call", E::pass, revoke_vs_call<Sound>, nullptr, true},
+    {"ipc.revoke-vs-call.flaw.revoke-passes", E::flaw,
+	 revoke_vs_call<IpcFlaw<I{.revoke_passes = true}>>, "a revoked session's"},
+    {"ipc.revoke-vs-close", E::pass, revoke_vs_close<Sound>, nullptr, true},
+    {"ipc.revoke-vs-close.flaw.revoke-unmarked", E::flaw,
+	 revoke_vs_close<IpcFlaw<I{.revoke_unmarked = true}>>, "ended and was told"},
+    {"ipc.revoke-walks", E::pass, revoke_walks<Sound>, nullptr, true},
+    {"ipc.revoke-walks.flaw.walk-stays", E::flaw, revoke_walks<IpcFlaw<I{.walk_stays = true}>>,
+	 "kBadgeLinked"},
     {"ipc.fifo", E::pass, fifo<Sound>, nullptr, true},
     {"ipc.fifo.flaw.lifo", E::flaw, fifo<IpcFlaw<I{.lifo_callers = true}>>, "out of their order"},
     {"ipc.wake-before-block", E::pass, wake_before_block<Sound>, nullptr, true},

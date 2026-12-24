@@ -93,10 +93,11 @@ KAOS_HOST_TEST(ipc, refusals, MachineBuilder::qemu_virt().cores(1))
 	refused(c, recv(to), KAOS_NO_RIGHTS, "no REPLY");
 	for (const uint64_t meta :
 	     std::initializer_list<uint64_t>{uint64_t{33}, uint64_t{1} << 6, kaos_meta(1, 2),
-	                                     uint64_t{1} << 32, KAOS_META_KERNEL, uint64_t{1} << 10}) {
+	                                     uint64_t{1} << 32, KAOS_META_KERNEL, uint64_t{1} << 11}) {
 		refused(c, call(to, 1, meta), KAOS_INVALID, "a meta word");
 		refused(s, reply_recv(0, 1, meta, e, 1), KAOS_BAD_HANDLE, "no token");
 	}
+	refused(c, call(to, 1, KAOS_META_BOUNDED, 1), KAOS_INVALID, "a bounded poll");
 	refused(bare, call(to_b, 1, 1), KAOS_INVALID, "words and no page");
 	c.page[0] = mem;
 	c.page[1] = weak;
@@ -332,6 +333,59 @@ KAOS_HOST_TEST(ipc, deadlines, MachineBuilder::qemu_virt().cores(1))
 	CHECK(r.all_back());
 }
 
+// §4.14: a BOUNDED call's deadline covers the answer. The late reply's capabilities go back, and
+// the next call, by the same token slot, is another.
+KAOS_HOST_TEST(ipc, bounded, MachineBuilder::qemu_virt().cores(1))
+{
+	Rig r(m);
+	Party &s = r.party(), &c = r.party();
+	const uint64_t e = r.endpoint(s), mem = r.memory(s);
+	const uint64_t to = r.give(c, r.slot(s, e).header, KAOS_RIGHT_CALL);
+	const uint32_t refs = r.named(mem, &s.d->table)->refs;
+	const auto pass = [&](uint64_t t) {
+		(void)m.run_until([&] { return HostKernel::P::now_ns() > t; }, 1'000'000);
+		r.settle();
+	};
+	s.page[0] = mem;
+	for (const bool waits : {false, true}) { // whichever side comes first
+		const uint64_t t = HostKernel::P::now_ns() + 200'000;
+		if (waits) {
+			CHECK(r.run(s, recv(e)).status == 999);
+		}
+		CHECK(r.run(c, call(to, 1, KAOS_META_BOUNDED, t)).status == 999);
+		if (!waits) {
+			(void)r.run(s, recv(e));
+		}
+		const Answer got = s.last;
+		REQUIRE(!s.busy && got.status == KAOS_OK);
+		CHECK_MSG(got.r2 == 0, "the receiver sees the bit");
+		pass(t + 200'000);
+		CHECK_MSG(!c.busy && c.last.status == KAOS_TIMED_OUT, "a bounded call waits on");
+		if (c.busy) {
+			return; // the control
+		}
+		CHECK(r.run(c, call(to, 2)).status == 999);
+		CHECK(r.run(s, reply(got.r4, 9, kaos_meta(1, 1))).status == KAOS_REVOKED);
+		CHECK(c.busy && r.named(mem, &s.d->table)->refs == refs);
+		const Answer next = r.run(s, recv(e));
+		CHECK(next.r1 == 2 && r.run(s, reply(next.r4, 3)).status == KAOS_OK);
+		CHECK(!c.busy && c.last.status == KAOS_OK && c.last.r1 == 3);
+	}
+	// In time, and the deadline that is left over does nothing to the call after it.
+	const uint64_t t = HostKernel::P::now_ns() + 400'000;
+	CHECK(r.run(c, call(to, 4, KAOS_META_BOUNDED, t)).status == 999);
+	const Answer in_time = r.run(s, recv(e));
+	CHECK(r.run(s, reply(in_time.r4, 5)).status == KAOS_OK);
+	CHECK(!c.busy && c.last.status == KAOS_OK);
+	CHECK(r.run(c, call(to, 6, KAOS_META_BOUNDED)).status == 999); // 0: for ever
+	const Answer last = r.run(s, recv(e));
+	pass(t + 200'000);
+	CHECK(c.busy);
+	CHECK(r.run(s, close(last.r4)).status == KAOS_OK);
+	CHECK(!c.busy && c.last.status == KAOS_CANCELED);
+	CHECK(r.all_back());
+}
+
 // §4.17: a session's value with each call; and its end told once, before any call, whoever has the
 // last CALL and however it goes.
 KAOS_HOST_TEST(ipc, badges, MachineBuilder::qemu_virt().cores(1))
@@ -414,6 +468,65 @@ KAOS_HOST_TEST(ipc, badges, MachineBuilder::qemu_virt().cores(1))
 	CHECK(r.run(c, call(y, 1)).status == KAOS_REVOKED);
 	CHECK(r.run(c, close(y)).status == KAOS_OK);
 	CHECK(r.k.slots_out(obj::Kind::badge) == 0);
+	CHECK(r.all_back());
+}
+
+// §4.18: every session of a value ends, with the calls that wait; the others go on, and no notice
+// comes.
+KAOS_HOST_TEST(ipc, revoke, MachineBuilder::qemu_virt().cores(1))
+{
+	Rig r(m);
+	Party &s = r.party(), &c = r.party(), &c2 = r.party();
+	const uint64_t e = r.endpoint(s);
+	core::ipc::EndpointSlot& slot = r.slot(s, e);
+	const auto session = [&](Party& to, uint64_t value) {
+		const Answer a = r.run(s, user_call(KAOS_SYS_BADGE_MINT, e, value));
+		const uint64_t h = r.give(to, *r.named(a.r1, &s.d->table), KAOS_RIGHT_CALL);
+		CHECK(a.status == KAOS_OK && r.run(s, close(a.r1)).status == KAOS_OK);
+		return h;
+	};
+	const auto revoke = [](uint64_t h, uint64_t value) {
+		return user_call(KAOS_SYS_BADGE_REVOKE, h, value);
+	};
+	std::vector<uint64_t> mine;
+	mine.reserve(100);
+	for (uint32_t i = 0; i < 100; i++) { // more than a step's, and one in two is another's
+		mine.push_back(session(c, i % 2 == 0 ? 71 : 72));
+	}
+	const uint64_t two = session(c2, 72), one = session(c2, 71);
+	CHECK(slot.sessions == 102);
+	CHECK(r.run(s, revoke(e, 0)).status == KAOS_INVALID);
+	CHECK(r.run(c, revoke(mine[0], 71)).status == KAOS_BAD_HANDLE);
+	const uint64_t weak = r.give(c, slot.header, KAOS_RIGHT_CALL);
+	CHECK(r.run(c, revoke(weak, 71)).status == KAOS_NO_RIGHTS);
+	CHECK(r.run(s, revoke(e, 70)).status == KAOS_OK && s.last.r1 == 0);
+	CHECK(r.run(c, call(mine[0], 1)).status == 999);
+	CHECK(r.run(c2, call(two, 2)).status == 999 && slot.queued == 2);
+	const Answer a = r.run(s, revoke(e, 71));
+	CHECK(a.status == KAOS_OK && a.r1 == 1);
+	CHECK(!c.busy && c.last.status == KAOS_REVOKED && c2.busy && slot.queued == 1);
+	CHECK(slot.sessions == 51 && slot.walk_at == 0);
+	CHECK(r.run(c, call(mine[2], 1)).status == KAOS_REVOKED);
+	for (uint32_t i = 0; i < 100; i += 2) {
+		CHECK(r.run(c, close(mine[i])).status == KAOS_OK);
+	}
+	CHECK(slot.notices == 0);
+	Answer got = r.run(s, recv(e));
+	CHECK(got.r1 == 2 && got.r3 == 72);
+	// A taken call is answered, and the value can be given anew.
+	CHECK(r.run(s, revoke(e, 72)).status == KAOS_OK && s.last.r1 == 0);
+	CHECK(r.run(s, reply(got.r4, 8)).status == KAOS_OK);
+	CHECK(!c2.busy && c2.last.r1 == 8);
+	CHECK(r.run(c2, call(two, 1)).status == KAOS_REVOKED);
+	CHECK(r.run(c2, call(one, 1)).status == KAOS_REVOKED);
+	CHECK(slot.sessions == 0 && slot.badges_head == 0);
+	const uint64_t again = session(c2, 72);
+	CHECK(r.run(c2, call(again, 3)).status == 999);
+	got = r.run(s, recv(e));
+	CHECK(got.r1 == 3 && r.run(s, reply(got.r4, 0)).status == KAOS_OK);
+	CHECK(r.run(c2, close(again)).status == KAOS_OK && slot.notices == 1);
+	CHECK(r.run(s, revoke(e, 72)).status == KAOS_OK); // the notice stands
+	CHECK(r.run(s, recv(e, 1)).r3 == 72);
 	CHECK(r.all_back());
 }
 

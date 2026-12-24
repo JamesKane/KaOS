@@ -18,7 +18,9 @@ enum {
 };
 
 #define KAOS_META_KERNEL 0x8000000000000000ull /* bit 63: set only by the kernel */
-/* Bits that must be zero in a meta word a sender gives (bit 63 included). */
+/* Bit 10, on ipc_call only: the deadline also covers the wait for the answer. */
+#define KAOS_META_BOUNDED 0x400ull
+/* Bits that must be zero in a meta word a sender gives (bit 63 included; BOUNDED but in a call). */
 #define KAOS_META_SEND_RESERVED 0xFFFFFFFFFFFFFCC0ull
 
 static inline uint64_t kaos_meta(uint32_t words, uint32_t caps)

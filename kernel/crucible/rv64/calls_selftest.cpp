@@ -161,7 +161,7 @@ constexpr Case kCases[] = {
     plain(KAOS_SYS_IPC_REPLY, KAOS_BAD_HANDLE), // the others have the short frame: ipc.qtest
     plain(KAOS_SYS_SUPPLY, KAOS_UNSUPPORTED, 63),
     plain(KAOS_SYS_SIGNAL_CTL, KAOS_UNSUPPORTED),
-    plain(KAOS_SYS_BADGE_REVOKE, KAOS_UNSUPPORTED),
+    plain(KAOS_SYS_BADGE_REVOKE, KAOS_BAD_HANDLE),
     plain(KAOS_SYS_THREAD_CTL + 1, KAOS_UNSUPPORTED),
     plain(KAOS_CALL_MAX, KAOS_UNSUPPORTED),
     plain(KAOS_CALL_MAX + 1, KAOS_UNSUPPORTED),

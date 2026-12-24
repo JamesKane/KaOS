@@ -88,7 +88,7 @@ inline std::array<Arena, 10> g_arenas{{
     {obj::Kind::endpoint, bytes_of<ipc::EndpointSlot>, kSlots, g_endpoints.data(), {}},
     {obj::Kind::reply_token, obj::kHeaderBytes, kThreads + 1, g_tokens.data(), {}},
     {obj::Kind::domain, bytes_of<DomainSlot>, 3, g_domains.data(), {}},
-    {obj::Kind::badge, bytes_of<ipc::BadgeSlot>, kSlots, g_badges.data(), {}},
+    {obj::Kind::badge, bytes_of<ipc::BadgeSlot>, kSlots + 1, g_badges.data(), {}},
     {obj::Kind::sched_context, bytes_of<sched::SchedContextSlot>, 3, g_sched_contexts.data(), {}},
 }};
 static_assert(sizeof(ThreadSlot) * (kThreads + 1) <= sizeof(g_thread_slots) &&
@@ -190,6 +190,7 @@ template <Flaws F> struct World : CheckedWorld {
 	static constexpr bool space_unlocked = F.space_unlocked;
 	static constexpr bool serial_kept = F.serial_kept;
 	static constexpr uint32_t wake_units = 2;
+	static constexpr uint32_t revoke_look = 1;
 	static constexpr obj::TableFlaws table_flaws{.no_reuse_delay = true};
 	static uint32_t core() { return self(); }
 	static void signal(unsigned n)

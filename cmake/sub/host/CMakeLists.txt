@@ -139,6 +139,7 @@ target_link_libraries(kaos_core_host_checked INTERFACE kaos_check kaos_hwlife ka
 kaos_add_model(model_ipc SOURCES ${S}/tests/model/ipc/ipc.cpp LIBS kaos_core_host_checked
   FLAWS ipc.take-vs-expire.flaw.expire-unchecked
         ipc.take-vs-expire.flaw.serial-kept
+        ipc.bounded.flaw.expire-unchecked
         ipc.take-vs-kill.flaw.kill-unchecked
         ipc.reply-vs-kill.flaw.revoked-keeps-caps
         ipc.token-unanswered.flaw.token-unchecked
@@ -147,6 +148,9 @@ kaos_add_model(model_ipc SOURCES ${S}/tests/model/ipc/ipc.cpp LIBS kaos_core_hos
         ipc.badge-notice.flaw.on-refs
         ipc.badge-notice.flaw.session-early
         obj.badge-last-close.flaw.read-apart
+        ipc.revoke-vs-call.flaw.revoke-passes
+        ipc.revoke-vs-close.flaw.revoke-unmarked
+        ipc.revoke-walks.flaw.walk-stays
         ipc.fifo.flaw.lifo
         ipc.wake-before-block.flaw.ignore-on-core
         wait.deadline-vs-wake.flaw.expire-unlocked
@@ -676,6 +680,7 @@ foreach(c "busy-caps;KAOS_IPC_FLAW_BUSY_KEEPS_CAPS;refusals;a refused call kept 
           "stale-token;KAOS_IPC_FLAW_TOKEN_UNCHECKED;stale_token;an old token ended a later call"
           "lifo;KAOS_IPC_FLAW_LIFO_CALLERS;order;not in the order of the calls"
           "notice-queued;KAOS_IPC_FLAW_NOTICE_QUEUED;badges;the server that waits was not told"
+          "bound-dropped;KAOS_IPC_FLAW_BOUND_DROPPED;bounded;a bounded call waits on"
           "kernel-limited;KAOS_IPC_FLAW_KERNEL_LIMITED;kernel_calls;the queue's limit held the kernel")
   list(POP_FRONT c name def case regex)
   add_executable(ipc_test_flaw_${name} ${S}/tests/host/core/ipc_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)

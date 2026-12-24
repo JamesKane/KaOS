@@ -83,6 +83,7 @@ constexpr Row kRows[] = {
     {"IPC_CALL", KAOS_SYS_IPC_CALL, kNoOp, Endpoint},
     {"IPC_RECV", KAOS_SYS_IPC_RECV, kNoOp, Endpoint},
     {"BADGE_MINT", KAOS_SYS_BADGE_MINT, kNoOp, Endpoint},
+    {"BADGE_REVOKE", KAOS_SYS_BADGE_REVOKE, kNoOp, Endpoint},
     {"SIGNAL_RAISE", KAOS_SYS_SIGNAL_RAISE, kNoOp, Signal},
     {"SIGNAL_WAIT", KAOS_SYS_SIGNAL_WAIT, kNoOp, Signal},
     {"DOORBELL.CREATE", KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_CREATE, Signal},
@@ -288,6 +289,7 @@ void arguments()
 	    {call(KAOS_SYS_ADDR_WAKE, buf + 2), KAOS_INVALID, "ADDR_WAKE", "an odd address"},
 	    {call(KAOS_SYS_ENDPOINT_CREATE, u64{1} << 40), KAOS_INVALID, "ENDPOINT_CREATE", "a limit"},
 	    {call(KAOS_SYS_BADGE_MINT, h(Endpoint), 0), KAOS_INVALID, "BADGE_MINT", "0"},
+	    {call(KAOS_SYS_BADGE_REVOKE, h(Endpoint), 0), KAOS_INVALID, "BADGE_REVOKE", "0"},
 	    {call(KAOS_SYS_SIGNAL_CREATE, 2), KAOS_INVALID, "SIGNAL_CREATE", "a flag"},
 	    {call(KAOS_SYS_SIGNAL_CREATE, KAOS_SIGNAL_TIMELINE), KAOS_UNSUPPORTED, "SIGNAL_CREATE",
 		 "a timeline"},
@@ -375,8 +377,7 @@ void arguments()
 		due(c.r, c.want, c.name, c.what);
 	}
 	// What is not built, of every call that has operations (the table's `waits`), and no call.
-	for (const u64 n :
-	     {u64{KAOS_SYS_SIGNAL_CTL}, u64{KAOS_SYS_BADGE_REVOKE}, u64{42}, u64{64}, u64{1} << 32}) {
+	for (const u64 n : {u64{KAOS_SYS_SIGNAL_CTL}, u64{42}, u64{64}, u64{1} << 32}) {
 		due(call(n), KAOS_UNSUPPORTED, "a call", "that is not built");
 	}
 	for (const u64 n : {KAOS_SYS_LEASE, KAOS_SYS_MEM, KAOS_SYS_DEBUG, KAOS_SYS_SCHED,

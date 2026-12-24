@@ -203,8 +203,8 @@ ticked.
 | [x] | P2.hw | Hardware objects' P2 half: spec, division, `Part`, `DMA_DIRECT` with `K.49` and quarantine, `Supply`, `LINE_MASK`/`MODERATE` | L | P1.exit, P2.spikes | LLD-02.6, HLD-02 §4.1 |
 | [x] | P2.reach | `Contiguous` with reach, the contiguous pool, `WITHIN_REACH`, the attribute pool (`WC`, `Uncached`) | M | P1.exit | LLD-02.4 |
 | [ ] | P2.memops | `mem SCAN`, `DISCARD`, `SUPPLY` with `MOVE`, `sv::clear_ad` | M | P1.exit | HLD-02 §4.3, LLD-02.4 |
-| [ ] | P2.revoke | `badge_revoke` (call 40), with the endpoint's list of its badges; `cap_info` on a `Badge` (D-159) | S | P1.exit | LLD-02.1, HLD-04, LLD-04.3 §3.1 |
-| [ ] | P2.boundcall | `BOUNDED` calls: the deadline covers the answer too (D-163), with its model | S | P1.exit | LLD-02.2 §4.14, LLD-04.2 §4.1 |
+| [x] | P2.revoke | `badge_revoke` (call 40), with the endpoint's list of its badges; `cap_info` on a `Badge` (D-159) | S | P1.exit | LLD-02.1, HLD-04, LLD-04.3 §3.1 |
+| [x] | P2.boundcall | `BOUNDED` calls: the deadline covers the answer too (D-163), with its model | S | P1.exit | LLD-02.2 §4.14, LLD-04.2 §4.1 |
 | [ ] | P2.timelines | Timeline-mode `Signal`, `signal_ctl` `ADVANCE`/`POISON` | M | P1.exit | LLD-02.9 §4.3 |
 | [ ] | P2.deadline | `Deadline` contexts and lending | M | P1.exit | LLD-02.5 |
 | [ ] | P2.budgets | Object budgets enforced; pressure | M | P1.exit | LLD-02.3 §4.13, LLD-02.4 |
@@ -456,8 +456,8 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-156 | open | P2.drivers | `fake_display` (LLD-12.2 §4.9), once LLD-05.7 has the display protocol | P3.display |
 | D-157 | open | P2.drivers | `tools/host-run`: the keyboard's input to the program that it runs (LLD-12.2 §5.3) | P2.shell |
 | D-158 | open | P2.llds.messaging | Clang's driver exports a program's `Instantiate` functions (LLD-04.1 §4.7, LLD-10.5 §2.2) | P2.messaging |
-| D-159 | open | P2.llds.messaging | `cap_info` on a `Badge` gives the endpoint's koid and the value: two messengers cannot be compared without it (LLD-04.3 §3.1) | P2.revoke |
+| D-159 | closed | P2.llds.messaging | `cap_info` on a `Badge` gives the endpoint's koid and the value: two messengers cannot be compared without it (LLD-04.3 §3.1) | P2.revoke |
 | D-160 | open | P2.llds.messaging | Named ports for other teams, by the registrar (LLD-04.4 §4.6); LLD-03.4 has no request for it yet | P2.registrar |
 | D-161 | open | P2.llds.messaging | `runtime_loader` refuses `KAOS_PRIVATE` to an image that is not from `/system` (LLD-11.1 §3.1) | P2.storage |
 | D-162 | open | P2.llds.messaging | `B_CAN_INTERRUPT`, and `EINTR` for `sem_wait`, with the test `sync.interrupt` (LLD-04.4 §4.3, §4.4): they need libroot's signals | P2.libroot |
-| D-163 | open | P2.llds.transport | `KAOS_META_BOUNDED`: without it one program that takes calls and never answers holds each thread that sends to it, the registrar's too (LLD-04.2 §1) | P2.boundcall |
+| D-163 | closed | P2.llds.transport | `KAOS_META_BOUNDED`: without it one program that takes calls and never answers holds each thread that sends to it, the registrar's too (LLD-04.2 §1) | P2.boundcall |

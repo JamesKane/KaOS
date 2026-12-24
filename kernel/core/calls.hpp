@@ -201,6 +201,8 @@ template <CallPlatform P> class Calls
 			return endpoint_create(core, t, a);
 		case KAOS_SYS_BADGE_MINT:
 			return badge_mint(core, t, a);
+		case KAOS_SYS_BADGE_REVOKE:
+			return badge_revoke(t, a);
 		case KAOS_SYS_THREAD_CREATE:
 			return thread_create(t, a);
 		case KAOS_SYS_THREAD_START:
@@ -305,6 +307,11 @@ template <CallPlatform P> class Calls
 			} else if (r.kind == uint8_t(Kind::stream) &&
 			           find(t, a.a0, Kind::stream, KAOS_RIGHT_INSPECT, p) == Status::ok) {
 				i.aux1 = Hw::stream_aux(hw::stream_of(*p.obj));
+			} else if (r.kind == uint8_t(Kind::badge) &&
+			           find(t, a.a0, Kind::badge, 0, p) == Status::ok) {
+				// Numbers that grant nothing: is this the same as another, or one of my own?
+				i.aux0 = ipc::badge_of(*p.obj).ep_koid;
+				i.aux1 = ipc::badge_of(*p.obj).value;
 			}
 			if (!write(a.a1, i)) {
 				return KAOS_BAD_ADDRESS;
@@ -686,6 +693,20 @@ template <CallPlatform P> class Calls
 		const Status s =
 		    Ipc::badge_mint(core, e, a.a1, KAOS_RIGHT_CALL | KAOS_RIGHT_GRANT, table(t), h);
 		return {uint32_t(s), h};
+	}
+	static Result badge_revoke(ThreadSlot& t, const Args& a)
+	{
+		Pinned e;
+		if (const Status s = find(t, a.a0, Kind::endpoint, KAOS_RIGHT_MANAGE, e); s != Status::ok) {
+			return s;
+		}
+		if (a.a1 == 0) {
+			return KAOS_INVALID;
+		}
+		if (!Ipc::badge_revoke(e, a.a1, t.step_cursor, t.step_gen)) {
+			return vm::kAgain;
+		}
+		return {KAOS_OK, t.step_gen};
 	}
 	static Result thread_start(ThreadSlot& t, const Args& a)
 	{

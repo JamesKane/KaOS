@@ -164,6 +164,17 @@ void sessions()
 	          r.r3 == 77 && r.r4 == 0,
 	      "a session's end");
 	check(call_short(KAOS_SYS_IPC_RECV, e, 1).status == KAOS_WOULD_BLOCK, "told twice");
+	// A badge says whose it is, and one that is revoked is told of no more.
+	const kaos_sysret c = call(KAOS_SYS_BADGE_MINT, e, 78);
+	kaos_cap_info i{};
+	check(call(KAOS_SYS_CAP_INFO, c.r1, reinterpret_cast<u64>(&i)).status == KAOS_OK &&
+	          i.aux0 == call(KAOS_SYS_CAP_INFO, e).r3 && i.aux1 == 78,
+	      "a badge's own facts");
+	const kaos_sysret v = call(KAOS_SYS_BADGE_REVOKE, e, 78);
+	check(v.status == KAOS_OK && v.r1 == 0, "badge_revoke");
+	check(call_short(KAOS_SYS_IPC_CALL, c.r1, 0, 0, 1).status == KAOS_REVOKED, "a revoked badge");
+	close(c.r1);
+	check(call_short(KAOS_SYS_IPC_RECV, e, 1).status == KAOS_WOULD_BLOCK, "a revoked one's end");
 	close(e);
 }
 
@@ -179,6 +190,7 @@ void refusals()
 	is(call_short(KAOS_SYS_IPC_CALL, g_start->sched), KAOS_BAD_HANDLE, "a call to no endpoint");
 	is(call_short(KAOS_SYS_IPC_CALL, e, 0, 33), KAOS_INVALID, "33 words");
 	is(call_short(KAOS_SYS_IPC_CALL, e, 0, KAOS_META_KERNEL), KAOS_INVALID, "a kernel's message");
+	is(call_short(KAOS_SYS_IPC_CALL, e, 0, KAOS_META_BOUNDED, 1), KAOS_INVALID, "a bounded poll");
 	is(call_short(KAOS_SYS_IPC_CALL, e, 0, 32, 1), KAOS_WOULD_BLOCK, "a call that polls");
 	is(call_short(KAOS_SYS_IPC_RECV, e, 1), KAOS_WOULD_BLOCK, "a receive that polls");
 	is(call(KAOS_SYS_IPC_REPLY, e), KAOS_BAD_HANDLE, "a reply to no token");
