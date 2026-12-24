@@ -1154,6 +1154,125 @@ constexpr uint64_t kMiB = 1 << 20;
 // Mounting, files, and `cache.same` (LLD-06.8 §8): read() and a mapping see one content, in
 // both directions, over the borders of the segments; `cache.unmapped`: UNSTABLE ends after the
 // last unmap, also when the fid was closed before.
+// LLD-06.5 with the real server: an index, a query whose answer comes in pieces by the reply
+// and by the area, a token, and a text that is wrong.
+void kfs_query()
+{
+	constexpr uint32_t kAllRights = KAOS_FS_RIGHTS & ~uint32_t{KAOS_FS_APPEND_ONLY};
+	constexpr uint32_t kTypeInt32 = 0x4C4F4E47;
+	Space s;
+	wait_top(s, {"work"});
+	const fs::Fid top = s.open("/work", kAllRights);
+	NEED(top, uint64_t(uint32_t(s.last)));
+	Session& session = *s.ns.session(s.me, top.volume);
+	fs::status_t st = session.index_create(s.me, top.number, "rank", kTypeInt32);
+	NEED(st == 0, uint64_t(uint32_t(st)));
+	const fs::Fid dir =
+	    s.open("/work/asked", kAllRights, KAOS_FS_WALK_CREATE | KAOS_FS_WALK_MAKE_DIR);
+	NEED(dir, uint64_t(uint32_t(s.last)));
+	constexpr uint32_t kFiles = 600;
+	for (uint32_t i = 0; i < kFiles; i++) {
+		const std::string path = "/work/asked/item" + std::to_string(i);
+		const fs::Fid f = s.open(path, kReadWrite | KAOS_FS_WRITE_ATTR, KAOS_FS_WALK_CREATE);
+		NEED(f, i);
+		const int32_t rank = int32_t(i % 10);
+		st = session.attr_write(s.me, f.number, "rank", kTypeInt32, 0,
+		                        {reinterpret_cast<const std::byte*>(&rank), sizeof rank}, true);
+		NEED(st == 0, uint64_t(uint32_t(st)));
+		write_all(session, f.number, path);
+		s.close(f);
+	}
+	// The index is there, and built from nothing: ready at once or soon.
+	for (const uint64_t until = now() + 100 * kSecond;; pause_ms(50)) {
+		bool ready = false;
+		uint64_t next = 0;
+		for (uint64_t cookie = 0;; cookie = next) {
+			fs::IndexInfo info;
+			st = session.index_list(s.me, cookie, next, info);
+			NEED(st == 0, uint64_t(uint32_t(st)));
+			if (next == 0) {
+				break;
+			}
+			ready = ready || (std::string_view(info.name, info.name_size) == "rank" &&
+			                  info.state == 0 && info.entries == kFiles);
+		}
+		if (ready) {
+			break;
+		}
+		NEED(now() < until, 0);
+	}
+	struct Hit {
+		uint64_t ino = 0, token = 0;
+		std::string name;
+	};
+	const auto ask = [&](std::string_view text, uint32_t flags, size_t room, bool& scan) {
+		fs::Query q;
+		const fs::status_t asked = session.query(s.me, dir.number, text, flags, 0, q);
+		NEED(asked == 0, uint64_t(uint32_t(asked)));
+		scan = q.scan;
+		std::vector<Hit> hits;
+		std::vector<std::byte> piece(room);
+		for (bool end = false; !end;) {
+			size_t done = 0;
+			const fs::status_t got = session.query_next(s.me, q.number, piece, done, end);
+			NEED(got == 0, uint64_t(uint32_t(got)));
+			for (size_t at = 0; at < done;) {
+				kaos_fs_dirent d{};
+				__builtin_memcpy(&d, piece.data() + at, sizeof d);
+				NEED(d.size >= sizeof d + 16 && at + d.size <= done, at);
+				Hit h;
+				h.ino = d.ino;
+				h.name.assign(reinterpret_cast<const char*>(piece.data()) + at + sizeof d,
+				              d.name_length);
+				__builtin_memcpy(&h.token, piece.data() + at + d.size - 8, 8);
+				hits.push_back(h);
+				at += d.size;
+			}
+		}
+		NEED(session.query_close(s.me, q.number) == 0, 0);
+		return hits;
+	};
+	bool scan = false;
+	// 60 files have the rank; the pieces come by the reply alone, and by the area.
+	for (const size_t room : {size_t{304}, size_t{4096}, size_t{32768}}) {
+		const std::vector<Hit> hits = ask("rank == 3 && name == \"item*\"", 0, room, scan);
+		NEED(hits.size() == kFiles / 10 && !scan, hits.size());
+		for (const Hit& h : hits) {
+			NEED(h.name.starts_with("item") && h.name.ends_with('3'), 0);
+		}
+	}
+	const std::vector<Hit> scanned =
+	    ask("rank == 3 || BEOS:TYPE == \"none\"", KAOS_FS_QUERY_SCAN, 4096, scan);
+	NEED(scanned.size() == kFiles / 10 && scan, scanned.size());
+	// A token opens what the query returned.
+	fs::Query q;
+	NEED(session.query(s.me, dir.number, "name == item77", 0, 0, q) == 0 && !q.scan, 0);
+	std::vector<std::byte> piece(512);
+	size_t done = 0;
+	bool end = false;
+	NEED(session.query_next(s.me, q.number, piece, done, end) == 0 && done >= 56, done);
+	kaos_fs_dirent d{};
+	uint64_t token = 0;
+	__builtin_memcpy(&d, piece.data(), sizeof d);
+	__builtin_memcpy(&token, piece.data() + d.size - 8, 8);
+	const uint32_t number = KAOS_FS_FIDS_PER_SESSION - 1;
+	kaos_node_info info{};
+	NEED(session.redeem_token(s.me, q.number, d.ino, token ^ 2, number, KAOS_FS_READ, &info) != 0,
+	     0);
+	st = session.redeem_token(s.me, q.number, d.ino, token, number, KAOS_FS_READ, &info);
+	NEED(st == 0 && info.ino == d.ino, uint64_t(uint32_t(st)));
+	NEED(read_all(session, number) == "/work/asked/item77", 0);
+	NEED(session.close(s.me, number) == 0, 0);
+	NEED(session.query_close(s.me, q.number) == 0, 0);
+	// A text that is wrong: what, and where.
+	st = session.query(s.me, dir.number, "name == a || (size > 3", 0, 0, q);
+	NEED(st == fsserver::kBadValue && q.fault == 5 && q.place == 22, q.place);
+	st = session.query(s.me, dir.number, "colour == red", 0, 0, q);
+	NEED(st == fsserver::kBadValue && q.fault == 9, q.fault);
+	s.close(dir);
+	s.close(top);
+}
+
 void kfs_files()
 {
 	Space s;
@@ -1429,7 +1548,7 @@ const Scenario kFileScenarios[] = {
     {"vfs-mounted", vfs_mounted},   {"vfs-hang", vfs_hang},   {"kfs-files", kfs_files},
     {"kfs-pressure", kfs_pressure}, {"kfs-storm", kfs_storm}, {"kfs-restart", kfs_restart},
     {"kfs-mounted", kfs_mounted},   {"kfs-root", kfs_root},   {"kfs-noroot", kfs_noroot},
-    {"kfs-power", kfs_power},       {nullptr, nullptr},
+    {"kfs-power", kfs_power},       {"kfs-query", kfs_query}, {nullptr, nullptr},
 };
 
 } // namespace scenario

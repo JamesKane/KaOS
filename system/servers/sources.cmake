@@ -22,20 +22,25 @@ set(KAOS_SERVER_syslog_daemon ${KAOS_SRC}/system/servers/syslog_daemon/syslog_da
 set(KAOS_SERVER_debug_server ${KAOS_SRC}/system/servers/debug_server/debug_server.cpp
   ${KAOS_SRC}/system/servers/debug_server/collect.cpp ${L}/crash/src/crash.cpp
   ${L}/logclient/src/logclient.cpp)
+# What every file system server has of the protocol (LLD-06.2), with the queries (LLD-06.5).
+set(KAOS_FSCORE ${L}/fsserver/src/core.cpp ${L}/fsserver/src/walk.cpp ${L}/fsserver/src/query.cpp
+  ${L}/query/src/parse.cpp ${L}/query/src/evaluate.cpp ${L}/query/src/plan.cpp)
+set(KAOS_FSCORE_KEYS ${KAOS_SRC}/lib/kfs/src/key.cpp ${KAOS_SRC}/lib/unicode/src/unicode.cpp)
+set(KAOS_FSCORE_INCLUDES ${L}/query/include ${KAOS_SRC}/lib/kfs/include
+  ${KAOS_SRC}/lib/unicode/include ${KAOS_SRC}/lib/bootfs/include)
 # The KFS server is not in KAOS_SERVERS: a host's tests have a stand-in of that name.
 set(K ${KAOS_SRC}/system/servers/kfs)
 set(KL ${KAOS_SRC}/system/libs/kfs/src)
 set(KAOS_SERVER_kfs ${K}/main.cpp ${K}/volume.cpp ${KL}/tree.cpp ${KL}/space.cpp ${KL}/commit.cpp
   ${KL}/mount.cpp ${KL}/ops.cpp ${KL}/data.cpp ${KAOS_SRC}/lib/kfs/src/node.cpp
-  ${KAOS_SRC}/lib/kfs/src/key.cpp ${KAOS_SRC}/lib/unicode/src/unicode.cpp ${L}/fsserver/src/core.cpp
-  ${L}/fsserver/src/walk.cpp ${L}/fsserver/src/service.cpp ${L}/fsserver/src/pages.cpp
+  ${KAOS_FSCORE_KEYS} ${KAOS_FSCORE}
+  ${L}/fsserver/src/service.cpp ${L}/fsserver/src/pages.cpp
   ${L}/deviceclient/src/disk.cpp ${L}/logclient/src/logclient.cpp)
-set(KAOS_KFS_INCLUDES ${KAOS_SRC}/system/libs/kfs/include ${KAOS_SRC}/lib/kfs/include
-  ${KAOS_SRC}/lib/unicode/include)
+set(KAOS_KFS_INCLUDES ${KAOS_SRC}/system/libs/kfs/include ${KAOS_FSCORE_INCLUDES})
 set(V ${KAOS_SRC}/system/servers/vfs)
 set(KAOS_SERVER_vfs ${V}/main.cpp ${V}/disks.cpp ${V}/root.cpp ${V}/bootfs.cpp ${V}/tree.cpp
-  ${L}/fs/src/session.cpp ${KAOS_SRC}/lib/fdt/src/fdt.cpp ${L}/fsserver/src/core.cpp
-  ${L}/fsserver/src/walk.cpp ${L}/fsserver/src/service.cpp ${L}/deviceclient/src/deviceclient.cpp
+  ${L}/fs/src/session.cpp ${KAOS_SRC}/lib/fdt/src/fdt.cpp ${KAOS_FSCORE} ${KAOS_FSCORE_KEYS}
+  ${L}/fsserver/src/service.cpp ${L}/deviceclient/src/deviceclient.cpp
   ${L}/logclient/src/logclient.cpp ${L}/deviceclient/src/disk.cpp ${L}/partition/src/partition.cpp
   ${L}/launch/src/launch.cpp ${L}/imageload/src/client.cpp ${L}/imageload/src/error_text.cpp
   ${L}/debugclient/src/debugclient.cpp)

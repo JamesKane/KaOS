@@ -31,6 +31,9 @@ constexpr bool has_text(uint64_t tag)
 	case KAOS_FS_ATTR_WRITE:
 	case KAOS_FS_ATTR_REMOVE:
 	case KAOS_FS_ATTR_RENAME:
+	case KAOS_FS_INDEX_CREATE:
+	case KAOS_FS_INDEX_REMOVE:
+	case KAOS_FS_QUERY_CALL:
 		return true;
 	default:
 		return false;
@@ -51,6 +54,8 @@ Service::Service(Core& core, Volume& volume, kaos_handle_t endpoint, const Calle
 	if (kcall(KAOS_SYS_CAP_INFO, endpoint, reinterpret_cast<uint64_t>(&i)).status == KAOS_OK) {
 		koid_ = i.koid;
 	}
+	// The tokens of queries are this server's alone, and new with each start (LLD-06.5 §3.2).
+	core_.set_secret(service::self().startup.header().random);
 }
 
 Service::~Service()
@@ -199,7 +204,11 @@ void Service::serve(Ask& ask)
 		    {.token = ask.take_token(), .badge = ask.badge, .words = {copy[0], copy[1]}});
 		return;
 	}
-	send(ask, a, zero, ask.tag == KAOS_FS_WALK ? copy[3] : 0);
+	// Where what is too long for the reply may go: WALK's text, QUERY_NEXT's records.
+	send(ask, a, zero,
+	     ask.tag == KAOS_FS_WALK         ? copy[3]
+	     : ask.tag == KAOS_FS_QUERY_NEXT ? copy[1]
+	                                     : 0);
 }
 
 // The answer into the receiving thread's words. What does not fit beside them goes to the place
@@ -225,7 +234,9 @@ void Service::send(Ask& ask, Answer& a, const Pair* zero, uint64_t place)
 		}
 		std::memcpy(zero->to().data() + offset, a.bytes.data() + keep, rest);
 		inline_bytes = keep;
-		a.words[1] |= ask.tag == KAOS_FS_WALK ? uint64_t{1} << 63 : 0; // the text is in the area
+		// It is in the area.
+		a.words[1] |=
+		    ask.tag == KAOS_FS_WALK || ask.tag == KAOS_FS_QUERY_NEXT ? uint64_t{1} << 63 : 0;
 	}
 	for (uint32_t i = 0; i < a.count; i++) {
 		ask.words[i] = a.words[i];

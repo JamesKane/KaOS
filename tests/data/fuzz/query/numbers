@@ -1,0 +1,2 @@
+rank >= -3 && score < 0x10 || last_modified > "2026-01-01"
+xyz

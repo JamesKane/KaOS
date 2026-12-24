@@ -39,6 +39,19 @@ struct Described {
 	char name[KAOS_FS_NAME_MAX + 1]{};
 };
 
+struct IndexInfo {
+	uint32_t type = 0, state = 0; // state: 0 ready, 1 being built, 2 being removed
+	uint64_t entries = 0;
+	uint32_t built = 0; // in thousandths
+	uint32_t name_size = 0;
+	char name[KAOS_FS_NAME_MAX + 1]{};
+};
+struct Query { // LLD-06.5 §3.2
+	uint64_t number = 0;
+	bool scan = false;             // it walks all nodes
+	uint32_t fault = 0, place = 0; // of B_BAD_VALUE: what is wrong in the text, and where
+};
+
 class Session
 {
   public:
@@ -89,6 +102,23 @@ class Session
 	status_t attr_list(const Caller& me, uint32_t fid, uint64_t cookie, uint64_t& next,
 	                   std::span<char> name, size_t& name_size, uint32_t& type, uint64_t& size);
 
+	// Indexes and queries (LLD-06.5). `fid`: one with MANAGE.
+	status_t index_create(const Caller& me, uint32_t fid, std::string_view name, uint32_t type);
+	status_t index_remove(const Caller& me, uint32_t fid, std::string_view name);
+	// 0 in `next` at the end.
+	status_t index_list(const Caller& me, uint64_t cookie, uint64_t& next, IndexInfo& out);
+	// `fid`: a directory with QUERY; what is beneath it is asked. `flags`: KAOS_FS_QUERY_*.
+	status_t query(const Caller& me, uint32_t fid, std::string_view text, uint32_t flags,
+	               uint64_t cookie, Query& out);
+	// Whole records: a kaos_fs_dirent with its name, then the directory's number and the token,
+	// 8 bytes each. `to` holds one record at least if it has 304 bytes.
+	status_t query_next(const Caller& me, uint64_t number, std::span<std::byte> to, size_t& done,
+	                    bool& end);
+	status_t query_close(const Caller& me, uint64_t number);
+	// A fid for what the query returned, with the rights of the query's fid at most.
+	status_t redeem_token(const Caller& me, uint64_t number, uint64_t ino, uint64_t token,
+	                      uint32_t to, uint32_t rights, kaos_node_info* info);
+
 	// A call of a server's own (the vfs's DEVICE): the words are in me.words, before and after.
 	// `count` words came, and behind them `got` handles, which are the caller's to close.
 	status_t raw(const Caller& me, uint64_t tag, uint32_t words, uint32_t caps, uint32_t& count,
@@ -134,7 +164,8 @@ class Session
 	              uint32_t& got);
 	// Words 0 to 3 are set; the text goes inline, or by the area if it is long.
 	status_t call_text(const Caller& me, uint64_t tag, std::string_view a, std::string_view b,
-	                   uint32_t caps, uint32_t& count, uint32_t& got);
+	                   uint32_t caps, uint32_t& count, uint32_t& got,
+	                   size_t most = KAOS_FS_PATH_MAX + KAOS_FS_NAME_MAX);
 	status_t open_rings(const Caller& me);
 	void end_rings();
 	status_t ring(const Caller& me, kaos_fs_request& q, kaos_fs_completion& out);

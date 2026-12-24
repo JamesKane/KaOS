@@ -22,3 +22,8 @@ tests/data/fuzz/partition/gpt-raw            BSD-2-Clause
 tests/data/fuzz/partition/mbr                BSD-2-Clause
 tests/data/fuzz/partition/protective         BSD-2-Clause
 tests/data/fuzz/partition/small-entries      BSD-2-Clause
+tests/data/fuzz/query/no-utf8-order          BSD-2-Clause
+tests/data/fuzz/query/stars                  BSD-2-Clause
+tests/data/fuzz/query/type                   BSD-2-Clause
+tests/data/fuzz/query/fold                   BSD-2-Clause
+tests/data/fuzz/query/numbers                BSD-2-Clause

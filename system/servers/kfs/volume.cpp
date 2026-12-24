@@ -302,6 +302,94 @@ FsStep Served::name_of(fsserver::Ino node, fsserver::Ino& directory, std::string
 	return drive([&] { return engine_.name_of(node, directory, name); });
 }
 
+// ---- Indexes, and what a query walks (LLD-06.5) ----
+
+FsStep Served::index_create(std::string_view name, uint32_t type)
+{
+	// kIndexes for each volume (LLD-06.5 §2).
+	Engine::IndexStat stat;
+	uint32_t have = 0;
+	for (uint64_t after = 0; engine_.index_stat(after, stat); after = stat.id) {
+		have++;
+	}
+	if (have >= 128) {
+		return FsStep::fail(fsserver::kNoMemory);
+	}
+	return drive([&] { return engine_.create_index(name, type); });
+}
+
+FsStep Served::index_remove(std::string_view name)
+{
+	return drive([&] { return engine_.remove_index(name); });
+}
+
+FsStep Served::index_list(uint64_t cookie, fsserver::IndexEntry& out)
+{
+	Engine::IndexStat stat;
+	out = {};
+	if (!engine_.index_stat(cookie, stat)) {
+		return {};
+	}
+	out.name = stat.name;
+	out.type = stat.type;
+	out.state = stat.state;
+	out.entries = stat.entries;
+	// How far the building has come, by the nodes' numbers.
+	const uint64_t all = std::max<uint64_t>(engine_.next_ino(), 1);
+	out.built =
+	    stat.state != kRootBuilding ? 1000 : uint32_t(std::min(stat.cursor, all) * 1000 / all);
+	out.next = stat.id;
+	return {};
+}
+
+bool Served::index_info(std::string_view name, uint32_t& type, bool& ready)
+{
+	Engine::IndexStat stat;
+	for (uint64_t after = 0; engine_.index_stat(after, stat); after = stat.id) {
+		if (stat.name == name && stat.state != kRootRemoving) {
+			type = stat.type;
+			ready = stat.state == kRootReady;
+			return true;
+		}
+	}
+	return false;
+}
+
+FsStep Served::index_next(std::string_view name, std::span<const uint8_t> after, std::string& key)
+{
+	bool end = false;
+	const FsStep s = drive([&] { return engine_.index_next(name, after, key, end); });
+	if (s.done() && end) {
+		key.clear();
+	}
+	return s;
+}
+
+FsStep Served::node_next(fsserver::Ino after, fsserver::Ino& out)
+{
+	bool end = false;
+	u64 ino = 0;
+	const FsStep s = drive([&] { return engine_.next_node(after, ino, end); });
+	out = s.done() && !end ? ino : 0;
+	return s;
+}
+
+FsStep Served::names_of(fsserver::Ino node, uint64_t cookie[2], fsserver::Ino& directory,
+                        std::string& name, bool& more)
+{
+	bool end = false;
+	u64 dir = cookie[0], sequence = cookie[1];
+	const FsStep s = drive([&] { return engine_.names_of(node, dir, sequence, name, end); });
+	if (!s.done()) {
+		return s;
+	}
+	directory = end ? 0 : dir;
+	more = !end;
+	cookie[0] = dir;
+	cookie[1] = sequence;
+	return {};
+}
+
 FsStep Served::read_dir(fsserver::Ino directory, uint64_t cookie, fsserver::DirEntry& out)
 {
 	// The cookie is the sequence number of the entry before: it stays right whatever is

@@ -227,6 +227,20 @@ class Engine
 	// The entry of an index behind `after` (an encoded key, or empty for the first).
 	Step index_next(std::string_view name, Bytes after, std::string& key, bool& end);
 	bool index_type(std::string_view name, u32& type) const;
+	// For queries (LLD-06.5). The index behind tree `after` (0: the first); false: there is no
+	// more.
+	struct IndexStat {
+		u64 id = 0, entries = 0, cursor = 0;
+		u32 type = 0, state = 0;
+		std::string name;
+	};
+	bool index_stat(u64 after, IndexStat& out) const;
+	// The number that the next new node gets.
+	u64 next_ino() const { return trees_.at(kTreeNodes).cursor; }
+	// The node with the next number behind `after` that has a name.
+	Step next_node(u64 after, u64& ino, bool& end);
+	// Each name of a node: the one behind (`dir`, `sequence`), which are 0 for the first.
+	Step names_of(u64 ino, u64& dir, u64& sequence, std::string& name, bool& end);
 
 	// A node that somebody has open is not buried when its last name goes.
 	void hold(u64 ino);

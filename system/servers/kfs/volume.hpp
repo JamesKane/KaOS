@@ -60,6 +60,15 @@ class Served final : public fsserver::Volume, public Events
 	fsserver::Step lookup(fsserver::Ino directory, std::string_view name,
 	                      fsserver::Ino& out) override;
 	fsserver::Step parent(fsserver::Ino directory, fsserver::Ino& out) override;
+	fsserver::Step index_create(std::string_view name, uint32_t type) override;
+	fsserver::Step index_remove(std::string_view name) override;
+	fsserver::Step index_list(uint64_t cookie, fsserver::IndexEntry& out) override;
+	bool index_info(std::string_view name, uint32_t& type, bool& ready) override;
+	fsserver::Step index_next(std::string_view name, std::span<const uint8_t> after,
+	                          std::string& key) override;
+	fsserver::Step node_next(fsserver::Ino after, fsserver::Ino& out) override;
+	fsserver::Step names_of(fsserver::Ino node, uint64_t cookie[2], fsserver::Ino& directory,
+	                        std::string& name, bool& more) override;
 	fsserver::Step name_of(fsserver::Ino node, fsserver::Ino& directory,
 	                       std::string& name) override;
 	fsserver::Step read_dir(fsserver::Ino directory, uint64_t cookie,

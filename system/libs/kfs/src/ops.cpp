@@ -98,6 +98,73 @@ Step Engine::name_of(u64 ino, u64& dir, std::string& name)
 	return {};
 }
 
+bool Engine::index_stat(u64 after, IndexStat& out) const
+{
+	const auto it = trees_.upper_bound(std::max<u64>(after, kTreeFirstIndex - 1));
+	if (it == trees_.end()) {
+		return false;
+	}
+	const Tree& t = it->second;
+	out = {.id = t.id,
+	       .entries = t.items,
+	       .cursor = t.cursor,
+	       .type = t.type,
+	       .state = t.state,
+	       .name = t.name};
+	return true;
+}
+
+Step Engine::next_node(u64 after, u64& ino, bool& end)
+{
+	if (!mounted_) {
+		return Step::fail(Error::NotMounted);
+	}
+	miss_ = failed_ = false;
+	end = true;
+	std::string key, value;
+	for (u64 from = after + 1; from != 0 && next(nodes(), KeyBuf().be64(from), true, key, value);) {
+		const u64 found = be64_at(K(key), 0);
+		const std::string* node = get(nodes(), node_key(found, kNode));
+		if (node != nullptr && as<Inode>(*node).links != 0) {
+			ino = found;
+			end = false;
+			break;
+		}
+		from = found + 1;
+	}
+	if (miss_ || failed_) {
+		return failed_ ? Step::fail(Error::Io) : Step{Step::Miss, Error::None};
+	}
+	return {};
+}
+
+Step Engine::names_of(u64 ino, u64& dir, u64& sequence, std::string& name, bool& end)
+{
+	if (!mounted_) {
+		return Step::fail(Error::NotMounted);
+	}
+	miss_ = failed_ = false;
+	end = true;
+	std::string key, value;
+	const KeyBuf prefix = node_key(ino, kParent);
+	const bool first = dir == 0 && sequence == 0;
+	const KeyBuf from = first ? prefix : node_key(ino, kParent, dir, sequence);
+	const std::string* entry = nullptr;
+	if (next(nodes(), from, first, key, value) && starts(key, prefix)) {
+		dir = be64_at(K(key), 9);
+		sequence = be64_at(K(key), 17);
+		entry = get(nodes(), node_key(dir, kSequence, sequence));
+	}
+	if (miss_ || failed_) {
+		return failed_ ? Step::fail(Error::Io) : Step{Step::Miss, Error::None};
+	}
+	if (entry != nullptr && entry->size() > kSequenceValueSize) {
+		name = entry->substr(kSequenceValueSize);
+		end = false;
+	}
+	return {};
+}
+
 Step Engine::read_dir(u64 dir, u64 after, DirEntry& out, bool& end)
 {
 	if (!mounted_) {

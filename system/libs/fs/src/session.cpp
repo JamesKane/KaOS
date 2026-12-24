@@ -130,10 +130,10 @@ status_t Session::call(const Caller& me, uint64_t tag, uint32_t words, uint32_t 
 }
 
 status_t Session::call_text(const Caller& me, uint64_t tag, std::string_view a, std::string_view b,
-                            uint32_t caps, uint32_t& count, uint32_t& got)
+                            uint32_t caps, uint32_t& count, uint32_t& got, size_t most)
 {
 	const size_t size = a.size() + b.size();
-	if (size > KAOS_FS_PATH_MAX + KAOS_FS_NAME_MAX) {
+	if (size > most) {
 		return kNameTooLong;
 	}
 	// Handles that go along are behind the text: they were put in words 5 and 6 by the caller.
@@ -550,6 +550,147 @@ status_t Session::attr_list(const Caller& me, uint32_t fid, uint64_t cookie, uin
 		}
 		name[name_size] = text[name_size];
 		name_size++;
+	}
+	return 0;
+}
+
+// ---- Indexes and queries (LLD-06.5 §3) ----
+
+status_t Session::index_create(const Caller& me, uint32_t fid, std::string_view name, uint32_t type)
+{
+	const Hold hold(lock_);
+	uint32_t count = 0, got = 0;
+	me.words[0] = fid;
+	me.words[1] = type;
+	me.words[2] = me.words[3] = 0;
+	return call_text(me, KAOS_FS_INDEX_CREATE, name, {}, 0, count, got);
+}
+
+status_t Session::index_remove(const Caller& me, uint32_t fid, std::string_view name)
+{
+	const Hold hold(lock_);
+	uint32_t count = 0, got = 0;
+	me.words[0] = fid;
+	me.words[1] = me.words[2] = me.words[3] = 0;
+	return call_text(me, KAOS_FS_INDEX_REMOVE, name, {}, 0, count, got);
+}
+
+status_t Session::index_list(const Caller& me, uint64_t cookie, uint64_t& next, IndexInfo& out)
+{
+	uint32_t count = 0, got = 0;
+	me.words[0] = cookie;
+	const status_t s = call(me, KAOS_FS_INDEX_LIST, 1, 0, count, got);
+	if (s != 0) {
+		return s;
+	}
+	if (count < 4) {
+		return kIoError;
+	}
+	next = me.words[0];
+	out.type = uint32_t(me.words[1]);
+	out.state = uint32_t(me.words[1] >> 32);
+	out.entries = me.words[2];
+	out.built = uint32_t(me.words[3]);
+	const char* text = reinterpret_cast<const char*>(&me.words[4]);
+	const size_t room = (size_t{count} - 4) * 8;
+	out.name_size = 0;
+	while (out.name_size < room && out.name_size < KAOS_FS_NAME_MAX && text[out.name_size] != 0) {
+		out.name[out.name_size] = text[out.name_size];
+		out.name_size++;
+	}
+	out.name[out.name_size] = 0;
+	return 0;
+}
+
+status_t Session::query(const Caller& me, uint32_t fid, std::string_view text, uint32_t flags,
+                        uint64_t cookie, Query& out)
+{
+	const Hold hold(lock_);
+	uint32_t count = 0, got = 0;
+	out = {};
+	me.words[0] = fid;
+	me.words[1] = flags;
+	me.words[2] = cookie;
+	me.words[3] = 0;
+	const status_t s = call_text(me, KAOS_FS_QUERY_CALL, text, {}, 0, count, got, 4096);
+	if (s == kNameTooLong) {
+		out.fault = 8; // the text is too long (§4.2)
+		return kBadValue;
+	}
+	if (s == kBadValue && count >= 3) {
+		out.place = uint32_t(me.words[1]);
+		out.fault = uint32_t(me.words[2]);
+	}
+	if (s != 0) {
+		return s;
+	}
+	if (count < 2) {
+		return kIoError;
+	}
+	out.number = me.words[0];
+	out.scan = (me.words[1] & 1) != 0;
+	return 0;
+}
+
+status_t Session::query_next(const Caller& me, uint64_t number, std::span<std::byte> to,
+                             size_t& done, bool& end)
+{
+	const Hold hold(lock_);
+	done = 0;
+	end = false;
+	if (const status_t s = open_rings(me); s != 0) {
+		return s;
+	}
+	// What does not fit in the reply comes by the upper half of the server's area.
+	const uint64_t half = uint64_t{KAOS_FS_AREA} / 2, room = to.size() < half ? to.size() : half;
+	uint32_t count = 0, got = 0;
+	me.words[0] = number;
+	me.words[1] = KAOS_FS_PLACE_IN_AREA | half << 32 | room;
+	const status_t s = call(me, KAOS_FS_QUERY_NEXT, 2, 0, count, got);
+	if (s != 0) {
+		return s;
+	}
+	if (count < 2) {
+		return kIoError;
+	}
+	const uint64_t size = me.words[0];
+	const bool in_area = (me.words[1] >> 63) != 0;
+	end = (me.words[1] & 1) != 0;
+	if (size > room || (!in_area && size > (size_t{count} - 2) * 8)) {
+		return kIoError;
+	}
+	__builtin_memcpy(
+	    to.data(),
+	    in_area ? server_area() + half : reinterpret_cast<const std::byte*>(&me.words[2]), size);
+	done = size;
+	return 0;
+}
+
+status_t Session::query_close(const Caller& me, uint64_t number)
+{
+	uint32_t count = 0, got = 0;
+	me.words[0] = number;
+	me.words[1] = 0;
+	return call(me, KAOS_FS_QUERY_NEXT, 2, 0, count, got);
+}
+
+status_t Session::redeem_token(const Caller& me, uint64_t number, uint64_t ino, uint64_t token,
+                               uint32_t to, uint32_t rights, kaos_node_info* info)
+{
+	uint32_t count = 0, got = 0;
+	me.words[0] = two(to, rights);
+	me.words[1] = token;
+	me.words[2] = number;
+	me.words[3] = ino;
+	const status_t s = call(me, KAOS_FS_REDEEM, 4, 0, count, got);
+	if (s != 0) {
+		return s;
+	}
+	if (count < 1 + sizeof *info / 8) {
+		return kIoError;
+	}
+	if (info != nullptr) {
+		__builtin_memcpy(info, &me.words[1], sizeof *info);
 	}
 	return 0;
 }

@@ -262,6 +262,7 @@ void Core::badge_gone(uint64_t value)
 		drop_export(*e);
 	} else if (kaos_fs_state_session* s = session_of(value, index)) {
 		Session& mine = live_[index];
+		end_queries(index);
 		for (uint32_t n = 0; n < mine.fids.size(); n++) {
 			close_fid(index, n);
 		}
@@ -427,6 +428,7 @@ Answer Core::call(const Request& r)
 	Answer a;
 	Step s;
 	uint32_t session = 0;
+	fault_ = {};
 	if (r.tag == KAOS_FS_PROBE) {
 		a.words[0] = KAOS_FS_VERSION;
 		a.words[1] = volume_id_;
@@ -451,6 +453,11 @@ Answer Core::call(const Request& r)
 			a.tag = KAOS_FS_ERROR;
 			a.words[0] = uint64_t(int64_t{s.status});
 			a.count = 1;
+			if (fault_.error != query::kNone) { // where the text is wrong, and how (LLD-06.5 §3.2)
+				a.words[1] = fault_.place;
+				a.words[2] = fault_.error;
+				a.count = 3;
+			}
 		}
 	}
 	return a;
@@ -567,7 +574,18 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 	case KAOS_FS_EXPORT_CALL:
 		return export_fid(session, state, r, a);
 	case KAOS_FS_REDEEM:
-		return redeem(session, r, a);
+		// With a query's token in the place of a capability (LLD-06.5 §3.2).
+		return !r.own_badge && r.given == 0 && r.word(1) != 0 && r.word(2) != 0
+		           ? redeem_token(session, r, a)
+				   : redeem(session, r, a);
+	case KAOS_FS_INDEX_CREATE:
+	case KAOS_FS_INDEX_REMOVE:
+	case KAOS_FS_INDEX_LIST:
+		return index_call(session, r, a);
+	case KAOS_FS_QUERY_CALL:
+		return query(session, r, a);
+	case KAOS_FS_QUERY_NEXT:
+		return query_next(session, r, a);
 	case KAOS_FS_DESCRIBE:
 		return describe(r, a, false);
 	case KAOS_FS_LOCK:
@@ -606,11 +624,6 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 		return {};
 	}
 	case KAOS_FS_PREALLOCATE:
-	case KAOS_FS_INDEX_CREATE:
-	case KAOS_FS_INDEX_REMOVE:
-	case KAOS_FS_INDEX_LIST:
-	case KAOS_FS_QUERY_CALL:
-	case KAOS_FS_QUERY_NEXT:
 	case KAOS_FS_NOTICES:
 	case KAOS_FS_WATCH_CALL:
 	case KAOS_FS_UNWATCH:

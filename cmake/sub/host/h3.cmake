@@ -72,7 +72,7 @@ kaos_host_program(init SOURCES ${KAOS_INIT_SOURCES} INCLUDES ${KAOS_INIT_INCLUDE
   LIBS kaos_bootfs kaos_elf kaos_fdt)
 foreach(s IN LISTS KAOS_SERVERS)
   kaos_host_server(${s} SOURCES ${KAOS_SERVER_${s}} ${KAOS_SERVICE_SOURCES}
-    INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt)
+    INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt)
 endforeach()
 # runtime_loader's: its page says that the program is in the startup block (LLD-12.2 §4.2).
 add_custom_command(OUTPUT ${KAOS_HOST_STUBS}/runtime_loader
@@ -87,8 +87,8 @@ set(service SOURCES ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.c
     ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
     ${L}/debugclient/src/debugclient.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp ${P}/service_generic.cpp ${P}/service_block.cpp ${P}/service_net.cpp
     ${L}/deviceclient/src/deviceclient.cpp ${L}/deviceclient/src/device.cpp ${L}/deviceclient/src/disk.cpp ${L}/deviceclient/src/network.cpp ${KAOS_SERVICE_SOURCES}
-    ${P}/service_files.cpp ${L}/fs/src/session.cpp ${L}/fs/src/namespace.cpp ${L}/fsserver/src/core.cpp ${L}/fsserver/src/walk.cpp ${L}/fsserver/src/service.cpp
-  INCLUDES ${KAOS_SERVICE_INCLUDES} ${L}/deviceclient/include ${S}/lib/sync/include
+    ${P}/service_files.cpp ${L}/fs/src/session.cpp ${L}/fs/src/namespace.cpp ${KAOS_FSCORE} ${KAOS_FSCORE_KEYS} ${L}/fsserver/src/service.cpp
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${L}/deviceclient/include ${S}/lib/sync/include
     ${L}/fs/include ${L}/fsserver/include ${S}/tests/libs/fstest ${S}/system/kits/support/headers LIBS kaos_bootfs kaos_ring
   DEFINES KAOS_DIES=40)
 kaos_host_server(service ${service})
@@ -229,7 +229,7 @@ foreach(c IN ITEMS
     kaos_host_server(${name}-${what} ${${name}} ${define})
   else()
     kaos_host_server(${name}-${what} SOURCES ${KAOS_SERVER_${name}} ${KAOS_SERVICE_SOURCES}
-      INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
+      INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
       DEFINES ${define})
   endif()
   add_dependencies(h3_devices prog_${name}-${what})
@@ -239,9 +239,9 @@ endforeach()
 # ---- The file protocol between teams, and the vfs (LLD-06.2, LLD-06.7) ----
 # A file system in memory, which the images of these tests have where KFS's server belongs. The
 # host kernel starts a team's program by its name, so here it has that name too.
-kaos_host_server(kfs SOURCES ${P}/memfs.cpp ${L}/fsserver/src/core.cpp ${L}/fsserver/src/walk.cpp
+kaos_host_server(kfs SOURCES ${P}/memfs.cpp ${KAOS_FSCORE} ${KAOS_FSCORE_KEYS}
     ${L}/fsserver/src/service.cpp ${L}/deviceclient/src/disk.cpp ${KAOS_SERVICE_SOURCES}
-  INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include ${S}/tests/libs/fstest
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include ${S}/tests/libs/fstest
     ${S}/system/kits/support/headers LIBS kaos_bootfs kaos_ring)
 # KFS's own server, at a path of its own: the vfs is told where with `kfs=`. The tests' build
 # takes orders (a walk to `die!`) and has a small cache.
@@ -259,7 +259,7 @@ target_include_directories(h3_kfs PRIVATE ${L}/servicetable/include ${L}/devices
 add_dependencies(h3_kfs stub_runtime_loader)
 kaos_h3_control(h3_kfs trust-kernel kfs pressure "FAIL |no end after")
 kaos_host_server(vfs-any-root SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
-  INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
   DEFINES KAOS_VFS_FLAW_ANY_ROOT)
 kaos_h3_control(h3_kfs any-root kfs root_never "FAIL |no end after")
 kaos_add_h3(h3_files SOURCES ${S}/tests/h3/files_test.cpp ${L}/drivertable/src/table.cpp
@@ -278,7 +278,7 @@ foreach(c IN ITEMS "dir-twice|KAOS_BOOTFS_FLAW_DIR_TWICE|files" "device-rights|K
   list(GET c 1 define)
   list(GET c 2 case)
   kaos_host_server(vfs-${name} SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
-    INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
+    INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
     DEFINES ${define})
   add_dependencies(h3_files prog_vfs-${name})
   kaos_h3_control(h3_files ${name} vfs ${case} "FAIL |no end after")

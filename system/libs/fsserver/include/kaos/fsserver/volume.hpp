@@ -52,6 +52,13 @@ struct AttrEntry {
 	uint64_t size = 0;
 	uint64_t next = 0;
 };
+struct IndexEntry {               // INDEX_LIST
+	std::string name;             // empty: the end
+	uint32_t type = 0, state = 0; // state: 0 ready, 1 being built, 2 being removed
+	uint64_t entries = 0;
+	uint32_t built = 0; // in thousandths
+	uint64_t next = 0;
+};
 struct Change { // SET_STAT
 	uint32_t mask = 0, mode = 0, uid = 0, gid = 0;
 	uint64_t size = 0;
@@ -128,6 +135,52 @@ class Volume
 	                 uint64_t& /*bytes*/, uint64_t& /*memory*/)
 	{
 		return Step::fail(kNotSupported);
+	}
+
+	// Indexes and what a query walks (LLD-06.5). A volume without indexes has none of these, and
+	// its queries are scans.
+	virtual Step index_create(std::string_view, uint32_t /*type*/)
+	{
+		return Step::fail(kNotSupported);
+	}
+	virtual Step index_remove(std::string_view) { return Step::fail(kNotSupported); }
+	virtual Step index_list(uint64_t /*cookie*/, IndexEntry& out)
+	{
+		out.name.clear();
+		return {};
+	}
+	// False: there is none of that name.
+	virtual bool index_info(std::string_view, uint32_t& /*type*/, bool& /*ready*/) { return false; }
+	// The key behind `after` in the index, with the node's number as its last 8 bytes; empty:
+	// the end.
+	virtual Step index_next(std::string_view, std::span<const uint8_t> /*after*/, std::string& key)
+	{
+		key.clear();
+		return Step::fail(kNotSupported);
+	}
+	// The node with the next number behind `after`; 0: the end.
+	virtual Step node_next(Ino /*after*/, Ino& out)
+	{
+		out = 0;
+		return Step::fail(kNotSupported);
+	}
+	// Each name of a node. `cookie`: 0 for the first, then what the call before gave; `next`
+	// 0: this was the last. A directory of 0: the node has no name.
+	virtual Step names_of(Ino node, uint64_t cookie[2], Ino& directory, std::string& name,
+	                      bool& more)
+	{
+		more = false;
+		directory = 0;
+		if (cookie[0] != 0) {
+			return {};
+		}
+		const Step s = name_of(node, directory, name);
+		cookie[0] = 1;
+		if (!s.done() && !s.miss()) {
+			directory = 0;
+			return {};
+		}
+		return s;
 	}
 
 	// After a Miss: until something that was asked for may have come.

@@ -1,0 +1,2 @@
+(name ~= "stra?e*" || size > 100) && !(tag == [a-c]*)
+Straße.txt

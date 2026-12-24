@@ -83,8 +83,9 @@ set(service ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.cpp
   ${L}/debugclient/src/debugclient.cpp ${KAOS_SERVICE_SOURCES} ${KAOS_SRC}/lib/bootfs/src/boot.cpp
   ${KAOS_SRC}/lib/bootfs/src/tables.cpp ${L}/fs/src/session.cpp ${L}/fs/src/namespace.cpp)
 # The file scenarios need libc++, which only the images of their own tests carry.
-add_executable(service-files ${service} ${P}/service_files.cpp ${L}/fsserver/src/core.cpp
-  ${L}/fsserver/src/walk.cpp ${L}/fsserver/src/service.cpp)
+add_executable(service-files ${service} ${P}/service_files.cpp ${KAOS_FSCORE} ${KAOS_FSCORE_KEYS}
+  ${L}/fsserver/src/service.cpp)
+target_include_directories(service-files PRIVATE ${KAOS_FSCORE_INCLUDES})
 add_executable(service ${service} ${P}/service_no_files.cpp)
 foreach(t service service-files)
 target_include_directories(${t} PRIVATE ${KAOS_SERVICE_INCLUDES} ${L}/launch/include ${L}/deviceclient/include

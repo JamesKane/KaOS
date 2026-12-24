@@ -21,6 +21,7 @@ foreach(s IN LISTS KAOS_SERVERS)
   kaos_server(${s} ${s})
 endforeach()
 kaos_server(kfs kfs)
+target_include_directories(vfs PRIVATE ${KAOS_FSCORE_INCLUDES})
 target_include_directories(kfs PRIVATE ${KAOS_KFS_INCLUDES})
 # The control of the QEMU test `crash`.
 kaos_server(debug_server debug_server-onepass KAOS_DEBUG_FLAW_ONE_PASS)

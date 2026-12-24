@@ -11,6 +11,8 @@
 #pragma once
 
 #include <kaos/fsserver/volume.hpp>
+#include <kaos/query/query.hpp>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -81,6 +83,10 @@ class Core
 	uint32_t sessions() const { return sessions_used_; }
 	uint32_t exports() const { return exports_used_; }
 	kaos_fs_state_header& header() { return *header_; }
+	// 32 bytes that nobody else knows, for the tokens of queries (LLD-06.5 §3.2). A server gives
+	// new ones at each start: its queries do not outlive it.
+	void set_secret(std::span<const uint8_t> secret);
+	uint32_t queries() const { return uint32_t(queries_.size()); }
 
   private:
 	struct Session {
@@ -90,6 +96,19 @@ class Core
 	struct Locks {
 		std::vector<uint32_t> shared;     // fid records
 		uint32_t exclusive = 0, node = 0; // a record's place + 1
+	};
+	// A query that a session has open (LLD-06.5 §4.6): the plan, and how far the answer is.
+	struct Query {
+		uint32_t session = 0, rights = 0;
+		uint64_t number = 0, id = 0, cookie = 0;
+		Ino directory = 0;
+		bool live = false, end = false;
+		query::Predicate predicate;
+		query::Plan plan;
+		size_t branch = 0;
+		std::string key;              // the last one that an index gave
+		Ino node = 0;                 // a scan's last one
+		std::vector<uint8_t> pending; // records that were made and not taken yet
 	};
 	using Fid = kaos_fs_state_fid;
 	using Export = kaos_fs_state_export;
@@ -130,6 +149,17 @@ class Core
 	Step path(const Fid& f, Answer& a);
 	Step lock(uint32_t session, const Request& r, Answer& a);
 	void unlock(const Fid& f);
+	Step index_call(uint32_t session, const Request& r, Answer& a);
+	Step query(uint32_t session, const Request& r, Answer& a);
+	Step query_next(uint32_t session, const Request& r, Answer& a);
+	Step query_step(Query& q);
+	Step query_judge(const Query& q, size_t branch, Ino node, Ino directory,
+	                 const std::string& name, bool& yes, uint8_t& type);
+	Step query_beneath(const Query& q, Ino directory, bool& yes);
+	Step redeem_token(uint32_t session, const Request& r, Answer& a);
+	Query* query_of(uint32_t session, uint64_t number);
+	void end_queries(uint32_t session);
+	uint64_t token(const Query& q, Ino node) const;
 	int32_t lost(Fid& f);
 	void wrote(Fid& f);
 
@@ -148,6 +178,11 @@ class Core
 	uint32_t sessions_used_ = 0, exports_used_ = 0;
 	uint64_t unlocks_ = 0;
 	bool stopped_ = false;
+	std::vector<std::unique_ptr<Query>> queries_;
+	std::unordered_map<Ino, bool> beneath_memory_;
+	uint64_t query_serial_ = 0;
+	uint8_t secret_[32]{};
+	query::Fault fault_{}; // of the text of the QUERY that is being answered
 };
 
 } // namespace kaos::fsserver
