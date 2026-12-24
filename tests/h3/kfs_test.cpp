@@ -157,6 +157,11 @@ KTEST_CASE(kfs, loader)
 	const auto disk = made();
 	CHECK(kfs_run(disk, "kfs-loader"));
 }
+KTEST_CASE(kfs, launch_swap)
+{
+	CHECK(kfs_run(made(), "launch-swap", nullptr, false, "", nullptr,
+	              flaw("again") ? "service-again" : ""));
+}
 // Mounting, files, `cache.same` and `cache.unmapped`.
 KTEST_CASE(kfs, files)
 {

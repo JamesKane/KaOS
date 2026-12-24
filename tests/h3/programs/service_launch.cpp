@@ -68,6 +68,9 @@ uint64_t Launches::try_start(const char* argument, launch::Team& team)
 	loader::ErrorDetail detail;
 	const uint32_t e = launch::Launcher::prepare(request, me_, exe, detail);
 	NEED(e == 0, e);
+	if (between != nullptr) {
+		between(between_context);
+	}
 	const uint64_t status = launcher_.start(request, me_, exe, team);
 	request.argv = nullptr;
 	request.argc = 0;

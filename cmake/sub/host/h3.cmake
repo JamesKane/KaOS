@@ -296,6 +296,10 @@ kaos_host_server(vfs-orders SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
   DEFINES KAOS_VFS_TEST_ORDERS)
 add_dependencies(h3_kfs prog_vfs-orders)
 kaos_h3_control(h3_kfs any-root kfs root_never "FAIL |no end after")
+# `launch.swap`: a launcher that loads the executable again at the start.
+kaos_host_server(service-again ${service} KAOS_LAUNCH_FLAW_AGAIN)
+add_dependencies(h3_kfs prog_service-again)
+kaos_h3_control(h3_kfs again kfs launch_swap "FAIL line [0-9]+: is == end.1.")
 # The log and the crash reports as files (LLD-03.7 §8). `orders`: a line `die!` ends the daemon.
 foreach(c IN ITEMS "syslog_daemon|orders|KAOS_LOG_TEST_ORDERS|" "syslog_daemon|trust|KAOS_LOG_TEST_ORDERS;KAOS_LOG_FLAW_TRUST|log_restart"
     "syslog_daemon|no-stamp|KAOS_LOG_TEST_ORDERS;KAOS_LOG_FLAW_NO_STAMP|log_restart"

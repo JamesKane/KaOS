@@ -484,6 +484,12 @@ uint64_t Launcher::build(const Request& r, const Caller& me, const loader::Image
 
 uint64_t Launcher::start(const Request& r, const Caller& me, Prepared& prepared, Team& out)
 {
+#ifdef KAOS_LAUNCH_FLAW_AGAIN
+	loader::ErrorDetail ignored;
+	if (r.exe_file != 0 && prepare(r, me, prepared, ignored) != 0) {
+		return KAOS_INVALID;
+	}
+#endif
 	const loader::Image& exe = prepared.image();
 	Tables tables;
 	uint64_t slots = uint64_t{kFixed} + r.grant_count + r.mount_count;

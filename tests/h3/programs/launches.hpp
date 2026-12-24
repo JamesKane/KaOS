@@ -25,6 +25,9 @@ class Launches
 	kaos::launch::Failure failure_of(kaos::launch::Team& team);
 
 	kaos::launch::Request request;
+	// Called when the executable is loaded, and nothing else is done yet.
+	void (*between)(void* context) = nullptr;
+	void* between_context = nullptr;
 
   private:
 	static int64_t wait_dead(const kaos::launch::Team& team);

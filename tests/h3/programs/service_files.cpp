@@ -1745,6 +1745,96 @@ void kfs_loader()
 	service::close(copy);
 }
 
+// `launch.swap` (LLD-03.1 §8): the file changes between the load, at which a policy looks, and the
+// start. What runs is what was loaded. The program finds SWAP=<offset in its text's memory>,
+// <address in the image>:<byte there>. On the target it looks at itself as it is mapped; the
+// host's program is the host's own, so there it looks at the memory that it was given.
+#if defined(__KAOS__)
+extern "C" const char __ehdr_start[]; // the linker's: where the image is
+#endif
+void child_swap()
+{
+	const char* const swap = self().startup.environment("SWAP");
+	NEED(swap != nullptr, 0);
+	char* end = nullptr;
+	const size_t at = std::strtoul(swap, &end, 10);
+	NEED(*end == ',', at);
+	const size_t address = std::strtoul(end + 1, &end, 10);
+	NEED(*end == ':', address);
+#if defined(__KAOS__)
+	const char is = *const_cast<const volatile char*>(__ehdr_start + address);
+#else
+	service::Mapped text;
+	NEED(text.map(self().startup.slot(KAOS_SLOT_EXE_TEXT), at + 1, KAOS_PROT_READ), at);
+	const char is = char(text.at[at]);
+#endif
+	NEED(is == end[1], uint64_t(is));
+}
+void launch_swap()
+{
+	Space s;
+	wait_top(s, {"work"});
+	Loads l{.s = s};
+	static constexpr char kPath[] = "/work/swap";
+	const fs::Fid self_file = s.open(self().startup.exe_path());
+	const std::string program = s.read(self_file);
+	s.close(self_file);
+	l.write(kPath, program);
+	loader::Image image;
+	NEED(l.load(kPath, image) == 0, l.detail);
+	uint64_t pages = 0;
+	for (uint32_t i = 0; i < image.segment_count; i++) {
+		const kaos_image_segment& g = image.segments[i];
+		pages = g.memory == 0 ? g.page + (g.vaddr % 4096 + g.filesz + 4095) / 4096 : pages;
+	}
+	const size_t page = pages > 2 ? 4096 : 0, at = page + 4095; // of the text
+	service::Mapped text;
+	NEED(text.map(image.text, pages * 4096, KAOS_PROT_READ), 0);
+	const size_t in_file =
+	    program.find(std::string(reinterpret_cast<const char*>(text.at) + page, 4096));
+	NEED(in_file != std::string::npos, pages);
+	const char old = char(text.at[at]), other = old == 'x' ? 'y' : 'x';
+	uint64_t address = 0;
+	for (uint32_t i = 0; i < image.segment_count; i++) {
+		const kaos_image_segment& g = image.segments[i];
+		if (g.memory == 0 && page / 4096 >= g.page &&
+		    page < uint64_t{g.page} * 4096 + g.vaddr % 4096 + g.filesz) {
+			address = g.vaddr - g.vaddr % 4096 + at - uint64_t{g.page} * 4096;
+		}
+	}
+	NEED(address != 0, page);
+
+	uint32_t volume = 0;
+	kaos_handle_t file = l.exported(kPath, volume);
+	Launches launches;
+	launches.request.boot_name = nullptr;
+	launches.request.exe_volume = volume;
+	launches.request.exe_file = file;
+	struct Swap {
+		const Loads& loads;
+		std::string data;
+		uint64_t at;
+	};
+	const auto run = [&](char approved, Swap swap) {
+		const std::string is =
+		    "SWAP=" + std::to_string(at) + "," + std::to_string(address) + ":" + approved;
+		const char* const env[] = {is.c_str()};
+		launches.request.envp = env;
+		launches.request.envc = 1;
+		launches.between_context = &swap;
+		launches.between = [](void* context) {
+			const Swap& to = *static_cast<const Swap*>(context);
+			to.loads.write(kPath, to.data, to.at);
+		};
+		launch::Team child = launches.start("run=child-swap");
+		NEED(launches.end_of(child) == 0, uint64_t(approved));
+	};
+	run(old, {l, std::string(1, other), in_file + 4095}); // another program
+	run(other, {l, "no program", 0});                     // which is what is loaded now; then none
+	NEED(l.load(kPath, image) == KAOS_LOADER_NOT_AN_IMAGE, 0);
+	service::close(file);
+}
+
 #if defined(__KAOS__)
 // Only the target has a runtime_loader. A program of a volume that is started with mounts, as a
 // launcher starts it: its libraries are files (LLD-10.5 §4.6).
@@ -2533,6 +2623,8 @@ const Scenario kFileScenarios[] = {
     {"vfs-hang", vfs_hang},
     {"loader-hang", loader_hang},
     {"kfs-loader", kfs_loader},
+    {"launch-swap", launch_swap},
+    {"child-swap", child_swap},
     {"log-files", log_files},
     {"log-early", log_early},
     {"log-restart", log_restart},
