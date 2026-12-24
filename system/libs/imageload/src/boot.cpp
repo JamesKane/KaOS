@@ -27,19 +27,6 @@ struct Pages {
 	}
 };
 
-uint32_t elf_error(elf::Error e, const elf::Headers& h, uint64_t isa, ErrorDetail& detail)
-{
-	if (e == elf::Error::NeedsIsa) {
-		detail.word[0] = h.note.isa_need & ~isa;
-		return KAOS_LOADER_NEEDS_ISA;
-	}
-	if (e == elf::Error::WrongAbi) {
-		return KAOS_LOADER_NEEDS_ABI;
-	}
-	detail.word[0] = static_cast<uint64_t>(e);
-	return KAOS_LOADER_NOT_AN_IMAGE;
-}
-
 } // namespace
 
 bool BootImages::open(kaos_handle_t memory, bootfs::Bytes mapped, const kaos_support_page* support)
@@ -158,22 +145,7 @@ uint64_t BootImages::serve(uint64_t* words, uint64_t meta, uint64_t& reply_meta,
 		reply_meta = kaos_meta(2, 0);
 		return error;
 	}
-	words[0] = image.segment_count | uint64_t{image.kind} << 8 | uint64_t{image.note_flags} << 16 |
-	           uint64_t{image.abi_version} << 32;
-	words[1] = image.entry;
-	words[2] = image.id;
-	__builtin_memcpy(&words[3], image.digest, sizeof image.digest);
-	words[7] = 0;
-	uint64_t* w = &words[KAOS_LOAD_REPLY_SEGMENTS];
-	for (uint32_t i = 0; i < image.segment_count; i++) {
-		const kaos_image_segment& s = image.segments[i];
-		*w++ = s.vaddr;
-		*w++ = s.filesz | uint64_t{s.memsz} << 32;
-		*w++ = s.page | uint64_t{s.prot} << 32 | uint64_t{s.memory} << 40;
-	}
-	*w++ = image.text;
-	*w++ = image.image;
-	reply_meta = kaos_meta(static_cast<uint32_t>(w - words), 2);
+	reply_meta = write_reply(words, image);
 	return 0;
 }
 

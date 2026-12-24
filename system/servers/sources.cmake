@@ -16,8 +16,9 @@ set(KAOS_SERVER_device_manager ${M}/main.cpp ${M}/jobs.cpp ${M}/nodes.cpp
   ${L}/devicegraph/src/graph.cpp ${L}/drivertable/src/table.cpp ${L}/launch/src/launch.cpp
   ${L}/imageload/src/client.cpp ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
   ${L}/debugclient/src/debugclient.cpp)
-set(KAOS_SERVER_loader ${KAOS_SRC}/system/servers/loader/loader.cpp
-  ${L}/imageload/src/boot.cpp ${L}/imageload/src/error_text.cpp)
+set(O ${KAOS_SRC}/system/servers/loader)
+set(KAOS_SERVER_loader ${O}/loader.cpp ${O}/cache.cpp ${O}/image.cpp ${O}/volumes.cpp
+  ${L}/fs/src/session.cpp ${L}/imageload/src/boot.cpp ${L}/imageload/src/reply.cpp ${L}/imageload/src/error_text.cpp)
 set(KAOS_SERVER_syslog_daemon ${KAOS_SRC}/system/servers/syslog_daemon/syslog_daemon.cpp)
 set(KAOS_SERVER_debug_server ${KAOS_SRC}/system/servers/debug_server/debug_server.cpp
   ${KAOS_SRC}/system/servers/debug_server/collect.cpp ${L}/crash/src/crash.cpp

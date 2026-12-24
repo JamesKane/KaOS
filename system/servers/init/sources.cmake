@@ -9,7 +9,7 @@ set(KAOS_INIT_SOURCES
   ${KAOS_SRC}/system/servers/init/server.cpp
   ${KAOS_SRC}/system/libs/crash/src/crash.cpp
   ${KAOS_SRC}/system/libs/debugclient/src/debugclient.cpp
-  ${KAOS_SRC}/system/libs/imageload/src/boot.cpp
+  ${KAOS_SRC}/system/libs/imageload/src/boot.cpp ${KAOS_SRC}/system/libs/imageload/src/reply.cpp
   ${KAOS_SRC}/system/libs/imageload/src/client.cpp
   ${KAOS_SRC}/system/libs/imageload/src/error_text.cpp
   ${KAOS_SRC}/system/libs/launch/src/launch.cpp

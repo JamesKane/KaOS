@@ -146,6 +146,12 @@ bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenari
 
 } // namespace
 
+// Images from a volume's files, and a program started from one (LLD-03.3 §8).
+KTEST_CASE(kfs, loader)
+{
+	const auto disk = made();
+	CHECK(kfs_run(disk, "kfs-loader"));
+}
 // Mounting, files, `cache.same` and `cache.unmapped`.
 KTEST_CASE(kfs, files)
 {

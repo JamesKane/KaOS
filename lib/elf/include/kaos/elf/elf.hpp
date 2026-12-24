@@ -92,6 +92,13 @@ class View
 	View() = default;
 	static View of_file(const Headers& h, Bytes file) { return {h, file.data(), false}; }
 	static View of_memory(const Headers& h, const std::byte* base) { return {h, base, true}; }
+	// Each segment at a place of its own: `parts[i]` is where the first byte of segment i is.
+	static View of_parts(const Headers& h, const std::byte* const* parts)
+	{
+		View v(h, nullptr, false);
+		v.parts_ = parts;
+		return v;
+	}
 
 	// Null unless [vaddr, vaddr + size) lies in the file bytes of one segment.
 	const std::byte* at(u64 vaddr, u64 size) const;
@@ -111,6 +118,7 @@ class View
 	}
 	const Headers* headers_ = nullptr;
 	const std::byte* base_ = nullptr;
+	const std::byte* const* parts_ = nullptr;
 	bool mapped_ = false;
 };
 

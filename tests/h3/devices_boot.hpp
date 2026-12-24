@@ -256,9 +256,16 @@ class DeviceBoot
 		if (name("service") != "service") {
 			other = {"service", name("service")};
 		}
-		boot_.emplace(Servers::syslog() + Servers::loader("\tneeds syslog_daemon\n") + manager +
-		                  client,
-		              other, no_reset, std::string{}, o);
+		for (const char* const c : {"one-thread", "calls-client", "exe-unused"}) { // the loader's
+			other = flaw(c) ? program("loader", c) : other;
+		}
+		boot_.emplace(
+		    Servers::syslog() +
+		        Servers::loader(
+		            std::string("\tneeds syslog_daemon\n") +
+		            (client.find("service vfs\n") != std::string::npos ? "\tuses vfs\n" : "")) +
+		        manager + client,
+		    other, no_reset, std::string{}, o);
 		std::filesystem::remove(KAOS_HOST_STUBS "/" + table);
 		board_.host = &*boot_;
 		for (const auto& [page, v] : board_.virtios) {

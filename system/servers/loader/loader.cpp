@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// The loader service (LLD-03.3): so far for the files of the boot image alone, which are slices of
-// it, so nothing is cached and no session holds anything. Volumes come with P2.storage (D-135).
+// The loader service (LLD-03.3). Files of the boot image are slices of it: they are answered at
+// once and nothing is kept. Files of volumes go to a thread of their volume, and into the cache.
+#include "cache.hpp"
+#include "volumes.hpp"
+
+#include <algorithm>
 #include <kaos/loader/boot.hpp>
 #include <kaos/service/ask.hpp>
 #include <kaos/service/lock.hpp>
 #include <kaos/service/service.hpp>
-#include <kaos/service/table.hpp>
 
 namespace kaos::loader {
 
@@ -20,55 +23,80 @@ using service::kcall;
 constexpr uint32_t kReceivers = 2;
 constexpr uint8_t kPriority = 100;       // LLD-03.6 §4.3
 constexpr uint32_t kSessionsMax = 16384; // a badge each, which this team pays for
-
-struct Session {
-	uint64_t key = 0; // the badge's value, never one twice
-	kaos_koid_t team = 0;
-	uint32_t flags = 0;
-};
+constexpr uint64_t kIdleLeast = uint64_t{4} << 20;
 
 constinit BootImages g_images;
-constinit service::Lock g_lock; // of the two below
-constinit service::Table<Session> g_sessions;
+constinit service::Lock g_lock; // of the cache, and of the volumes' queues
+Cache* g_cache;
+Volumes* g_volumes;
 constinit uint64_t g_last = 0;
 
+// A service's badge from `init` is a session without anybody having opened one. Under the lock.
+Cache::Session* session(uint64_t badge)
+{
+	Cache::Session* const s = g_cache->find(badge);
+	return s == nullptr && (badge & KAOS_BADGE_INIT) != 0
+	           ? &g_cache->open(badge, KAOS_LOAD_SESSION_BOOT, 0, 0)
+			   : s;
+}
 uint32_t flags_of(uint64_t badge) // 0 too for one that is gone
 {
-	if ((badge & KAOS_BADGE_INIT) != 0) {
-		return KAOS_LOAD_SESSION_BOOT;
-	}
 	const Hold hold(g_lock);
-	const Session* const s = g_sessions.find(badge);
+	const Cache::Session* const s = session(badge);
 	return s != nullptr ? s->flags : 0;
+}
+
+void bury_dead()
+{
+	std::vector<kaos_handle_t> dead;
+	{
+		const Hold hold(g_lock);
+		dead = g_cache->take_dead();
+	}
+	for (kaos_handle_t& h : dead) {
+		service::close(h);
+	}
 }
 
 void open(Ask& ask)
 {
 	const uint64_t flags = ask.words[0], team = ask.words[1], exe = ask.words[2];
-	if (ask.count != 3 || ask.caps != 0 || exe > g_images.files().count()) {
+	if (ask.count != 3 || ask.caps != 0 || (exe > g_images.files().count() && exe < kFirstId)) {
 		return ask.answer(KAOS_LOADER_BAD_REQUEST);
 	}
-	if ((flags & ~uint64_t{flags_of(ask.badge)}) != 0) {
-		return ask.answer(KAOS_LOADER_NO_RIGHTS);
-	}
 	uint64_t value = 0;
+	uint32_t error = 0;
 	{
 		const Hold hold(g_lock);
-		if (g_sessions.count() >= kSessionsMax) {
+		const Cache::Session* const from = session(ask.badge);
+		if (from == nullptr || (flags & ~uint64_t{from->flags}) != 0) {
+			return ask.answer(KAOS_LOADER_NO_RIGHTS);
+		}
+		Entry* const image = exe >= kFirstId ? g_cache->used_by(ask.badge, exe) : nullptr;
+		if (exe >= kFirstId && image == nullptr) {
+			return ask.answer(KAOS_LOADER_BAD_REQUEST); // it must be using it itself
+		}
+		if (g_cache->sessions() >= kSessionsMax) {
 			return ask.answer(KAOS_LOADER_LIMIT);
 		}
+		const uint64_t family =
+		    (ask.badge & KAOS_BADGE_INIT) != 0 ? 0 : g_cache->family_of(ask.badge);
 		value = ++g_last;
-		Session* const s = g_sessions.add(value);
-		if (s == nullptr) {
-			return ask.answer(KAOS_LOADER_NO_MEMORY);
+		(void)g_cache->open(value, static_cast<uint32_t>(flags), team, family);
+#if !defined(KAOS_LOADER_FLAW_EXE_UNUSED)
+		if (image != nullptr && !g_cache->use(value, *image)) {
+			error = KAOS_LOADER_LIMIT;
+			g_cache->gone(value);
 		}
-		s->team = team;
-		s->flags = static_cast<uint32_t>(flags);
+#endif
+	}
+	if (error != 0) {
+		return ask.answer(error);
 	}
 	const kaos_sysret r = kcall(KAOS_SYS_BADGE_MINT, service::self().endpoint, value);
 	if (r.status != KAOS_OK) {
 		const Hold hold(g_lock);
-		g_sessions.remove(g_sessions.find(value));
+		g_cache->gone(value);
 		return ask.answer(KAOS_LOADER_NO_MEMORY);
 	}
 	ask.give(0, r.r1, 0); // if it does not arrive, BADGE_GONE comes
@@ -78,10 +106,11 @@ void take(Ask& ask)
 {
 	if (ask.kernel) {
 		if (ask.tag == KAOS_KMSG_BADGE_GONE) {
-			const Hold hold(g_lock);
-			if (Session* const s = g_sessions.find(ask.badge); s != nullptr) {
-				g_sessions.remove(s);
+			{
+				const Hold hold(g_lock);
+				g_cache->gone(ask.badge);
 			}
+			bury_dead();
 		}
 		(void)ask.take_token();
 		return;
@@ -93,7 +122,8 @@ void take(Ask& ask)
 	case KAOS_LOADER_SESSION:
 		return open(ask);
 	case KAOS_LOADER_LOAD:
-		return ask.answer(KAOS_LOADER_NO_VOLUME);
+		(void)flags_of(ask.badge); // a service has its session from now on
+		return g_volumes->load(ask);
 	case KAOS_LOADER_LOAD_BOOT: {
 		if ((flags_of(ask.badge) & KAOS_LOAD_SESSION_BOOT) == 0) {
 			return ask.answer(KAOS_LOADER_NO_RIGHTS);
@@ -105,7 +135,14 @@ void take(Ask& ask)
 		(void)kcall(KAOS_SYS_IPC_REPLY, ask.take_token(), tag, meta);
 		return BootImages::close(image);
 	}
-	case KAOS_LOADER_RELEASE: // a slice has no users to count
+	case KAOS_LOADER_RELEASE: // a slice of the boot image has no users to count
+		if (ask.count != 0) {
+			{
+				const Hold hold(g_lock);
+				g_cache->release(ask.badge, ask.words[0]);
+			}
+			bury_dead();
+		}
 		return ask.answer(0);
 	default:
 		return;
@@ -152,6 +189,10 @@ int kaos::service::service_main()
 	if (!loader::open_images()) {
 		return 3;
 	}
+	// For good, as the threads are. Up to a sixteenth of the memory is for images nobody uses now.
+	const uint64_t frames = __atomic_load_n(&self().support->frames_total, __ATOMIC_RELAXED);
+	loader::g_cache = new loader::Cache({.idle = std::max(frames / 16 * 4096, loader::kIdleLeast)});
+	loader::g_volumes = new loader::Volumes(loader::g_lock, *loader::g_cache, loader::g_images);
 	for (uint32_t i = 0; i < loader::kReceivers; i++) {
 		if (!spawn(loader::receive, i, loader::kPriority, "loader.receiver")) {
 			return 2;

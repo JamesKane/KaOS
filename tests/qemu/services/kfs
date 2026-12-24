@@ -15,6 +15,7 @@ service loader
 	signature  application/x-vnd.kaos-loader
 	policy     critical
 	needs      syslog_daemon
+	uses       vfs
 	authority  mint_exec fixed_high
 	grant      bootfs
 	faults     init
@@ -48,6 +49,7 @@ service files
 	arg        run=kfs-files
 	arg        run=kfs-query
 	arg        run=kfs-notices
+	arg        run=kfs-loader
 	arg        run=kfs-mounted
 service registrar
 	image      system/test/service

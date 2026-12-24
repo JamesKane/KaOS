@@ -229,6 +229,9 @@ const std::byte* View::at(u64 vaddr, u64 size) const
 	if (s == nullptr || !fits(vaddr - s->vaddr, size, s->filesz)) {
 		return nullptr;
 	}
+	if (parts_ != nullptr) {
+		return parts_[s - headers_->segments] + (vaddr - s->vaddr);
+	}
 	return mapped_ ? base_ + vaddr : base_ + s->offset + (vaddr - s->vaddr);
 }
 

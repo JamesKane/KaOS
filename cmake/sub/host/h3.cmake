@@ -135,7 +135,7 @@ foreach(c IN ITEMS
     kaos_host_server(service-${what} ${service} ${defines})
   else()
     kaos_host_server(${name}-${what} SOURCES ${KAOS_SERVER_${name}} ${KAOS_SERVICE_SOURCES}
-      INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf
+      INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf
       DEFINES ${defines})
   endif()
   add_dependencies(h3_init prog_${name}-${what})
@@ -312,6 +312,25 @@ foreach(c IN ITEMS "dir-twice|KAOS_BOOTFS_FLAW_DIR_TWICE|files" "device-rights|K
     DEFINES ${define})
   add_dependencies(h3_files prog_vfs-${name})
   kaos_h3_control(h3_files ${name} vfs ${case} "FAIL |no end after")
+endforeach()
+
+# The loader's part with volumes (LLD-03.3 §8).
+foreach(c IN ITEMS "one-thread|ONE_THREAD|h3_files|vfs|loader_hang|FAIL |no end after"
+    "calls-client|CALLS_CLIENT|h3_kfs|kfs|loader|FAIL .*calls_to_fake"
+    "exe-unused|EXE_UNUSED|h3_kfs|kfs|loader|FAIL .*e == 0")
+  string(REPLACE "|" ";" c "${c}")
+  list(GET c 0 name)
+  list(GET c 1 define)
+  list(GET c 2 test)
+  list(GET c 3 suite)
+  list(GET c 4 case)
+  list(REMOVE_AT c 0 1 2 3 4)
+  list(JOIN c "|" says)
+  kaos_host_server(loader-${name} SOURCES ${KAOS_SERVER_loader} ${KAOS_SERVICE_SOURCES}
+    INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf
+    DEFINES KAOS_LOADER_FLAW_${define})
+  add_dependencies(${test} prog_loader-${name})
+  kaos_h3_control(${test} ${name} ${suite} ${case} "${says}")
 endforeach()
 
 # ---- libbe between teams (LLD-04.2): its sources over a small Kernel Kit ----

@@ -4,6 +4,7 @@
 // The file protocol between teams (LLD-06.2 §8): a server over a file system in memory, with the
 // library's transport, and clients with the library's session. The client stands in for the vfs:
 // it keeps the server's state memory and has the master badge.
+#include "launches.hpp"
 #include "memvolume.hpp"
 #include "service_devices.hpp"
 
@@ -34,6 +35,7 @@ enum : uint64_t { kState = 200, kMaster = 201, kDie = 202 };
 constexpr size_t kStatePages = (fsserver::kStateBytes + 4095) / 4096;
 constexpr uint32_t kAll = KAOS_FS_RIGHTS & ~uint32_t{KAOS_FS_APPEND_ONLY};
 constexpr size_t kLong = 100'000;
+constexpr uint32_t kReadWrite = uint32_t{KAOS_FS_READ} | KAOS_FS_WRITE;
 
 char byte_at(size_t i, uint32_t salt = 0)
 {
@@ -1112,6 +1114,119 @@ void vfs_hang()
 	NEED(__atomic_load_n(&b.reads, __ATOMIC_ACQUIRE) > 20, b.reads);
 }
 
+// ---- The loader and volumes (LLD-03.3) ----
+
+struct LoadCall { // a thread of its own: this one waits for a volume that hangs
+	kaos_handle_t file = 0;
+	uint64_t volume = 0;
+	uint32_t error = 0, done = 0;
+};
+void load_beside(uint64_t at)
+{
+	LoadCall& c = *reinterpret_cast<LoadCall*>(at);
+	loader::Image image;
+	loader::ErrorDetail detail;
+	c.error = loader::load(self().startup.slot(KAOS_SLOT_LOADER), service::me(), c.volume, c.file,
+	                       0, image, detail);
+	__atomic_store_n(&c.done, 1U, __ATOMIC_RELEASE);
+	for (;;) {
+		pause_ms(100'000);
+	}
+}
+
+struct Loads {
+	Space& s;
+	kaos_handle_t loader = self().startup.slot(KAOS_SLOT_LOADER);
+	uint64_t detail = 0;
+
+	kaos_handle_t exported(const std::string& path, uint32_t& volume,
+	                       uint32_t rights = uint32_t{KAOS_FS_READ} | KAOS_FS_EXECUTE) const
+	{
+		const fs::Fid f = s.open(path, rights | KAOS_FS_EXPORT);
+		NEED(f, uint64_t(uint32_t(s.last)));
+		kaos_handle_t h = 0;
+		const fs::status_t r = s.ns.session(s.me, f.volume)->export_node(s.me, f.number, rights, h);
+		NEED(r == 0 && h != 0, uint64_t(uint32_t(r)));
+		volume = f.volume;
+		s.close(f);
+		return h;
+	}
+	uint32_t load(const std::string& path, loader::Image& image, uint32_t flags = 0,
+	              uint32_t rights = uint32_t{KAOS_FS_READ} | KAOS_FS_EXECUTE)
+	{
+		uint32_t volume = 0;
+		kaos_handle_t h = exported(path, volume, rights);
+		loader::ErrorDetail d;
+		const uint32_t e = loader::load(loader, s.me, volume, h, flags, image, d);
+		detail = d.word[0];
+		service::close(h);
+		return e;
+	}
+	void write(const std::string& path, const std::string& data, uint64_t at = 0) const
+	{
+		const fs::Fid f = s.open(path, kReadWrite, KAOS_FS_WALK_CREATE);
+		NEED(f, uint64_t(uint32_t(s.last)));
+		size_t done = 0;
+		Session& session = *s.ns.session(s.me, f.volume);
+		if (at == 0) {
+			write_all(session, f.number, data);
+		} else {
+			NEED(session.write(s.me, f.number, at, bytes(data), done) == 0 && done == data.size(),
+			     done);
+		}
+		s.close(f);
+	}
+};
+
+// Two volumes, of which one hangs: `loader.hang`. The other's loads, and the boot image's, do not
+// wait for it.
+void loader_hang()
+{
+	Space s;
+	wait_top(s, {"one", "one 1"});
+	Loads l{.s = s};
+	const fs::Fid self_file = s.open(self().startup.exe_path());
+	const std::string program = s.read(self_file);
+	s.close(self_file);
+	l.write("/one/program", program);
+	l.write("/one 1/program", program);
+	// All that needs the namespace is done before: who sends the order holds it until the vfs has
+	// ended the server.
+	static LoadCall held;
+	uint32_t volume = 0, other = 0, boot = 0;
+	held.file = l.exported("/one/program", volume);
+	held.volume = volume;
+	const kaos_handle_t there = l.exported("/one 1/program", other),
+	                    here = l.exported(self().startup.exe_path(), boot);
+	loader::Image image;
+	loader::ErrorDetail detail;
+	uint32_t e = l.load("/one/hello", image); // so that the loader has a session there
+	NEED(e == KAOS_LOADER_NOT_AN_IMAGE, e);
+	NEED(service::spawn(
+	         [](uint64_t) {
+		         Space of_mine;
+		         (void)of_mine.open("/one/hang!");
+		         for (;;) {
+			         pause_ms(100'000);
+		         }
+	         },
+	         0, 20, "hang"),
+	     0);
+	pause_ms(200);
+	NEED(service::spawn(load_beside, reinterpret_cast<uint64_t>(&held), 20, "load"), 0);
+	pause_ms(200);
+	NEED(__atomic_load_n(&held.done, __ATOMIC_ACQUIRE) == 0, held.error);
+	const uint64_t start = now();
+	e = loader::load(l.loader, s.me, other, there, 0, image, detail);
+	NEED(e == 0, e);
+	e = loader::load(l.loader, s.me, boot, here, 0, image, detail);
+	NEED(e == 0, e);
+	NEED(now() - start < 2 * kSecond, now() - start);
+	NEED(__atomic_load_n(&held.done, __ATOMIC_ACQUIRE) == 0, held.error);
+	until_done([&] { return __atomic_load_n(&held.done, __ATOMIC_ACQUIRE) != 0; });
+	NEED(held.error == KAOS_LOADER_IO, held.error); // after kIoDeadline
+}
+
 void vfs_dev()
 {
 	vfs_disk(true);
@@ -1188,7 +1303,6 @@ uint32_t flags_of(Space& s, const std::string& path, uint64_t* version = nullptr
 	return info.flags;
 }
 
-constexpr uint32_t kReadWrite = uint32_t{KAOS_FS_READ} | KAOS_FS_WRITE;
 constexpr uint64_t kMiB = 1 << 20;
 
 // Mounting, files, and `cache.same` (LLD-06.8 §8): read() and a mapping see one content, in
@@ -1484,6 +1598,128 @@ void kfs_notices_restart()
 	NEED(n.head.opcode == KAOS_FS_NOTE_CREATED && n.text() == "last", n.head.opcode);
 }
 
+// Images from a volume (LLD-03.3 §8): `loader.write-then-load`, `loader.fake-fs`,
+// `loader.exe-user`, both keys, and a program that is started from a file of the volume.
+void kfs_loader()
+{
+	Space s;
+	wait_top(s, {"work"});
+	Loads l{.s = s};
+	const std::string path = self().startup.exe_path();
+	const fs::Fid self_file = s.open(path);
+	const std::string program = s.read(self_file);
+	s.close(self_file);
+	l.write("/work/program", program);
+	l.write("/work/copy", program);
+
+	loader::Image a, b, boot;
+	uint32_t e = l.load("/work/program", a, KAOS_LOAD_DIGEST);
+	NEED(e == 0, uint64_t{e} << 32 | uint32_t(l.detail));
+	loader::ErrorDetail detail;
+	NEED(loader::load_boot(l.loader, s.me, path.c_str() + 1, KAOS_LOAD_DIGEST, boot, detail) == 0,
+	     detail.word[0]);
+	NEED(a.id > UINT32_MAX && a.entry == boot.entry && a.segment_count == boot.segment_count, a.id);
+	NEED(std::memcmp(a.digest, boot.digest, sizeof a.digest) == 0, 0);
+	// What the text says is what the file says, and nobody can change it.
+	uint64_t pages = 0;
+	for (uint32_t i = 0; i < a.segment_count; i++) {
+		const kaos_image_segment& g = a.segments[i];
+		pages = g.memory == 0 ? g.page + (g.vaddr % 4096 + g.filesz + 4095) / 4096 : pages;
+	}
+	service::Mapped text;
+	NEED(text.map(a.text, pages * 4096, KAOS_PROT_READ), 0);
+	// A whole page of it: the first may begin with zeros that the file does not have.
+	const size_t page = pages > 2 ? 4096 : 0;
+	const std::string a_page(reinterpret_cast<const char*>(text.at) + page, 4096);
+	const size_t in_file = program.find(a_page);
+	NEED(in_file != std::string::npos, pages);
+	for (const kaos_handle_t h : {a.text, a.image}) {
+		kaos_cap_info i{};
+		NEED(kcall(KAOS_SYS_CAP_INFO, h, reinterpret_cast<uint64_t>(&i)).status == KAOS_OK, 0);
+		const uint32_t exec = h == a.text ? uint32_t{KAOS_RIGHT_MAP_EXEC} : 0U;
+		NEED(i.rights == (uint32_t{KAOS_RIGHT_MAP_READ} | KAOS_RIGHT_GRANT | exec), i.rights);
+		NEED(kcall(KAOS_SYS_VM_MAP, service::own_domain(), h, 0, 1, 0,
+		           uint32_t{KAOS_PROT_READ} | KAOS_PROT_WRITE)
+		             .status == KAOS_NO_RIGHTS,
+		     0);
+	}
+	// The same file, and another with the same contents.
+	NEED(l.load("/work/program", b) == 0 && b.id == a.id, b.id);
+	NEED(l.load("/work/copy", b) == 0 && b.id == a.id, b.id);
+	// A file of the boot image through its volume is what LOAD_BOOT gives.
+	NEED(l.load(path, b) == 0 && b.id == boot.id, b.id);
+
+	// Without EXECUTE it does not become code. Nor what is no image, no file, or not there.
+	e = l.load("/work/program", b, 0, KAOS_FS_READ);
+	NEED(e == KAOS_LOADER_NO_RIGHTS, e);
+	e = l.load("/work/hello", b);
+	NEED(e == KAOS_LOADER_NOT_AN_IMAGE, e);
+	e = l.load("/work/docs", b);
+	NEED(e == KAOS_LOADER_NO_FILE, e);
+	uint32_t volume = 0;
+	kaos_handle_t good = l.exported("/work/program", volume);
+	for (const uint64_t wrong :
+	     {uint64_t{0}, uint64_t{1}, uint64_t{2}, uint64_t{999}, ~uint64_t{0}}) {
+		e = loader::load(l.loader, s.me, wrong, good, 0, b, detail);
+		NEED(e == KAOS_LOADER_NO_VOLUME, wrong);
+	}
+	e = loader::load(l.loader, s.me, KAOS_VOLUME_BOOTFS, good, 0, b, detail);
+	NEED(e == KAOS_LOADER_NO_FILE, e); // another volume's export
+
+	// A badge of this program's own, with the value that a server's export would have. Nobody
+	// calls it.
+	const kaos_handle_t endpoint = kcall(KAOS_SYS_ENDPOINT_CREATE, 16).r1;
+	kaos_handle_t fake = kcall(KAOS_SYS_BADGE_MINT, endpoint, uint64_t{1} << 62).r1;
+	NEED(endpoint != 0 && fake != 0, 0);
+	static std::atomic<uint32_t> calls_to_fake;
+	NEED(service::spawn(
+	         [](uint64_t at) {
+		         for (;;) {
+			         const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_RECV, at, 0, 0, 0, 0);
+			         calls_to_fake +=
+			             r.status == KAOS_OK && kaos_meta_from_kernel(r.r2) == 0 ? 1U : 0U;
+			         (void)kcall(KAOS_SYS_IPC_REPLY, r.r4, 0, kaos_meta(0, 0));
+		         }
+	         },
+	         endpoint, 90, "fake"),
+	     0);
+	e = loader::load(l.loader, s.me, volume, fake, 0, b, detail);
+	NEED(e == KAOS_LOADER_NO_FILE, e);
+	pause_ms(100);
+	NEED(calls_to_fake.load() == 0, calls_to_fake.load());
+
+	// Written in place: the next load has the new one, and who has the old keeps it.
+	const char old = a_page.back(), other = old == 'x' ? 'y' : 'x';
+	l.write("/work/program", std::string(1, other), in_file + 4095);
+	NEED(l.load("/work/program", b) == 0 && b.id != a.id, b.id);
+	NEED(char(text.at[page + 4095]) == old, uint64_t(text.at[page + 4095]));
+	service::Mapped later;
+	NEED(later.map(b.text, text.size, KAOS_PROT_READ) && char(later.at[page + 4095]) == other, 0);
+	NEED(l.load("/work/copy", b) == 0 && b.id == a.id, b.id);
+
+	// A session's executable: only one that the opener uses, and then the session uses it too.
+	kaos_handle_t team = 0, second = 0;
+	NEED(loader::open_session(l.loader, s.me, 0, 1234, a.id + 1000, team) ==
+	         KAOS_LOADER_BAD_REQUEST,
+	     0);
+	NEED(loader::open_session(l.loader, s.me, 0, 1234, a.id, team) == 0, 0);
+	e = loader::open_session(team, s.me, 0, 1235, a.id, second);
+	NEED(e == 0, e);
+	NEED(loader::release(team, s.me, a.id) == 0, 0);
+	NEED(loader::open_session(team, s.me, 0, 1236, a.id, second) == KAOS_LOADER_BAD_REQUEST, 0);
+
+	// A program from the volume runs.
+	kaos_handle_t copy = l.exported("/work/copy", volume);
+	Launches launches;
+	launches.request.boot_name = nullptr;
+	launches.request.exe_volume = volume;
+	launches.request.exe_file = copy;
+	launch::Team child = launches.start("run=fine");
+	NEED(launches.end_of(child) == 0, 0);
+	service::close(good);
+	service::close(copy);
+}
+
 void kfs_files()
 {
 	Space s;
@@ -1764,6 +2000,9 @@ const Scenario kFileScenarios[] = {
     {"vfs-ends", vfs_ends},
     {"vfs-mounted", vfs_mounted},
     {"vfs-hang", vfs_hang},
+    {"loader-hang", loader_hang},
+    {"kfs-loader", kfs_loader},
+    {"fine", [] {}},
     {"kfs-files", kfs_files},
     {"kfs-pressure", kfs_pressure},
     {"kfs-storm", kfs_storm},

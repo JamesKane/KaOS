@@ -113,3 +113,31 @@ if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
   kaos_fuzz(crash KAOS_CRASH_FLAW_NO_LIMIT "ERROR: libFuzzer: timeout"
     SOURCES ${service_tests}/crash_fuzz.cpp ${CR}/src/crash.cpp INCLUDES ${crash_includes})
 endif()
+
+# The loader without a kernel: images out of files, and the cache (LLD-03.3 §8).
+set(LO ${S}/system/servers/loader)
+set(loader_test SOURCES ${service_tests}/loader_test.cpp ${LO}/cache.cpp ${LO}/image.cpp
+    ${S}/system/libs/imageload/src/reply.cpp
+  LIBS kaos_bootfs kaos_elf
+  INCLUDES ${S}/system/libs/imageload/include ${S}/system/runtime/startup/include ${S}/kernel/include)
+kaos_add_ktest(loader_test SOURCES ${service_tests}/loader_test.cpp ${LO}/cache.cpp ${LO}/image.cpp
+  ${S}/system/libs/imageload/src/reply.cpp LIBS kaos_bootfs kaos_elf LABELS h1)
+target_include_directories(loader_test PRIVATE ${S}/system/libs/imageload/include
+  ${S}/system/runtime/startup/include ${S}/kernel/include)
+set(loader_tests loader_test)
+foreach(c IN ITEMS "no-stat|NO_STAT|image|race|FAIL .*holds" "first-read|FIRST_READ|image|liar|FAIL .*read_headers"
+    "no-keys|NO_KEYS|cache|share|FAIL .*images.. == 1" "whole-share|WHOLE_SHARE|cache|limit|FAIL .*c.use"
+    "evict-used|EVICT_USED|cache|evict|FAIL .*c.images")
+  string(REPLACE "|" ";" c "${c}")
+  list(GET c 0 name)
+  list(GET c 1 define)
+  list(GET c 2 suite)
+  list(GET c 3 case)
+  list(GET c 4 says)
+  kaos_h1_control(loader_test ${name} KAOS_LOADER_FLAW_${define} loader_${suite} ${case} "${says}" ${loader_test})
+  list(APPEND loader_tests loader_test_flaw_${name})
+endforeach()
+foreach(t IN LISTS loader_tests)
+  target_compile_definitions(${t} PRIVATE KAOS_ELF_SAMPLE="${CMAKE_CURRENT_BINARY_DIR}/elf/libsample.so")
+  add_dependencies(${t} elf_sample)
+endforeach()

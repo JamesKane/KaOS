@@ -178,6 +178,11 @@ KTEST_CASE(vfs, hang)
 {
 	CHECK(mounted_run("vfs-hang", "no-probe"));
 }
+// `loader.hang` (LLD-03.3 §8): one volume's server does not answer; images from others come.
+KTEST_CASE(vfs, loader_hang)
+{
+	CHECK(mounted_run("loader-hang"));
+}
 // §4.14: `init`'s STOP reaches each volume's server, and the vfs ends in its time.
 KTEST_CASE(vfs, stop)
 {

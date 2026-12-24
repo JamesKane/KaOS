@@ -7,9 +7,15 @@
 
 #include <kaos/abi/support.h>
 #include <kaos/bootfs/bootfs.hpp>
+#include <kaos/elf/elf.hpp>
 #include <kaos/loader/client.hpp>
 
 namespace kaos::loader {
+
+// The words of the reply to a load (LLD-03.3 §3.2), with `image`'s two handles; its meta word.
+uint64_t write_reply(uint64_t* words, const Image& image);
+// The tag of an ELF error, with its detail.
+uint32_t elf_error(elf::Error e, const elf::Headers& h, uint64_t isa, ErrorDetail& detail);
 
 // After open(), any thread may use it: a file is hashed twice at worst.
 class BootImages

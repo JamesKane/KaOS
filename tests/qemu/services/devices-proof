@@ -15,6 +15,7 @@ service loader
 	signature  application/x-vnd.kaos-loader
 	policy     critical
 	needs      syslog_daemon
+	uses       vfs
 	authority  mint_exec fixed_high
 	grant      bootfs
 	faults     init
