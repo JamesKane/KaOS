@@ -12,6 +12,7 @@ cmdline   kaos.test.only=init
 timeout   120
 expect    ^application/x-vnd.kaos-test-vfs: scenario block-io: ok$
 expect    ^init: the system turns off$
+off
 forbid    ^PANIC
 forbid    FAIL
 forbid    did not stop in time

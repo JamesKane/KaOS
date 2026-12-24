@@ -14,6 +14,7 @@ import kaos_card
 
 ROOT = Path(__file__).resolve().parent.parent
 SHUTDOWN_GRACE = 5.0
+OFF_GRACE = 15.0         # `off`: the services' stop comes first, which has 10 s
 TAIL_LINES = 40
 
 
@@ -46,6 +47,7 @@ class Qtest:
     counts: list = field(default_factory=list)      # (n, regex, text)
     forbids: list = field(default_factory=list)     # (regex, text)
     done: int | None = None
+    off: bool = False        # after the last expect the system turns itself off
     controls: dict = field(default_factory=dict)    # id -> Control
     long: bool = False
     reboot: bool = False            # a reset starts the machine again
@@ -171,6 +173,8 @@ def parse_qtest(path, config=None):
             q.initrd_offset = int(rest)
         elif word == "done":
             q.done = int(rest)
+        elif word == "off":
+            q.off = True
         elif word == "control":
             cid, c = parse_control(rest, where)
             q.controls[cid] = c
@@ -365,7 +369,11 @@ class Matcher:
             return True
         if self.q.done is not None:
             return self.done_at is not None and self.cursor == len(self.q.expects)
-        return self.all_expected_at is not None and t >= self.all_expected_at + self.q.settle
+        return self.all_expected_at is not None and t >= self.all_expected_at + self.wait()
+
+    def wait(self):
+        """How long a run without `done` goes on after its last expect. With `off` its end is QEMU's."""
+        return OFF_GRACE if self.q.off else self.q.settle
 
     def deadline(self):
         """The next time at which something must have happened (seconds), or None."""
@@ -373,7 +381,7 @@ class Matcher:
         if self.cursor < len(self.q.expects) and self.q.expects[self.cursor].within is not None:
             times.append(self.q.expects[self.cursor].within)
         if self.q.done is None and self.all_expected_at is not None:
-            times.append(self.all_expected_at + self.q.settle)
+            times.append(self.all_expected_at + self.wait())
         return min(times)
 
     def end(self, t, exited, exited_at=None):
@@ -390,6 +398,8 @@ class Matcher:
                 return f"no KAOS DONE status={self.q.done}" + (" (QEMU exited)" if exited else "")
             if not exited or exited_at is None or exited_at > self.done_at + SHUTDOWN_GRACE:
                 return "no shutdown"
+        if self.q.off and not exited:
+            return "no shutdown"
         for (n, _, src), got in zip(self.q.counts, self.counts):
             if got != n:
                 return f"count {src!r}: {got} lines, want {n}"

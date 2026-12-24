@@ -16,6 +16,7 @@ expect    error .*: disk: rings uncached, buffers lent$
 expect    ^init: device_manager is ready after
 expect    ^application/x-vnd.kaos-test-vfs: scenario virtio-io: ok$
 expect    ^init: the system turns off$
+off
 forbid    ^PANIC
 forbid    FAIL
 forbid    did not stop in time

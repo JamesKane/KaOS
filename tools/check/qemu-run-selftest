@@ -33,6 +33,9 @@ CASES = [
     ("park", "virt-plic-1", "park", [], 0, "PASS"),
     ("park", "virt-plic-1", "park-count", [], 1, "count '^C': 0 lines, want 1"),
     ("park", "virt-plic-1", "good", [], 1, "KAOS DONE status=0 with no done directive"),
+    ("off", "virt-plic-1", "off", [], 0, "PASS"),
+    ("off", "virt-plic-1", "off-never", [], 1, "no shutdown"),
+    ("off", "virt-plic-1", "off-late", [], 1, "forbid '^late' matched"),   # after the last expect
     ("done", "virt-plic-8", "good", [], 2, "configuration 'virt-plic-8' is not in its configs"),
     ("done", "virt-plic-1", "good", ["--control", "nope"], 2, "no control 'nope'"),
     ("bad", "virt-plic-1", "good", [], 2, "unknown directive 'frobnicate'"),

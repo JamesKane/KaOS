@@ -14,6 +14,7 @@ expect    ^init: vfs is ready after
 expect    ^application/x-vnd.kaos-test-files: scenario vfs-files: ok$
 expect    ^application/x-vnd.kaos-test-files: scenario vfs-disk: ok$
 expect    ^init: the system turns off$
+off
 forbid    ^PANIC
 forbid    FAIL
 forbid    did not stop in time

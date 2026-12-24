@@ -16,6 +16,7 @@ expect    ^init: debug_server is ready after
 expect    ^init: vfs is ready after
 expect    ^application/x-vnd.kaos-test-product: scenario product: ok$
 expect    ^init: the system turns off$
+off
 forbid    ^PANIC
 forbid    FAIL
 forbid    did not stop in time

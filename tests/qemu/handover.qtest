@@ -13,6 +13,7 @@ expect    ^application/x-vnd.kaos-test-vfs: scenario port-lines: ok$
 expect    ^-- console: driver ended --$
 expect    ^application/x-vnd.kaos-test-debug_server: scenario handover: ok$
 expect    ^init: the system turns off$
+off
 expect    ^-- console: driver ended --$
 count     1 ^init: loader is ready
 count     100 ^port: [0-9]+ of 100$

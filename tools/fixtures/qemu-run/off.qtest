@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# qemu-run-selftest: a system that turns itself off after the last expect (LLD-12.6 §4.13).
+configs   virt-plic-1
+timeout   30
+expect    ^A
+off
+forbid    ^late

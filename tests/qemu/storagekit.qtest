@@ -15,6 +15,7 @@ expect    ^init: vfs is ready after
 expect    ^storage-kit: scenario storage-kit: ok$
 expect    ^init: storagekit ended with code 0$
 expect    ^init: the system turns off$
+off
 forbid    ^PANIC
 forbid    FAIL
 forbid    did not stop in time

@@ -12,6 +12,7 @@ expect    ^application/x-vnd.kaos-test-vfs: type now$
 send-lines 400 this is line {n}, which somebody typed
 expect    ^application/x-vnd.kaos-test-vfs: scenario console-echo: ok$
 expect    ^init: the system turns off$
+off
 count     400 ^<this is line [0-9]+, which somebody typed>$
 count     20 ^application/x-vnd.kaos-test-vfs: it typed [0-9]+$
 forbid    ^PANIC

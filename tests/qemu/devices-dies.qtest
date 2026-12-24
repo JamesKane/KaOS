@@ -12,6 +12,7 @@ timeout   60
 expect    ^application/x-vnd.kaos-test-debug_server: scenario end-manager: ok$
 expect    ^application/x-vnd.kaos-test-vfs: scenario load: ok$
 expect    ^init: the system turns off$
+off
 forbid    ^PANIC
 forbid    FAIL
 forbid    did not stop in time

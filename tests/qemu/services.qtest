@@ -19,6 +19,7 @@ expect    ^application/x-vnd.kaos-test-t: scenario badges: ok$
 expect    ^application/x-vnd.kaos-test-t: scenario storm: ok$
 expect    ^init: registrar is ready after
 expect    ^init: the system turns off$
+off
 forbid    ^PANIC
 forbid    FAIL
 forbid    did not stop in time
