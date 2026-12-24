@@ -34,6 +34,9 @@ class Service
 	// With a wait set of its own, until stop().
 	void run();
 	void stop() { over_ = true; }
+	// The core's time and the notices' bells (LLD-06.6): after the events of a wait, and when
+	// the time that it returns has come (0: nothing waits).
+	uint64_t tend();
 
 	// A badge of the endpoint, for the program's own use (the vfs's master).
 	kaos_handle_t mint(uint64_t value) const;
@@ -67,6 +70,11 @@ class Service
 		uint64_t badge = 0;
 		Pair pairs[KAOS_FS_PAIRS];
 	};
+	struct Notes { // a session's ring of notices (LLD-06.6 §3.1)
+		uint64_t badge = 0;
+		service::Mapped mine, theirs;
+		kaos_handle_t ringer = 0;
+	};
 	struct Waiting { // a LOCK that could not be had yet
 		uint64_t token = 0, badge = 0;
 		uint64_t words[2]{};
@@ -75,6 +83,8 @@ class Service
 	void receive();
 	void serve(service::Ask& ask);
 	void rings(service::Ask& ask);
+	void notices(service::Ask& ask);
+	void end(Notes& n);
 	void send(service::Ask& ask, Answer& a, const Pair* zero, uint64_t place);
 	void end(Pair& p);
 	void drop(uint64_t badge);
@@ -90,6 +100,7 @@ class Service
 	uint64_t koid_ = 0, cookie_ = 0, seen_unlocks_ = 0;
 	bool over_ = false, more_ = true;
 	std::unordered_map<uint64_t, std::unique_ptr<Rings>> rings_; // by a session's place
+	std::unordered_map<uint64_t, std::unique_ptr<Notes>> notes_; // the same
 	std::vector<Waiting> waiting_;
 	std::vector<uint8_t> text_;
 };

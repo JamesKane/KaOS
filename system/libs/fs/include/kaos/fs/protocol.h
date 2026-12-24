@@ -194,7 +194,49 @@ KAOS_FS_ENUM{
     KAOS_VFS_PART_GIVEN_UP = 4, /* its server ended too often */
     KAOS_VFS_PART_GONE = 5,     /* with its disk */
 
-	/* The vfs's own volumes (section 4.10). */
+	/* Notices (LLD-06.6). A watch's flags: BeOS's B_WATCH_*, and Haiku's last two. */
+    KAOS_FS_WATCH_NAME = 0x01,
+    KAOS_FS_WATCH_STAT = 0x02,
+    KAOS_FS_WATCH_ATTR = 0x04,
+    KAOS_FS_WATCH_DIRECTORY = 0x08,
+    KAOS_FS_WATCH_INTERIM_STAT = 0x20,
+    KAOS_FS_WATCH_CHILDREN = 0x40,
+    KAOS_FS_WATCH_FLAGS = 0x6F,
+    /* kaos_fs_notice.opcode: BeOS's numbers, and two more. */
+    KAOS_FS_NOTE_CREATED = 1,
+    KAOS_FS_NOTE_REMOVED = 2,
+    KAOS_FS_NOTE_MOVED = 3,
+    KAOS_FS_NOTE_STAT = 4,
+    KAOS_FS_NOTE_ATTR = 5,
+    KAOS_FS_NOTE_MOUNTED = 6,
+    KAOS_FS_NOTE_UNMOUNTED = 7,
+    KAOS_FS_NOTE_OVERFLOW = 16,
+    /* The query's directory is no more. */
+    KAOS_FS_NOTE_QUERY_END = 17,
+    /* .kind */
+    KAOS_FS_NOTE_MONITOR = 0,
+    KAOS_FS_NOTE_QUERY = 1,
+    KAOS_FS_NOTE_VOLUMES = 2,
+    /* .fields of a STAT: B_STAT_*. */
+    KAOS_FS_STAT_MODE = 0x0001,
+    KAOS_FS_STAT_UID = 0x0002,
+    KAOS_FS_STAT_GID = 0x0004,
+    KAOS_FS_STAT_SIZE = 0x0008,
+    KAOS_FS_STAT_ACCESS_TIME = 0x0010,
+    KAOS_FS_STAT_MODIFICATION_TIME = 0x0020,
+    KAOS_FS_STAT_CREATION_TIME = 0x0040,
+    KAOS_FS_STAT_CHANGE_TIME = 0x0080,
+    KAOS_FS_STAT_INTERIM_UPDATE = 0x1000,
+    /* .fields of an ATTR: its cause. */
+    KAOS_FS_ATTR_CREATED = 1,
+    KAOS_FS_ATTR_REMOVED = 2,
+    KAOS_FS_ATTR_CHANGED = 5,
+    KAOS_FS_NOTICE_VERSION = 1,
+    KAOS_FS_NOTICE_SLOTS = 2048,
+    KAOS_FS_WATCHES_PER_SESSION = 4096,
+    KAOS_FS_WATCHES = 32768,
+
+    /* The vfs's own volumes (section 4.10). */
     KAOS_VOLUME_ROOT = 1,
     KAOS_VOLUME_DEV = 2,
     KAOS_VOLUME_BOOTFS = 3,
@@ -206,6 +248,22 @@ KAOS_FS_ENUM{
 #define KAOS_FS_PLACE_IN_AREA (UINT64_C(1) << 63)
 #define KAOS_FS_RING_REQUESTS UINT32_C(0x4B465231)    /* "KFR1" */
 #define KAOS_FS_RING_COMPLETIONS UINT32_C(0x4B464331) /* "KFC1" */
+#define KAOS_FS_RING_NOTICES UINT32_C(0x4B464E31)     /* "KFN1" */
+
+/* A notice (LLD-06.6 section 3.2): this slot, and one more for each 64 bytes of its name. They
+ * follow each other, round the end of the ring too. */
+struct kaos_fs_notice {
+	uint8_t opcode, kind, slots, name_length;
+	uint32_t fields; /* KAOS_FS_STAT_*, or an attribute's cause */
+	uint64_t cookie; /* of the watch or query */
+	uint64_t ino;
+	uint64_t directory; /* also "from", if moved */
+	uint64_t to;        /* if moved; a mount: the volume; a query's CREATED: the token */
+	uint64_t txn;
+	uint32_t type; /* of the attribute */
+	uint32_t volume;
+	uint64_t reserved;
+};
 
 struct kaos_fs_request {
 	uint64_t tag; /* the client's; comes back */
@@ -290,6 +348,7 @@ enum {
 KAOS_ABI_ASSERT(sizeof(struct kaos_fs_request) == 64, "LLD-06.2 section 3.4");
 KAOS_ABI_ASSERT(sizeof(struct kaos_fs_completion) == 32, "LLD-06.2 section 3.4");
 KAOS_ABI_ASSERT(sizeof(struct kaos_fs_dirent) == 32, "LLD-06.2 section 3.4");
+KAOS_ABI_ASSERT(sizeof(struct kaos_fs_notice) == 64, "LLD-06.6 section 3.2");
 KAOS_ABI_ASSERT(sizeof(struct kaos_fs_state_header) == 64, "LLD-06.2 section 3.5");
 KAOS_ABI_ASSERT(sizeof(struct kaos_fs_state_session) == 16, "LLD-06.2 section 3.5");
 KAOS_ABI_ASSERT(sizeof(struct kaos_fs_state_fid) == 32, "LLD-06.2 section 3.5");

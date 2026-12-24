@@ -80,6 +80,7 @@ void Session::adopt(kaos_handle_t badge)
 
 void Session::close_all()
 {
+	notes_.close();
 	end_rings();
 	service::close(badge_);
 }
@@ -693,6 +694,125 @@ status_t Session::redeem_token(const Caller& me, uint64_t number, uint64_t ino, 
 		__builtin_memcpy(info, &me.words[1], sizeof *info);
 	}
 	return 0;
+}
+
+// ---- Notices (LLD-06.6 §3.1, §4.2) ----
+
+void NoticePort::close()
+{
+	reader_.detach();
+	mine_.drop();
+	theirs_.drop();
+	service::close(set_);
+	service::close(bell_);
+	service::close(signal_);
+}
+
+status_t NoticePort::open(const Caller& me, kaos_handle_t to, uint64_t tag, uint64_t until)
+{
+	close();
+	constexpr uint64_t kSlots = KAOS_FS_NOTICE_SLOTS;
+	const size_t theirs_bytes = (notice_server_bytes(kSlots) + kPage - 1) & ~(kPage - 1);
+	signal_ = kcall(KAOS_SYS_SIGNAL_CREATE).r1;
+	set_ = kcall(KAOS_SYS_WAITSET_CREATE).r1;
+	const kaos_sysret bell = kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_CREATE, signal_, 1);
+	bell_ = bell.r1;
+	kaos_handle_t ringer = bell.r2;
+	const bool good =
+	    bell.status == KAOS_OK && set_ != 0 &&
+	    kcall(KAOS_SYS_WAITSET_WATCH, set_, signal_, 1, kSignalCookie).status == KAOS_OK &&
+	    kcall(KAOS_SYS_WAITSET_WATCH, set_, bell_, KAOS_WS_PEER_GONE, kBellCookie).status ==
+	        KAOS_OK &&
+	    mine_.make(kPage) && NoticeReader::format(mine_.at, kPage) && mine_.seal();
+	kaos_handle_t view = good ? service::copy_for(mine_.memory, false) : 0;
+	if (view == 0) {
+		service::close(ringer);
+		close();
+		return kNoMemory;
+	}
+	me.words[0] = KAOS_FS_NOTICE_VERSION;
+	me.words[1] = kSlots;
+	me.words[2] = view;
+	me.words[3] = ringer;
+	const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_CALL, to, tag, kaos_meta(4, 2), until, 0);
+	service::close(view);
+	service::close(ringer); // else the server's end would not show
+	if (r.status != KAOS_OK) {
+		close();
+		return r.status == KAOS_TIMED_OUT  ? kTimedOut
+		       : r.status == KAOS_REVOKED  ? kDeviceGone
+		       : r.status == KAOS_CANCELED ? kBusy
+		                                   : kIoError;
+	}
+	const uint32_t got = kaos_meta_recv_caps(r.r2), count = kaos_meta_words(r.r2);
+	kaos_handle_t theirs = got == 1 && count == 2 ? me.words[1] : 0;
+	const status_t s = status_of_reply(r.r1, count != 0 ? me.words[0] : 0);
+	const bool right = s == 0 && theirs != 0 && me.words[0] == kSlots &&
+	                   theirs_.take(theirs, theirs_bytes, KAOS_PROT_READ) &&
+	                   reader_.attach(mine_.at, kPage, theirs_.at, theirs_bytes);
+	for (uint32_t i = 0; i < got; i++) {
+		kaos_handle_t h = me.words[count - got + i];
+		service::close(h);
+	}
+	if (!right) {
+		close();
+		return s != 0 ? s : kIoError; // it does not hold to the protocol
+	}
+	return 0;
+}
+
+status_t NoticePort::wait(uint64_t until)
+{
+	for (;;) {
+		if (!reader_.attached()) {
+			return kIoError;
+		}
+		if (!reader_.prepare_wait()) {
+			reader_.end_wait();
+			return 0;
+		}
+		if (kcall(KAOS_SYS_SIGNAL_WAIT, signal_, 1, 1 /* no wait */).status == KAOS_OK) {
+			reader_.end_wait();
+			continue;
+		}
+		(void)kcall(KAOS_SYS_WAITSET_WATCH, set_, signal_, 1, kSignalCookie);
+		kaos_wait_event e[2]{};
+		const kaos_sysret r =
+		    kcall(KAOS_SYS_WAITSET_WAIT, set_, reinterpret_cast<uint64_t>(e), 2, until);
+		reader_.end_wait();
+		if (r.status != KAOS_OK) {
+			return r.status == KAOS_TIMED_OUT ? kTimedOut : kIoError;
+		}
+		for (uint64_t i = 0; i < r.r1; i++) {
+			if (e[i].cookie == kBellCookie) {
+				return kBusy; // the server's ringer has gone: the server has ended
+			}
+		}
+	}
+}
+
+status_t Session::open_notices(const Caller& me)
+{
+	return notes_.open(me, badge_, KAOS_FS_NOTICES,
+	                   patience != 0 ? service::now(*me.support) + patience : 0);
+}
+
+status_t Session::watch(const Caller& me, uint32_t fid, uint32_t flags, uint64_t cookie)
+{
+	uint32_t count = 0, got = 0;
+	me.words[0] = two(fid, flags);
+	me.words[1] = cookie;
+	return call(me, KAOS_FS_WATCH_CALL, 2, 0, count, got);
+}
+
+status_t Session::unwatch(const Caller& me, uint64_t cookie, uint64_t ino, uint64_t& ended)
+{
+	uint32_t count = 0, got = 0;
+	me.words[0] = cookie;
+	me.words[1] = ino;
+	const status_t s = call(me, KAOS_FS_UNWATCH, 2, 0, count, got);
+	ended = s == 0 && count >= 1 ? me.words[0] : 0;
+	return s;
 }
 
 // ---- The ring ----

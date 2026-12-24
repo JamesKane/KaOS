@@ -13,6 +13,7 @@
 #include <functional>
 #include <kaos/deviceclient/deviceclient.hpp>
 #include <kaos/fs/protocol.h>
+#include <kaos/fsserver/notices.hpp>
 #include <kaos/fsserver/service.hpp>
 #include <kaos/launch/launch.hpp>
 #include <kaos/logclient/logclient.hpp>
@@ -87,11 +88,28 @@ struct Mount {
 	uint32_t rights = 0;
 };
 
+// A client's ring of notices of the volumes (LLD-06.6 §3.1).
+struct MountNotes {
+	service::Mapped mine, theirs;
+	kaos_handle_t ringer = 0;
+	fsserver::NoticeRing ring;
+	bool watching = false;
+	uint64_t cookie = 0;
+	~MountNotes()
+	{
+		ring.close();
+		mine.drop();
+		theirs.drop();
+		service::close(ringer);
+	}
+};
+
 struct Client {
 	uint64_t koid = 0;
 	uint32_t flags = 0;
 	kaos_handle_t sessions[kOwn]{};                     // with each volume, once asked for
 	std::unordered_map<uint32_t, kaos_handle_t> others; // with the volumes of disks
+	std::unique_ptr<MountNotes> notes;
 };
 
 // What a prober or a server says of a volume.
@@ -158,7 +176,11 @@ class Vfs
 
 	bool own(uint32_t id, fsserver::Volume& volume);
 	bool mount(std::string_view at, uint32_t volume, Ino directory, uint32_t rights);
-	void unmount(uint32_t volume);
+	void unmount(uint32_t volume, bool lost = false);
+	// NOTICES and WATCH_MOUNTS; what a mount or its end tells (LLD-06.6).
+	void notices(service::Ask& ask, Client& c);
+	void tell_mount(uint8_t opcode, const Mount& m, std::string_view name, bool lost);
+	void resume_notes();
 	void list_devices();
 	void answer(service::Ask& ask);
 	Client* client(uint64_t badge);

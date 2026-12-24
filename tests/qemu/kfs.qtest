@@ -16,6 +16,7 @@ timeout   240
 expect    ^init: vfs is ready after
 expect    ^application/x-vnd.kaos-test-files: scenario kfs-files: ok$
 expect    ^application/x-vnd.kaos-test-files: scenario kfs-query: ok$
+expect    ^application/x-vnd.kaos-test-files: scenario kfs-notices: ok$
 expect    ^application/x-vnd.kaos-test-files: scenario kfs-mounted: ok$
 expect    ^init: the system turns off$
 forbid    ^PANIC

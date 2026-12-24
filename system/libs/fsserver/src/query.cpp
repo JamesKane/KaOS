@@ -206,8 +206,8 @@ Step Core::query(uint32_t session, const Request& r, Answer& a)
 	    0) {
 		return refuse(KAOS_FS_BAD_REQUEST);
 	}
-	if ((flags & KAOS_FS_QUERY_LIVE) != 0) {
-		return refuse(KAOS_FS_UNSUPPORTED); // with the notices (LLD-06.6)
+	if ((flags & KAOS_FS_QUERY_LIVE) != 0 && !notices_ready(session)) {
+		return refuse(KAOS_FS_BAD_REQUEST); // the updates need a ring: NOTICES comes first
 	}
 	auto q = std::make_unique<Query>();
 	VolumeIndexes indexes(volume_);
@@ -253,6 +253,7 @@ Step Core::query(uint32_t session, const Request& r, Answer& a)
 	a.words[0] = number;
 	a.words[1] = q->plan.scan ? 1 : 0;
 	a.count = 2;
+	live_count(q->live ? 1 : 0);
 	queries_.push_back(std::move(q));
 	return {};
 }
@@ -417,6 +418,7 @@ Step Core::query_next(uint32_t session, const Request& r, Answer& a)
 	}
 	const uint64_t place = r.word(1);
 	if (place == 0) {
+		live_count(q->live ? -1 : 0);
 		std::erase_if(queries_, [&](const auto& each) { return each.get() == q; });
 		return {};
 	}

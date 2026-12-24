@@ -42,6 +42,11 @@ class Namespace
 	status_t device(const Caller& me, Fid fid, uint32_t access, uint32_t& device_class,
 	                kaos_handle_t& driver);
 
+	// Notices of volumes that are mounted and unmounted (LLD-06.6): the ring is made, and all
+	// of them are asked for, with `cookie`. Again after the vfs was started again.
+	status_t watch_mounts(const Caller& me, uint64_t cookie);
+	NoticePort& mount_notices() { return mount_notes_; }
+
 	// For a session's own calls with a number of this namespace's.
 	status_t take_number(const Caller& me, uint32_t volume, uint32_t& number);
 	void give_number(uint32_t volume, uint32_t number);
@@ -74,6 +79,7 @@ class Namespace
 	const Crossed* crossed(uint32_t from, uint32_t mount) const;
 
 	kaos_handle_t vfs_;
+	NoticePort mount_notes_;
 	service::Lock lock_;
 	Volume volumes_[kVolumesMax];
 	Mount mounts_[kMountsMax];

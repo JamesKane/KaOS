@@ -70,6 +70,9 @@ bool Vfs::mount(std::string_view at, uint32_t volume, Ino directory, uint32_t ri
 	const bool done = r.master(KAOS_FS_COVER, {1, id}, made.mint).tag == KAOS_FS_DONE;
 	r.core->badge_gone(made.mint);
 	if (done) {
+		tell_mount(KAOS_FS_NOTE_MOUNTED,
+		           {.id = id, .cover_volume = KAOS_VOLUME_ROOT, .cover = cover, .volume = volume},
+		           at, false);
 		mounts_.push_back({.id = id,
 		                   .cover_volume = KAOS_VOLUME_ROOT,
 		                   .cover = cover,
@@ -81,7 +84,7 @@ bool Vfs::mount(std::string_view at, uint32_t volume, Ino directory, uint32_t ri
 }
 
 // What `mount` did, for every mount of that volume.
-void Vfs::unmount(uint32_t volume)
+void Vfs::unmount(uint32_t volume, bool lost)
 {
 	const Own& r = own_[KAOS_VOLUME_ROOT];
 	for (size_t i = mounts_.size(); i-- != 0;) {
@@ -94,7 +97,9 @@ void Vfs::unmount(uint32_t volume)
 			(void)r.master(KAOS_FS_COVER, {0, m.id}, made.mint);
 			r.core->badge_gone(made.mint);
 		}
-		(void)root_.take_away(root_.path_of(m.cover));
+		const std::string path = root_.path_of(m.cover);
+		tell_mount(KAOS_FS_NOTE_UNMOUNTED, m, path, lost);
+		(void)root_.take_away(path);
 		mounts_.erase(mounts_.begin() + ptrdiff_t(i));
 	}
 }
@@ -250,6 +255,7 @@ void Vfs::run()
 			take_results();
 		}
 		timers(service::now(*self().support));
+		resume_notes();
 		kaos_wait_event e[8]{};
 		const kaos_sysret r = kcall(KAOS_SYS_WAITSET_WAIT, set_, reinterpret_cast<uint64_t>(e), 8,
 		                            more || results ? 1 : next_timer());
@@ -277,6 +283,76 @@ void Vfs::run()
 }
 
 // Who asks: a service by `init`'s badge may all; another has what SESSION gave it.
+// NOTICES: 0: version; 1: slots; the client's page and a ringer. The answer: the vfs's region.
+void Vfs::notices(Ask& ask, Client& c)
+{
+	constexpr size_t kPage = 4096;
+	const uint64_t slots = ask.words[1];
+	if (ask.count != 4 || ask.caps != 2 || slots < 16 || slots > KAOS_FS_NOTICE_SLOTS ||
+	    (slots & (slots - 1)) != 0) {
+		return ask.answer(KAOS_FS_BAD_REQUEST);
+	}
+	if (ask.words[0] != KAOS_FS_NOTICE_VERSION) {
+		return ask.answer(KAOS_FS_UNSUPPORTED);
+	}
+	c.notes = std::make_unique<MountNotes>(); // one that was is ended, and its watch with it
+	MountNotes& n = *c.notes;
+	const size_t bytes = (fsserver::NoticeRing::bytes(slots) + kPage - 1) & ~(kPage - 1);
+	if (!n.theirs.take(ask.got[0], kPage, KAOS_PROT_READ)) {
+		c.notes.reset();
+		return ask.answer(KAOS_FS_BAD_REQUEST);
+	}
+	kaos_handle_t view = 0;
+	if (n.mine.make(bytes) && n.ring.open(n.mine.at, bytes, n.theirs.at, kPage, slots) &&
+	    n.mine.seal()) {
+		view = service::copy_for(n.mine.memory, false);
+	}
+	if (view == 0) {
+		c.notes.reset();
+		return ask.answer(KAOS_FS_NO_MEMORY);
+	}
+	n.ringer = ask.got[1];
+	ask.got[1] = 0;
+	ask.words[0] = slots;
+	ask.give(KAOS_FS_DONE, view, 1);
+}
+
+// To all who watch the volumes. Mounted: `to` the new volume, `volume` and `directory` what it
+// covers, the name its place in `/`. Unmounted: `fields` 1 if changes may be lost.
+void Vfs::tell_mount(uint8_t opcode, const Mount& m, std::string_view name, bool lost)
+{
+	kaos_fs_notice n{};
+	n.opcode = opcode;
+	n.kind = KAOS_FS_NOTE_VOLUMES;
+	n.fields = lost ? 1 : 0;
+	n.directory = m.cover;
+	n.to = m.volume;
+	n.volume = m.cover_volume;
+	while (!name.empty() && name.front() == '/') {
+		name.remove_prefix(1);
+	}
+	for (auto& [badge, c] : clients_) {
+		if (c.notes == nullptr || !c.notes->watching) {
+			continue;
+		}
+		n.cookie = c.notes->cookie;
+		if (c.notes->ring.put(n, name, m.cover_volume)) {
+			(void)kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_RING, c.notes->ringer);
+		}
+	}
+}
+
+// A ring that was full says so once its reader has made room.
+void Vfs::resume_notes()
+{
+	for (auto& [badge, c] : clients_) {
+		if (c.notes != nullptr && c.notes->ring.overflowed() &&
+		    c.notes->ring.resume(KAOS_VOLUME_ROOT)) {
+			(void)kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_RING, c.notes->ringer);
+		}
+	}
+}
+
 Client* Vfs::client(uint64_t badge)
 {
 	if ((badge & KAOS_BADGE_INIT) != 0) {
@@ -329,7 +405,8 @@ void Vfs::answer(Ask& ask)
 		if (badge == 0) {
 			return ask.answer(KAOS_FS_NO_MEMORY);
 		}
-		clients_[value] = {.koid = ask.words[1], .flags = flags, .sessions = {}, .others = {}};
+		clients_[value] = {
+		    .koid = ask.words[1], .flags = flags, .sessions = {}, .others = {}, .notes = {}};
 		return ask.give(KAOS_FS_DONE, badge, 0); // if it does not arrive, BADGE_GONE comes
 	}
 	case KAOS_VFS_CONNECT:
@@ -345,6 +422,16 @@ void Vfs::answer(Ask& ask)
 		return words == 1 ? up(ask, *c) : ask.answer(KAOS_FS_BAD_REQUEST);
 	case KAOS_VFS_VOLUMES:
 		return words == 1 ? volumes(ask) : ask.answer(KAOS_FS_BAD_REQUEST);
+	case KAOS_VFS_NOTICES:
+		return notices(ask, *c);
+	case KAOS_VFS_WATCH_MOUNTS:
+		// 0: a cookie. The ring comes first.
+		if (words != 1 || ask.caps != 0 || c->notes == nullptr) {
+			return ask.answer(KAOS_FS_BAD_REQUEST);
+		}
+		c->notes->watching = true;
+		c->notes->cookie = ask.words[0];
+		return ask.answer(KAOS_FS_DONE);
 	case KAOS_VFS_MOUNT:
 	case KAOS_VFS_UNMOUNT:
 	case KAOS_VFS_DISKS:

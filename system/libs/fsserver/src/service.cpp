@@ -65,6 +65,9 @@ Service::~Service()
 			end(p);
 		}
 	}
+	for (auto& [at, n] : notes_) {
+		end(*n);
+	}
 	service::close(signal_);
 	service::close(own_set_);
 }
@@ -93,9 +96,10 @@ void Service::run()
 		if (more_) {
 			receive();
 		}
+		const uint64_t next = tend();
 		kaos_wait_event e[4]{};
-		const kaos_sysret r =
-		    kcall(KAOS_SYS_WAITSET_WAIT, own_set_, reinterpret_cast<uint64_t>(e), 4, more_ ? 1 : 0);
+		const kaos_sysret r = kcall(KAOS_SYS_WAITSET_WAIT, own_set_, reinterpret_cast<uint64_t>(e),
+		                            4, more_ ? 1 : next);
 		for (uint64_t i = 0; r.status == KAOS_OK && i < r.r1 && !over_; i++) {
 			fired(e[i].cookie);
 		}
@@ -112,6 +116,7 @@ void Service::fired(uint64_t cookie)
 			bells();
 		}
 	}
+	(void)tend(); // what the calls and requests had to tell
 }
 
 void Service::receive()
@@ -156,6 +161,10 @@ void Service::serve(Ask& ask)
 	if (ask.tag == KAOS_FS_RINGS) {
 		return rings(ask);
 	}
+	if (ask.tag == KAOS_FS_NOTICES) {
+		return notices(ask);
+	}
+	core_.tick(service::now(*me_.support));
 	const uint32_t words = ask.count - ask.caps;
 	uint64_t copy[8]{};
 	for (uint32_t i = 0; i < words && i < 8; i++) {
@@ -365,6 +374,77 @@ void Service::rings(Ask& ask)
 	(void)drain(ask.badge, p); // sets the threshold
 }
 
+// NOTICES: 0: version; 1: slots. The client's page and a ringer. The answer: the server's region
+// (LLD-06.6 §3.1). A session that has a ring gets a new one, and its watches are no more.
+void Service::notices(Ask& ask)
+{
+	const uint64_t slots = ask.words[1];
+	if (ask.count != 4 || ask.caps != 2 || slots < 16 || slots > KAOS_FS_NOTICE_SLOTS ||
+	    (slots & (slots - 1)) != 0) {
+		return ask.answer(KAOS_FS_BAD_REQUEST);
+	}
+	if (ask.words[0] != KAOS_FS_NOTICE_VERSION) {
+		return ask.answer(KAOS_FS_UNSUPPORTED);
+	}
+	const uint64_t probe[1] = {0};
+	if ((ask.badge & kSessionBadge) == 0 ||
+	    core_.call({.badge = ask.badge, .tag = KAOS_FS_CLOSE, .words = probe, .text = {}}).tag !=
+	        KAOS_FS_DONE) {
+		return ask.answer(KAOS_FS_NOT_ALLOWED);
+	}
+	std::unique_ptr<Notes>& mine = notes_[ask.badge & 0xFFFF];
+	if (mine != nullptr) {
+		core_.notices_close(mine->badge);
+		end(*mine);
+	}
+	mine = std::make_unique<Notes>();
+	Notes& n = *mine;
+	n.badge = ask.badge;
+	const size_t bytes = (NoticeRing::bytes(slots) + kPage - 1) & ~(kPage - 1);
+	if (!n.theirs.take(ask.got[0], kPage, KAOS_PROT_READ)) {
+		notes_.erase(ask.badge & 0xFFFF);
+		return ask.answer(KAOS_FS_BAD_REQUEST);
+	}
+	kaos_handle_t view = 0;
+	bool good = n.mine.make(bytes) &&
+	            core_.notices_open(ask.badge, n.mine.at, bytes, n.theirs.at, kPage, slots) &&
+	            n.mine.seal();
+	if (good) {
+		view = service::copy_for(n.mine.memory, false);
+		good = view != 0;
+	}
+	if (!good) {
+		core_.notices_close(ask.badge);
+		end(n);
+		notes_.erase(ask.badge & 0xFFFF);
+		return ask.answer(KAOS_FS_NO_MEMORY);
+	}
+	n.ringer = ask.got[1];
+	ask.got[1] = 0;
+	ask.words[0] = slots;
+	ask.give(KAOS_FS_DONE, view, 1);
+}
+
+void Service::end(Notes& n)
+{
+	n.mine.drop();
+	n.theirs.drop();
+	service::close(n.ringer);
+	n = {};
+}
+
+uint64_t Service::tend()
+{
+	core_.tick(service::now(*me_.support));
+	for (const uint64_t badge : core_.take_bells()) {
+		if (const auto it = notes_.find(badge & 0xFFFF);
+		    it != notes_.end() && it->second->badge == badge) {
+			(void)kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_RING, it->second->ringer);
+		}
+	}
+	return core_.next_tick();
+}
+
 void Service::end(Pair& p)
 {
 	p.in.reset();
@@ -387,6 +467,12 @@ void Service::drop(uint64_t badge)
 			rings_.erase(it);
 		}
 		std::erase_if(waiting_, [badge](const Waiting& w) { return w.badge == badge; });
+		if (const auto it = notes_.find(badge & 0xFFFF);
+		    it != notes_.end() && it->second->badge == badge) {
+			core_.notices_close(badge); // before its memory goes
+			end(*it->second);
+			notes_.erase(it);
+		}
 	}
 	core_.badge_gone(badge);
 }

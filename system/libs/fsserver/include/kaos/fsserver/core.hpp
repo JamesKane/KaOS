@@ -60,6 +60,7 @@ class Core
   public:
 	// `state`: kStateBytes that outlive this server; all 0 the first time.
 	Core(Volume& volume, std::span<uint8_t> state, uint32_t volume_id);
+	~Core();
 	Core(const Core&) = delete;
 	Core& operator=(const Core&) = delete;
 
@@ -88,6 +89,18 @@ class Core
 	void set_secret(std::span<const uint8_t> secret);
 	uint32_t queries() const { return uint32_t(queries_.size()); }
 
+	// Notices (LLD-06.6). The transport maps the two regions of a session's ring: `mine` is the
+	// server's, which is formatted here, `peer` the client's page.
+	bool notices_open(uint64_t badge, std::byte* mine, size_t mine_size, const std::byte* peer,
+	                  size_t peer_size, size_t slots);
+	void notices_close(uint64_t badge);
+	// The time, in ns: before a call, and when next_tick() has come (0: nothing waits).
+	void tick(uint64_t now);
+	uint64_t next_tick() const;
+	// The sessions whose readers are to be woken; asked after each call and tick.
+	std::vector<uint64_t> take_bells();
+	uint32_t watches() const;
+
   private:
 	struct Session {
 		std::vector<uint32_t> fids; // by number: the record's place + 1
@@ -110,6 +123,17 @@ class Core
 		Ino node = 0;                 // a scan's last one
 		std::vector<uint8_t> pending; // records that were made and not taken yet
 	};
+	// What live queries had of a node before a change (LLD-06.5 §4.7).
+	struct Live {
+		struct Was {
+			uint64_t query = 0;
+			Ino directory = 0;
+			std::string name;
+		};
+		std::vector<Was> was;
+		std::vector<std::pair<uint64_t, bool>> below; // a moved directory: beneath the query's?
+	};
+	struct Notices;
 	using Fid = kaos_fs_state_fid;
 	using Export = kaos_fs_state_export;
 	struct Walked;
@@ -160,6 +184,31 @@ class Core
 	Query* query_of(uint32_t session, uint64_t number);
 	void end_queries(uint32_t session);
 	uint64_t token(const Query& q, Ino node) const;
+	void make_notices();
+	void made_entry(Ino directory, std::string_view name, Ino node);
+	void end_notices(uint32_t session);
+	void put(uint32_t session, const kaos_fs_notice& notice, std::string_view name);
+	Step watch(uint32_t session, const Request& r);
+	Step unwatch(uint32_t session, const Request& r, Answer& a);
+	void note_entry(uint8_t opcode, Ino directory, std::string_view name, Ino node, Ino to = 0);
+	void note_gone(Ino node);
+	void note_stat(Ino node, uint32_t fields, bool writing);
+	void note_attr(Ino node, std::string_view attribute, uint32_t cause, uint32_t type);
+	void note_closed(Ino node);
+	bool attr_there(Ino node, std::string_view name);
+	void send_stats(Ino only, uint64_t until);
+	bool notices_ready(uint32_t session) const;
+	void live_count(int by);
+	Step live_judge(const Query& q, Ino node, Ino directory, const std::string& name, bool& yes);
+	Step live_names(Ino node, std::vector<std::pair<Ino, std::string>>& out);
+	Step live_before(Live& l, Ino node);
+	Step live_before(Live& l, Ino directory, std::string_view name, Ino node);
+	void live_after(Live& l, Ino node, const std::vector<std::pair<Ino, std::string>>& now);
+	void live_after(Live& l, Ino node);
+	void live_after(Live& l, Ino directory, std::string_view name, Ino node);
+	Step live_edge_before(Live& l, Ino node, Ino from);
+	void live_edge_after(const Live& l, Ino to);
+	void live_removed(Ino node);
 	int32_t lost(Fid& f);
 	void wrote(Fid& f);
 
@@ -183,6 +232,7 @@ class Core
 	uint64_t query_serial_ = 0;
 	uint8_t secret_[32]{};
 	query::Fault fault_{}; // of the text of the QUERY that is being answered
+	std::unique_ptr<Notices> notices_;
 };
 
 } // namespace kaos::fsserver

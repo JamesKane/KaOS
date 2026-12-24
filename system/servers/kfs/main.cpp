@@ -429,8 +429,11 @@ int kaos::service::service_main()
 	for (;;) {
 		// Until the next commit is due; at once if something waits in the background.
 		const kfs::i64 wall = clock.now(), due = volume.next_commit();
-		const uint64_t until =
+		// And until a notice that waits for its time is due (LLD-06.6 §4.1).
+		const uint64_t notice = files.tend();
+		uint64_t until =
 		    more ? 1 : service::now(*me.support) + uint64_t(due > wall ? due - wall : 0) + 1;
+		until = notice != 0 && notice < until ? notice : until;
 		kaos_wait_event e[4]{};
 		const kaos_sysret r =
 		    kcall(KAOS_SYS_WAITSET_WAIT, set, reinterpret_cast<uint64_t>(e), 4, until);

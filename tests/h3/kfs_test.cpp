@@ -176,6 +176,23 @@ KTEST_CASE(kfs, query)
 	CHECK(checked(*disk).ok());
 }
 
+// LLD-06.6: a session's notices, watches and a live query's updates through the real server.
+KTEST_CASE(kfs, notices)
+{
+	const std::shared_ptr<VirtioDisk> disk = made();
+	REQUIRE(disk != nullptr);
+	CHECK(kfs_run(disk, "kfs-notices"));
+	CHECK(checked(*disk).ok());
+}
+
+// `notice.restart`.
+KTEST_CASE(kfs, notices_restart)
+{
+	const std::shared_ptr<VirtioDisk> disk = made();
+	REQUIRE(disk != nullptr);
+	CHECK(kfs_run(disk, "kfs-notices-restart"));
+}
+
 // `cache.fault-storm`.
 KTEST_CASE(kfs, storm)
 {

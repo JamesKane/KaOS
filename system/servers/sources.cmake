@@ -24,9 +24,10 @@ set(KAOS_SERVER_debug_server ${KAOS_SRC}/system/servers/debug_server/debug_serve
   ${L}/logclient/src/logclient.cpp)
 # What every file system server has of the protocol (LLD-06.2), with the queries (LLD-06.5).
 set(KAOS_FSCORE ${L}/fsserver/src/core.cpp ${L}/fsserver/src/walk.cpp ${L}/fsserver/src/query.cpp
-  ${L}/query/src/parse.cpp ${L}/query/src/evaluate.cpp ${L}/query/src/plan.cpp)
+  ${L}/fsserver/src/notices.cpp   ${L}/query/src/parse.cpp ${L}/query/src/evaluate.cpp ${L}/query/src/plan.cpp)
 set(KAOS_FSCORE_KEYS ${KAOS_SRC}/lib/kfs/src/key.cpp ${KAOS_SRC}/lib/unicode/src/unicode.cpp)
-set(KAOS_FSCORE_INCLUDES ${L}/query/include ${KAOS_SRC}/lib/kfs/include
+set(KAOS_FSCORE_INCLUDES ${L}/query/include ${KAOS_SRC}/lib/ring/include ${KAOS_SRC}/lib/sync/include
+  ${KAOS_SRC}/lib/kfs/include
   ${KAOS_SRC}/lib/unicode/include ${KAOS_SRC}/lib/bootfs/include)
 # The KFS server is not in KAOS_SERVERS: a host's tests have a stand-in of that name.
 set(K ${KAOS_SRC}/system/servers/kfs)

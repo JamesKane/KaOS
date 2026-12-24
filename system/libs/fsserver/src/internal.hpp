@@ -4,6 +4,9 @@
 
 #include <cstring>
 #include <kaos/fsserver/core.hpp>
+#include <kaos/fsserver/notices.hpp>
+#include <map>
+#include <tuple>
 
 namespace kaos::fsserver {
 
@@ -55,5 +58,25 @@ inline bool narrow(uint32_t have, uint32_t& asked)
 
 inline constexpr uint16_t kMasterSession = 0xFFFF;
 inline constexpr Ino kDead = ~Ino{0}; // a fid or export whose node was not there after a restart
+
+// What the core keeps for notices (LLD-06.6): in memory alone.
+struct Core::Notices {
+	struct Watch {
+		uint32_t session = 0, flags = 0;
+		uint64_t cookie = 0;
+	};
+	struct Stat { // of one node for one watch
+		uint64_t last = 0, due = 0;
+		uint32_t fields = 0;
+	};
+	using StatKey = std::tuple<Ino, uint32_t, uint64_t>; // node, session, cookie
+	std::vector<NoticeRing> rings = std::vector<NoticeRing>(KAOS_FS_SESSIONS);
+	std::vector<uint32_t> counts = std::vector<uint32_t>(KAOS_FS_SESSIONS);
+	std::unordered_multimap<Ino, Watch> watches;
+	std::map<StatKey, Stat> stats;
+	std::vector<uint32_t> bells; // sessions
+	uint64_t now = 0;
+	uint32_t live = 0; // queries
+};
 
 } // namespace kaos::fsserver

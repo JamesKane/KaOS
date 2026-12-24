@@ -8,6 +8,7 @@
 #include "client.hpp"
 #include "fake_pages.hpp"
 #include "harness.hpp"
+#include "notices.hpp"
 
 #include <kaos/ktest/ktest.hpp>
 #include <kaos/query/query.hpp>
@@ -696,4 +697,171 @@ KTEST_CASE(kfs_query, indexes)
 	CHECK(open(c, 0, "name @ \"a\"", KAOS_FS_QUERY_PARSE_ONLY).status == fss::kBadValue);
 	CHECK(s.core->queries() == open_before);
 	CHECK(open(c, 0, "name == \"a\"", 1u << 9).status == 1000 + KAOS_FS_BAD_REQUEST);
+}
+
+// `query.live`: random work while a program reads a live query's first answer in pieces. The
+// first answer and the updates together are what a new query answers.
+KTEST_CASE(kfs_query, live)
+{
+	// NOLINTNEXTLINE(concurrency-mt-unsafe)
+	const bool full = std::getenv("KAOS_QUERY_FULL") != nullptr;
+	const unsigned changes = full ? 60'000 : 5'000;
+	World w(kt_.seed + 6);
+	KfsServer s(w.host(), fss::CacheOptions{});
+	REQUIRE(s.volume.mount(false));
+	KfsClient c(s);
+	std::mt19937_64 rng(kt_.seed + 9);
+	const auto pick = [&](size_t n) { return size_t(rng() % n); };
+	REQUIRE(make_index(c, s, "rank", kTypeInt32) == 0);
+	const uint32_t kMakeDir = KAOS_FS_WALK_CREATE | KAOS_FS_WALK_MAKE_DIR;
+	// Fids: 1 top, 2 top/x, 3 top/y, 4 out; x moves between top and out.
+	REQUIRE(c.walk(0, "top", 1, kAll, kMakeDir).status == 0);
+	REQUIRE(c.walk(1, "x", 2, kAll, kMakeDir).status == 0);
+	REQUIRE(c.walk(1, "y", 3, kAll, kMakeDir).status == 0);
+	REQUIRE(c.walk(0, "out", 4, kAll, kMakeDir).status == 0);
+	bool x_inside = true;
+	std::vector<std::pair<uint32_t, std::string>> files; // directory fid, name
+	uint32_t made = 0;
+	const auto set_rank = [&](uint32_t dir, const std::string& name, int32_t rank) {
+		return c.walk(dir, name, 10).status == 0 &&
+		       set_attr(c, 10, "rank", kTypeInt32, raw(rank)) == 0 && c.close(10) == 0;
+	};
+	const auto create = [&](uint32_t dir) {
+		const std::string name = "f" + std::to_string(made++);
+		if (c.walk(dir, name, 10, kAll, KAOS_FS_WALK_CREATE).status != 0 || c.close(10) != 0) {
+			return false;
+		}
+		files.emplace_back(dir, name);
+		return set_rank(dir, name, int32_t(pick(1000)));
+	};
+	for (unsigned i = 0; i < 900; i++) {
+		REQUIRE(create(uint32_t(2 + pick(3))));
+	}
+
+	NoticeEnd ring;
+	// A live query's updates need the ring.
+	const char* const kText = "rank >= 100";
+	CHECK(open(c, 1, kText, KAOS_FS_QUERY_LIVE).status == 1000 + KAOS_FS_BAD_REQUEST);
+	REQUIRE(ring.open(*s.core, c.badge()));
+	using Entry = std::tuple<u64, std::string, u64>; // directory, name, node
+	std::set<Entry> have;
+	Asked q;
+	bool end = true, opened = false;
+	unsigned asked_again = 0, read_while = 0, compared = 0, told = 0, tokens = 0;
+	const auto begin = [&] {
+		if (opened) {
+			(void)c.ask(KAOS_FS_QUERY_NEXT, {q.number, 0});
+		}
+		q = open(c, 1, kText, KAOS_FS_QUERY_LIVE);
+		opened = q.status == 0;
+		end = false;
+		have.clear();
+		return opened && !q.scan;
+	};
+	bool ok = true;
+	const auto take = [&] {
+		std::vector<Told> got;
+		ok = ok && ring.drain(got);
+		for (const Told& t : got) {
+			ok = ok && t.kind == KAOS_FS_NOTE_QUERY && t.cookie == 0;
+			told++;
+			if (t.opcode == KAOS_FS_NOTE_CREATED) {
+				have.insert({t.directory, t.name, t.ino});
+				if (tokens < 20) { // the notice's token opens the node
+					tokens++;
+					ok = ok &&
+					     status_of(c.ask(KAOS_FS_REDEEM,
+					                     {KfsClient::two(20, 0), t.to, q.number, t.ino})) == 0 &&
+					     c.close(20) == 0;
+				}
+			} else if (t.opcode == KAOS_FS_NOTE_REMOVED) {
+				have.erase({t.directory, t.name, t.ino});
+			} else if (t.opcode == KAOS_FS_NOTE_OVERFLOW) {
+				// A directory changed sides: ask again.
+				asked_again++;
+				ok = ok && begin();
+			} else {
+				ok = false;
+			}
+		}
+	};
+	REQUIRE(begin());
+	for (unsigned i = 0; i < changes && ok; i++) {
+		const size_t what = pick(100);
+		const size_t at = files.empty() ? 0 : pick(files.size());
+		if (what < 20 || files.size() < 300) {
+			REQUIRE(create(uint32_t(2 + pick(3))));
+		} else if (what < 60) {
+			// A new value: an entry may move over the place where the program reads.
+			REQUIRE(set_rank(files[at].first, files[at].second, int32_t(pick(1000))));
+		} else if (what < 75) {
+			REQUIRE(c.remove(files[at].first, files[at].second) == 0);
+			files.erase(files.begin() + ptrdiff_t(at));
+		} else if (what < 95) {
+			const uint32_t to = uint32_t(2 + pick(3));
+			const std::string name = "m" + std::to_string(made++);
+			REQUIRE(c.rename(files[at].first, files[at].second, to, name) == 0);
+			files[at] = {to, name};
+		} else if (what < 97) {
+			const std::string name = "l" + std::to_string(made++);
+			const uint32_t to = uint32_t(2 + pick(3));
+			REQUIRE(c.walk(files[at].first, files[at].second, 10).status == 0);
+			REQUIRE(c.link(10, to, name) == 0 && c.close(10) == 0);
+			files.emplace_back(to, name);
+		} else if (what == 97) {
+			// x leaves the query's directory, or comes back, with all that is in it.
+			REQUIRE(c.rename(x_inside ? 1 : 4, "x", x_inside ? 4 : 1, "x") == 0);
+			x_inside = !x_inside;
+		} else if (end && what == 98) {
+			REQUIRE(begin()); // a new first answer, read in pieces again
+		}
+		take();
+		if (!end && pick(25) == 0) {
+			std::vector<Hit> hits;
+			REQUIRE(step(c, q.number, hits, end) == 0);
+			read_while++;
+			for (const Hit& h : hits) {
+				have.insert({h.directory, h.name, h.ino});
+			}
+		}
+		if (end && i % 20 == 0) {
+			std::vector<Hit> fresh;
+			REQUIRE(ask_all(c, 1, kText, 0, fresh) == 0);
+			std::set<Entry> want;
+			for (const Hit& h : fresh) {
+				want.insert({h.directory, h.name, h.ino});
+			}
+			compared++;
+			if (have != want) {
+				std::string missing, extra;
+				for (const Entry& e : want) {
+					missing += have.contains(e) ? "" : " " + std::get<1>(e);
+				}
+				for (const Entry& e : have) {
+					extra += want.contains(e) ? "" : " " + std::get<1>(e);
+				}
+				CHECK_MSG(false, say("the live answer at change " + std::to_string(i) +
+				                     " lacks:" + missing.substr(0, 200) +
+				                     " has too much:" + extra.substr(0, 200)));
+				break;
+			}
+		}
+	}
+	CHECK(ok);
+	// The test asks what it says.
+	CHECK(asked_again > 5 && read_while > 30 && compared > 50 && told > changes / 10);
+
+	// The query's directory is removed: the query is told that it has ended.
+	REQUIRE(c.walk(0, "brief", 30, kAll, kMakeDir).status == 0);
+	const Asked brief = open(c, 30, kText, KAOS_FS_QUERY_LIVE);
+	REQUIRE(brief.status == 0);
+	REQUIRE(c.remove(0, "brief") == 0);
+	std::vector<Told> last;
+	CHECK(ring.drain(last));
+	CHECK(last.size() == 1 && last[0].opcode == KAOS_FS_NOTE_QUERY_END &&
+	      last[0].kind == KAOS_FS_NOTE_QUERY);
+	// Live queries end with their ring.
+	const uint32_t before = s.core->queries();
+	s.core->notices_close(c.badge());
+	CHECK(s.core->queries() == before - 2);
 }

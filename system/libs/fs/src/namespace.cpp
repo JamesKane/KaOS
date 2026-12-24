@@ -428,4 +428,18 @@ status_t Namespace::device(const Caller& me, Fid fid, uint32_t access, uint32_t&
 	return 0;
 }
 
+status_t Namespace::watch_mounts(const Caller& me, uint64_t cookie)
+{
+	if (const status_t s = mount_notes_.open(me, vfs_, KAOS_VFS_NOTICES); s != 0) {
+		return s;
+	}
+	uint32_t count = 0, got = 0;
+	me.words[0] = cookie;
+	const status_t s = vfs_call(me, KAOS_VFS_WATCH_MOUNTS, 1, 0, count, got);
+	if (s != 0) {
+		mount_notes_.close();
+	}
+	return s;
+}
+
 } // namespace kaos::fs

@@ -8,6 +8,7 @@
 #pragma once
 
 #include <kaos/caller.hpp>
+#include <kaos/fs/notices.hpp>
 #include <kaos/fs/protocol.h>
 #include <kaos/ring/user_world.hpp>
 #include <kaos/service/lock.hpp>
@@ -50,6 +51,33 @@ struct Query { // LLD-06.5 §3.2
 	uint64_t number = 0;
 	bool scan = false;             // it walks all nodes
 	uint32_t fault = 0, place = 0; // of B_BAD_VALUE: what is wrong in the text, and where
+};
+
+// A ring of notices and its bell (LLD-06.6 §3.1): a session's with a server, or a team's with
+// the vfs for the volumes. One reader.
+class NoticePort
+{
+  public:
+	NoticePort() = default;
+	~NoticePort() { close(); }
+	NoticePort(const NoticePort&) = delete;
+	NoticePort& operator=(const NoticePort&) = delete;
+	// `tag`: KAOS_FS_NOTICES at a session's badge, KAOS_VFS_NOTICES at the vfs. A ring that was
+	// is ended first.
+	status_t open(const Caller& me, kaos_handle_t to, uint64_t tag, uint64_t until = 0);
+	void close();
+	bool is_open() const { return reader_.attached(); }
+	NoticeReader::Got next(Notice& out) { return reader_.next(out); }
+	// Until a notice is there, or `until` (0: for ever). kTimedOut; kBusy: the server has
+	// ended, and the ring is to be opened again; kIoError: it is not open.
+	status_t wait(uint64_t until);
+	// Raised when a notice may be there: for a wait set of the caller's own (bit 1).
+	kaos_handle_t signal() const { return signal_; }
+
+  private:
+	kaos_handle_t signal_ = 0, bell_ = 0, set_ = 0;
+	service::Mapped mine_, theirs_;
+	NoticeReader reader_;
 };
 
 class Session
@@ -119,6 +147,14 @@ class Session
 	status_t redeem_token(const Caller& me, uint64_t number, uint64_t ino, uint64_t token,
 	                      uint32_t to, uint32_t rights, kaos_node_info* info);
 
+	// Notices (LLD-06.6). A session has one ring of them, for one reader. open_notices() makes
+	// it, and makes it anew after the server was started again: the watches and live queries
+	// that were are no more then.
+	status_t open_notices(const Caller& me);
+	NoticePort& notices() { return notes_; }
+	status_t watch(const Caller& me, uint32_t fid, uint32_t flags, uint64_t cookie);
+	status_t unwatch(const Caller& me, uint64_t cookie, uint64_t ino, uint64_t& ended);
+
 	// A call of a server's own (the vfs's DEVICE): the words are in me.words, before and after.
 	// `count` words came, and behind them `got` handles, which are the caller's to close.
 	status_t raw(const Caller& me, uint64_t tag, uint32_t words, uint32_t caps, uint32_t& count,
@@ -173,6 +209,7 @@ class Session
 	const std::byte* server_area() const { return theirs_.at + kaos_fs_server_area(depth_); }
 
 	kaos_handle_t badge_ = 0, signal_ = 0, set_ = 0, bell_ = 0, ringer_ = 0;
+	NoticePort notes_;
 	service::Lock lock_;
 	service::Mapped mine_, theirs_;
 	std::optional<Out> out_;

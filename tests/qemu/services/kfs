@@ -47,6 +47,7 @@ service files
 	authority  log
 	arg        run=kfs-files
 	arg        run=kfs-query
+	arg        run=kfs-notices
 	arg        run=kfs-mounted
 service registrar
 	image      system/test/service

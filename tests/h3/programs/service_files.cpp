@@ -870,6 +870,26 @@ std::string text_of(Space& s, const std::string& path)
 	return text;
 }
 
+// The next notice, which is to be there in ten seconds.
+fs::Notice notice_of(fs::NoticePort& port)
+{
+	fs::Notice n;
+	for (const uint64_t until = now() + 10 * kSecond;;) {
+		const fs::NoticeReader::Got got = port.next(n);
+		NEED(got != fs::NoticeReader::Broken, 0);
+		if (got == fs::NoticeReader::One) {
+			return n;
+		}
+		const fs::status_t waited = port.wait(until);
+		NEED(waited == 0, uint64_t(uint32_t(waited)));
+	}
+}
+bool no_notice(fs::NoticePort& port, uint64_t ms)
+{
+	fs::Notice n;
+	return port.wait(now() + ms * 1'000'000) != 0 && port.next(n) == fs::NoticeReader::None;
+}
+
 // `fs.cross`.
 void vfs_mount()
 {
@@ -921,6 +941,15 @@ void vfs_mount()
 	      std::vector<uint64_t>{1, 2, 3, std::min(first, second), std::max(first, second)}),
 	     volumes.size());
 
+	// Who watches the volumes hears of what follows (LLD-06.6): the ring first.
+	words()[0] = 77;
+	const kaos_sysret early = vfs(KAOS_VFS_WATCH_MOUNTS, 1);
+	NEED(early.status == KAOS_OK && early.r1 == KAOS_FS_BAD_REQUEST, early.r1);
+	const fs::status_t watched = s.ns.watch_mounts(s.me, 77);
+	NEED(watched == 0, uint64_t(uint32_t(watched)));
+	fs::NoticePort& port = s.ns.mount_notices();
+	NEED(no_notice(port, 20), 0);
+
 	// Unmount under use: not without "even if". With it the volume goes, and only that one.
 	const PartRecord gone = parts[0].volume == first ? parts[0] : parts[1];
 	const fs::Fid held = s.open("/one/hello");
@@ -939,6 +968,11 @@ void vfs_mount()
 	r = vfs(KAOS_VFS_UNMOUNT, 2);
 	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_DONE, r.r1);
 	wait_top(s, {"one 1"});
+	fs::Notice told = notice_of(port);
+	NEED(told.head.opcode == KAOS_FS_NOTE_UNMOUNTED && told.head.kind == KAOS_FS_NOTE_VOLUMES &&
+	         told.head.cookie == 77 && told.head.to == first && told.head.fields == 0 &&
+	         told.head.volume == KAOS_VOLUME_ROOT && told.text() == "one",
+	     told.head.opcode);
 	NEED(!s.open("/one/hello"), 0);
 	std::vector<std::byte> piece(16);
 	size_t done = 0;
@@ -957,6 +991,12 @@ void vfs_mount()
 	const uint64_t third = words()[0];
 	NEED(third > first && third > second, third);
 	wait_top(s, {"one", "one 1"});
+	told = notice_of(port);
+	NEED(told.head.opcode == KAOS_FS_NOTE_MOUNTED && told.head.kind == KAOS_FS_NOTE_VOLUMES &&
+	         told.head.cookie == 77 && told.head.to == third && told.text() == "one" &&
+	         told.head.directory != 0,
+	     told.head.opcode);
+	NEED(no_notice(port, 20), 0);
 	NEED(volume_of(s, "/one/hello") == third, 0);
 	NEED(text_of(s, "/one/hello") == "hello from one", 0);
 	words()[0] = gone.device | gone.number << 32; // twice is refused
@@ -1273,6 +1313,163 @@ void kfs_query()
 	s.close(top);
 }
 
+// LLD-06.6 with the real server: the ring of a session, watches of a directory and of a file,
+// the timer for a file that is written, and a live query's updates with their tokens.
+void kfs_notices()
+{
+	constexpr uint32_t kAllRights = KAOS_FS_RIGHTS & ~uint32_t{KAOS_FS_APPEND_ONLY};
+	Space s;
+	wait_top(s, {"work"});
+	const fs::Fid dir =
+	    s.open("/work/seen", kAllRights, KAOS_FS_WALK_CREATE | KAOS_FS_WALK_MAKE_DIR);
+	NEED(dir, uint64_t(uint32_t(s.last)));
+	Session& session = *s.ns.session(s.me, dir.volume);
+	const auto ino = [&](fs::Fid of) {
+		kaos_node_info info{};
+		NEED(session.stat(s.me, of.number, info) == 0, of.number);
+		return uint64_t{info.ino};
+	};
+	const uint64_t dir_ino = ino(dir);
+	// A watch needs the ring.
+	NEED(session.watch(s.me, dir.number, KAOS_FS_WATCH_DIRECTORY, 5) != 0, 0);
+	fs::status_t st = session.open_notices(s.me);
+	NEED(st == 0, uint64_t(uint32_t(st)));
+	st = session.watch(s.me, dir.number, KAOS_FS_WATCH_DIRECTORY, 5);
+	NEED(st == 0, uint64_t(uint32_t(st)));
+	NEED(no_notice(session.notices(), 50), 0);
+
+	const fs::Fid f = s.open("/work/seen/first", kAllRights, KAOS_FS_WALK_CREATE);
+	NEED(f, uint64_t(uint32_t(s.last)));
+	fs::Notice n = notice_of(session.notices());
+	NEED(n.head.opcode == KAOS_FS_NOTE_CREATED && n.head.cookie == 5 && n.text() == "first" &&
+	         n.head.ino == ino(f) && n.head.directory == dir_ino && n.head.volume == f.volume,
+	     n.head.opcode);
+	NEED(session.rename(s.me, dir.number, "first", dir.number, "second", 0) == 0, 0);
+	n = notice_of(session.notices());
+	NEED(n.head.opcode == KAOS_FS_NOTE_MOVED && n.text() == "second" && n.head.to == dir_ino &&
+	         n.head.directory == dir_ino,
+	     n.head.opcode);
+
+	// A file that is written: one notice at once, and the last one by the server's timer.
+	st = session.watch(s.me, f.number, KAOS_FS_WATCH_STAT | KAOS_FS_WATCH_INTERIM_STAT, 6);
+	NEED(st == 0, uint64_t(uint32_t(st)));
+	size_t done = 0;
+	for (int i = 0; i < 20; i++) {
+		NEED(session.write(s.me, f.number, uint64_t(i) * 4, bytes(std::string("data")), done) == 0,
+		     i);
+	}
+	n = notice_of(session.notices());
+	NEED(n.head.opcode == KAOS_FS_NOTE_STAT && n.head.cookie == 6 && n.head.ino == ino(f) &&
+	         (n.head.fields & KAOS_FS_STAT_SIZE) != 0 &&
+	         (n.head.fields & KAOS_FS_STAT_INTERIM_UPDATE) != 0,
+	     n.head.fields);
+	n = notice_of(session.notices()); // nothing asks the server: it comes when its time has come
+	NEED(n.head.opcode == KAOS_FS_NOTE_STAT && n.head.cookie == 6, n.head.opcode);
+	NEED(no_notice(session.notices(), 300), 0);
+	uint64_t ended = 0;
+	NEED(session.unwatch(s.me, 6, 0, ended) == 0 && ended == 1, ended);
+
+	// A live query: what begins to match is told, with a token that opens it.
+	fs::Query q;
+	st = session.query(s.me, dir.number, "name == \"n*\"", KAOS_FS_QUERY_LIVE, 9, q);
+	NEED(st == 0 && !q.scan, uint64_t(uint32_t(st)));
+	std::vector<std::byte> piece(4096);
+	bool end = false;
+	NEED(session.query_next(s.me, q.number, piece, done, end) == 0 && done == 0 && end, done);
+	const fs::Fid named = s.open("/work/seen/named", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(named, uint64_t(uint32_t(s.last)));
+	write_all(session, named.number, "by its token");
+	bool by_watch = false, by_query = false;
+	uint64_t token = 0;
+	for (int i = 0; i < 2; i++) {
+		n = notice_of(session.notices());
+		NEED(n.head.opcode == KAOS_FS_NOTE_CREATED && n.text() == "named", n.head.opcode);
+		by_watch = by_watch || (n.head.kind == KAOS_FS_NOTE_MONITOR && n.head.cookie == 5);
+		if (n.head.kind == KAOS_FS_NOTE_QUERY && n.head.cookie == 9) {
+			by_query = true;
+			token = n.head.to;
+		}
+	}
+	NEED(by_watch && by_query, 0);
+	const uint32_t number = KAOS_FS_FIDS_PER_SESSION - 2;
+	st = session.redeem_token(s.me, q.number, ino(named), token, number, KAOS_FS_READ, nullptr);
+	NEED(st == 0, uint64_t(uint32_t(st)));
+	NEED(read_all(session, number) == "by its token", 0);
+	NEED(session.close(s.me, number) == 0, 0);
+	NEED(session.rename(s.me, dir.number, "named", dir.number, "other", 0) == 0, 0);
+	bool moved = false, left = false;
+	for (int i = 0; i < 2; i++) {
+		n = notice_of(session.notices());
+		moved = moved || (n.head.opcode == KAOS_FS_NOTE_MOVED && n.head.cookie == 5);
+		left = left || (n.head.opcode == KAOS_FS_NOTE_REMOVED && n.head.cookie == 9 &&
+		                n.head.kind == KAOS_FS_NOTE_QUERY && n.text() == "named");
+	}
+	NEED(moved && left, 0);
+	NEED(session.query_close(s.me, q.number) == 0, 0);
+
+	// A reader that does not read: the ring fills once, and says so when it is read again.
+	for (int i = 0; i < 1500; i++) {
+		const fs::Fid each =
+		    s.open("/work/seen/many" + std::to_string(i), kReadWrite, KAOS_FS_WALK_CREATE);
+		NEED(each, uint64_t(i));
+		s.close(each);
+	}
+	uint32_t told = 0;
+	bool overflow = false;
+	while (!overflow) {
+		n = notice_of(session.notices());
+		overflow = n.head.opcode == KAOS_FS_NOTE_OVERFLOW;
+		told += overflow ? 0 : 1;
+		NEED(overflow || n.head.opcode == KAOS_FS_NOTE_CREATED, n.head.opcode);
+	}
+	NEED(told > 900 && told < 1500, told);
+	const fs::Fid after = s.open("/work/seen/after", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(after, 0);
+	n = notice_of(session.notices());
+	NEED(n.head.opcode == KAOS_FS_NOTE_CREATED && n.text() == "after", n.head.opcode);
+}
+
+// `notice.restart`: the server is killed. The reader hears that it has gone, makes its ring and
+// its watches again, and is told as before.
+void kfs_notices_restart()
+{
+	constexpr uint32_t kAllRights = KAOS_FS_RIGHTS & ~uint32_t{KAOS_FS_APPEND_ONLY};
+	Space s;
+	wait_top(s, {"work"});
+	const fs::Fid dir =
+	    s.open("/work/again", kAllRights, KAOS_FS_WALK_CREATE | KAOS_FS_WALK_MAKE_DIR);
+	NEED(dir, uint64_t(uint32_t(s.last)));
+	Session& session = *s.ns.session(s.me, dir.volume);
+	const auto ino = [&](fs::Fid of) {
+		kaos_node_info info{};
+		NEED(session.stat(s.me, of.number, info) == 0, of.number);
+		return uint64_t{info.ino};
+	};
+	NEED(session.open_notices(s.me) == 0, 0);
+	NEED(session.watch(s.me, dir.number, KAOS_FS_WATCH_DIRECTORY, 1) == 0, 0);
+	for (uint32_t round = 0; round < 2; round++) {
+		const std::string name = "/work/again/f" + std::to_string(round);
+		const fs::Fid f = s.open(name, kReadWrite, KAOS_FS_WALK_CREATE);
+		NEED(f, round);
+		const fs::Notice n = notice_of(session.notices());
+		NEED(n.head.opcode == KAOS_FS_NOTE_CREATED && n.head.ino == ino(f), round);
+		// The requests' rings went with the first server too: they are opened again here.
+		until_done([&] { return session.sync(s.me, f.number, false) == 0; });
+		NEED(!s.open("/work/die!"), round);
+		// The ringer went with the server.
+		const fs::status_t waited = session.notices().wait(now() + 20 * kSecond);
+		NEED(waited == fsserver::kBusy, uint64_t(uint32_t(waited)));
+		until_done([&] { return session.open_notices(s.me) == 0; });
+		// A watch before the ring is anew would be refused; now it is the same as before.
+		until_done(
+		    [&] { return session.watch(s.me, dir.number, KAOS_FS_WATCH_DIRECTORY, 1) == 0; });
+	}
+	const fs::Fid last = s.open("/work/again/last", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(last, 0);
+	const fs::Notice n = notice_of(session.notices());
+	NEED(n.head.opcode == KAOS_FS_NOTE_CREATED && n.text() == "last", n.head.opcode);
+}
+
 void kfs_files()
 {
 	Space s;
@@ -1542,13 +1739,29 @@ void kfs_noroot()
 }
 
 const Scenario kFileScenarios[] = {
-    {"files-serve", serve},         {"files-rings", rings},   {"files-rubbish", rubbish},
-    {"files-restart", restart},     {"vfs-files", vfs_files}, {"vfs-dev", vfs_dev},
-    {"vfs-disk", vfs_any_disk},     {"vfs-mount", vfs_mount}, {"vfs-ends", vfs_ends},
-    {"vfs-mounted", vfs_mounted},   {"vfs-hang", vfs_hang},   {"kfs-files", kfs_files},
-    {"kfs-pressure", kfs_pressure}, {"kfs-storm", kfs_storm}, {"kfs-restart", kfs_restart},
-    {"kfs-mounted", kfs_mounted},   {"kfs-root", kfs_root},   {"kfs-noroot", kfs_noroot},
-    {"kfs-power", kfs_power},       {"kfs-query", kfs_query}, {nullptr, nullptr},
+    {"files-serve", serve},
+    {"files-rings", rings},
+    {"files-rubbish", rubbish},
+    {"files-restart", restart},
+    {"vfs-files", vfs_files},
+    {"vfs-dev", vfs_dev},
+    {"vfs-disk", vfs_any_disk},
+    {"vfs-mount", vfs_mount},
+    {"vfs-ends", vfs_ends},
+    {"vfs-mounted", vfs_mounted},
+    {"vfs-hang", vfs_hang},
+    {"kfs-files", kfs_files},
+    {"kfs-pressure", kfs_pressure},
+    {"kfs-storm", kfs_storm},
+    {"kfs-restart", kfs_restart},
+    {"kfs-mounted", kfs_mounted},
+    {"kfs-root", kfs_root},
+    {"kfs-noroot", kfs_noroot},
+    {"kfs-power", kfs_power},
+    {"kfs-query", kfs_query},
+    {"kfs-notices", kfs_notices},
+    {"kfs-notices-restart", kfs_notices_restart},
+    {nullptr, nullptr},
 };
 
 } // namespace scenario

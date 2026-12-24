@@ -17,6 +17,7 @@ Core::Core(Volume& volume, std::span<uint8_t> state, uint32_t volume_id)
       exports_(reinterpret_cast<Export*>(fids_ + KAOS_FS_FIDS)),
       names_(reinterpret_cast<uint8_t*>(exports_ + KAOS_FS_EXPORTS)), live_(KAOS_FS_SESSIONS)
 {
+	make_notices();
 }
 
 void Core::adopt()
@@ -179,6 +180,9 @@ void Core::close_fid(uint32_t session, uint32_t number)
 	if (f.ino != kDead) {
 		unlock(f);
 		let_go(f.ino);
+		if ((f.rights & KAOS_FS_WRITE) != 0) {
+			note_closed(f.ino);
+		}
 	}
 	f = {};
 	s.fids[number] = 0;
@@ -262,6 +266,7 @@ void Core::badge_gone(uint64_t value)
 		drop_export(*e);
 	} else if (kaos_fs_state_session* s = session_of(value, index)) {
 		Session& mine = live_[index];
+		end_notices(index);
 		end_queries(index);
 		for (uint32_t n = 0; n < mine.fids.size(); n++) {
 			close_fid(index, n);
@@ -586,6 +591,10 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 		return query(session, r, a);
 	case KAOS_FS_QUERY_NEXT:
 		return query_next(session, r, a);
+	case KAOS_FS_WATCH_CALL:
+		return watch(session, r);
+	case KAOS_FS_UNWATCH:
+		return unwatch(session, r, a);
 	case KAOS_FS_DESCRIBE:
 		return describe(r, a, false);
 	case KAOS_FS_LOCK:
@@ -624,9 +633,7 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 		return {};
 	}
 	case KAOS_FS_PREALLOCATE:
-	case KAOS_FS_NOTICES:
-	case KAOS_FS_WATCH_CALL:
-	case KAOS_FS_UNWATCH:
+	case KAOS_FS_NOTICES: // the transport's, which has the memory
 	case KAOS_FS_TEND:
 		return refuse(KAOS_FS_UNSUPPORTED);
 	default:
@@ -710,9 +717,24 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 				return Step::fail(kBusy);
 			}
 		}
+		Live live;
+		if (const Step before = live_before(live, f->ino); !before.done()) {
+			return before;
+		}
 		const Step s = volume_.set_stat(f->ino, c);
 		if (s.done()) {
 			wrote(*f);
+			// SET_*'s bits are B_STAT_*'s, but for the times.
+			note_stat(
+			    f->ino,
+			    (c.mask & 0xF) |
+			        ((c.mask & KAOS_FS_SET_CREATED) != 0 ? uint32_t{KAOS_FS_STAT_CREATION_TIME}
+					                                     : 0) |
+			        ((c.mask & KAOS_FS_SET_MODIFIED) != 0 ? uint32_t{KAOS_FS_STAT_MODIFICATION_TIME}
+					                                      : 0) |
+			        ((c.mask & KAOS_FS_SET_ACCESSED) != 0 ? uint32_t{KAOS_FS_STAT_ACCESS_TIME} : 0),
+			    false);
+			live_after(live, f->ino);
 		}
 		return s;
 	}
@@ -734,6 +756,7 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 			wrote(*f);
 			a.words[0] = made;
 			a.count = 1;
+			made_entry(f->ino, text.substr(0, n), made);
 		}
 		return s;
 	}
@@ -787,6 +810,11 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 			return Step::fail(kBusy);
 		}
 		uint32_t count = 0;
+		Live live;
+		if (const Step before = live_before(live, f->ino); !before.done()) {
+			return before;
+		}
+		const bool there = attr_there(f->ino, text.substr(0, n));
 		const Step s = volume_.attr_write(f->ino, text.substr(0, n), high(r.word(0)), r.word(1),
 		                                  r.text.subspan(n),
 		                                  (high(r.word(2)) & KAOS_FS_ATTR_TRUNCATE) != 0, count);
@@ -794,6 +822,9 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 			wrote(*f);
 			a.words[0] = count;
 			a.count = 1;
+			note_attr(f->ino, text.substr(0, n),
+			          there ? KAOS_FS_ATTR_CHANGED : KAOS_FS_ATTR_CREATED, high(r.word(0)));
+			live_after(live, f->ino);
 		}
 		return s;
 	}
@@ -809,11 +840,20 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 		if (node_locked(f->ino, *f)) {
 			return Step::fail(kBusy);
 		}
+		Live live;
+		if (const Step before = live_before(live, f->ino); !before.done()) {
+			return before;
+		}
 		const Step s = r.tag == KAOS_FS_ATTR_REMOVE
 		                   ? volume_.attr_remove(f->ino, text)
 		                   : volume_.attr_rename(f->ino, text.substr(0, n), text.substr(n));
 		if (s.done()) {
 			wrote(*f);
+			note_attr(f->ino, text.substr(0, n), KAOS_FS_ATTR_REMOVED, 0);
+			if (r.tag == KAOS_FS_ATTR_RENAME) {
+				note_attr(f->ino, text.substr(n), KAOS_FS_ATTR_CREATED, 0);
+			}
+			live_after(live, f->ino);
 		}
 		return s;
 	}
@@ -910,9 +950,15 @@ Done Core::ring(uint64_t badge, const kaos_fs_request& q, std::span<const uint8_
 			}
 			offset = info.size;
 		}
+		Live live;
+		if (const Step before = live_before(live, f->ino); !before.done()) {
+			return end(before);
+		}
 		s = volume_.write(f->ino, offset, from.subspan(q.area, q.length), count);
 		if (s.done()) {
 			wrote(*f);
+			note_stat(f->ino, KAOS_FS_STAT_SIZE | KAOS_FS_STAT_MODIFICATION_TIME, true);
+			live_after(live, f->ino);
 			if (count == 0 && q.length != 0) {
 				s = Step::fail(kDeviceFull);
 			}
@@ -987,11 +1033,19 @@ Done Core::ring(uint64_t badge, const kaos_fs_request& q, std::span<const uint8_
 		if (node_locked(f->ino, *f)) {
 			return end(Step::fail(kBusy));
 		}
+		Live live;
+		if (const Step before = live_before(live, f->ino); !before.done()) {
+			return end(before);
+		}
+		const bool there = attr_there(f->ino, name);
 		s = volume_.attr_write(f->ino, name, uint32_t(q.reserved[0]), q.offset,
 		                       from.subspan(q.area, q.length),
 		                       (q.flags & KAOS_FS_ATTR_TRUNCATE) != 0, count);
 		if (s.done()) {
 			wrote(*f);
+			note_attr(f->ino, name, there ? KAOS_FS_ATTR_CHANGED : KAOS_FS_ATTR_CREATED,
+			          uint32_t(q.reserved[0]));
+			live_after(live, f->ino);
 		}
 		break;
 	}

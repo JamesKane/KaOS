@@ -115,10 +115,10 @@ endif()
 # ---- The file protocol's server library (LLD-06.2) ----
 set(FSS ${S}/system/libs/fsserver)
 set(fs_includes ${S}/system/libs/fs/include ${FSS}/include ${S}/kernel/include)
-set(KAOS_FSSERVER ${FSS}/src/core.cpp ${FSS}/src/walk.cpp ${FSS}/src/query.cpp)
+set(KAOS_FSSERVER ${FSS}/src/core.cpp ${FSS}/src/walk.cpp ${FSS}/src/query.cpp ${FSS}/src/notices.cpp)
 add_library(kaos_fsserver STATIC ${KAOS_FSSERVER})
 target_include_directories(kaos_fsserver PUBLIC ${fs_includes})
-target_link_libraries(kaos_fsserver PUBLIC kaos_query)
+target_link_libraries(kaos_fsserver PUBLIC kaos_query kaos_ring)
 add_library(kaos_fstest INTERFACE)
 target_include_directories(kaos_fstest INTERFACE ${S}/tests/libs/fstest ${S}/system/kits/support/headers)
 target_link_libraries(kaos_fstest INTERFACE kaos_fsserver)
@@ -127,7 +127,7 @@ kaos_add_ktest(fs_core_test SOURCES ${storage_tests}/fs_core_test.cpp LIBS kaos_
 function(kaos_fs_control name define suite case says)
   kaos_h1_control(fs_core_test ${name} ${define} ${suite} ${case} "${says}"
     SOURCES ${storage_tests}/fs_core_test.cpp ${KAOS_FSSERVER}
-    INCLUDES ${fs_includes} ${S}/tests/libs/fstest ${S}/system/kits/support/headers LIBS kaos_query)
+    INCLUDES ${fs_includes} ${S}/tests/libs/fstest ${S}/system/kits/support/headers LIBS kaos_query kaos_ring)
   target_compile_options(fs_core_test_flaw_${name} PRIVATE -Wno-missing-designated-field-initializers
     -Wno-four-char-constants)
 endfunction()
@@ -170,16 +170,36 @@ function(kaos_query_control name define case says)
   kaos_h1_control(kfs_query_test ${name} ${define} kfs_query ${case} "${says}"
     SOURCES ${kfs_query_sources} ${kfs_whole} ${FSS}/src/pages.cpp ${KAOS_FSSERVER} ${KAOS_QUERY}
     INCLUDES ${kfs_whole_includes} ${fs_includes} ${S}/system/libs/query/include
-      ${S}/tests/libs/fstest ${S}/system/kits/support/headers LIBS kaos_bootfs)
+      ${S}/tests/libs/fstest ${S}/system/kits/support/headers LIBS kaos_bootfs kaos_ring)
   target_compile_options(kfs_query_test_flaw_${name} PRIVATE -Wno-missing-designated-field-initializers
     -Wno-four-char-constants)
 endfunction()
 kaos_query_control(no-dedupe KAOS_QUERY_FLAW_NO_DEDUPE same "FAIL .*by plan")
 kaos_query_control(no-fold KAOS_QUERY_FLAW_NO_FOLD fold "FAIL .*by index")
 kaos_query_control(floor-memory KAOS_QUERY_FLAW_FLOOR_MEMORY floor "FAIL .*an entry from outside")
+kaos_query_control(live-only-new KAOS_QUERY_FLAW_LIVE_ONLY_NEW live "FAIL .*the live answer")
 if(NOT KAOS_HOST_SANITIZE)
   add_test(NAME kfs_query_test.full COMMAND ${CMAKE_COMMAND} -E env KAOS_QUERY_FULL=1 $<TARGET_FILE:kfs_query_test>)
   set_tests_properties(kfs_query_test.full PROPERTIES LABELS "ktest;fuzz-full" TIMEOUT 3600)
+endif()
+# Notices from it (LLD-06.6 §8).
+set(kfs_notice_sources ${storage_tests}/kfs_notice_test.cpp ${S}/system/servers/kfs/volume.cpp)
+kaos_add_ktest(kfs_notice_test SOURCES ${kfs_notice_sources}
+  LIBS kaos_blocksim kaos_pagecache kaos_fstest LABELS h1)
+function(kaos_notice_control name define case says)
+  kaos_h1_control(kfs_notice_test ${name} ${define} kfs_notice ${case} "${says}"
+    SOURCES ${kfs_notice_sources} ${kfs_whole} ${FSS}/src/pages.cpp ${KAOS_FSSERVER} ${KAOS_QUERY}
+    INCLUDES ${kfs_whole_includes} ${fs_includes} ${S}/system/libs/query/include
+      ${S}/tests/libs/fstest ${S}/system/kits/support/headers LIBS kaos_bootfs kaos_ring)
+  target_compile_options(kfs_notice_test_flaw_${name} PRIVATE -Wno-missing-designated-field-initializers
+    -Wno-four-char-constants)
+endfunction()
+kaos_notice_control(move-as-two KAOS_NOTICE_FLAW_MOVE_AS_TWO each "FAIL .*rename: got")
+kaos_notice_control(no-overflow KAOS_NOTICE_FLAW_NO_OVERFLOW replay "FAIL .*the picture has")
+kaos_notice_control(each-stat KAOS_NOTICE_FLAW_EACH_STAT stat "FAIL .*each write is told")
+if(NOT KAOS_HOST_SANITIZE)
+  add_test(NAME kfs_notice_test.full COMMAND ${CMAKE_COMMAND} -E env KAOS_NOTICE_FULL=1 $<TARGET_FILE:kfs_notice_test>)
+  set_tests_properties(kfs_notice_test.full PROPERTIES LABELS "ktest;fuzz-full" TIMEOUT 3600)
 endif()
 
 # ---- Partition tables (LLD-06.2 §4.11) ----
@@ -205,11 +225,11 @@ kaos_h1_control(bootfs_volume_test dir-twice KAOS_BOOTFS_FLAW_DIR_TWICE bootfs_v
   "a name is told twice"
   SOURCES ${storage_tests}/bootfs_volume_test.cpp ${VFS}/bootfs.cpp ${VFS}/tree.cpp ${KAOS_FSSERVER}
   INCLUDES ${fs_includes} ${S}/tests/libs/fstest ${S}/system/kits/support/headers ${S}/lib/bootfs/writer
-  LIBS kaos_bootfs_writer kaos_query)
+  LIBS kaos_bootfs_writer kaos_query kaos_ring)
 target_compile_options(bootfs_volume_test_flaw_dir-twice PRIVATE -Wno-missing-designated-field-initializers -Wno-four-char-constants)
 kaos_h1_control(bootfs_volume_test tree-place KAOS_VFS_FLAW_TREE_PLACE tree_volume listing
   "a name is told twice"
   SOURCES ${storage_tests}/bootfs_volume_test.cpp ${VFS}/bootfs.cpp ${VFS}/tree.cpp ${KAOS_FSSERVER}
   INCLUDES ${fs_includes} ${S}/tests/libs/fstest ${S}/system/kits/support/headers ${S}/lib/bootfs/writer
-  LIBS kaos_bootfs_writer kaos_query)
+  LIBS kaos_bootfs_writer kaos_query kaos_ring)
 target_compile_options(bootfs_volume_test_flaw_tree-place PRIVATE -Wno-missing-designated-field-initializers -Wno-four-char-constants)

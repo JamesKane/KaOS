@@ -565,7 +565,7 @@ void Vfs::drop(Remote& r, uint32_t part_state, const char* why)
 		launch::Launcher::close(r.team);
 		r.team = {};
 	}
-	unmount(r.id);
+	unmount(r.id, why != nullptr);
 	for (auto& [badge, c] : clients_) {
 		if (const auto it = c.others.find(r.id); it != c.others.end()) {
 			service::close(it->second);
