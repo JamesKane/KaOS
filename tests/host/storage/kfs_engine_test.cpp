@@ -381,6 +381,55 @@ KTEST_CASE(kfs_engine, flip)
 	CHECK(errors > 5);
 }
 
+// LLD-06.4 §4.10: a large file goes in steps of 1,024 extents, each an operation of its own. The
+// volume is whole after a commit between any two of them, also for a mount that finds the rest.
+KTEST_CASE(kfs_engine, bury_steps)
+{
+	BlockSim disk({.units = kUnits, .seed = 6});
+	constexpr u64 kExtents = 3500;
+	u64 ino = 0, free_before = 0;
+	{
+		Fs fs(disk);
+		REQUIRE(fs.format().done());
+		REQUIRE(fs.mount().done());
+		REQUIRE(fs.commit().done());
+		REQUIRE(fs.create(kRootIno, "holes", kFile, ino).done());
+		for (u64 i = 0; i < kExtents; i++) { // every other block: each is an extent
+			REQUIRE(fs.write(ino, i * 2 * 4096, "block").done());
+		}
+		REQUIRE(fs.commit().done());
+		Inode n{};
+		REQUIRE(fs.run([&] { return fs.engine.stat(ino, n); }).done());
+		REQUIRE(n.extents == kExtents);
+		free_before = fs.engine.info().free_blocks;
+		REQUIRE(fs.run([&] { return fs.engine.remove(kRootIno, "holes"); }).done());
+		bool more = false;
+		REQUIRE(fs.run([&] { return fs.engine.background_step(more); }).done());
+		CHECK(more);
+		REQUIRE(fs.run([&] { return fs.engine.stat(ino, n); }).done());
+		CHECK(n.extents == kExtents - 1024);
+		REQUIRE(fs.commit().done());
+		CHECK(check_image(snapshot(disk)).ok());
+	}
+	// As after a power cut: the next mount buries the rest.
+	BlockSim again({.units = kUnits, .seed = 7}, snapshot(disk));
+	Fs fs(again);
+	REQUIRE(fs.mount().done());
+	unsigned steps = 0;
+	for (bool more = true; more; steps++) {
+		REQUIRE(steps < 10);
+		REQUIRE(fs.run([&] { return fs.engine.background_step(more); }).done());
+		REQUIRE(fs.commit().done());
+		const CheckReport report = check_image(snapshot(again));
+		CHECK_MSG(report.ok(), report.ok() ? "" : report.problems[0].c_str());
+	}
+	CHECK(steps == 4); // two of 1,024, the rest, and one that finds nothing
+	Inode n{};
+	CHECK(!fs.run([&] { return fs.engine.stat(ino, n); }).done());
+	CHECK(fs.engine.info().free_blocks > free_before + kExtents - 100);
+	REQUIRE(fs.unmount().done());
+}
+
 // LLD-06.4 §8 `kfs.scrub`: 100 blocks spoiled. Every one is found: a block of data with its file
 // and its place in it, a copy of a node by the copy; and the nodes are whole again afterwards.
 KTEST_CASE(kfs_engine, scrub)

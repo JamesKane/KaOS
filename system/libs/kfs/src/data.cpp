@@ -454,6 +454,33 @@ Error Engine::bury(u64 ino)
 	const std::string* s = get(nodes(), node_key(ino, kNode));
 	if (s != nullptr && as<Inode>(*s).links == 0) {
 		Inode n = as<Inode>(*s);
+		if (n.extents > kFreeStep) {
+			// A step: the last ones of a large file. It stays an orphan until the rest has gone,
+			// in as many transactions as there is time for.
+			const KeyBuf prefix = node_key(ino, kExtent);
+			std::vector<std::string> keys;
+			std::string key, value;
+			KeyBuf from = node_key(ino, kExtent, ~u64{0});
+			while (keys.size() < kFreeStep && prev(nodes(), from, false, key, value) &&
+			       starts(key, prefix) && key.size() == 17) {
+				const Extent x = as<Extent>(value);
+				if (!dry_) {
+					release_run({.at = x.at, .blocks = x.blocks});
+				}
+				n.allocated -= x.blocks;
+				n.extents--;
+				keys.push_back(key);
+				from = KeyBuf().bytes(K(key));
+			}
+			for (const std::string& k : keys) {
+				erase(nodes(), K(k));
+			}
+			put(nodes(), node_key(ino, kNode), K(raw(n)));
+			if (!dry_) {
+				pages_.drop_from(ino, 0); // nobody reads it: no page of it goes to the disk
+			}
+			return keys.empty() && !miss_ ? Error::Io : Error::None;
+		}
 		drop_extents(ino, 0, n);
 		std::vector<std::string> keys;
 		const KeyBuf prefix = KeyBuf().be64(ino);
