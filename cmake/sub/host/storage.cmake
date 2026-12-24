@@ -122,6 +122,32 @@ kaos_fs_control(grow KAOS_FS_FLAW_GROW fs_grow pairs "FAIL .*gave the file more 
 kaos_fs_control(foreign KAOS_FS_FLAW_FOREIGN fs_export kinds "FAIL .*false. == B_BAD_VALUE")
 kaos_fs_control(lost KAOS_FS_FLAW_NO_LOST fs_restart adopt "FAIL .*lost writes are told")
 
+# ---- The page cache (LLD-06.8), under the engine and over a kernel that stops at a wrong touch ----
+add_library(kaos_pagecache STATIC ${FSS}/src/pages.cpp)
+target_include_directories(kaos_pagecache PUBLIC ${FSS}/include)
+kaos_add_ktest(cache_test SOURCES ${storage_tests}/cache_test.cpp LIBS kaos_blocksim kaos_pagecache LABELS h1)
+target_include_directories(cache_test PRIVATE ${S}/tests/libs/fstest)
+function(kaos_cache_control name define case says)
+  kaos_h1_control(cache_test ${name} ${define} cache ${case} "${says}"
+    SOURCES ${storage_tests}/cache_test.cpp ${kfs_whole} ${FSS}/src/pages.cpp
+    INCLUDES ${kfs_whole_includes} ${FSS}/include ${S}/tests/libs/fstest LIBS kaos_bootfs)
+  target_compile_options(cache_test_flaw_${name} PRIVATE -Wno-missing-designated-field-initializers)
+endfunction()
+# Caught at the server's own touch, or at a fault that brings no page because the cache believes it has it.
+kaos_cache_control(there-late KAOS_CACHE_FLAW_THERE_LATE touch "a touch of a page that is not there|FAIL .*FakePages::load")
+kaos_cache_control(scan-late KAOS_CACHE_FLAW_SCAN_LATE store_during_copy "FAIL .*a store during the copy is on the disk")
+kaos_cache_control(trust-kernel KAOS_CACHE_FLAW_TRUST_KERNEL supplied_dirty "FAIL .*trim.1000, true. == 0")
+kaos_cache_control(refs-ignored KAOS_CACHE_FLAW_REFS_IGNORED unmapped "FAIL .*a mapping is there, and the file counts as stable")
+kaos_cache_control(no-zeros KAOS_CACHE_FLAW_NO_ZEROS tail "FAIL .*bytes from behind the old end are in the file")
+if(NOT KAOS_HOST_SANITIZE)
+  add_test(NAME cache_test.full COMMAND ${CMAKE_COMMAND} -E env KAOS_CACHE_FULL=1 $<TARGET_FILE:cache_test>)
+  set_tests_properties(cache_test.full PROPERTIES LABELS "ktest;fuzz-full" TIMEOUT 3600)
+endif()
+
+# The KFS server's volume: the protocol's library over the engine and the cache.
+kaos_add_ktest(kfs_volume_test SOURCES ${storage_tests}/kfs_volume_test.cpp ${S}/system/servers/kfs/volume.cpp
+  LIBS kaos_blocksim kaos_pagecache kaos_fstest LABELS h1)
+
 # ---- Partition tables (LLD-06.2 §4.11) ----
 set(PART ${S}/system/libs/partition)
 add_library(kaos_partition STATIC ${PART}/src/partition.cpp)

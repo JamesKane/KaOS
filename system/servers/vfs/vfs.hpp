@@ -40,6 +40,7 @@ inline constexpr uint64_t kSecond = 1'000'000'000;
 inline constexpr uint64_t kProbeTime = 10 * kSecond, kProberTime = 5 * kSecond,
                           kCallTime = 5 * kSecond, kStartTime = 60 * kSecond,
                           kServerStop = 8 * kSecond, kEndsWindow = 60 * kSecond;
+inline constexpr uint64_t kBootWait = 30 * kSecond; // for the disk with the system
 inline constexpr uint32_t kWorkers = 4, kProbeMisses = 3, kEndsMax = 3;
 
 // One of the vfs's own volumes: the library's core and transport over it, on an endpoint of its
@@ -127,6 +128,7 @@ struct Remote {
 	uint32_t start_number = 0, misses = 0, ends = 0;
 	uint64_t ended[kEndsMax]{}; // when, the newest first
 	uint64_t start_by = 0, start_at = 0, probe_at = 0;
+	bool not_root = false;   // it was asked for `/system` and has none
 	bool asked = false;      // a PROBE is on its way
 	uint64_t stop_token = 0; // UNMOUNT's caller
 };
@@ -145,6 +147,7 @@ inline kaos_handle_t copy_of(kaos_handle_t h)
 class Vfs
 {
   public:
+	explicit Vfs(kaos_handle_t started) : started_(started) {} // raised with 1: `/system` is there
 	int start();
 	void run();
 	void stop(); // from the first thread: the servers are told, and then this returns
@@ -198,6 +201,23 @@ class Vfs
 	Remote* remote(uint64_t volume);
 	uint64_t launch(const Caller& me, const char* image, const char* argument,
 	                const launch::Grant* grants, uint32_t count, launch::Team& team);
+
+	// root.cpp
+	enum class RootWant : uint8_t { None, Flag, Uuid };
+	void root_wanted();
+	bool is_root(const Remote& r) const;
+	void root_candidate(Remote& r);
+	void root_wait();
+	void root_timers(uint64_t now);
+	void system_from_boot(const char* why);
+	void system_is_there();
+
+	RootWant root_want_ = RootWant::None;
+	uint8_t root_uuid_[16]{};
+	uint64_t root_wait_ = kBootWait, root_by_ = 0, root_say_at_ = 0;
+	uint32_t root_volume_ = 0; // the one that is asked, and then the one that it is
+	bool system_there_ = false, boot_volume_ = false;
+	kaos_handle_t started_ = 0;
 
 	Caller me_;
 	kaos_handle_t set_ = 0, devices_signal_ = 0, devices_bell_ = 0;

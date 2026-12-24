@@ -199,7 +199,7 @@ Step Engine::write(u64 ino, u64 offset, Bytes data)
 			const std::string* s = get(nodes(), node_key(ino, kInline));
 			inside = s != nullptr ? *s : std::string();
 		}
-		if (size <= small &&
+		if (size <= small && !pages_.mapped(ino) &&
 		    (is_inline || (n->size == 0 && n->allocated == 0 && !pages_.has(ino, 0)))) {
 			inside.resize(size, '\0');
 			std::memcpy(inside.data() + offset, data.data(), data.size());
@@ -223,6 +223,10 @@ Step Engine::write(u64 ino, u64 offset, Bytes data)
 						}
 					}
 				}
+			}
+			if (!dry_ && size != n->size) {
+				pages_.resized(ino, n->size,
+				               size); // before the bytes: it clears behind the old end
 			}
 			for (u64 b = fb; !dry_ && b <= lb; b++) {
 				const u64 from = std::max(offset, b * kBlock), to = std::min(end, (b + 1) * kBlock);
@@ -321,7 +325,7 @@ Step Engine::set_size(u64 ino, u64 size)
 		if ((n->flags & kInodeInline) != 0) {
 			const std::string* s = get(nodes(), node_key(ino, kInline));
 			std::string inside = s != nullptr ? *s : std::string();
-			if (size == 0 || size > small) {
+			if (size == 0 || size > small || pages_.mapped(ino)) {
 				erase(nodes(), node_key(ino, kInline));
 				n->flags &= ~u32{kInodeInline};
 				if (size != 0 && !dry_ && !inside.empty() && pages_.write(ino, 0, 0, K(inside))) {
@@ -351,12 +355,97 @@ Step Engine::set_size(u64 ino, u64 size)
 			}
 			drop_extents(ino, keep, *n);
 		}
+		if (!dry_ && size != n->size) {
+			pages_.resized(ino, n->size, size);
+		}
 		n->size = size;
 		n->modified = now;
 		op.changed(*n);
 		op.finish();
 		return Error::None;
 	});
+}
+
+Step Engine::page_in(u64 ino, u64 first, u64 blocks)
+{
+	if (!mounted_) {
+		return Step::fail(Error::NotMounted);
+	}
+	miss_ = failed_ = false;
+	const std::string* s = get(nodes(), node_key(ino, kNode));
+	if (s == nullptr) {
+		return miss_ ? Step{Step::Miss, Error::None}
+		             : Step::fail(failed_ ? Error::Io : Error::NoEntry);
+	}
+	const Inode n = as<Inode>(*s);
+	if ((n.mode & kModeType) != kModeFile) {
+		return Step::fail(Error::BadValue);
+	}
+	const u64 end = std::min(first + blocks, (n.size + kBlock - 1) / kBlock);
+	Error error = Error::None;
+	if ((n.flags & kInodeInline) != 0) {
+		const std::string* inside = get(nodes(), node_key(ino, kInline));
+		if (inside != nullptr && first == 0 && end != 0 && !pages_.has(ino, 0)) {
+			pages_.fill(ino, 0, K(*inside)); // read only: a store needs outline() first
+		}
+	} else {
+		static const u8 zero[kBlock] = {};
+		for (u64 b = first; b < end; b++) {
+			if (pages_.has(ino, b)) {
+				continue;
+			}
+			if (const Error e = block_for_change(ino, b); e != Error::None) {
+				error = e;
+			}
+			if (!miss_ && !failed_ && error == Error::None && !pages_.has(ino, b)) {
+				pages_.fill(ino, b, zero); // a hole
+			}
+		}
+	}
+	if (error != Error::None || failed_) {
+		return Step::fail(Error::Io);
+	}
+	return miss_ ? Step{Step::Miss, Error::None} : Step{};
+}
+
+Step Engine::outline(u64 ino)
+{
+	if (read_only_) {
+		return Step::fail(Error::ReadOnly);
+	}
+	if (!room(4, 1, false)) {
+		return Step::fail(Error::Full);
+	}
+	const i64 now = clock_.now();
+	return run([&] {
+		Op op{*this, now, {}, {}, {}};
+		Inode* n = op.inode(ino);
+		if (n == nullptr) {
+			return Error::NoEntry;
+		}
+		if ((n->flags & kInodeInline) == 0) {
+			return Error::None;
+		}
+		const std::string* s = get(nodes(), node_key(ino, kInline));
+		const std::string inside = s != nullptr ? *s : std::string();
+		erase(nodes(), node_key(ino, kInline));
+		n->flags &= ~u32{kInodeInline};
+		if (!dry_ && !inside.empty() && pages_.write(ino, 0, 0, K(inside))) {
+			unplaced_++;
+		}
+		op.changed(*n);
+		op.finish();
+		return Error::None;
+	});
+}
+
+bool Engine::reserve_mapped(u64 blocks)
+{
+	if (!room(0, blocks, false)) {
+		return false;
+	}
+	mapped_blocks_ += blocks;
+	return true;
 }
 
 // LLD-06.4 §4.10: a node without a name and without anybody who has it open goes.

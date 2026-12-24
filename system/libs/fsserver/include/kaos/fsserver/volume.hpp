@@ -122,6 +122,14 @@ class Volume
 		return {};
 	}
 
+	// MAP (LLD-06.8 §4.7): the memory that has the offset, as a handle that goes to the client
+	// and is its own from then on. `first`, `bytes`: the part of the file that it is.
+	virtual Step map(Ino, uint64_t /*offset*/, bool /*write*/, uint64_t& /*first*/,
+	                 uint64_t& /*bytes*/, uint64_t& /*memory*/)
+	{
+		return Step::fail(kNotSupported);
+	}
+
 	// After a Miss: until something that was asked for may have come.
 	virtual void pump() {}
 	// A node that a fid or an export has stays, also without a name.

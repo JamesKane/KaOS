@@ -10,15 +10,49 @@ kaos_driver_table(drivers-test ${CMAKE_CURRENT_SOURCE_DIR}/drivers/disk/manifest
 include(${KAOS_SRC}/system/drivers/product.cmake)
 kaos_driver_table(drivers ${KAOS_PRODUCT_MANIFESTS}) # the product's
 
+# The disks of kfs*.qtest: a volume that the host's mkfs.kfs makes, in a partition. The second
+# says that it is the one with the system.
+foreach(d IN ITEMS "kfs-disk|" "kfs-root-disk|--system")
+  string(REPLACE "|" ";" d "${d}")
+  list(GET d 0 name)
+  list(GET d 1 flag)
+  add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/${name}.img
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/disks/make-kfs-disk --mkfs ${KAOS_BUILD_ROOT}/host/mkfs.kfs
+            --workdir ${CMAKE_BINARY_DIR}/${name} --out ${CMAKE_BINARY_DIR}/${name}.img ${flag}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/disks/make-kfs-disk ${KAOS_BUILD_ROOT}/host/mkfs.kfs
+    COMMENT "Building ${name}.img" VERBATIM)
+  add_custom_target(${name} ALL DEPENDS ${CMAKE_BINARY_DIR}/${name}.img)
+endforeach()
+
 kaos_add_qemu_test(${CMAKE_CURRENT_SOURCE_DIR}/selftests.qtest KERNEL_DIR ${kernels})
 kaos_add_qemu_test(${CMAKE_CURRENT_SOURCE_DIR}/console.qtest KERNEL_DIR ${kernels})
 foreach(t IN ITEMS boot-qemu-1 release memory-sv48 trap-vec256 trap-vec1024 kstack selftest frames timer timer-sbi
         boot-qemu-smp smp-absent smp-class-vlenb smp-class-asid boot-qemu-stack-guard
         objects arena-profile ipi-all-pairs ipi-aia ipi-stop boot-qemu-lottery shootdown sched calls vm bootfs init spawn tlbstress ipc pager storm waits addr ring panic-reset stuck lease trips trips-one deaths hello dlopen ifunc ifunc-scalar libroot bemessage abicast loopers loopers-fair teams messages kernelkit tree debug budgets traps virtio virtio-messages virtio-noncoherent litmus demo statuses release-boot ended crash crash-threads services safe launch-fail clock random disk disk-dies net system handover echo devices-io devices-proof devices-dies
         bootfs-unaligned bootfs-digest probe-nocbom probe-nocboz probe-nopbmt probe-none entropy-zkr
-        card card-memory-two card-memory-none card-registers vfs vfs-nodisk)
+        card card-memory-two card-memory-none card-registers vfs vfs-nodisk kfs kfs-root kfs-root-flag kfs-root-never kfs-power)
   kaos_add_qemu_test(${CMAKE_CURRENT_SOURCE_DIR}/${t}.qtest KERNEL_DIR ${kernels}
     BOOTFS_DIR ${CMAKE_BINARY_DIR})
+endforeach()
+
+# After kfs.qtest: the server's stop left a whole volume, with what no sync had seen. After
+# kfs-power.qtest (`crash.power`): the cut left a whole volume, with all that was called safe.
+foreach(config IN ITEMS virt-plic-1 virt-aia-8)
+  foreach(t IN ITEMS kfs kfs-power)
+    if(TEST qemu.${t}.${config})
+      set(run ${CMAKE_BINARY_DIR}/qemu-runs/qemu.${t}.${config})
+      set(more "")
+      if(t STREQUAL "kfs-power")
+        set(more --console ${run}/console.log)
+      endif()
+      add_test(NAME qemu.${t}-disk.${config}
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/disks/check-kfs-disk
+                --check ${KAOS_BUILD_ROOT}/host/kfs_check --disk ${run}/blk.img ${more})
+      set_tests_properties(qemu.${t}.${config} PROPERTIES FIXTURES_SETUP ${t}-disk-${config})
+      set_tests_properties(qemu.${t}-disk.${config} PROPERTIES LABELS qemu TIMEOUT 120
+        FIXTURES_REQUIRED ${t}-disk-${config})
+    endif()
+  endforeach()
 endforeach()
 
 # LLD-12.4 §8: tools/board-run, with QEMU as the board.

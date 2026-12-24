@@ -188,6 +188,8 @@ Step Engine::flush_pages()
 						gone = true; // the file was buried with pages still dirty
 						break;
 					}
+					const std::string* const inode = get(nodes(), node_key(ino, kNode));
+					const u64 bytes = inode != nullptr ? as<Inode>(*inode).size : 0;
 					Run r{};
 					if (!allocate(hint_.contains(ino) ? hint_[ino] : hint_[0], n, r)) {
 						give_up("no room for a file's data");
@@ -207,6 +209,11 @@ Step Engine::flush_pages()
 						const std::span<u8> block(io.buffer.data() + i * kBlock, kBlock);
 						// The copy first, then its checksum: a mapping may be written to meanwhile.
 						pages_.copy(ino, first + i, block);
+						if ((first + i + 1) * kBlock > bytes) {
+							// Never on the disk: what a mapping stored behind the file's end.
+							const u64 keep = bytes > (first + i) * kBlock ? bytes % kBlock : 0;
+							std::memset(block.data() + keep, 0, kBlock - keep);
+						}
 						u8 sum[kSumSize];
 						sum_of(vol_.sb.checksum, block, sum);
 						std::memcpy(sums.data() + i * sum_size, sum, sum_size);

@@ -10,7 +10,7 @@ bootfs    tests/qemu/manifests/system.manifest
 disk      1024
 extra     -device virtio-rng-device
 extra     -netdev user,id=n0,restrict=on -device virtio-net-device,netdev=n0
-cmdline   kaos.test.only=init
+cmdline   kaos.test.only=init kaos.root=none
 timeout   60
 expect    ^init: debug_server is ready after
 expect    ^init: vfs is ready after

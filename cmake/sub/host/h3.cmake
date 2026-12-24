@@ -243,6 +243,25 @@ kaos_host_server(kfs SOURCES ${P}/memfs.cpp ${L}/fsserver/src/core.cpp ${L}/fsse
     ${L}/fsserver/src/service.cpp ${L}/deviceclient/src/disk.cpp ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include ${S}/tests/libs/fstest
     ${S}/system/kits/support/headers LIBS kaos_bootfs kaos_ring)
+# KFS's own server, at a path of its own: the vfs is told where with `kfs=`. The tests' build
+# takes orders (a walk to `die!`) and has a small cache.
+set(kfs_real SOURCES ${KAOS_SERVER_kfs} ${KAOS_SERVICE_SOURCES}
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_KFS_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_ring)
+kaos_host_server(kfs-real ${kfs_real} DEFINES KAOS_KFS_TEST_ORDERS)
+kaos_host_server(kfs-real-trust-kernel ${kfs_real} DEFINES KAOS_KFS_TEST_ORDERS KAOS_CACHE_FLAW_TRUST_KERNEL)
+kaos_add_h3(h3_kfs SOURCES ${S}/tests/h3/kfs_test.cpp ${L}/drivertable/src/table.cpp
+    ${L}/drivertable/src/parse.cpp ${L}/partition/src/partition.cpp
+  PROGRAMS init ${KAOS_SERVERS} service fake virtio_block kfs-real kfs-real-trust-kernel vfs-any-root
+  LIBS kaos_blocksim
+  DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
+target_include_directories(h3_kfs PRIVATE ${L}/servicetable/include ${L}/devices/include ${L}/drivertable/include
+  ${S}/tests/host ${S}/tests/host/storage ${L}/partition/include ${KAOS_SERVICE_INCLUDES})
+add_dependencies(h3_kfs stub_runtime_loader)
+kaos_h3_control(h3_kfs trust-kernel kfs pressure "FAIL |no end after")
+kaos_host_server(vfs-any-root SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
+  DEFINES KAOS_VFS_FLAW_ANY_ROOT)
+kaos_h3_control(h3_kfs any-root kfs root_never "FAIL |no end after")
 kaos_add_h3(h3_files SOURCES ${S}/tests/h3/files_test.cpp ${L}/drivertable/src/table.cpp
     ${L}/drivertable/src/parse.cpp ${L}/partition/src/partition.cpp
   PROGRAMS init ${KAOS_SERVERS} service fake virtio_block kfs

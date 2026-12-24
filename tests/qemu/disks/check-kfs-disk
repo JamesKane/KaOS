@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# check-kfs-disk --check <kfs_check> --disk <image> [--console <log>]: the disk of a kfs*.qtest
+# after its run. kfs_check finds nothing in the volume. Without --console (kfs.qtest, LLD-06.4
+# §4.9): the file that the scenario `kfs-mounted` wrote just before the system was turned off,
+# which no sync had seen, is there. With it (`crash.power`, LLD-12.5 §4.6): the machine was cut
+# off in the middle of the scenario `kfs-power`, and every file that the console called safe is
+# on the disk, whole.
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SECTOR = 512
+FIRST = 2048
+VOLUME = 64 << 20
+BLOCK = 4096
+
+
+def pattern(n, seed):
+    """kfs_pattern() of the scenarios."""
+    return bytes(ord("a") + (i * 7 + seed * 11 + i // 4096) % 26 for i in range(n))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--check", required=True)
+    ap.add_argument("--disk", required=True)
+    ap.add_argument("--console")
+    args = ap.parse_args()
+    disk = Path(args.disk)
+    volume = disk.with_name("volume.img")
+    with open(disk, "rb") as f:
+        f.seek(FIRST * SECTOR)
+        data = f.read(VOLUME)
+    volume.write_bytes(data)
+    r = subprocess.run([args.check, "--data", str(volume)], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    volume.unlink()
+    if r.returncode != 0:
+        print(f"FAIL kfs_check, exit {r.returncode}:\n{r.stdout}{r.stderr}")
+        return 1
+    if args.console:
+        return power(data, Path(args.console).read_text(errors="replace"))
+    # The file's blocks, each at a block's border: `at-the-end` is 70,000 bytes of pattern 7.
+    missing = absent(data, pattern(70_000, 7))
+    if missing is not None:
+        print(f"FAIL block {missing} of at-the-end is not on the disk: the stop did not commit")
+        return 1
+    print("PASS the volume is whole and has at-the-end")
+    return 0
+
+
+def absent(data, whole):
+    """The first whole block of a file's content that is at no block's border of the volume, or None."""
+    for n in range(len(whole) // BLOCK):
+        piece = whole[n * BLOCK:(n + 1) * BLOCK]
+        at = data.find(piece)
+        while at >= 0 and at % BLOCK != 0:
+            at = data.find(piece, at + 1)
+        if at < 0:
+            return n
+    return None
+
+
+def power(data, console):
+    """The files that `kfs-power` called safe before the cut: kfs_power() of the scenarios."""
+    safe = [(int(n), int(size)) for n, size in re.findall(r"^(?:\d+ )?\S+: safe (\d+) of (\d+)\s*$", console, re.M)]
+    if len(safe) < 3:
+        print(f"FAIL only {len(safe)} files were called safe before the cut: nothing is shown")
+        return 1
+    for n, size in safe:
+        whole = bytearray(b"x" * size)
+        for at in range(0, size - 31, 32):
+            record = b"power %07d at %09d\n" % (n, at)
+            whole[at:at + len(record)] = record
+        missing = absent(data, bytes(whole))
+        if missing is not None:
+            print(f"FAIL block {missing} of power-{n}, which was called safe, is not on the disk")
+            return 1
+    print(f"PASS the volume is whole and has the {len(safe)} files that were called safe")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

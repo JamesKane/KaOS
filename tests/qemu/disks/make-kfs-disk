@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# make-kfs-disk --mkfs <mkfs.kfs> --workdir <dir> --out <image> [--system]: the disk of
+# tests/qemu/kfs*.qtest. A GPT with one partition of KFS's type, and in it the volume `work` with
+# the files that the scenarios `kfs-files`, `kfs-root` and `kfs-noroot`
+# (tests/h3/programs/service_files.cpp) look for. With --system its superblock says that it is the
+# volume with the system. The same every time.
+
+import argparse
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import uuid
+import zlib
+from pathlib import Path
+
+SECTOR = 512
+FIRST = 2048                 # the partition's first sector
+VOLUME = 64 << 20            # bytes
+KFS_TYPE = uuid.UUID("4b614f53-4b46-5331-8000-766f6c756d65")
+VOLUME_UUID = "101112131415161718191a1b1c1d1e1f"   # what the .qtest files give as kaos.root
+
+
+def pattern(n, seed):
+    """kfs_pattern() of the scenarios."""
+    return bytes(ord("a") + (i * 7 + seed * 11 + i // 4096) % 26 for i in range(n))
+
+
+def gpt(sectors, first, last):
+    """The protective MBR, and both headers with their arrays: (the first 34 sectors, the last 33)."""
+    disk = uuid.UUID("6b616f73-7465-7374-8000-6b6673646973")
+    part = uuid.UUID("6b616f73-7465-7374-8000-6b6673706172")
+    entry = KFS_TYPE.bytes_le + part.bytes_le + struct.pack("<QQQ", first, last, 0)
+    entry += "data".encode("utf-16-le").ljust(72, b"\0")
+    array = entry.ljust(128 * 128, b"\0")
+
+    def header(own, other, entries):
+        h = struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0, own, other, 34, sectors - 34,
+                        disk.bytes_le, entries, 128, 128, zlib.crc32(array))
+        h = h[:16] + struct.pack("<I", zlib.crc32(h)) + h[20:]
+        return h.ljust(SECTOR, b"\0")
+
+    mbr = bytearray(SECTOR)
+    mbr[446:462] = struct.pack("<BBBBBBBBII", 0, 0, 2, 0, 0xEE, 0xFF, 0xFF, 0xFF, 1, min(sectors - 1, 0xFFFFFFFF))
+    mbr[510:512] = b"\x55\xaa"
+    return bytes(mbr) + header(1, sectors - 1, 2) + array, array + header(sectors - 1, 1, sectors - 33)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mkfs", required=True)
+    ap.add_argument("--workdir", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--system", action="store_true")
+    args = ap.parse_args()
+    work = Path(args.workdir)
+    shutil.rmtree(work, ignore_errors=True)
+    root = work / "root"
+    (root / "docs").mkdir(parents=True)
+    (root / "hello").write_bytes(b"hello from the test")
+    (root / "docs" / "deep").write_bytes(pattern(20000, 3))
+    (root / "system").mkdir()
+    (root / "system" / "marker").write_bytes(b"the system of the volume")
+    (root / "home").mkdir()
+    (root / "home" / "note").write_bytes(b"a note")
+    volume = work / "volume.img"
+    env = dict(os.environ, SOURCE_DATE_EPOCH="1798761600")
+    flags = ["--system"] if args.system else []
+    r = subprocess.run([args.mkfs, "--name", "work", "--uuid", VOLUME_UUID, *flags, "--root", str(root), str(volume),
+                        str(VOLUME)], env=env,
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if r.returncode != 0 or volume.stat().st_size != VOLUME:
+        print(f"make-kfs-disk: mkfs.kfs failed: {r.stderr.strip()}", file=sys.stderr)
+        return 1
+    sectors = FIRST + VOLUME // SECTOR + FIRST
+    head, tail = gpt(sectors, FIRST, FIRST + VOLUME // SECTOR - 1)
+    with open(args.out, "wb") as out:
+        out.write(head.ljust(FIRST * SECTOR, b"\0"))
+        out.write(volume.read_bytes())
+        out.write(tail.rjust(FIRST * SECTOR, b"\0"))
+    shutil.rmtree(work)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

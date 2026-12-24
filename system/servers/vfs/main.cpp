@@ -203,18 +203,8 @@ int Vfs::start()
 	if (!mount("dev", KAOS_VOLUME_DEV, dev_.root(), kAll)) {
 		return 13;
 	}
-	if (booted && own(KAOS_VOLUME_BOOTFS, boot_)) {
-		// Without a disk `/system` is the image's directory of that name (LLD-06.7 §4).
-		Ino system = 0;
-		if (boot_.lookup(boot_.root(), "system", system).done()) {
-			(void)mount("system", KAOS_VOLUME_BOOTFS, system, kAll);
-			(void)log_.write(me_, 3U << KAOS_LOG_FACILITY_SHIFT | 5U,
-			                 "/system is the boot image: no volume of a disk is mounted");
-		}
-	} else {
-		(void)log_.write(me_, 3U << KAOS_LOG_FACILITY_SHIFT | 3U,
-		                 "the boot image is no volume: there is no /system");
-	}
+	boot_volume_ = booted && own(KAOS_VOLUME_BOOTFS, boot_);
+	root_wanted();
 	if (!open_launcher()) {
 		return 14;
 	}
@@ -240,6 +230,7 @@ int Vfs::start()
 
 void Vfs::run()
 {
+	root_wait();
 	bool more = true;     // of the main endpoint: what came before the watch
 	bool results = false; // of the workers
 	for (;;) {
@@ -564,17 +555,16 @@ bool Vfs::device(void* self_, Ask& ask)
 namespace {
 
 Vfs* g_vfs;
-kaos_handle_t g_started; // raised with 1 << 0 when it serves, or 1 << (1 + step) at a failure
+kaos_handle_t g_started; // raised with 1 << 0 when `/system` is there, or 1 << (1 + step)
 
 // All of it is one thread's: the library's objects keep that thread's message words.
 void serve(uint64_t /*argument*/)
 {
 	const int failed = g_vfs->start();
-	const auto bit = uint32_t(failed == 0 ? 0 : failed - 9);
-	(void)kcall(KAOS_SYS_SIGNAL_RAISE, g_started, uint64_t{1} << bit);
 	if (failed == 0) {
-		g_vfs->run();
+		g_vfs->run(); // for good; it raises the first bit when `/system` is there
 	}
+	(void)kcall(KAOS_SYS_SIGNAL_RAISE, g_started, uint64_t{1} << (uint32_t(failed - 9) & 7U));
 	(void)kcall(KAOS_SYS_SIGNAL_WAIT, g_started, uint64_t{1} << 63); // for good
 }
 
@@ -584,9 +574,9 @@ void serve(uint64_t /*argument*/)
 
 int kaos::service::service_main()
 {
-	static vfs::Vfs server;
-	vfs::g_vfs = &server;
 	vfs::g_started = kcall(KAOS_SYS_SIGNAL_CREATE).r1;
+	static vfs::Vfs server(vfs::g_started);
+	vfs::g_vfs = &server;
 	if (vfs::g_started == 0 || !spawn(vfs::serve, 0, vfs::kPriority, "vfs.main")) {
 		return 2;
 	}

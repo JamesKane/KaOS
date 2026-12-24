@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `crash.power` (LLD-12.5 §4.6): a client writes files, syncs each and tells the console that it
+# is safe. A moment after the sixth, with the next ones on their way, QEMU is ended. The test
+# qemu.kfs-power-disk.<config> (tests/qemu/disks/check-kfs-disk) then runs kfs_check on the disk
+# and looks for every file that was called safe.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/kfs-power.manifest
+disk-image kfs-disk.img
+cmdline   kaos.test.only=init
+timeout   240
+settle    0.35
+expect    ^init: vfs is ready after
+expect    ^application/x-vnd.kaos-test-files: safe 6 of
+forbid    ^PANIC
+forbid    FAIL

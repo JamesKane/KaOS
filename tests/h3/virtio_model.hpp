@@ -242,18 +242,19 @@ class VirtioDisk final : public VirtioModel
 	uint32_t deaf_from_open = 0; // after its GET_ID, it hears nothing until so many more resets
 	uint32_t bad_sector = ~0U;   // it cannot be read or written
 
-	VirtioDisk() : VirtioModel(2, 1U << 2 | 1U << 6 | 1U << 9 | 1U << 13 | 1U << 14, 1)
+	explicit VirtioDisk(uint32_t sectors = kSectors)
+	    : VirtioModel(2, 1U << 2 | 1U << 6 | 1U << 9 | 1U << 13 | 1U << 14, 1), sectors_(sectors)
 	{
 		config.resize(60);
-		set(0, kSectors);
+		set(0, sectors);
 		set(12, 126);
 		set(20, 512);
-		set(36, kSectors);
+		set(36, sectors);
 		set(40, 1);
 		set(44, 8);
-		set(48, kSectors);
+		set(48, sectors);
 		set(52, 1);
-		bytes_.resize(size_t{kSectors} * 512);
+		bytes_.resize(size_t{sectors} * 512);
 		for (size_t i = 0; i < bytes_.size(); i++) {
 			bytes_[i] = uint8_t(i / 512 + i % 512);
 		}
@@ -296,7 +297,7 @@ class VirtioDisk final : public VirtioModel
 		} else if (type == 11 || type == 13) {
 			const auto first = get<uint64_t>(c[1].address);
 			const auto count = get<uint32_t>(c[1].address + 8);
-			if (c.size() != 3 || first + count > kSectors) {
+			if (c.size() != 3 || first + count > sectors_) {
 				return fail("sectors outside the disk");
 			}
 			std::memset(&bytes_[first * 512], 0, size_t{count} * 512);
@@ -326,6 +327,7 @@ class VirtioDisk final : public VirtioModel
 		give(0, head, wrote);
 	}
 	std::vector<uint8_t> bytes_;
+	uint32_t sectors_;
 	uint32_t deaf_ = 0;
 };
 

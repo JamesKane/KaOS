@@ -75,6 +75,11 @@ class Session
 	status_t describe(const Caller& me, kaos_handle_t badge, Described& out);
 	status_t path(const Caller& me, uint32_t fid, std::span<char> to, size_t& size, bool& cut);
 	status_t lock(const Caller& me, uint32_t fid, uint32_t op, bool wait);
+	// LLD-06.8 §4.7: the memory that has `offset`, for KAOS_FS_READ and, if asked for,
+	// KAOS_FS_WRITE. It is the caller's to map and to close; `first` and `bytes` say which part
+	// of the file it is.
+	status_t map(const Caller& me, uint32_t fid, uint32_t rights, uint64_t offset, uint64_t& first,
+	             uint64_t& bytes, kaos_handle_t& memory);
 	status_t info(const Caller& me, kaos_fs_info& out);
 	status_t by_id(const Caller& me, uint64_t ino, uint32_t to, uint32_t rights);
 	status_t attr_info(const Caller& me, uint32_t fid, std::string_view name, uint32_t& type,

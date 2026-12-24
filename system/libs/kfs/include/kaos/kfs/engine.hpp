@@ -84,6 +84,11 @@ class PageStore
 	virtual void copy(u64 ino, u64 block, std::span<u8> to) = 0; // and it is clean, and held
 	virtual void durable(u64 txn) = 0;                           // what was held may go
 	virtual void drop_from(u64 ino, u64 block) = 0;
+	// The file's size has changed. Growing: bytes that a mapping left behind the old end, in
+	// its block, are zero from now on.
+	virtual void resized(u64 /*ino*/, u64 /*old_bytes*/, u64 /*new_bytes*/) {}
+	// Somebody may have the file's pages mapped: its contents must stay in pages.
+	virtual bool mapped(u64 /*ino*/) { return false; }
 };
 
 struct Node;
@@ -187,6 +192,9 @@ class Engine
 	Step stat(u64 ino, Inode& out);
 	Step lookup(u64 dir, std::string_view name, DirEntry& out);
 	Step read_dir(u64 dir, u64 after, DirEntry& out, bool& end);
+	// A name of the node and the directory that has it: of a directory the one there is, of a
+	// file with several the first. NoEntry: the root, or a file whose names are gone.
+	Step name_of(u64 ino, u64& dir, std::string& name);
 	// A file, a directory or a link, by the mode's type. `text`: of a link.
 	Step create(u64 dir, std::string_view name, u32 mode, std::string_view text, u64& ino);
 	Step link(u64 dir, std::string_view name, u64 ino);
@@ -195,6 +203,20 @@ class Engine
 	Step write(u64 ino, u64 offset, Bytes data);
 	Step read(u64 ino, u64 offset, std::span<u8> out, std::size_t& got);
 	Step set_size(u64 ino, u64 size);
+	// LLD-06.8 §4.7, for the pager and for MAP. Blocks [first, first + blocks) of the file are
+	// in the page store afterwards, holes as zeros; what is behind the file's end is left out.
+	Step page_in(u64 ino, u64 first, u64 blocks);
+	// A mapping has stored into the file: its time and its data_version say so.
+	Step stored(u64 ino);
+	// A file that is kept in the tree gets pages: a mapping needs them.
+	Step outline(u64 ino);
+	// Blocks that a mapping may store into without a call: room is kept for each of them in
+	// every transaction.
+	bool reserve_mapped(u64 blocks);
+	void release_mapped(u64 blocks)
+	{
+		mapped_blocks_ -= blocks < mapped_blocks_ ? blocks : mapped_blocks_;
+	}
 	Step set_stat(u64 ino, const StatChange& change);
 	Step set_attr(u64 ino, std::string_view name, u32 type, Bytes value);
 	Step get_attr(u64 ino, std::string_view name, u32& type, std::string& value);
@@ -347,6 +369,7 @@ class Engine
 	std::set<u64> changed_;
 	std::size_t dirty_nodes_ = 0, live_nodes_ = 0;
 	u64 unplaced_ = 0; // blocks of dirty pages that have no place yet
+	u64 mapped_blocks_ = 0;
 	bool changed_any_ = false;
 
 	RunSet tree_free_, usable_;

@@ -8,6 +8,7 @@
 #include "service_devices.hpp"
 
 #include <atomic>
+#include <cstdio>
 #include <kaos/abi/ipc.h>
 #include <kaos/bootfs/bootfs.hpp>
 #include <kaos/deviceclient/disk.hpp>
@@ -1082,11 +1083,353 @@ void vfs_any_disk()
 
 } // namespace
 
+// ---- KFS's own server under the vfs (h3_kfs): the volume `work`, which the test made ----
+
+std::string kfs_pattern(size_t n, uint64_t seed)
+{
+	std::string text(n, '\0');
+	for (size_t i = 0; i < n; i++) {
+		text[i] = char('a' + (i * 7 + seed * 11 + i / 4096) % 26);
+	}
+	return text;
+}
+
+// A part of a file's memory in this program (LLD-06.8 §4.7).
+struct Mapping {
+	volatile uint8_t* at = nullptr;
+	uint64_t first = 0, bytes = 0, pages = 0;
+	kaos_handle_t memory = 0;
+};
+// `pages` from `page` of the memory that has `offset`; all of it with 0.
+Mapping map_of(Space& s, fs::Fid f, uint32_t rights, uint64_t offset, uint64_t page = 0,
+               uint64_t pages = 0)
+{
+	Mapping m;
+	const fs::status_t r = s.ns.session(s.me, f.volume)
+	                           ->map(s.me, f.number, rights, offset, m.first, m.bytes, m.memory);
+	NEED(r == 0 && m.memory != 0, uint64_t(uint32_t(r)));
+	m.pages = pages != 0 ? pages : m.bytes / 4096;
+	const uint32_t prot =
+	    uint32_t{KAOS_PROT_READ} | ((rights & KAOS_FS_WRITE) != 0 ? uint32_t{KAOS_PROT_WRITE} : 0U);
+	m.at = reinterpret_cast<volatile uint8_t*>(kcall(KAOS_SYS_VM_MAP,
+	                                                 self().startup.slot(KAOS_SLOT_DOMAIN),
+	                                                 m.memory, page, m.pages, 0, prot)
+	                                               .r1);
+	NEED(m.at != nullptr, offset);
+	return m;
+}
+void unmap(Mapping& m)
+{
+	NEED(kcall(KAOS_SYS_VM_UNMAP, self().startup.slot(KAOS_SLOT_DOMAIN),
+	           reinterpret_cast<uint64_t>(m.at), m.pages)
+	             .status == KAOS_OK,
+	     0);
+	service::close(m.memory);
+	m.at = nullptr;
+}
+bool same(const Mapping& m, const std::string& text, size_t at, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (m.at[i] != uint8_t(text[at + i])) {
+			return false;
+		}
+	}
+	return true;
+}
+uint32_t flags_of(Space& s, const std::string& path, uint64_t* version = nullptr)
+{
+	kaos_node_info info{};
+	const fs::Fid f = s.open(path, KAOS_FS_READ, 0, &info);
+	NEED(f, uint64_t(uint32_t(s.last)));
+	s.close(f);
+	if (version != nullptr) {
+		*version = info.data_version;
+	}
+	return info.flags;
+}
+
+constexpr uint32_t kReadWrite = uint32_t{KAOS_FS_READ} | KAOS_FS_WRITE;
+constexpr uint64_t kMiB = 1 << 20;
+
+// Mounting, files, and `cache.same` (LLD-06.8 §8): read() and a mapping see one content, in
+// both directions, over the borders of the segments; `cache.unmapped`: UNSTABLE ends after the
+// last unmap, also when the fid was closed before.
+void kfs_files()
+{
+	Space s;
+	wait_top(s, {"work"});
+	NEED(text_of(s, "/work/hello") == "hello from the test", 0);
+	NEED(text_of(s, "/work/docs/deep") == kfs_pattern(20000, 3), 0);
+	fs::Fid f = s.open("/work/data.bin", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(f, uint64_t(uint32_t(s.last)));
+	Session& session = *s.ns.session(s.me, f.volume);
+	std::string data = kfs_pattern(3 * kMiB, 1);
+	write_all(session, f.number, data);
+	NEED(read_all(session, f.number) == data, 0);
+
+	Mapping low = map_of(s, f, kReadWrite, 100), high = map_of(s, f, kReadWrite, 2 * kMiB + 5);
+	NEED(low.first == 0 && low.bytes == 2 * kMiB, low.bytes);
+	NEED(high.first == 2 * kMiB && high.bytes == kMiB, high.bytes);
+	NEED(same(low, data, 0, 2 * kMiB) && same(high, data, 2 * kMiB, kMiB), 0);
+	NEED((flags_of(s, "/work/data.bin") & KAOS_NODE_UNSTABLE) != 0, 0);
+	// A store on each side of the border, and read() has both.
+	low.at[2 * kMiB - 1] = 'X';
+	high.at[0] = 'Y';
+	std::vector<std::byte> two(2);
+	size_t done = 0;
+	NEED(session.read(s.me, f.number, 2 * kMiB - 1, two, done) == 0 && done == 2, done);
+	NEED(char(two[0]) == 'X' && char(two[1]) == 'Y', 0);
+	// write() over the border, and the mappings have it.
+	const std::string over = "pq";
+	NEED(session.write(s.me, f.number, 2 * kMiB - 1, bytes(over), done) == 0 && done == 2, done);
+	NEED(low.at[2 * kMiB - 1] == 'p' && high.at[0] == 'q', 0);
+	low.at[4096 * 9 + 7] = '#'; // one that only a commit's look finds
+	data[2 * kMiB - 1] = 'p';
+	data[2 * kMiB] = 'q';
+	data[4096 * 9 + 7] = '#';
+	const fs::status_t synced = session.sync(s.me, f.number, false);
+	NEED(synced == 0, uint64_t(uint32_t(synced)));
+	NEED(read_all(session, f.number) == data, 0);
+	uint64_t version = 0, later = 0;
+	NEED((flags_of(s, "/work/data.bin", &version) & KAOS_NODE_UNSTABLE) != 0, 0);
+
+	// The fid goes first, then the mappings. The next commit's look finds nobody.
+	s.close(f);
+	NEED((flags_of(s, "/work/data.bin") & KAOS_NODE_UNSTABLE) != 0, 0);
+	high.at[17] = '%';
+	data[2 * kMiB + 17] = '%';
+	unmap(low);
+	unmap(high);
+	for (const uint64_t until = now() + 100 * kSecond;
+	     (flags_of(s, "/work/data.bin", &later) & KAOS_NODE_UNSTABLE) != 0; pause_ms(200)) {
+		NEED(now() < until, 0);
+	}
+	NEED(later > version, later); // the last stores gave it a new one
+	NEED(text_of(s, "/work/data.bin") == data, 0);
+
+	// The third segment begins at 1 GiB: a file with a hole before it, mapped for reading.
+	const fs::Fid g = s.open("/work/sparse", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(g, uint64_t(uint32_t(s.last)));
+	const std::string end = "end";
+	NEED(session.write(s.me, g.number, 1024 * kMiB - 1, bytes(end), done) == 0 && done == 3, done);
+	const uint64_t last = (1024 * kMiB - 2 * kMiB) / 4096 - 16;
+	Mapping middle = map_of(s, g, KAOS_FS_READ, 1024 * kMiB - 1, last, 16),
+	        third = map_of(s, g, KAOS_FS_READ, 1024 * kMiB, 0, 1);
+	NEED(middle.first == 2 * kMiB && third.first == 1024 * kMiB && third.bytes == 4096,
+	     third.bytes);
+	NEED(middle.at[16 * 4096 - 1] == 'e' && third.at[0] == 'n' && third.at[1] == 'd', 0);
+	NEED(middle.at[0] == 0 && middle.at[4096 * 3 + 5] == 0, 0); // the hole
+	unmap(middle);
+	unmap(third);
+	// A mapping for writing needs the right to write, and a directory has no pages.
+	const fs::Fid reader = s.open("/work/hello");
+	uint64_t first = 0, size = 0;
+	kaos_handle_t none = 0;
+	NEED(session.map(s.me, reader.number, kReadWrite, 0, first, size, none) != 0 && none == 0, 0);
+	const fs::Fid dir = s.open("/work/docs");
+	NEED(session.map(s.me, dir.number, KAOS_FS_READ, 0, first, size, none) != 0 && none == 0, 0);
+}
+
+// `cache.supplied-dirty` and the budget (§4.4, §4.6): much more than the cache may hold is
+// written in whole pages, read while it is dirty, and read again when it has been to the disk.
+void kfs_pressure()
+{
+	Space s;
+	wait_top(s, {"work"});
+	const fs::Fid f = s.open("/work/large", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(f, uint64_t(uint32_t(s.last)));
+	Session& session = *s.ns.session(s.me, f.volume);
+	const std::string data = kfs_pattern(6 * kMiB, 2);
+	write_all(session, f.number, data);
+	NEED(read_all(session, f.number, 8 * kMiB) == data, 0);
+	NEED(session.sync(s.me, f.number, false) == 0, 0);
+	NEED(read_all(session, f.number, 8 * kMiB) == data, 1);
+	// A mapping under the same pressure: every page comes when it is touched.
+	Mapping m = map_of(s, f, KAOS_FS_READ, 2 * kMiB);
+	NEED(m.bytes == 4 * kMiB, m.bytes);
+	for (size_t at = 0; at < m.bytes; at += size_t{4096} * 37) {
+		NEED(m.at[at] == uint8_t(data[2 * kMiB + at]), at);
+	}
+	unmap(m);
+}
+
+// `cache.fault-storm`: many threads fault on one page at the same time, and each gets it.
+struct Storm {
+	Mapping m;
+	std::atomic<uint32_t> right{0}, wrong{0};
+	uint8_t want = 0;
+};
+Storm* g_storm;
+void storm_thread(uint64_t)
+{
+	if (g_storm->m.at[4096 * 5 + 9] == g_storm->want) {
+		g_storm->right++;
+	} else {
+		g_storm->wrong++;
+	}
+	for (;;) { // a thread of spawn() is one for good
+		pause_ms(1000);
+	}
+}
+void kfs_storm()
+{
+	constexpr uint32_t kThreads = 48;
+	Space s;
+	wait_top(s, {"work"});
+	const fs::Fid f = s.open("/work/storm", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(f, uint64_t(uint32_t(s.last)));
+	Session& session = *s.ns.session(s.me, f.volume);
+	const std::string data = kfs_pattern(size_t{64} * 1024, 4);
+	write_all(session, f.number, data);
+	NEED(session.sync(s.me, f.number, false) == 0, 0);
+	// More than the cache holds goes through it: the file's pages are no longer there.
+	const fs::Fid other = s.open("/work/filler", kReadWrite, KAOS_FS_WALK_CREATE);
+	write_all(session, other.number, kfs_pattern(3 * kMiB, 5));
+	NEED(session.sync(s.me, other.number, false) == 0, 0);
+	static Storm storm;
+	storm.m = map_of(s, f, KAOS_FS_READ, 0);
+	storm.want = uint8_t(data[4096 * 5 + 9]);
+	g_storm = &storm;
+	for (uint32_t i = 0; i < kThreads; i++) {
+		NEED(service::spawn(storm_thread, i, 20, "kfs.storm"), i);
+	}
+	for (const uint64_t until = now() + 100 * kSecond; storm.right + storm.wrong < kThreads;
+	     pause_ms(20)) {
+		NEED(now() < until, storm.right);
+	}
+	NEED(storm.right == kThreads && storm.wrong == 0, storm.wrong);
+}
+
+// `fs.restart` and `fs.version` with the real server (LLD-06.2 §8): it ends as by a fault. What
+// a sync promised is there, the fids go on, and no content of after has a data_version of
+// before.
+void kfs_restart()
+{
+	Space s;
+	wait_top(s, {"work"});
+	const fs::Fid kept = s.open("/work/kept", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(kept, uint64_t(uint32_t(s.last)));
+	Session& session = *s.ns.session(s.me, kept.volume);
+	const std::string data = kfs_pattern(150'000, 6);
+	write_all(session, kept.number, data);
+	NEED(session.sync(s.me, kept.number, false) == 0, 0);
+	kaos_node_info before{}, after{};
+	NEED(session.stat(s.me, kept.number, before) == 0, 0);
+	const fs::Fid late = s.open("/work/late", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(late, uint64_t(uint32_t(s.last)));
+	size_t done = 0;
+	NEED(session.write(s.me, late.number, 0, bytes(std::string("never synced")), done) == 0, 0);
+	for (uint32_t round = 0; round < 2; round++) {
+		NEED(!s.open("/work/die!"), round);
+		// While the server is away, calls and rings say that it is busy.
+		until_done([&] {
+			std::vector<std::byte> piece(64);
+			return session.read(s.me, kept.number, 0, piece, done) == 0 &&
+			       session.stat(s.me, kept.number, after) == 0;
+		});
+		NEED(read_all(session, kept.number) == data, round);
+		NEED(after.size == data.size() && after.data_version == before.data_version, round);
+		// A change after the restart: its version is above every one of before the end.
+		const std::string mark = "!";
+		NEED(session.write(s.me, kept.number, data.size(), bytes(mark), done) == 0, round);
+		NEED(session.stat(s.me, kept.number, after) == 0, round);
+		NEED(after.data_version >> 32 > before.data_version >> 32, after.data_version);
+		NEED(session.sync(s.me, kept.number, false) == 0, round);
+		kaos_node_info size{};
+		size.size = data.size();
+		NEED(session.set_stat(s.me, kept.number, KAOS_FS_SET_SIZE, size) == 0, round);
+		NEED(session.sync(s.me, kept.number, false) == 0, round);
+		NEED(session.stat(s.me, kept.number, before) == 0, round);
+	}
+	NEED(text_of(s, "/work/hello") == "hello from the test", 0);
+}
+
+// For the test of the system's end: the volume is in use, with changes that no sync has seen.
+void kfs_mounted()
+{
+	Space s;
+	wait_top(s, {"work"});
+	const fs::Fid f = s.open("/work/at-the-end", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(f, uint64_t(uint32_t(s.last)));
+	write_all(*s.ns.session(s.me, f.volume), f.number, kfs_pattern(70'000, 7));
+}
+
+// `crash.power` (LLD-12.5 §4.6): files are written and synced one after the other, and the
+// console is told of each that is safe. It has no end: the harness turns the machine off in
+// the middle, and tests/qemu/disks/check-kfs-disk looks for the files that were called safe.
+// Each record of 32 bytes names its file and its place, so no block is like another.
+void kfs_power()
+{
+	Space s;
+	wait_top(s, {"work"});
+	for (uint32_t n = 1;; n++) {
+		std::string data(size_t{40'000} + size_t{n} * 4096, 'x');
+		for (size_t at = 0; at + 32 <= data.size(); at += 32) {
+			char record[40];
+			const int size = std::snprintf(record, sizeof record, "power %07u at %09zu\n", n, at);
+			data.replace(at, size_t(size), record, size_t(size));
+		}
+		const std::string name = "/work/power-" + std::to_string(n);
+		const fs::Fid f = s.open(name, kReadWrite, KAOS_FS_WALK_CREATE);
+		NEED(f, uint64_t(uint32_t(s.last)));
+		Session& session = *s.ns.session(s.me, f.volume);
+		write_all(session, f.number, data);
+		NEED(session.sync(s.me, f.number, false) == 0, n);
+		s.close(f);
+		Line() << "safe " << uint64_t{n} << " of " << uint64_t{data.size()};
+		// And one that nobody promised, for the cut to find half written.
+		const fs::Fid g = s.open("/work/unsafe", kReadWrite, KAOS_FS_WALK_CREATE);
+		NEED(g, uint64_t(uint32_t(s.last)));
+		write_all(session, g.number, kfs_pattern(size_t{300'000}, n));
+		s.close(g);
+	}
+}
+
+// `vfs.boot`: `/system` and `/home` are directories of the volume with the system.
+void kfs_root()
+{
+	Space s;
+	wait_top(s, {"work", "home"});
+	NEED(text_of(s, "/system/marker") == "the system of the volume", 0);
+	NEED(text_of(s, "/home/note") == "a note", 0);
+	NEED(volume_of(s, "/system/marker") == volume_of(s, "/work/hello"), 0);
+	NEED(!s.open("/system/servers/vfs"), 0); // the boot image's is not seen
+	// Above it is `/`, and not the volume's own root.
+	NEED(text_of(s, "/system/../work/hello") == "hello from the test", 0);
+	NEED(!s.open("/system/../hello"), 0);
+	// One file by both of its paths.
+	const fs::Fid f = s.open("/system/added", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(f, uint64_t(uint32_t(s.last)));
+	write_all(*s.ns.session(s.me, f.volume), f.number, "by /system");
+	s.close(f);
+	NEED(text_of(s, "/work/system/added") == "by /system", 0);
+}
+// No volume is the one with the system: `/system` is the boot image's, and there is no `/home`.
+void kfs_noroot()
+{
+	Space s;
+	wait_top(s, {"work"});
+	NEED(!s.open("/system/marker"), 0);
+	NEED(top(s).contains("system") && !top(s).contains("home"), 0);
+	const fs::Fid system = s.open("/system");
+	NEED(system, 0);
+	bool servers = false; // the image's
+	for (const auto& [name, type] : s.list(system)) {
+		servers = servers || name == "servers";
+		NEED(name != "marker", 0);
+	}
+	NEED(servers, 0);
+	NEED(text_of(s, "/work/system/marker") == "the system of the volume", 0);
+}
+
 const Scenario kFileScenarios[] = {
-    {"files-serve", serve},       {"files-rings", rings},   {"files-rubbish", rubbish},
-    {"files-restart", restart},   {"vfs-files", vfs_files}, {"vfs-dev", vfs_dev},
-    {"vfs-disk", vfs_any_disk},   {"vfs-mount", vfs_mount}, {"vfs-ends", vfs_ends},
-    {"vfs-mounted", vfs_mounted}, {"vfs-hang", vfs_hang},   {nullptr, nullptr},
+    {"files-serve", serve},         {"files-rings", rings},   {"files-rubbish", rubbish},
+    {"files-restart", restart},     {"vfs-files", vfs_files}, {"vfs-dev", vfs_dev},
+    {"vfs-disk", vfs_any_disk},     {"vfs-mount", vfs_mount}, {"vfs-ends", vfs_ends},
+    {"vfs-mounted", vfs_mounted},   {"vfs-hang", vfs_hang},   {"kfs-files", kfs_files},
+    {"kfs-pressure", kfs_pressure}, {"kfs-storm", kfs_storm}, {"kfs-restart", kfs_restart},
+    {"kfs-mounted", kfs_mounted},   {"kfs-root", kfs_root},   {"kfs-noroot", kfs_noroot},
+    {"kfs-power", kfs_power},       {nullptr, nullptr},
 };
 
 } // namespace scenario

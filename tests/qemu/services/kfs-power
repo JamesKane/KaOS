@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The vfs with a KFS volume, and a client that writes until the machine is cut off.
+service syslog_daemon
+	image      system/servers/syslog_daemon
+	signature  application/x-vnd.kaos-syslog_daemon
+	policy     restart
+	authority  log fixed_high
+	grant      log-ring
+	endpoint   keep
+	faults     init
+service loader
+	image      system/servers/loader
+	signature  application/x-vnd.kaos-loader
+	policy     critical
+	needs      syslog_daemon
+	authority  mint_exec fixed_high
+	grant      bootfs
+	faults     init
+service device_manager
+	image      system/servers/device_manager
+	signature  application/x-vnd.kaos-device_manager
+	policy     critical
+	needs      syslog_daemon loader
+	authority  hardware fixed_high realtime
+	grant      bootfs devicetree platform-report log-ring
+	faults     init
+	stop       20
+service vfs
+	image      system/servers/vfs
+	signature  application/x-vnd.kaos-vfs
+	policy     critical
+	needs      syslog_daemon loader device_manager
+	grant      bootfs
+	faults     init
+	stop       10
+service files
+	image      system/test/files
+	signature  application/x-vnd.kaos-test-files
+	policy     once
+	endpoint   none
+	ready      3600
+	needs      vfs device_manager loader
+	grant      bootfs
+	faults     init
+	authority  log
+	arg        run=kfs-power

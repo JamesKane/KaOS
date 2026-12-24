@@ -32,7 +32,7 @@ struct Kind {
 	const char* name;
 	const char* image;
 };
-constexpr Kind kServers[] = {{"kfs", "system/servers/kfs"}};
+Kind kServers[] = {{"kfs", "system/servers/kfs"}};
 constexpr uint32_t kKinds = sizeof kServers / sizeof kServers[0];
 
 constexpr int64_t kKilled = -9;
@@ -141,6 +141,15 @@ Remote* Vfs::remote(uint64_t volume)
 
 bool Vfs::open_launcher()
 {
+	// `kfs=<path>`: the image of KFS's server, if it is not at its usual place. A test has
+	// another one there (LLD-12.2 §4.2: a variant of a program has a path of its own).
+	const auto& startup = self().startup;
+	for (uint32_t i = 1; i < startup.header().argc; i++) {
+		const char* const a = startup.argument(i);
+		if (std::strncmp(a, "kfs=", 4) == 0) {
+			kServers[0].image = a + 4; // the startup block outlives everything
+		}
+	}
 	loader_ = self().startup.slot(KAOS_SLOT_LOADER);
 	posted_ = kcall(KAOS_SYS_SIGNAL_CREATE).r1;
 	stop_ = kcall(KAOS_SYS_SIGNAL_CREATE).r1;
@@ -499,6 +508,7 @@ void Vfs::serving(Remote& r, const Label& label)
 	r.mount = mounts_.back().id;
 	r.name = name;
 	say(5, "volume " + std::to_string(r.id) + " is mounted at /" + name);
+	root_candidate(r);
 }
 
 // The server's domain has ended.
@@ -641,6 +651,7 @@ void Vfs::timers(uint64_t t)
 			break;
 		}
 	}
+	root_timers(t);
 	if (stopping_ && stop_by_ != 0) {
 		bool all = true;
 		for (const auto& each : remotes_) {
@@ -663,6 +674,8 @@ uint64_t Vfs::next_timer() const
 	const auto sooner = [&](uint64_t when) {
 		next = when != 0 && (next == 0 || when < next) ? when : next;
 	};
+	sooner(root_by_);
+	sooner(root_say_at_);
 	for (const auto& each : remotes_) {
 		const Remote& r = *each;
 		sooner(r.state == Remote::State::Waiting ? std::max<uint64_t>(r.start_at, 1) : 0);
@@ -790,11 +803,13 @@ void Vfs::cross_other(Ask& ask, const Mount& m)
 	}
 	const uint64_t token = ask.take_token();
 	const uint32_t volume = m.volume, rights = m.rights;
+	const Ino directory = m.directory; // 0: the root; else the floor is this directory
 	const kaos_handle_t master = copy_of(r->master);
-	post([this, token, volume, rights, master](const Caller& me) {
+	post([this, token, volume, rights, directory, master](const Caller& me) {
 		kaos_handle_t to = master;
 		me.words[0] = rights;
-		me.words[1] = me.words[2] = 0;
+		me.words[1] = 0;
+		me.words[2] = directory;
 		const kaos_sysret s = kaos_syscall_short(KAOS_SYS_IPC_CALL, to, KAOS_FS_ROOT,
 		                                         kaos_meta(3, 0), now() + kCallTime, 0);
 		service::close(to);
@@ -802,12 +817,12 @@ void Vfs::cross_other(Ask& ask, const Mount& m)
 		    s.status == KAOS_OK && s.r1 == KAOS_FS_DONE && kaos_meta_recv_caps(s.r2) == 1
 		        ? me.words[kaos_meta_words(s.r2) - 1]
 		        : 0;
-		result([this, token, volume, there] {
+		result([this, token, volume, directory, there] {
 			if (there == 0) {
 				return reply(token, KAOS_FS_NOT_READY);
 			}
 			me_.words[0] = volume;
-			me_.words[1] = 0; // the root; its number is the server's own matter
+			me_.words[1] = directory; // 0: the root; its number is the server's own matter
 			reply(token, KAOS_FS_DONE, 2, there);
 		});
 	});

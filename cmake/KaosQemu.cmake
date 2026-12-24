@@ -86,6 +86,8 @@ function(kaos_add_qemu_test qtest)
       set(timeout ${value})
     elseif(kind STREQUAL "uboot") # from a card (LLD-12.3 §8.1); U-Boot itself is tools/get-uboot's
       set(card_args --mkimage ${KAOS_BUILD_ROOT}/host/mkimage)
+    elseif(kind STREQUAL "disk-image") # a target of that name makes it in BOOTFS_DIR
+      set(bootfs_args --bootfs-dir ${Q_BOOTFS_DIR})
     elseif(kind STREQUAL "bootfs")
       kaos_bootfs_image(${KAOS_QEMU_SRC_ROOT}/${value} ${Q_BOOTFS_DIR})
       set(bootfs_args --bootfs-dir ${Q_BOOTFS_DIR})

@@ -523,7 +523,11 @@ Step Core::call_master(const Request& r, Answer& a)
 		if ((r.word(0) & KAOS_FS_STOP_EVEN_IF) == 0 && fids_of_others(r.word(1)) != 0) {
 			return refuse(KAOS_FS_BUSY);
 		}
-		return volume_.sync(0, false);
+		{
+			const Step s = volume_.sync(0, false);
+			stopped_ = s.done();
+			return s;
+		}
 	case KAOS_FS_RESIZED:
 		return {};
 	default:
@@ -601,7 +605,6 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 		append(a.bytes, info);
 		return {};
 	}
-	case KAOS_FS_MAP:
 	case KAOS_FS_PREALLOCATE:
 	case KAOS_FS_INDEX_CREATE:
 	case KAOS_FS_INDEX_REMOVE:
@@ -641,6 +644,30 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 		a.words[0] = rights;
 		a.count = 1;
 		return {};
+	}
+	case KAOS_FS_MAP: {
+		// LLD-06.8 §4.7: the memory with the offset, for reading, and for writing if asked for.
+		const uint32_t rights = high(r.word(0));
+		constexpr uint32_t kBoth = uint32_t{KAOS_FS_READ} | KAOS_FS_WRITE;
+		if ((rights & KAOS_FS_READ) == 0 || (rights & ~kBoth) != 0) {
+			return refuse(KAOS_FS_BAD_REQUEST);
+		}
+		const bool write = (rights & KAOS_FS_WRITE) != 0;
+		if (!need(rights) || (write && (f->rights & KAOS_FS_APPEND_ONLY) != 0)) {
+			return refuse(KAOS_FS_NOT_ALLOWED);
+		}
+		uint64_t first = 0, bytes = 0, memory = 0;
+		const Step s = volume_.map(f->ino, r.word(1), write, first, bytes, memory);
+		if (s.kind == Step::Failed && s.status == kNotSupported) {
+			return refuse(KAOS_FS_UNSUPPORTED);
+		}
+		if (s.done()) {
+			a.words[0] = first;
+			a.words[1] = bytes;
+			a.count = 2;
+			a.give = memory;
+		}
+		return s;
 	}
 	case KAOS_FS_STAT: {
 		kaos_node_info info{};

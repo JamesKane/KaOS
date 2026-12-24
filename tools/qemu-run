@@ -27,6 +27,7 @@ import ctypes
 import os
 import queue
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -140,6 +141,17 @@ def qemu_command(args, cfg, image, firmware, bootfs, cmdline, extra, interactive
 def make_disk(path, kib):
     """A disk whose sector n holds the bytes n, n + 1, ... mod 256, and QEMU's arguments for it."""
     path.write_bytes(b"".join(bytes((n + i) % 256 for i in range(512)) for n in range(kib * 2)))
+    return ["-drive", f"if=none,id=t0,format=raw,file={path}", "-device", "virtio-blk-device,drive=t0"]
+
+
+def copy_disk(args, q, path):
+    """A copy of the image that the images sub-build made (`disk-image`), and QEMU's arguments for it."""
+    if not args.bootfs_dir:
+        raise RunnerError(f"{q.path}: disk-image needs --bootfs-dir")
+    image = Path(args.bootfs_dir) / q.disk_image
+    if not image.exists():
+        raise RunnerError(f"no disk image {image}")
+    shutil.copyfile(image, path)
     return ["-drive", f"if=none,id=t0,format=raw,file={path}", "-device", "virtio-blk-device,drive=t0"]
 
 
@@ -306,6 +318,8 @@ def describe(path):
     for m in dict.fromkeys([q.bootfs, *(c.bootfs for c in q.controls.values())]):
         if m:
             print(f"bootfs {m}")
+    if q.disk_image:
+        print(f"disk-image {q.disk_image}")
     if q.uboot is not None:
         print("uboot yes")
     print(f"timeout {int(q.timeout)}")
@@ -382,6 +396,8 @@ def main():
             cmd = start_from_card(cmd, args, cfg, q, image, bootfs, cmdline, workdir)
         if q.disk:
             cmd += make_disk(workdir / "blk.img", q.disk)
+        if q.disk_image:
+            cmd += copy_disk(args, q, workdir / "blk.img")
         (workdir / "qemu.cmd").write_text(shlex.join(cmd) + "\n")
         if args.gdb is not None:
             print(f"attach: lldb kernel.elf -o 'gdb-remote {args.gdb}' "

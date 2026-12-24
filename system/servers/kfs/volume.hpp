@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// A KFS volume as the file protocol's library sees it (LLD-06.2 §5.2) over the engine
+// (LLD-06.4) and the page cache (LLD-06.8). An operation that misses waits here for the disk and
+// goes on, so each is done when it returns: one request at a time has the volume. It has no
+// system calls of its own: the disk, the kernel's side of the cache and the waiting are given
+// to it, and a test gives it others.
+#pragma once
+
+#include <functional>
+#include <kaos/fsserver/pages.hpp>
+#include <kaos/fsserver/volume.hpp>
+#include <kaos/kfs/cache_pages.hpp>
+#include <kaos/kfs/engine.hpp>
+#include <map>
+#include <string>
+#include <unordered_map>
+
+namespace kaos::kfs {
+
+inline constexpr i64 kCommitEvery = 5'000'000'000; // LLD-06.4 §2
+inline constexpr u64 kDirtyMax = 16384;            // pages: 64 MiB
+
+class Served final : public fsserver::Volume, public Events
+{
+  public:
+	struct Host {
+		BlockDevice* device = nullptr;
+		fsserver::PageKernel* kernel = nullptr;
+		Clock* clock = nullptr;
+		// Until a completion of the disk may be there. False: the disk is gone.
+		std::function<bool()> wait;
+		std::function<void(const std::string&)> log;
+	};
+	Served(const Host& host, const fsserver::CacheOptions& cache);
+
+	// The superblock that is valid, without mounting. False: this is no KFS volume.
+	bool probe(Superblock& out);
+	bool mount(bool read_only);
+	// STOP: everything committed and the volume marked clean. After it nothing works.
+	bool unmount();
+	// Between requests: a commit when one is due or `now` is asked for, and what waits in the
+	// background, a step at a time. True: there is more to do at once.
+	bool tend(bool now = false);
+	// The time of the next commit, on the host's clock.
+	i64 next_commit() const { return last_commit_ + kCommitEvery; }
+	// A page fault of a mapping (§4.7). False: a bus error.
+	bool fault(u64 value, u64 page);
+	// §4.6.
+	void pressure(bool critical);
+	bool failed() const { return dead_ || cache_.broken(); }
+	Engine& engine() { return engine_; }
+	fsserver::PageCache& cache() { return cache_; }
+
+	fsserver::Ino root() const override { return kRootIno; }
+	uint32_t capabilities() const override;
+	fsserver::Step info(kaos_fs_info& out) override;
+	fsserver::Step stat(fsserver::Ino node, kaos_node_info& out) override;
+	fsserver::Step lookup(fsserver::Ino directory, std::string_view name,
+	                      fsserver::Ino& out) override;
+	fsserver::Step parent(fsserver::Ino directory, fsserver::Ino& out) override;
+	fsserver::Step name_of(fsserver::Ino node, fsserver::Ino& directory,
+	                       std::string& name) override;
+	fsserver::Step read_dir(fsserver::Ino directory, uint64_t cookie,
+	                        fsserver::DirEntry& out) override;
+	fsserver::Step read_link(fsserver::Ino node, std::string& text) override;
+	fsserver::Step read(fsserver::Ino node, uint64_t offset, std::span<uint8_t> to,
+	                    uint32_t& count) override;
+	fsserver::Step create(fsserver::Ino directory, std::string_view name, uint32_t mode,
+	                      std::string_view text, fsserver::Ino& out) override;
+	fsserver::Step link(fsserver::Ino directory, std::string_view name,
+	                    fsserver::Ino node) override;
+	fsserver::Step remove(fsserver::Ino directory, std::string_view name) override;
+	fsserver::Step rename(fsserver::Ino from, std::string_view name, fsserver::Ino to,
+	                      std::string_view new_name) override;
+	fsserver::Step write(fsserver::Ino node, uint64_t offset, std::span<const uint8_t> from,
+	                     uint32_t& count) override;
+	fsserver::Step set_stat(fsserver::Ino node, const fsserver::Change& change) override;
+	fsserver::Step sync(fsserver::Ino node, bool data_only) override;
+	fsserver::Step attr_info(fsserver::Ino node, std::string_view name, uint32_t& type,
+	                         uint64_t& size) override;
+	fsserver::Step attr_read(fsserver::Ino node, std::string_view name, uint64_t offset,
+	                         std::span<uint8_t> to, uint32_t& type, uint64_t& size,
+	                         uint32_t& count) override;
+	fsserver::Step attr_write(fsserver::Ino node, std::string_view name, uint32_t type,
+	                          uint64_t offset, std::span<const uint8_t> from, bool truncate,
+	                          uint32_t& count) override;
+	fsserver::Step attr_remove(fsserver::Ino node, std::string_view name) override;
+	fsserver::Step attr_rename(fsserver::Ino node, std::string_view from,
+	                           std::string_view to) override;
+	fsserver::Step attr_list(fsserver::Ino node, uint64_t cookie,
+	                         fsserver::AttrEntry& out) override;
+	fsserver::Step map(fsserver::Ino node, uint64_t offset, bool write, uint64_t& first,
+	                   uint64_t& bytes, uint64_t& memory) override;
+	void hold(fsserver::Ino node) override { engine_.hold(node); }
+	void release(fsserver::Ino node) override { engine_.release(node); }
+	uint64_t open_txn() const override { return engine_.open_txn(); }
+	uint64_t durable_txn() const override { return engine_.durable_txn(); }
+
+	void log(const std::string& text) override;
+
+  private:
+	template <class F> fsserver::Step drive(F&& step);
+	bool commit();
+
+	Host host_;
+	fsserver::PageCache cache_;
+	CachePages pages_;
+	Engine engine_;
+	bool dead_ = false, more_ = false;
+	i64 last_commit_ = 0;
+	std::map<u64, u64> reserved_; // ino: blocks kept for a mapping's stores
+	std::unordered_map<u64, fsserver::ReadAhead> readers_;
+};
+
+} // namespace kaos::kfs

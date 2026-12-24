@@ -1,0 +1,548 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// LLD-06.2 §5.2 over LLD-06.4's engine and LLD-06.8's cache.
+#include "volume.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <kaos/kfs/node.hpp>
+
+namespace kaos::kfs {
+namespace {
+
+using FsStep = fsserver::Step;
+
+constexpr u64 kPage = fsserver::kPageBytes;
+
+int32_t status_of(Error e)
+{
+	switch (e) {
+	case Error::None:
+		return fsserver::kOk;
+	case Error::NoEntry:
+		return fsserver::kEntryNotFound;
+	case Error::Exists:
+		return fsserver::kFileExists;
+	case Error::NotDir:
+		return fsserver::kNotADirectory;
+	case Error::IsDir:
+		return fsserver::kIsADirectory;
+	case Error::NotEmpty:
+		return fsserver::kDirectoryNotEmpty;
+	case Error::Full:
+		return fsserver::kDeviceFull;
+	case Error::ReadOnly:
+		return fsserver::kReadOnlyDevice;
+	case Error::BadValue:
+		return fsserver::kBadValue;
+	case Error::NameTooLong:
+		return fsserver::kNameTooLong;
+	case Error::Unsupported:
+		return fsserver::kNotSupported;
+	case Error::Busy:
+		return fsserver::kBusy;
+	case Error::Io:
+	case Error::NotMounted:
+		break;
+	}
+	return fsserver::kIoError;
+}
+
+Bytes bytes_of(std::string_view s)
+{
+	return {reinterpret_cast<const u8*>(s.data()), s.size()};
+}
+
+} // namespace
+
+Served::Served(const Host& host, const fsserver::CacheOptions& cache)
+    : host_(host), cache_(*host.kernel, cache), pages_(cache_),
+      engine_(*host.device, pages_, *host.clock, *this)
+{
+	pages_.use(engine_);
+	last_commit_ = host_.clock->now();
+}
+
+void Served::log(const std::string& text)
+{
+	if (host_.log) {
+		host_.log(text);
+	}
+}
+
+// The engine's step until it no longer misses.
+template <class F> FsStep Served::drive(F&& step)
+{
+	for (;;) {
+		const kfs::Step s = step(); // K
+		if (!s.miss()) {
+			return s.done() ? FsStep{} : FsStep::fail(status_of(s.error));
+		}
+		if (dead_ || !engine_.waiting() || !host_.wait()) {
+			dead_ = true; // it would never end
+			return FsStep::fail(fsserver::kIoError);
+		}
+		engine_.pump();
+	}
+}
+
+bool Served::probe(Superblock& out)
+{
+	// The four slots, as a mount reads them; the newest that is whole says what the volume is.
+	const BlockInfo disk = host_.device->info();
+	const u64 bytes = disk.units * disk.unit;
+	bool found = false;
+	for (unsigned slot = 0; slot < 4 && bytes >= 4 * kMiB; slot++) {
+		alignas(8) u8 block[kSuperSize];
+		const BlockRequest r{.id = 0x70000000 + slot,
+		                     .op = BlockRequest::Read,
+		                     .fua = false,
+		                     .first = slot_place(bytes, slot) / disk.unit,
+		                     .units = u32(kSuperSize / disk.unit),
+		                     .data = block};
+		if (!host_.device->submit(r)) {
+			return false;
+		}
+		BlockCompletion c{};
+		while (!host_.device->next(c)) {
+			if (!host_.wait()) {
+				return false;
+			}
+		}
+		Superblock sb{};
+		if (c.ok &&
+		    check_superblock(std::span<const u8, kSuperSize>(block), bytes, slot, sb) ==
+		        Damage::None &&
+		    (!found || sb.txn > out.txn)) {
+			out = sb;
+			found = true;
+		}
+	}
+	return found;
+}
+
+bool Served::mount(bool read_only)
+{
+	const FsStep s = drive([&] { return engine_.mount({.read_only = read_only}); });
+	last_commit_ = host_.clock->now();
+	return s.done();
+}
+
+bool Served::unmount()
+{
+	if (!engine_.mounted()) {
+		return true;
+	}
+	if (!commit()) {
+		return false;
+	}
+	return drive([&] { return engine_.unmount(); }).done();
+}
+
+// What mappings have stored gets a time and a new data_version; mappings that are gone give
+// their room back; then the engine's commit, to its end.
+bool Served::commit()
+{
+	std::vector<u64> stored, ended;
+	cache_.collect(stored, ended);
+	for (const u64 ino : ended) {
+		if (const auto it = reserved_.find(ino); it != reserved_.end()) {
+			engine_.release_mapped(it->second);
+			reserved_.erase(it);
+		}
+		if (std::find(stored.begin(), stored.end(), ino) == stored.end()) {
+			stored.push_back(ino);
+		}
+	}
+	for (const u64 ino : stored) {
+		if (!engine_.read_only()) {
+			(void)drive([&] { return engine_.stored(ino); });
+		}
+	}
+	last_commit_ = host_.clock->now();
+	if (engine_.read_only()) {
+		return true;
+	}
+	engine_.request_commit();
+	const FsStep s = drive([&] { return engine_.commit_step(); });
+	if (!s.done()) {
+		log("kfs: a commit failed, status " + std::to_string(s.status));
+	}
+	return s.done();
+}
+
+bool Served::tend(bool now)
+{
+	if (!engine_.mounted() || dead_) {
+		return false;
+	}
+	if (now || cache_.dirty() > kDirtyMax || host_.clock->now() >= next_commit()) {
+		(void)commit();
+	}
+	bool more = false;
+	if (!engine_.read_only()) {
+		(void)drive([&] { return engine_.background_step(more); });
+	}
+	cache_.balance();
+	engine_.trim(4096);
+	if (readers_.size() > 1024) {
+		readers_.clear();
+	}
+	return more;
+}
+
+void Served::pressure(bool critical)
+{
+	// §4.6: dirty and held pages cannot go, so a commit; then an eighth, or all that is clean.
+	(void)commit();
+	(void)cache_.trim(critical ? cache_.pages() : cache_.pages() / 8 + 1, critical);
+	if (critical) {
+		engine_.trim(0);
+	}
+}
+
+bool Served::fault(u64 value, u64 page)
+{
+	u64 ino = 0, first = 0;
+	if (!cache_.find(value, ino, first)) {
+		return false;
+	}
+	page += first;
+	Inode n{};
+	if (!drive([&] { return engine_.stat(ino, n); }).done() ||
+	    page >= (n.size + kPage - 1) / kPage) {
+		return false;
+	}
+	if (cache_.has(ino, page)) {
+		return true; // two threads faulted
+	}
+	cache_.balance(); // before the page comes, not after: it is clean, and would go again
+	// The 16 around it; if one of them cannot be read, only a fault on that one fails.
+	if (!drive([&] { return engine_.page_in(ino, page & ~u64{15}, 16); }).done() &&
+	    !drive([&] { return engine_.page_in(ino, page, 1); }).done()) {
+		return false;
+	}
+	return cache_.has(ino, page);
+}
+
+uint32_t Served::capabilities() const
+{
+	return uint32_t{KAOS_FS_IS_PERSISTENT} | KAOS_FS_HAS_ATTR | KAOS_FS_HAS_MIME |
+	       (engine_.read_only() ? uint32_t{KAOS_FS_IS_READONLY} : 0);
+}
+
+FsStep Served::info(kaos_fs_info& out)
+{
+	if (!engine_.mounted()) {
+		return FsStep::fail(fsserver::kIoError);
+	}
+	const VolumeInfo i = engine_.info();
+	const Superblock& sb = engine_.superblock();
+	out = {};
+	out.root = kRootIno;
+	out.block_size = kPage;
+	out.blocks = i.blocks;
+	out.free_blocks = i.free_blocks;
+	out.nodes = i.nodes;
+	std::memcpy(out.uuid, sb.uuid, sizeof out.uuid);
+	std::snprintf(out.fs_name, sizeof out.fs_name, "kfs");
+	std::snprintf(out.volume_name, sizeof out.volume_name, "%s", i.name.c_str());
+	return {};
+}
+
+FsStep Served::stat(fsserver::Ino node, kaos_node_info& out)
+{
+	Inode n{};
+	const FsStep s = drive([&] { return engine_.stat(node, n); });
+	if (!s.done()) {
+		return s;
+	}
+	out = {};
+	out.ino = node;
+	out.size = n.size;
+	out.allocated = n.allocated * kPage;
+	out.data_version = n.data_version;
+	out.created = n.created;
+	out.modified = n.modified;
+	out.changed = n.changed;
+	out.accessed = n.accessed;
+	out.mode = n.mode;
+	out.uid = n.uid;
+	out.gid = n.gid;
+	out.links = n.links;
+	out.flags = ((n.flags & kInodeAttrs) != 0 ? uint32_t{KAOS_NODE_HAS_ATTRIBUTES} : 0) |
+	            (cache_.unstable(node) ? uint32_t{KAOS_NODE_UNSTABLE} : 0);
+	out.io_size = uint32_t(kPage);
+	out.txn = n.txn;
+	return {};
+}
+
+FsStep Served::lookup(fsserver::Ino directory, std::string_view name, fsserver::Ino& out)
+{
+	DirEntry e;
+	const FsStep s = drive([&] { return engine_.lookup(directory, name, e); });
+	out = e.ino;
+	return s;
+}
+
+FsStep Served::parent(fsserver::Ino directory, fsserver::Ino& out)
+{
+	if (directory == kRootIno) {
+		out = kRootIno;
+		return {};
+	}
+	std::string name;
+	return drive([&] { return engine_.name_of(directory, out, name); });
+}
+
+FsStep Served::name_of(fsserver::Ino node, fsserver::Ino& directory, std::string& name)
+{
+	return drive([&] { return engine_.name_of(node, directory, name); });
+}
+
+FsStep Served::read_dir(fsserver::Ino directory, uint64_t cookie, fsserver::DirEntry& out)
+{
+	// The cookie is the sequence number of the entry before: it stays right whatever is
+	// entered or removed meanwhile (LLD-06.3 §3.6).
+	DirEntry e;
+	bool end = false;
+	const FsStep s = drive([&] { return engine_.read_dir(directory, cookie, e, end); });
+	out = {};
+	if (s.done() && !end) {
+		out.ino = e.ino;
+		out.type = e.type;
+		out.name = e.name;
+		out.next = e.sequence;
+	}
+	return s;
+}
+
+FsStep Served::read_link(fsserver::Ino node, std::string& text)
+{
+	Inode n{};
+	if (const FsStep s = drive([&] { return engine_.stat(node, n); }); !s.done()) {
+		return s;
+	}
+	if ((n.mode & kModeType) != kModeLink) {
+		return FsStep::fail(fsserver::kBadValue);
+	}
+	text.assign(n.size, '\0');
+	std::size_t got = 0;
+	const FsStep s = drive([&] {
+		return engine_.read(node, 0, {reinterpret_cast<u8*>(text.data()), text.size()}, got);
+	});
+	text.resize(got);
+	return s;
+}
+
+FsStep Served::read(fsserver::Ino node, uint64_t offset, std::span<uint8_t> to, uint32_t& count)
+{
+	cache_.balance();
+	std::size_t got = 0;
+	const FsStep s = drive([&] { return engine_.read(node, offset, to, got); });
+	count = uint32_t(got);
+	if (s.done() && got != 0) {
+		// §4.3: ahead of a reader that goes on where it stopped. The requests go out and
+		// nobody waits for them.
+		u64 first = 0, pages = 0;
+		readers_[node].read(offset, got, first, pages);
+		if (pages != 0) {
+			(void)engine_.page_in(node, first, pages);
+		}
+	}
+	return s;
+}
+
+FsStep Served::create(fsserver::Ino directory, std::string_view name, uint32_t mode,
+                      std::string_view text, fsserver::Ino& out)
+{
+	return drive([&] { return engine_.create(directory, name, mode, text, out); });
+}
+
+FsStep Served::link(fsserver::Ino directory, std::string_view name, fsserver::Ino node)
+{
+	return drive([&] { return engine_.link(directory, name, node); });
+}
+
+FsStep Served::remove(fsserver::Ino directory, std::string_view name)
+{
+	const FsStep s = drive([&] { return engine_.remove(directory, name); });
+	more_ = more_ || s.done();
+	return s;
+}
+
+FsStep Served::rename(fsserver::Ino from, std::string_view name, fsserver::Ino to,
+                      std::string_view new_name)
+{
+	return drive([&] { return engine_.rename(from, name, to, new_name); });
+}
+
+FsStep Served::write(fsserver::Ino node, uint64_t offset, std::span<const uint8_t> from,
+                     uint32_t& count)
+{
+	cache_.balance();
+	const FsStep s = drive([&] { return engine_.write(node, offset, from); });
+	count = s.done() ? uint32_t(from.size()) : 0;
+	return s;
+}
+
+FsStep Served::set_stat(fsserver::Ino node, const fsserver::Change& c)
+{
+	if ((c.mask & KAOS_FS_SET_SIZE) != 0) {
+		if (const FsStep s = drive([&] { return engine_.set_size(node, c.size); }); !s.done()) {
+			return s;
+		}
+	}
+	StatChange change{};
+	const auto take = [&](uint32_t bit, u32 what) {
+		change.what |= (c.mask & bit) != 0 ? what : 0;
+	};
+	take(KAOS_FS_SET_MODE, StatChange::Mode);
+	take(KAOS_FS_SET_UID, StatChange::Uid);
+	take(KAOS_FS_SET_GID, StatChange::Gid);
+	take(KAOS_FS_SET_MODIFIED, StatChange::Modified);
+	take(KAOS_FS_SET_CREATED, StatChange::Created);
+	take(KAOS_FS_SET_ACCESSED, StatChange::Accessed);
+	if (change.what == 0) {
+		return {};
+	}
+	change.mode = c.mode;
+	change.uid = c.uid;
+	change.gid = c.gid;
+	change.modified = c.modified;
+	change.created = c.created;
+	change.accessed = c.accessed;
+	return drive([&] { return engine_.set_stat(node, change); });
+}
+
+FsStep Served::sync(fsserver::Ino /*node*/, bool /*data_only*/)
+{
+	// LLD-06.4 §4.6: one node's sync is the whole transaction's commit.
+	return commit() ? FsStep{} : FsStep::fail(fsserver::kIoError);
+}
+
+FsStep Served::attr_info(fsserver::Ino node, std::string_view name, uint32_t& type, uint64_t& size)
+{
+	std::string value;
+	const FsStep s = drive([&] { return engine_.get_attr(node, name, type, value); });
+	size = value.size();
+	return s;
+}
+
+FsStep Served::attr_read(fsserver::Ino node, std::string_view name, uint64_t offset,
+                         std::span<uint8_t> to, uint32_t& type, uint64_t& size, uint32_t& count)
+{
+	std::string value;
+	const FsStep s = drive([&] { return engine_.get_attr(node, name, type, value); });
+	if (!s.done()) {
+		return s;
+	}
+	size = value.size();
+	count = offset >= value.size() ? 0 : uint32_t(std::min<u64>(to.size(), value.size() - offset));
+	std::memcpy(to.data(), value.data() + offset, count);
+	return {};
+}
+
+FsStep Served::attr_write(fsserver::Ino node, std::string_view name, uint32_t type, uint64_t offset,
+                          std::span<const uint8_t> from, bool truncate, uint32_t& count)
+{
+	// The engine has whole values (LLD-06.4 §5.1): what is there is read, changed and put back.
+	std::string value;
+	if (!truncate) {
+		uint32_t old = 0;
+		const FsStep s = drive([&] { return engine_.get_attr(node, name, old, value); });
+		if (!s.done() && s.status != fsserver::kEntryNotFound) {
+			return s;
+		}
+	}
+	if (offset > (u64{1} << 26) || from.size() > (u64{1} << 26)) {
+		return FsStep::fail(fsserver::kDeviceFull);
+	}
+	if (value.size() < offset + from.size()) {
+		value.resize(offset + from.size(), '\0');
+	}
+	std::memcpy(value.data() + offset, from.data(), from.size());
+	const FsStep s = drive([&] { return engine_.set_attr(node, name, type, bytes_of(value)); });
+	count = s.done() ? uint32_t(from.size()) : 0;
+	return s;
+}
+
+FsStep Served::attr_remove(fsserver::Ino node, std::string_view name)
+{
+	return drive([&] { return engine_.remove_attr(node, name); });
+}
+
+FsStep Served::attr_rename(fsserver::Ino node, std::string_view from, std::string_view to)
+{
+	uint32_t type = 0;
+	std::string value;
+	if (const FsStep s = drive([&] { return engine_.get_attr(node, from, type, value); });
+	    !s.done()) {
+		return s;
+	}
+	if (const FsStep s = drive([&] { return engine_.set_attr(node, to, type, bytes_of(value)); });
+	    !s.done()) {
+		return s;
+	}
+	return drive([&] { return engine_.remove_attr(node, from); });
+}
+
+FsStep Served::attr_list(fsserver::Ino node, uint64_t cookie, fsserver::AttrEntry& out)
+{
+	std::vector<AttrInfo> all;
+	const FsStep s = drive([&] {
+		all.clear();
+		return engine_.list_attrs(node, all);
+	});
+	out = {};
+	if (s.done() && cookie < all.size()) {
+		out.name = all[cookie].name;
+		out.type = all[cookie].type;
+		out.size = all[cookie].size;
+		out.next = cookie + 1;
+	}
+	return s;
+}
+
+FsStep Served::map(fsserver::Ino node, uint64_t offset, bool write, uint64_t& first,
+                   uint64_t& bytes, uint64_t& memory)
+{
+	Inode n{};
+	if (const FsStep s = drive([&] { return engine_.stat(node, n); }); !s.done()) {
+		return s;
+	}
+	if ((n.mode & kModeType) != kModeFile) {
+		return FsStep::fail((n.mode & kModeType) == kModeDir ? fsserver::kIsADirectory
+		                                                     : fsserver::kBadValue);
+	}
+	if (write) {
+		if (engine_.read_only()) {
+			return FsStep::fail(fsserver::kReadOnlyDevice);
+		}
+		// Its bytes must be in pages, and there must be room for whatever is stored into them:
+		// a store cannot be refused.
+		if (const FsStep s = drive([&] { return engine_.outline(node); }); !s.done()) {
+			return s;
+		}
+		const u64 blocks = (n.size + kPage - 1) / kPage;
+		if (!reserved_.contains(node)) {
+			if (!engine_.reserve_mapped(blocks)) {
+				return FsStep::fail(fsserver::kDeviceFull);
+			}
+			reserved_[node] = blocks;
+		}
+	}
+	u64 first_page = 0, pages = 0;
+	const u64 own = cache_.memory(node, offset / kPage, n.size, write, first_page, pages);
+	memory = own != 0 ? host_.kernel->share(own, write) : 0;
+	if (memory == 0) {
+		return FsStep::fail(fsserver::kNoMemory);
+	}
+	first = first_page * kPage;
+	bytes = pages * kPage;
+	return {};
+}
+
+} // namespace kaos::kfs

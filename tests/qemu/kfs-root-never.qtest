@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `vfs.boot`, never: `kaos.root` names a volume that no disk has. After `kBootWait` (30 s)
+# `/system` is the boot image's, the console says so, and only then is the vfs ready. The disk's
+# volume says SYSTEM, and is mounted by its name alone.
+configs   virt-plic-1
+kernel    debug
+bootfs    tests/qemu/manifests/kfs-noroot.manifest
+disk-image kfs-root-disk.img
+cmdline   kaos.test.only=init kaos.root=00000000-0000-0000-0000-000000000001
+timeout   300
+expect    /system is the boot image: the volume with the system did not come
+expect    ^init: vfs is ready after
+expect    ^application/x-vnd.kaos-test-files: scenario kfs-noroot: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time

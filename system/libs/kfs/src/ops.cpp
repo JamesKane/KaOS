@@ -72,6 +72,32 @@ Step Engine::lookup(u64 dir, std::string_view name, DirEntry& out)
 	return {};
 }
 
+Step Engine::name_of(u64 ino, u64& dir, std::string& name)
+{
+	if (!mounted_) {
+		return Step::fail(Error::NotMounted);
+	}
+	miss_ = failed_ = false;
+	std::string key, value;
+	const KeyBuf prefix = node_key(ino, kParent);
+	const std::string* node = get(nodes(), node_key(ino, kNode));
+	bool there = node != nullptr && next(nodes(), prefix, true, key, value) && starts(key, prefix);
+	const std::string* entry = nullptr;
+	if (there) {
+		dir = be64_at(K(key), 9);
+		entry = get(nodes(), node_key(dir, kSequence, be64_at(K(key), 17)));
+		there = entry != nullptr && entry->size() > kSequenceValueSize;
+	}
+	if (miss_ || failed_) {
+		return failed_ ? Step::fail(Error::Io) : Step{Step::Miss, Error::None};
+	}
+	if (!there) {
+		return Step::fail(Error::NoEntry); // no such node, the root, or a file without a name
+	}
+	name = entry->substr(kSequenceValueSize);
+	return {};
+}
+
 Step Engine::read_dir(u64 dir, u64 after, DirEntry& out, bool& end)
 {
 	if (!mounted_) {
@@ -314,6 +340,29 @@ Step Engine::rename(u64 from, std::string_view name, u64 to, std::string_view ne
 		op.name(old.name, old.ino, -1);
 		n->changed = now;
 		op.enter(to, *d2, at, new_name, old.ino, old.type);
+		op.finish();
+		return Error::None;
+	});
+}
+
+// A mapping has stored into the file: no call said so, and the commit that found it does.
+Step Engine::stored(u64 ino)
+{
+	if (read_only_) {
+		return Step::fail(Error::ReadOnly);
+	}
+	if (!room(4, 0, true)) {
+		return Step::fail(Error::Full);
+	}
+	const i64 now = clock_.now();
+	return run([&] {
+		Op op{*this, now, {}, {}, {}};
+		Inode* n = op.inode(ino);
+		if (n == nullptr) {
+			return Error::NoEntry;
+		}
+		n->modified = now;
+		op.changed(*n);
 		op.finish();
 		return Error::None;
 	});

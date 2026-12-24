@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# KFS's server on the target (LLD-06.4, LLD-06.8 §8): the vfs finds the volume `work` in the
+# disk's partition, starts the server for it and mounts it. A client reads what mkfs.kfs put
+# there, writes, and compares read() with mappings over the borders of a file's memories
+# (`cache.same`, `cache.unmapped`). The system is then turned off with changes that no sync has
+# seen, and the server stops in time. What is then on the disk is looked at by the test
+# qemu.kfs-disk.<config> (tests/qemu/disks/check-kfs-disk).
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/kfs.manifest
+disk-image kfs-disk.img
+cmdline   kaos.test.only=init
+timeout   240
+expect    ^init: vfs is ready after
+expect    ^application/x-vnd.kaos-test-files: scenario kfs-files: ok$
+expect    ^application/x-vnd.kaos-test-files: scenario kfs-mounted: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `vfs.boot` (LLD-06.2 §4.11, §8), the root by UUID: `kaos.root` names the volume of the disk, and
+# `/system` and `/home` are its directories. The vfs is ready when they are there.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/kfs-root.manifest
+disk-image kfs-root-disk.img
+cmdline   kaos.test.only=init kaos.root=10111213-1415-1617-1819-1a1b1c1d1e1f
+timeout   240
+expect    ^init: vfs is ready after
+expect    ^application/x-vnd.kaos-test-files: scenario kfs-root: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time
+forbid    /system is the boot image

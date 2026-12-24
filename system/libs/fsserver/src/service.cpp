@@ -235,6 +235,9 @@ void Service::send(Ask& ask, Answer& a, const Pair* zero, uint64_t place)
 		ask.words[a.count + more - 1] = 0;
 		std::memcpy(&ask.words[a.count], a.bytes.data(), inline_bytes);
 	}
+	if (a.give != 0) { // MAP's memory
+		return ask.give(a.tag, a.give, a.count + more);
+	}
 	if (a.mint == 0) {
 		return ask.answer(a.tag, a.count + more);
 	}

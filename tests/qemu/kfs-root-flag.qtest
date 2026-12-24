@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `vfs.boot`, the root by flag: the command line names no volume, and the one whose superblock
+# says SYSTEM is taken.
+configs   virt-plic-1
+kernel    debug
+bootfs    tests/qemu/manifests/kfs-root.manifest
+disk-image kfs-root-disk.img
+cmdline   kaos.test.only=init
+timeout   240
+expect    ^init: vfs is ready after
+expect    ^application/x-vnd.kaos-test-files: scenario kfs-root: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time
+forbid    /system is the boot image

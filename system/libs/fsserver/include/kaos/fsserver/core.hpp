@@ -43,6 +43,7 @@ struct Answer {
 	uint32_t count = 0;
 	std::vector<uint8_t> bytes; // behind the words: node info, text
 	uint64_t mint = 0;          // a badge of the endpoint with this value goes along
+	uint64_t give = 0;          // a handle of the volume's goes along, and is the client's then
 	bool miss = false;          // ask again when the volume's blocks have come
 	bool wait = false;          // ask again when a lock was let go (unlocks() changed)
 };
@@ -74,6 +75,8 @@ class Core
 	// What a fid of that session is, for a call of the program's own (the vfs's DEVICE).
 	bool peek(uint64_t badge, uint64_t fid, Ino& node, uint32_t& rights);
 	uint64_t unlocks() const { return unlocks_; }
+	// STOP was answered with DONE: the volume is synced, and its server may end.
+	bool stopped() const { return stopped_; }
 	uint32_t fids_of_others(uint64_t koid) const;
 	uint32_t sessions() const { return sessions_used_; }
 	uint32_t exports() const { return exports_used_; }
@@ -144,6 +147,7 @@ class Core
 	std::unordered_map<Ino, Locks> locks_;
 	uint32_t sessions_used_ = 0, exports_used_ = 0;
 	uint64_t unlocks_ = 0;
+	bool stopped_ = false;
 };
 
 } // namespace kaos::fsserver

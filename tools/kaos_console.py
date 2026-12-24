@@ -52,6 +52,7 @@ class Qtest:
     extra: list = field(default_factory=list)
     sends: list = field(default_factory=list)       # (expects before it, lines)
     disk: int = 0                   # KiB of a virtio disk, made anew for each run
+    disk_image: str = ""            # or a file of the images' directory, copied for each run
     uboot: list | None = None       # U-Boot and a card: [] or [board.toml, script] (LLD-12.3 §8.1)
     board_env: list = field(default_factory=list)   # the lines of the card's kaos/board.env
     firmware_memory: str | None = None              # how the firmware's tree gives the memory
@@ -190,6 +191,10 @@ def parse_qtest(path, config=None):
             if not rest.isdigit() or int(rest) == 0:
                 raise RunnerError(f"{where}: disk needs a number of KiB, got {rest!r}")
             q.disk = int(rest)
+        elif word == "disk-image":
+            if not rest or "/" in rest:
+                raise RunnerError(f"{where}: disk-image needs the name of a file, got {rest!r}")
+            q.disk_image = rest
         elif word == "uboot":
             q.uboot = rest.split()
             if len(q.uboot) not in (0, 2):
@@ -207,7 +212,9 @@ def parse_qtest(path, config=None):
     cards = q.board_env or q.firmware_memory or any(c.card for c in q.controls.values())
     if q.uboot is None and cards:
         raise RunnerError(f"{path}: board-env, firmware-memory and control's card need uboot")
-    if q.uboot is not None and (q.initrd_offset or q.disk or not q.bootfs):
+    if q.disk and q.disk_image:
+        raise RunnerError(f"{path}: disk and disk-image, and there is one disk")
+    if q.uboot is not None and (q.initrd_offset or q.disk or q.disk_image or not q.bootfs):
         raise RunnerError(f"{path}: uboot needs a bootfs, and has neither disk nor initrd-offset")
     return q
 
@@ -218,7 +225,7 @@ KTEST_END = re.compile(r"^KTEST-END (\S+) pass=(\d+) fail=(\d+) skip=(\d+)")
 def check_board_test(q):
     """What a test on a board cannot have (LLD-12.4 §3.3), and what it must have (§4.6): the serial line
     loses lines, so a pass must rest on a line that says so."""
-    qemu = [n for n, v in (("extra", q.extra), ("disk", q.disk), ("send", q.sends), ("firmware", q.firmware),
+    qemu = [n for n, v in (("extra", q.extra), ("disk", q.disk or q.disk_image), ("send", q.sends), ("firmware", q.firmware),
                            ("initrd-offset", q.initrd_offset), ("uboot", q.uboot is not None)) if v]
     if qemu:
         raise RunnerError(f"{q.path}: boards, and {', '.join(qemu)}, which only QEMU has")

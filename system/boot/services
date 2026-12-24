@@ -40,6 +40,7 @@ service vfs
 	signature  application/x-vnd.kaos-vfs
 	policy     critical
 	needs      syslog_daemon loader device_manager
-	grant      bootfs
+	grant      bootfs devicetree
 	faults     init
+	ready      45
 	stop       10

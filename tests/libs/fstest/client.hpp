@@ -43,7 +43,7 @@ template <class V> struct ServerOf {
 	std::unique_ptr<Core> core;
 	uint64_t missed_after_change = 0;
 
-	ServerOf() { start(); }
+	template <class... A> explicit ServerOf(A&&... a) : volume(std::forward<A>(a)...) { start(); }
 	// A new server over the same volume and state: the old one has died.
 	void start()
 	{

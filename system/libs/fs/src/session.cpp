@@ -360,6 +360,21 @@ status_t Session::export_node(const Caller& me, uint32_t fid, uint32_t rights, k
 	return s == 0 && badge == 0 ? kNoMemory : s;
 }
 
+status_t Session::map(const Caller& me, uint32_t fid, uint32_t rights, uint64_t offset,
+                      uint64_t& first, uint64_t& bytes, kaos_handle_t& memory)
+{
+	const Hold hold(lock_);
+	uint32_t count = 0, got = 0;
+	me.words[0] = two(fid, rights);
+	me.words[1] = offset;
+	me.words[2] = me.words[3] = 0;
+	const status_t s = call_text(me, KAOS_FS_MAP, {}, {}, 0, count, got);
+	memory = s == 0 && got == 1 && count >= 2 ? me.words[count] : 0;
+	first = s == 0 ? me.words[0] : 0;
+	bytes = s == 0 ? me.words[1] : 0;
+	return s == 0 && memory == 0 ? kNoMemory : s;
+}
+
 status_t Session::export_entry(const Caller& me, uint32_t dir, std::string_view name,
                                uint32_t rights, kaos_handle_t& badge)
 {
