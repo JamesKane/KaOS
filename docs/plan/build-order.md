@@ -225,7 +225,8 @@ ticked.
 | [ ] | P2.storage | The Storage Kit, and what the servers and the loader do with a volume. With it all of HLD-06 but the other file systems | L | P2.query, P2.messaging | HLD-06 §5.2 |
 | [ ] | P2.registrar | The registrar, its MIME database, launcher-built namespaces | L | P2.llds.start, P2.init, P2.storage, P2.messaging | HLD-03 |
 | [ ] | P2.defrag | KFS's online defragmenter, with the ageing test | M | P2.storage | LLD-06.4, HLD-06-D14 |
-| [ ] | P2.attrarchive | The lossy-copy check, the pax attribute archive, the warnings in `cp` and `mv` | M | P2.storage, P2.shell | LLD-06.9, HLD-06-D16 |
+| [x] | P2.pax | `lib/pax`: the attribute archive's reader and writer, against the host's `tar` | S | P2.llds.storage | LLD-06.9 §4.3 to §4.6 |
+| [ ] | P2.attrarchive | The lossy-copy check, the `pax` program, the warnings in `cp` and `mv` | M | P2.pax, P2.storage, P2.shell | LLD-06.9, HLD-06-D16 |
 | [ ] | P2.shell | A shell on QEMU | M | P2.libroot, P2.storage, P2.init, P2.registrar, P2.toolchain | Charter §9 |
 | [ ] | P2.boardkit | The board harness and the SD image's FAT boot part, with the probe card's script: all that needs no board | S | P2.llds.boards, P2.devices | LLD-12.3, LLD-12.4 |
 | [ ] | P2.firstboot | The first time on the Orange Pi RV2: its console, the probe card, the harness card, the watchdog, today's kernel, the panic record. Needs the board | S | P2.boardkit | LLD-12.4 §4.10, LLD-12.3 §8.2 |
@@ -484,3 +485,4 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-179 | open | P2.kfsserver | The volume with the system (LLD-06.2 §5.3): the loader reads images from it and not only from the boot image; by flag, the first device in `LIST`'s order; the boot image's `/system` back when the volume is given up; a test with a disk that comes late; `kfs.driver-death`, which waits for D-176 | P2.storage |
 | D-180 | open | P2.query | Queries (LLD-06.5 §5.1): `query.build`, an index built under load and crashes, which needs the crash harness with a server's work (D-174); `query.time` with 100,000 files on QEMU; a scan in a class of its own (D-177) | P2.storage |
 | D-181 | open | P2.query | Notices (LLD-06.6 §5.1): the kit's part, `<NodeMonitor.h>` with its thread and messages, and with it `notice.flood` and `notice.stop`; `stat` for a write by a mapping; live queries' updates after the commit from the root T − 1 instead of at the change | P2.storage |
+| D-182 | open | P2.pax | The archive (LLD-06.9 §5.1): `pax.others` and `pax.theirs` with bsdtar, which this host has not, and with it Q-LLD-06.9.1; `pax.evil`'s part with the real unpacker and its control *`NO_FOLLOW` left out* | P2.attrarchive |

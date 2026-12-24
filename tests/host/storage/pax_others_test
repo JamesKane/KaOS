@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# pax.others and pax.theirs (LLD-06.9 §8). Others: lib/pax's archive, with attributes of every
+# size, is unpacked by GNU tar, by Python's tarfile, and by bsdtar where the host has it; the
+# files are right. Theirs: archives that these made, in pax, ustar and GNU's dialect, are read by
+# lib/pax; the members are right.
+
+import argparse
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+VALUES = ".kaos-attributes"
+
+
+def fnv(data: bytes) -> str:
+    h = 0xCBF29CE484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return f"{h:016x}"
+
+
+def unhex(text: str) -> str:
+    return "" if text == "-" else bytes.fromhex(text).decode("utf-8", "surrogateescape")
+
+
+def lines(text: str):
+    """The tool's lines as a dict by path; other lines (refused, missing, error) as a list."""
+    members, others = {}, []
+    for raw in text.splitlines():
+        f = raw.split(" ")
+        if f[0] not in ("file", "dir", "symlink", "hardlink"):
+            others.append(raw)
+            continue
+        attrs = [(f[i], unhex(f[i + 1]), int(f[i + 2]), f[i + 3]) for i in range(7, len(f), 4)]
+        members[unhex(f[1])] = dict(kind=f[0], size=int(f[2]), hash=f[3], seconds=int(f[4]), nanos=int(f[5]),
+                                    link=unhex(f[6]), attrs=attrs)
+    return members, others
+
+
+def fail(text: str) -> int:
+    print("FAIL " + text)
+    return 1
+
+
+def check_unpacked(root: Path, want: dict, who: str, times: bool) -> int:
+    for path, m in want.items():
+        at = root / path
+        if m["kind"] == "dir":
+            if not at.is_dir():
+                return fail(f"{who}: no directory {path!r}")
+        elif m["kind"] == "symlink":
+            if not at.is_symlink() or os.readlink(at) != m["link"]:
+                return fail(f"{who}: the link {path!r}")
+        else:
+            if at.is_symlink() or not at.is_file():
+                return fail(f"{who}: no file {path!r}")
+            source = want[m["link"]] if m["kind"] == "hardlink" else m
+            data = at.read_bytes()
+            if len(data) != source["size"] or fnv(data) != source["hash"]:
+                return fail(f"{who}: the contents of {path!r}")
+            if m["kind"] == "hardlink" and at.stat().st_ino != (root / m["link"]).stat().st_ino:
+                return fail(f"{who}: {path!r} is no link to {m['link']!r}")
+            if times and m["kind"] == "file" and at.stat().st_mtime_ns // 10**9 != m["seconds"]:
+                return fail(f"{who}: the time of {path!r}: {at.stat().st_mtime_ns}")
+    # Nothing but the tree, and the values that had no place in a header.
+    extra = [p for p in root.rglob("*") if str(p.relative_to(root)) not in want and VALUES not in p.parts
+             and "PaxHeaders" not in str(p)]
+    if extra:
+        return fail(f"{who}: unpacked what is not in the tree: {extra[:3]}")
+    if not (root / VALUES).is_dir():
+        return fail(f"{who}: the large values are not there as files")
+    return 0
+
+
+def others(a, work: Path) -> int:
+    archive = work / "ours.pax"
+    subprocess.run([a.tool, "make", archive], check=True)
+    want, _ = lines(subprocess.run([a.tool, "expect"], check=True, capture_output=True, text=True, errors="replace").stdout)
+    ran = []
+    for name in ("tar", "bsdtar"):
+        exe = shutil.which(name)
+        if exe is None:
+            print(f"note: no {name} on this host")
+            continue
+        out = work / ("by-" + name)
+        out.mkdir()
+        p = subprocess.run([exe, "-xf", archive, "-C", out], capture_output=True, text=True, errors="replace")
+        if p.returncode != 0:
+            return fail(f"{name}: exit code {p.returncode}: {p.stderr[-300:]}")
+        if check_unpacked(out, want, name, True):
+            return 1
+        ran.append(name)
+    out = work / "by-tarfile"
+    out.mkdir()
+    with tarfile.open(archive) as t:
+        t.extractall(out, filter="tar")
+    if check_unpacked(out, want, "tarfile", True):
+        return 1
+    print("others: unpacked by " + ", ".join(ran + ["tarfile"]))
+    return 0
+
+
+def tree(src: Path) -> None:
+    """What other programs pack. `long/` has names that ustar cannot say."""
+    (src / "plain").mkdir(parents=True)
+    (src / "plain/empty").write_bytes(b"")
+    (src / "plain/one block").write_bytes(bytes(range(256)) * 2)
+    (src / "plain/more").write_bytes(bytes((i * 7 + 3) & 255 for i in range(70_000)))
+    (src / "plain/sub/sub/sub").mkdir(parents=True)
+    (src / "plain/sub/sub/sub/deep").write_bytes(b"deep\n")
+    os.symlink("one block", src / "plain/link")
+    os.link(src / "plain/more", src / "plain/more again")
+    # 150 bytes of path with parts below 100: ustar's prefix.
+    split = src / "plain" / ("p" * 80) / ("q" * 60)
+    split.mkdir(parents=True)
+    (split / "in a prefix").write_bytes(b"prefix\n")
+    (src / "long").mkdir()
+    (src / "long" / ("n" * 180)).write_bytes(b"a long name\n")
+    (src / "long/\u6587\u4ef6 = 100%.txt").write_bytes("\u540d\u5b57\n".encode())
+    os.symlink("x" * 150, src / "long/a long link")
+    for p in [src] + sorted(src.rglob("*")):
+        os.utime(p, ns=(1_800_000_000 * 10**9 + 5, 1_800_000_000 * 10**9 + 123_456_789), follow_symlinks=False)
+
+
+def check_listed(tool: str, archive: Path, src: Path, top: str, who: str, nanos: bool) -> int:
+    p = subprocess.run([tool, "list", archive], capture_output=True, text=True, errors="replace")
+    got, rest = lines(p.stdout)
+    if p.returncode != 0 or rest:
+        return fail(f"{who}: lib/pax says {rest[:3]}, exit code {p.returncode}")
+    want = {}
+    for at in sorted((src / top).rglob("*")) + [src / top]:
+        want[str(at.relative_to(src))] = at
+    if set(got) != set(want):
+        return fail(f"{who}: members {sorted(set(got) ^ set(want))[:4]} differ")
+    links = 0
+    for path, at in want.items():
+        m = got[path]
+        st = at.lstat()
+        if at.is_symlink():
+            good = m["kind"] == "symlink" and m["link"] == os.readlink(at)
+        elif at.is_dir():
+            good = m["kind"] == "dir"
+        elif m["kind"] == "hardlink":
+            links += 1
+            good = (src / m["link"]).lstat().st_ino == st.st_ino and got[m["link"]]["kind"] == "file"
+        else:
+            data = at.read_bytes()
+            good = m["kind"] == "file" and m["size"] == len(data) and m["hash"] == fnv(data)
+            good = good and m["seconds"] == st.st_mtime_ns // 10**9
+            good = good and (not nanos or m["nanos"] == st.st_mtime_ns % 10**9)
+        if not good:
+            return fail(f"{who}: the member {path!r}: {m}")
+    if top == "plain" and links != 1:
+        return fail(f"{who}: {links} hard links")
+    return 0
+
+
+def theirs(a, work: Path) -> int:
+    src = work / "src"
+    tree(src)
+    made = []
+    for name in ("tar", "bsdtar"):
+        exe = shutil.which(name)
+        if exe is None:
+            continue
+        formats = [("posix", "pax"), ("gnu", "gnutar"), ("ustar", "ustar")]
+        for gnu, bsd in formats:
+            for top in ("plain", "long"):
+                if top == "long" and gnu == "ustar":
+                    continue
+                archive = work / f"{name}-{gnu}-{top}.tar"
+                fmt = ["--format=" + (gnu if name == "tar" else bsd)]
+                subprocess.run([exe, "-cf", archive, *fmt, "-C", src, top], check=True)
+                made.append((archive, top, f"{name} {gnu}", gnu == "posix"))
+        # An archive of `.`: every name begins with `./`.
+        archive = work / f"{name}-dot.tar"
+        subprocess.run([exe, "-cf", archive, "--format=" + ("posix" if name == "tar" else "pax"),
+                        "-C", src / "plain", "."], check=True)
+        made.append((archive, None, f"{name} of .", False))
+    for fmt, label in ((tarfile.PAX_FORMAT, "pax"), (tarfile.GNU_FORMAT, "gnu"), (tarfile.USTAR_FORMAT, "ustar")):
+        for top in ("plain", "long"):
+            if top == "long" and label == "ustar":
+                continue
+            archive = work / f"tarfile-{label}-{top}.tar"
+            with tarfile.open(archive, "w", format=fmt) as t:
+                t.add(src / top, arcname=top)
+            # tarfile's times are floats: the last digits of a fraction are not the file's.
+            made.append((archive, top, f"tarfile {label}", False))
+    for archive, top, who, nanos in made:
+        if top is None:
+            p = subprocess.run([a.tool, "list", archive], capture_output=True, text=True, errors="replace")
+            got, rest = lines(p.stdout)
+            want = {str(at.relative_to(src / "plain")) for at in (src / "plain").rglob("*")}
+            if p.returncode != 0 or rest or set(got) != want:
+                return fail(f"{who}: {rest[:3]} {sorted(set(got) ^ want)[:4]}")
+        elif check_listed(a.tool, archive, src, top, who, nanos):
+            return 1
+    # Our records, written by another program: attributes of a file, one of them with a value
+    # in a member of its own.
+    archive = work / "tarfile-attributes.tar"
+    big = bytes((i * 13) & 255 for i in range(100_000))
+    with tarfile.open(archive, "w", format=tarfile.PAX_FORMAT) as t:
+        info = tarfile.TarInfo(VALUES + "/0")
+        info.size = len(big)
+        t.addfile(info, io.BytesIO(big))
+        info = tarfile.TarInfo("with attributes")
+        info.size = 4
+        info.pax_headers = {"KAOS.attr.4d494d53.BEOS:TYPE": "text/plain", "KAOS.attr.43535452.a%3Db": "\u540d",
+                            "KAOS.attr-at.52415754.big": VALUES + "/0", "KAOS.created": "1700000000.5"}
+        t.addfile(info, io.BytesIO(b"data"))
+    p = subprocess.run([a.tool, "list", archive], capture_output=True, text=True, errors="replace")
+    got, rest = lines(p.stdout)
+    want = [("4d494d53", "BEOS:TYPE", 10, fnv(b"text/plain")), ("43535452", "a=b", 3, fnv("\u540d".encode())),
+            ("52415754", "big", len(big), fnv(big))]
+    if p.returncode != 0 or rest or list(got) != ["with attributes"] or sorted(got["with attributes"]["attrs"]) != sorted(want):
+        return fail(f"attributes that tarfile wrote: {rest} {got}")
+    print(f"theirs: {len(made) + 1} archives read")
+    return 0
+
+
+def main() -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--tool", required=True)
+    p.add_argument("--workdir", required=True)
+    a = p.parse_args()
+    work = Path(a.workdir)
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    return others(a, work) or theirs(a, work)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

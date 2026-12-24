@@ -202,6 +202,25 @@ if(NOT KAOS_HOST_SANITIZE)
   set_tests_properties(kfs_notice_test.full PROPERTIES LABELS "ktest;fuzz-full" TIMEOUT 3600)
 endif()
 
+# ---- lib/pax: the attribute archive (LLD-06.9) ----
+set(KAOS_PAX ${S}/lib/pax/src/writer.cpp ${S}/lib/pax/src/reader.cpp)
+add_library(kaos_pax STATIC ${KAOS_PAX})
+target_include_directories(kaos_pax PUBLIC ${S}/lib/pax/include)
+kaos_add_ktest(pax_test SOURCES ${storage_tests}/pax_test.cpp LIBS kaos_pax LABELS h1)
+set(pax_whole SOURCES ${storage_tests}/pax_test.cpp ${KAOS_PAX} INCLUDES ${S}/lib/pax/include)
+kaos_h1_control(pax_test raw-equals KAOS_PAX_FLAW_RAW_EQUALS pax round "FAIL .*back.refused.empty" ${pax_whole})
+kaos_h1_control(pax_test all-in-header KAOS_PAX_FLAW_ALL_IN_HEADER pax header "FAIL .*a header of" ${pax_whole})
+add_executable(pax_tool ${storage_tests}/pax_tool.cpp)
+target_link_libraries(pax_tool PRIVATE kaos_pax)
+# `pax.others`, `pax.theirs`: against the host's GNU tar, bsdtar if it is there, and Python's tarfile.
+add_test(NAME pax.others COMMAND ${Python3_EXECUTABLE} ${storage_tests}/pax_others_test
+  --tool $<TARGET_FILE:pax_tool> --workdir ${CMAKE_BINARY_DIR}/pax-others)
+set_tests_properties(pax.others PROPERTIES LABELS h1 FAIL_REGULAR_EXPRESSION "FAIL ")
+if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
+  kaos_fuzz(pax KAOS_PAX_FLAW_NO_BOUND "ERROR: AddressSanitizer|ERROR: libFuzzer: deadly signal"
+    SOURCES ${storage_tests}/pax_fuzz.cpp ${KAOS_PAX} INCLUDES ${S}/lib/pax/include)
+endif()
+
 # ---- Partition tables (LLD-06.2 §4.11) ----
 set(PART ${S}/system/libs/partition)
 add_library(kaos_partition STATIC ${PART}/src/partition.cpp)

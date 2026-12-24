@@ -27,3 +27,7 @@ tests/data/fuzz/query/stars                  BSD-2-Clause
 tests/data/fuzz/query/type                   BSD-2-Clause
 tests/data/fuzz/query/fold                   BSD-2-Clause
 tests/data/fuzz/query/numbers                BSD-2-Clause
+tests/data/fuzz/pax/attributes               BSD-2-Clause
+tests/data/fuzz/pax/long-names               BSD-2-Clause
+tests/data/fuzz/pax/ustar                    BSD-2-Clause
+tests/data/fuzz/pax/comment                  BSD-2-Clause
