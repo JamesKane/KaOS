@@ -57,6 +57,7 @@ Written in batches; [the build order](../plan/build-order.md) has a row for each
 | [03.6](03.6-priorities.md) | BeOS priorities, scheduling contexts, real-time shares | P2.libroot, P2.registrar | Accepted |
 | [03.7](03.7-crash-reports-and-log.md) | `debug_server`, crash reports, the system log | P2.init, P2.stop | Accepted |
 | [04.1](04.1-flat-message.md) | The flat `BMessage`: layout, the check, capabilities, archives | P2.messaging | Accepted |
+| [04.2](04.2-transport.md) | The libbe transport: calls, connections, capabilities, death | P2.messaging, P2.m1 | Accepted |
 | [04.3](04.3-loopers.md) | Loopers, messengers, grants, wait cycles, runners, `BApplication` | P2.messaging, P2.registrar | Accepted |
 | [04.4](04.4-sync-objects.md) | Benaphores, `BLocker`, semaphores, ports, `send_data` | P2.messaging, P2.libroot | Accepted |
 | [04.5](04.5-scripting.md) | Scripting: specifiers, suites, `BPropertyInfo`, `hey` | P2.messaging, P2.registrar | Accepted |

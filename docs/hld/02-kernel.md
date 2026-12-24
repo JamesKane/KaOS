@@ -154,6 +154,7 @@ with the bugs and the owner's deferrals.
 | Preserved | Every register except `a0`–`a4`; `sepc` advances past the `ecall` |
 | Short frame | `ipc_call`, `ipc_recv`, `ipc_reply_recv` restore only `sp`, `gp`, `tp` and `a0`–`a4`; **every other integer register is returned zero** (or the caller's own value), so no other thread's or the kernel's values reach user mode (Ath-D10, S3; LLD-01.2, LLD-02.1 D-3). FP and vector registers are always preserved |
 | Message | **All message words** (up to 32) and the handles travel in the thread's **message page**, a page named at `thread_create`; the registers carry only the endpoint or badge handle, tag, meta word, deadline, badge value and reply token (LLD-02.1 D-1) |
+| Bounded calls | With `BOUNDED` in the meta word a call's deadline also covers the wait for the answer. Athanor drops it once the call is taken (Ath-D18); KaOS lets the caller choose (2026-12-23, LLD-02.2 §4.14, LLD-04.2 §1) |
 | Restart | A restartable wait rewinds `sepc` by 4 (`ecall` is never compressed) |
 | Thread pointer | `tp` is the user's in U-mode and is saved in the frame at entry; **in S-mode `tp` holds the current core's record** (`sscratch` holds it while in U-mode). The kernel never interprets the user's `tp` (LLD-01.2) |
 | Time | `rdtime` in user mode (`scounteren.TM`); rate and UTC offset in the support page |

@@ -194,7 +194,7 @@ ticked.
 | [x] | P2.llds.boards | LLDs Accepted: SD images (12.3), the board harness (12.4) | M | P0.exit | Charter §6, HLD-12 |
 | [x] | P2.llds.drivers | LLDs Accepted: the HLD-05 set for P2 | L | P0.exit | Charter §6, HLD-05 |
 | [x] | P2.llds.messaging | LLDs Accepted: the HLD-04 set but the transport; the C++ ABI (11.1) | L | P0.exit | Charter §6, HLD-04, HLD-11 |
-| [ ] | P2.llds.transport | LLD Accepted: the libbe transport, one connection per (team, looper), with the choice of ring behind one interface | M | P2.llds.messaging | HLD-04 §4.12 |
+| [x] | P2.llds.transport | LLD Accepted: the libbe transport, one connection per (team, looper), with the choice of ring behind one interface | M | P2.llds.messaging | HLD-04 §4.12 |
 | [ ] | P2.llds.storage | LLDs Accepted: the HLD-06 set, 12.5 | L | P0.exit | Charter §6, HLD-06 |
 | [x] | P2.llds.libroot | LLDs Accepted: libroot (10.1 to 10.4) | L | P0.exit | Charter §6, HLD-10 |
 | [ ] | P2.m1 | Spike M-1 on the RV2: the built libbe transport measured against HLD-04 §4.12's pass rule | M | P2.k1, P2.messaging | HLD-04 |
@@ -204,6 +204,7 @@ ticked.
 | [x] | P2.reach | `Contiguous` with reach, the contiguous pool, `WITHIN_REACH`, the attribute pool (`WC`, `Uncached`) | M | P1.exit | LLD-02.4 |
 | [ ] | P2.memops | `mem SCAN`, `DISCARD`, `SUPPLY` with `MOVE`, `sv::clear_ad` | M | P1.exit | HLD-02 §4.3, LLD-02.4 |
 | [ ] | P2.revoke | `badge_revoke` (call 40), with the endpoint's list of its badges; `cap_info` on a `Badge` (D-159) | S | P1.exit | LLD-02.1, HLD-04, LLD-04.3 §3.1 |
+| [ ] | P2.boundcall | `BOUNDED` calls: the deadline covers the answer too (D-163), with its model | S | P1.exit | LLD-02.2 §4.14, LLD-04.2 §4.1 |
 | [ ] | P2.timelines | Timeline-mode `Signal`, `signal_ctl` `ADVANCE`/`POISON` | M | P1.exit | LLD-02.9 §4.3 |
 | [ ] | P2.deadline | `Deadline` contexts and lending | M | P1.exit | LLD-02.5 |
 | [ ] | P2.budgets | Object budgets enforced; pressure | M | P1.exit | LLD-02.3 §4.13, LLD-02.4 |
@@ -213,7 +214,7 @@ ticked.
 | [x] | P2.spikes | S6, S8, S9 host legs | M | M9.done, M10.done | HLD-02 §7.1 |
 | [x] | P2.libsys | libsys-host: servers run on the host | L | P2.llds.tools, P2.llds.load, M8.done, M6.done, M7.done, M10.done, M11.done | LLD-12.2 |
 | [x] | P2.init | `init`, the loader, syslog_daemon, debug_server | L | P2.llds.start, P1.exit, P2.toolchain, P2.libsys | HLD-03 |
-| [ ] | P2.messaging | `BMessage`, the libbe transport, loopers, locks and ports, scripting; `tools/kit-abi` with libbe as the first kit | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.toolchain | HLD-04, LLD-04.1 to 04.5, LLD-11.1 |
+| [ ] | P2.messaging | `BMessage`, the libbe transport, loopers, locks and ports, scripting; `tools/kit-abi` with libbe as the first kit | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.boundcall, P2.toolchain | HLD-04, LLD-04.1 to 04.5, LLD-11.1 |
 | [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
 | [x] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05, LLD-05.1 to 05.3 |
 | [x] | P2.drivers | Console, virtio block, net and rng drivers, `goldfish_rtc` | L | P2.devices, P2.toolchain | HLD-05, LLD-05.4 to 05.6 |
@@ -459,3 +460,4 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-160 | open | P2.llds.messaging | Named ports for other teams, by the registrar (LLD-04.4 §4.6); LLD-03.4 has no request for it yet | P2.registrar |
 | D-161 | open | P2.llds.messaging | `runtime_loader` refuses `KAOS_PRIVATE` to an image that is not from `/system` (LLD-11.1 §3.1) | P2.storage |
 | D-162 | open | P2.llds.messaging | `B_CAN_INTERRUPT`, and `EINTR` for `sem_wait`, with the test `sync.interrupt` (LLD-04.4 §4.3, §4.4): they need libroot's signals | P2.libroot |
+| D-163 | open | P2.llds.transport | `KAOS_META_BOUNDED`: without it one program that takes calls and never answers holds each thread that sends to it, the registrar's too (LLD-04.2 §1) | P2.boundcall |

@@ -4,7 +4,7 @@
 > **Status:** Accepted, version 2 (2026-12-21). Version 2 adds posts that never block,
 > deadlock detection and the shared-document pattern (R-04.10, R-04.11, HLD-04-D9 to D12).
 > §4.10 follows LLD-03.4 since 2026-12-23; §4.2, §4.3, §4.8, §4.11 to §4.13 follow LLD-04.1 and 04.3 to 04.5
-> since the same day.
+> since the same day, and §4.2, §4.4 to §4.6, §4.8 and §4.11 follow LLD-04.2.
 > **Implements:** G-1, G-4, KD-7, KD-8, KD-11, KD-16.
 > **Depends on:** [01-architecture](../01-architecture.md) §5, [HLD-02](02-kernel.md),
 > [HLD-03](03-system-services.md). **Used by:** every kit and server.
@@ -159,8 +159,9 @@ them in a **capability vector**:
 - By **call** (§4.4, cold path): up to 3 handles ride the call itself (Athanor 03 §1).
 - By **ring**: a ring carries only bytes. The sender first **deposits** the handles with
   one `ipc_call` to the receiving team's endpoint (`DEPOSIT`, up to 3 handles a call,
-  repeated as needed); the dispatcher keeps them in a per-connection deposit table and
-  replies with a deposit id. The message on the ring then names the deposit id. A
+  repeated as needed); the dispatcher keeps them in a per-connection deposit table under the sender's
+  number. The message on the ring then names it. **Capabilities in a reply are kept by the replier, and the asker
+  fetches them** (`FETCH`): a server never calls a client, which might not answer ([LLD-04.2](../lld/04.2-transport.md)). A
   deposit not claimed by a message within the connection's life is closed at its end.
 - Messages with capabilities therefore cost one call per 3 capabilities. That is the
   price of `R-04.8` on rings; drag and drop, `B_REFS_RECEIVED` and messenger exchanges
@@ -170,9 +171,9 @@ them in a **capability vector**:
 
 | Path | Largest message |
 |---|---|
-| Cold call | 248 bytes flat (32 words less one for the transport tag) |
+| Cold call | 256 bytes flat, less 8 for each capability: 248 with a return address |
 | Ring, in the arena | A quarter of the arena: 4 KiB with the default 16 KiB arena |
-| Ring, out of line | Up to 64 MiB: the sender puts the flat bytes in a sealed `Memory` and deposits it (`HAS_OUT_OF_LINE`) |
+| Ring, out of line | Up to 64 MiB: the sender puts the flat bytes in a sealed `Memory` and deposits it (`LARGE`) |
 | Anything larger | Send an area (`B_HANDLE_TYPE`) and its size |
 
 ### 4.3 `BMessenger`
@@ -216,7 +217,7 @@ so the sender waits for the dispatcher, never for the looper's current handler.
 **Becoming hot** (HLD-04-D3). The kit opens a connection to a looper when:
 
 - a message does not fit a call;
-- a synchronous send is made (§4.6);
+- the looper is at its capacity, and the sender has time to wait (§4.7);
 - the team has sent more than 8 messages to that looper in the last second;
 - the caller asked (`BMessenger::SetConnection(true)`, a KaOS extension for servers
   that know their clients are chatty).
@@ -225,34 +226,31 @@ so the sender waits for the dispatcher, never for the looper's current handler.
 kernel, and only when a side sleeps.
 
 ```
-sender:    make region S (sealed Memory: header, SQ tail, slots, arena; CQ head)
+sender:    make region S (sealed Memory: header, SQ tail, slots, arena of 16 KiB; CQ head)
            make doorbell D_s on its own Signal bit for "space or replies"
-sender  -> ipc_call(badge, CONNECT { sizes, flags }, caps: [S read-only, D_s])
+sender  -> ipc_call(badge, CONNECT { sizes, flags }, caps: [S read-only, D_s, a badge on the sender])
 dispatcher: check sizes against the looper's limits and the team's budget
-           make region R (sealed: header, CQ tail, CQ slots; SQ head)
+           make region R (sealed: header, CQ tail, CQ slots, arena of 4 KiB; SQ head)
            make doorbell D_r on the looper's Signal, bit chosen per §4.12
            record connection { badge value, S, D_s, R }; hand it to the looper
-dispatcher -> reply(ok, caps: [R read-only, D_r])
+dispatcher -> reply(ok, caps: [R read-only, D_r, a badge for the connection])
 ```
 
-- The SQ carries messages, one slot each: `(seq u64, flat_off u32, flat_len u32,
-  deposit u32, flags u32, reserved)`, 32 bytes. Flat bytes go in the sender's arena,
+- The SQ carries messages, one slot of 32 bytes each (LLD-04.2 §3.3). Flat bytes go in the sender's arena,
   a byte ring that the sender reuses as the looper's `head` advances (messages are taken
   in order, so freed space is always the oldest).
 - The CQ carries replies and credits back (§4.6).
-- Default sizes: 64 SQ slots, 16 KiB arena, 64 CQ slots: about 24 KiB per connection.
+- Default sizes: 64 SQ slots, 16 KiB arena, 64 CQ slots: and 4 KiB for replies: 28 KiB per connection.
   A looper may ask for more on its endpoint (the app_server's and media_server's do).
-- Until Athanor's `Doorbell` exists, each bell is a counter word plus a `Signal` bit, as
-  Athanor 02 §5 describes, and the dead-peer rules of §4.8 rely on `BADGE_GONE` only.
-  KaOS needs the `Doorbell` built ([HLD-02](02-kernel.md), reported).
+- The dead-peer rules of §4.8 rely on `BADGE_GONE` only, in both directions.
 
 **Senders within a team.** A ring has one producer (`R.1`). Threads of the sending team
 that send to the same looper share the connection under a benaphore on the producer side.
-Contention is rare (one window thread usually talks to one peer), and a thread that
-finds the lock held for more than one message's time may fall back to the cold path.
+Contention is rare (one window thread usually talks to one peer). A thread that finds the lock held waits for it, and
+never goes round it by a cold call: its own earlier message may still be in the ring (changed 2026-12-23).
 
-**Idle connections** are closed after 30 s without traffic, by either side, with a
-`CLOSE` record on the ring; the regions go back to their owners' budgets.
+**Idle connections** are closed after 30 s without traffic by the sender. A receiver with too many takes a silent one
+back; a word in its region settles who was first ([LLD-04.2](../lld/04.2-transport.md) §4.9). The regions go back to their owners' budgets.
 
 ### 4.5 Ordering
 
@@ -269,7 +267,10 @@ finds the lock held for more than one message's time may fall back to the cold p
 
 `SendMessage(msg, &reply, deliveryTimeout, replyTimeout)` (HLD-04-D4):
 
-1. Open a connection if there is none (§4.4).
+0. **Without a connection, a message that fits goes by one `ipc_call`**, and the looper's answer is that call's reply
+   ([LLD-04.2](../lld/04.2-transport.md) §4.3; since 2026-12-23). Both timeouts together are the call's deadline, which
+   covers the answer too (`BOUNDED`). Most questions are asked once. What follows is for a connection.
+1. Open a connection if the message needs one (§4.4).
 2. Take a **reply id** from the connection (a counter) and a per-thread reply slot (a
    word the thread waits on with `addr_wait`, plus a pointer for the reply).
 3. Put the message on the SQ with `REPLY_WANTED` and the reply id. Wait for SQ space up
@@ -284,10 +285,10 @@ finds the lock held for more than one message's time may fall back to the cold p
 **Completions always fit** (Athanor 02 §4): a sender keeps at most `cq.count` replies
 outstanding on a connection, and waits for a slot otherwise.
 
-**Why not `ipc_call` for synchronous sends.** A taken call drops its deadline (Athanor
-D18), so a reply timeout cannot be honoured, and the looper would hold a reply token
-across user code. Replies on the CQ keep both timeouts in user space and need no kernel
-change.
+**Why not `ipc_call` for all synchronous sends.** A stream of them on a connection needs no kernel entry while
+both sides are busy. Version 2 used the CQ always, because a taken call dropped its deadline (Athanor D18).
+That turned out to be a hole for every call, cold messages too: a program that takes calls and never
+answers would hold the registrar. So the kernel gets `BOUNDED` calls.
 
 **Asynchronous replies.** `SendMessage(msg, replyTo)` sends a messenger for `replyTo`
 in the message (minting a badge if it is in this team, §4.3); the reply is an ordinary
@@ -339,9 +340,9 @@ shut out its peers.
 
 | Event | The other side learns by | Kit's response |
 |---|---|---|
-| Receiving team dies | `PEER_GONE` on the sender's doorbell for each connection (`R.9`); a cold call fails `Revoked` | Messenger invalid; waiting senders return `B_BAD_PORT_ID`; pending replies `B_NO_REPLY` |
-| Sending team dies | `BADGE_GONE` for the badge that each connection has (§4.12), and for a grant when its last holder goes | The connection is torn down, unclaimed deposits closed; `REPLY_WANTED` messages still queued are discarded silently |
-| A looper quits, the team lives | The looper's connections are closed with a `CLOSE` record; its badges are revoked (`badge_revoke`) | Senders see `B_BAD_PORT_ID` |
+| Receiving team dies | `BADGE_GONE` for the badge that the looper's side holds on the sender; a cold call fails `Revoked` | Messenger invalid; waiting senders return `B_BAD_PORT_ID`; pending replies `B_NO_REPLY` |
+| Sending team dies | `BADGE_GONE` for the badge that each connection has (§4.12), and for a grant when its last holder goes | What is in the ring is still taken, then the connection is torn down, unclaimed deposits closed; `REPLY_WANTED` messages still queued are discarded silently |
+| A looper quits, the team lives | The looper's connections are marked closed; its badges are revoked (`badge_revoke`) | Senders see `B_BAD_PORT_ID` |
 | A peer writes garbage | `R.8`: the ring closes for good | Same as the peer's death, and a syslog record |
 
 A server restarted by `init` comes back with a new endpoint (HLD-03 §4.6), so old
@@ -417,8 +418,8 @@ waiting threads in their order, each asleep on a word of its own ([LLD-04.4](../
 - `sem_id` is a per-team number. There is no `get_next_sem_info` over other teams.
 
 **Ports.** `create_port(capacity, name)` makes a **port object**: an inbox with the same
-machinery as a looper's (a queue fed by the team endpoint's dispatcher and by
-connections), carrying `(int32 code, bytes)` messages instead of `BMessage`s. It is in libroot; libbe adds the
+capacity rule as a looper's (a queue fed by the team endpoint's dispatcher; no
+connections, since no thread would drain them), carrying `(int32 code, bytes)` messages instead of `BMessage`s. It is in libroot; libbe adds the
 road to other teams, so a program without libbe has ports for itself.
 `write_port_etc`, `read_port_etc`, `port_count`, `port_buffer_size_etc`, `close_port`,
 `delete_port` keep their semantics, timeouts and capacity rule. Differences:
@@ -427,7 +428,7 @@ road to other teams, so a program without libbe has ports for itself.
   published by the owner through the registrar's named-port service (by policy).
   `find_port(name)` searches the caller's own team, then that service.
 - `set_port_owner` across teams is refused: ownership moves only by capability.
-- The largest port message is 64 KiB inline and larger out of line, as §4.2.
+- The largest port message is 256 KiB, as in BeOS; above 240 bytes it goes to another team in a `Memory`.
 
 ### 4.12 What a looper costs, and fan-in (architecture Q-1)
 
@@ -534,7 +535,7 @@ windows may not share one looper thread (HLD-04-D12).
 
 | This HLD provides | To |
 |---|---|
-| libbe's transport: the team endpoint protocol (`CONNECT`, `DEPOSIT`, cold message, `CLOSE`) and the connection ring layout | Every kit and server; the registrar; HLD-07, HLD-08, HLD-09 use connections for their own protocols |
+| libbe's transport: the team endpoint protocol (`MESSAGE`, `ASK`, `CONNECT`, `JOIN`, `DEPOSIT`, `FETCH`, `PORT`) and the connection ring layout | Every kit and server; the registrar; HLD-07, HLD-08, HLD-09 use connections for their own protocols |
 | The flat `BMessage` format v1 | Archiving (`BArchivable`), settings files, the clipboard, drag and drop, attributes holding messages ([HLD-06](06-storage.md)) |
 | Benaphores, semaphores and ports in libroot | Every program, the POSIX layer's `pthread_mutex` and condition variables ([HLD-10](10-posix-and-toolchain.md)) |
 
@@ -571,7 +572,7 @@ QEMU's TCG does not reorder memory, so ordering bugs show only on the boards (§
 | HLD-04-D1 | **A new flat format, versioned, aligned, little-endian, with capability fields** | BeOS R5's or Haiku's format | Must be validated from a hostile peer and read on RV64 without misaligned loads; must carry capabilities |
 | HLD-04-D2 | **A badge binds its looper and handler**, and says whether commands are accepted by it | Tokens in the message, as BeOS | A messenger must not be retargeted within a team (R-04.3) |
 | HLD-04-D3 | **Cold calls first, rings when hot** | Always a ring; always a call | Most pairs exchange a few messages; streams need no system calls |
-| HLD-04-D4 | **Synchronous replies on the connection's completion ring**, timeouts in user space | `ipc_call` with the reply | Athanor D18 drops a taken call's deadline; a reply token would cross user code |
+| HLD-04-D4 | **Synchronous replies on the connection's completion ring if there is a connection, else as the reply of one bounded call** (changed 2026-12-23) | Always a connection (version 2) | 28 KiB and seven kernel objects for one question |
 | HLD-04-D5 | **A per-team timer thread for `BMessageRunner`** | The registrar, as BeOS | No round trip per tick; no state to rebuild after a registrar restart |
 | HLD-04-D6 | **Benaphores on `addr_wait` are the native lock**; semaphores and ports are libroot objects | Kernel semaphores and ports | KD-7; the uncontended path makes no system call |
 | HLD-04-D7 | **One connection per (sending team, looper)**, lazily made, idle-closed; measured by M-1 | One ring per team pair with a dispatcher hop | Lowest latency to a window; memory bounded by laziness |
