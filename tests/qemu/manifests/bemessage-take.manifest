@@ -8,4 +8,4 @@ file system/test/bemessage        ../system/files/bemessage               exec t
 file system/lib/libc++.so.1      ../sysroot/root/lib/libc++.so.1        exec type=application/x-vnd.kaos-elf-executable
 file system/lib/libc++abi.so.1   ../sysroot/root/lib/libc++abi.so.1     exec type=application/x-vnd.kaos-elf-executable
 file system/lib/libunwind.so.1   ../sysroot/root/lib/libunwind.so.1     exec type=application/x-vnd.kaos-elf-executable
-file system/lib/libbe.so.1       ../system/kits/flaws/libbe.so.1        exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libbe.so.1       ../system/kits/flaws/take/libbe.so.1   exec type=application/x-vnd.kaos-elf-executable

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# looper.fair (LLD-04.3 §4.6, §8): who wants the lock of a looper that always has work gets it soon.
+# On several cores: on one, the kernel runs who is woken at once. The control: a libbe that does not
+# give way.
+configs   virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/loopers-fair.manifest
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^loopers: selftest=ok$
+expect    ^init: loopers ended with code 0$
+forbid    ^PANIC
+forbid    selftest=FAIL
+control   no-way bootfs tests/qemu/manifests/loopers-no-way.manifest because ^loopers: wrong: the looper does not let others have its lock

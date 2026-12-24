@@ -46,6 +46,9 @@ foreach(t bemessage bemessage-hidden)
 endforeach()
 target_compile_options(bemessage-hidden PRIVATE -fvisibility=hidden) # the control: its classes are not exported
 
+add_executable(loopers loopers.cpp)
+target_link_libraries(loopers PRIVATE be)
+
 # Ends in the way that its argument names. Its frames are those that the report shows.
 add_executable(crash crash.cpp)
 target_compile_options(crash PRIVATE -fno-optimize-sibling-calls)

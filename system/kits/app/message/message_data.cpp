@@ -3,6 +3,7 @@
 #include "message_data.hpp"
 
 #include <algorithm>
+#include <atomic>
 
 // The controls of the host's tests (LLD-04.1 §8). Each is one mistake.
 #ifndef KAOS_BE_FLAW_PADDING // the padding behind an item is left as the heap had it
@@ -23,8 +24,8 @@
 namespace BPrivate {
 
 #ifdef KAOS_BE_COUNTS // for the test of how often a search looks at a name
-uint64_t g_looked;
-#define KAOS_BE_LOOKED() (void)g_looked++
+std::atomic<uint64_t> g_looked;
+#define KAOS_BE_LOOKED() (void)g_looked.fetch_add(1, std::memory_order_relaxed)
 #else
 #define KAOS_BE_LOOKED() (void)0
 #endif
@@ -87,9 +88,23 @@ bool item_ok(uint32_t type, bool fixed, Item item)
 
 FlatBuffer::~FlatBuffer() = default;
 
+Delivery::~Delivery() = default;
+
+void MessageData::make_empty()
+{
+	fields.clear();
+	index.clear();
+	sorted = 0;
+	flat = {};
+	base = nullptr;
+	caps = {};
+	specifier = -1;
+}
+
 MessageData::MessageData(const MessageData& other)
     : index(other.index), sorted(other.sorted), flat(other.flat), base(other.base),
-      caps(other.caps), specifier(other.specifier)
+      caps(other.caps), specifier(other.specifier),
+      delivery(other.delivery == nullptr ? nullptr : other.delivery->copy())
 {
 	fields.reserve(other.fields.size());
 	for (const Field& f : other.fields) {

@@ -48,7 +48,7 @@ void benaphore_unlock(benaphore* lock)
 {
 	Lock::unlock(lock);
 }
-thread_id find_thread(const char*) // of the caller alone
+[[gnu::weak]] thread_id find_thread(const char*) // of the caller alone
 {
 	static thread_local const thread_id me = gettid();
 	return me;

@@ -16,6 +16,7 @@
 #include <Entry.h>
 #include <Flattenable.h>
 #include <GraphicsDefs.h>
+#include <Messenger.h>
 #include <Node.h>
 #include <OS.h>
 #include <Rect.h>
@@ -204,6 +205,39 @@ class B_PUBLIC BMessage
 	status_t TakeHandle(const char* name, uint64* handle);
 	status_t TakeHandle(const char* name, int32 index, uint64* handle);
 	bool HasHandle(const char* name, int32 index = 0) const;
+
+	/* One that does not reach the receiver, or was read from a file, comes out as not valid. */
+	status_t AddMessenger(const char* name, BMessenger messenger);
+	status_t FindMessenger(const char* name, BMessenger* messenger) const;
+	status_t FindMessenger(const char* name, int32 index, BMessenger* messenger) const;
+	status_t ReplaceMessenger(const char* name, BMessenger messenger);
+	status_t ReplaceMessenger(const char* name, int32 index, BMessenger messenger);
+	bool HasMessenger(const char* name, int32 index = 0) const;
+
+	/* Where it came from. A copy says the same, but nobody waits for its answer. */
+	bool WasDelivered() const;
+	bool IsReply() const;
+	bool IsSourceWaiting() const; /* a thread waits for the answer */
+	bool IsSourceRemote() const;
+	BMessenger ReturnAddress() const;
+	const BMessage* Previous() const; /* of an answer that nobody waited for: what it answers */
+	bool WasDropped() const;
+	BPoint DropPoint(BPoint* offset = nullptr) const;
+
+	/*
+	 * B_BAD_REPLY: the message was never delivered. B_DUPLICATE_REPLY: its one answer was given. A
+	 * message that is deleted unanswered while somebody waits answers B_NO_REPLY.
+	 */
+	status_t SendReply(uint32 command, BHandler* reply_to = nullptr);
+	status_t SendReply(BMessage* reply, BHandler* reply_to = nullptr,
+	                   bigtime_t timeout = B_INFINITE_TIMEOUT);
+	status_t SendReply(BMessage* reply, const BMessenger& reply_to,
+	                   bigtime_t timeout = B_INFINITE_TIMEOUT);
+	/* These wait for an answer to the answer. */
+	status_t SendReply(uint32 command, BMessage* reply_to_reply);
+	status_t SendReply(BMessage* reply, BMessage* reply_to_reply,
+	                   bigtime_t send_timeout = B_INFINITE_TIMEOUT,
+	                   bigtime_t reply_timeout = B_INFINITE_TIMEOUT);
 
   private:
 	friend struct BPrivate::MessageAccess;

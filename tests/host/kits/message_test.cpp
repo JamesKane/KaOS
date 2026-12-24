@@ -6,6 +6,7 @@
 #include "golden.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <functional>
 #include <kaos/ktest/ktest.hpp>
@@ -36,7 +37,7 @@ bool all_closed_but(std::size_t n)
 
 namespace BPrivate {
 
-extern uint64_t g_looked; // message_data.cpp, KAOS_BE_COUNTS
+extern std::atomic<uint64_t> g_looked; // message_data.cpp, KAOS_BE_COUNTS
 
 status_t copy_handle(kaos_handle_t handle, kaos_handle_t& copy)
 {

@@ -14,5 +14,10 @@ set(KAOS_BE_MESSAGE_SOURCES
   ${K}/support/DataIO.cpp ${K}/support/Flattenable.cpp ${K}/support/String.cpp)
 # On the Kernel Kit's locks, and on dlsym().
 set(KAOS_BE_SUPPORT_SOURCES ${K}/support/Archivable.cpp ${K}/support/Locker.cpp)
+# Loopers, handlers and messengers, on what looper/system.hpp asks for.
+set(KAOS_BE_LOOPER_SOURCES ${K}/app/looper/Application.cpp ${K}/app/looper/Delivery.cpp ${K}/app/looper/Handler.cpp
+  ${K}/app/looper/Invoker.cpp ${K}/app/looper/Looper.cpp ${K}/app/looper/MessageRunner.cpp
+  ${K}/app/looper/Messenger.cpp ${K}/app/looper/core.cpp ${K}/app/looper/waiting.cpp ${K}/support/List.cpp)
 # libbe, for KaOS.
-set(KAOS_BE_SOURCES ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT_SOURCES} ${K}/app/message/handles.cpp)
+set(KAOS_BE_SOURCES ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT_SOURCES} ${KAOS_BE_LOOPER_SOURCES}
+  ${K}/app/looper/system.cpp ${K}/app/message/handles.cpp)

@@ -79,7 +79,14 @@ struct FlatPlan {
 	uint32_t caps = 0;
 };
 
-struct Delivery; // LLD-04.3 §3.2
+// Where a message came from: the loopers' business (LLD-04.3 §3.2).
+struct Delivery {
+	Delivery() = default;
+	Delivery(const Delivery&) = delete;
+	Delivery& operator=(const Delivery&) = delete;
+	virtual ~Delivery();
+	virtual std::unique_ptr<Delivery> copy() const = 0; // a copy owes no reply
+};
 
 struct MessageData {
 	std::vector<Field> fields; // in order of addition
@@ -90,6 +97,8 @@ struct MessageData {
 	const std::byte* base = nullptr; // this message in `flat`
 	CapRange caps;                   // of the received bytes
 	int32_t specifier = -1;
+	std::unique_ptr<Delivery> delivery;
+	BMessage* next = nullptr; // in a queue
 
 	static constexpr uint32_t kIndexFrom = 9;
 	static constexpr uint32_t kTail = 64; // at most so many are looked at one by one
@@ -113,6 +122,7 @@ struct MessageData {
 	status_t remove(std::string_view name);
 	status_t rename(std::string_view from, std::string_view to);
 
+	void make_empty();      // of all but its delivery
 	void own(Field& field); // copies its items out of the received bytes
 	void sort_index() const;
 };

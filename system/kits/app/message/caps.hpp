@@ -24,8 +24,7 @@ class Counted
 	void hold() const { count_.fetch_add(1, std::memory_order_relaxed); }
 	void let_go() const
 	{
-		if (count_.fetch_sub(1, std::memory_order_release) == 1) {
-			std::atomic_thread_fence(std::memory_order_acquire);
+		if (count_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
 			delete this;
 		}
 	}

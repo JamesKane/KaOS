@@ -119,6 +119,12 @@ kaos_add_model(model_sync SOURCES ${S}/tests/model/sync/sync.cpp LIBS kaos_sync
         sync.sem_t.flaw.no-fence sync.table.flaw.freed-twice TIMEOUT 300)
 target_include_directories(model_sync PRIVATE ${S}/system/runtime/libroot/os)
 
+# LLD-04.3 §8's looper.sleep and wait.walk on libbe's loopers.
+kaos_add_model(model_loopers SOURCES ${S}/tests/model/kits/loopers.cpp LIBS kaos_sync
+  FLAWS looper.sleep.flaw.late looper.sleep.flaw.one-look wait.walk-handed.flaw.blind
+        wait.walk-handed.flaw.no-detached TIMEOUT 300)
+target_include_directories(model_loopers PRIVATE ${S}/system/kits)
+
 # LLD-01.5 §8's tlb.order and asid.fastpath on core::mm::Tlb.
 kaos_add_model(model_tlb SOURCES ${S}/tests/model/mm/tlb.cpp LIBS kaos_core_host_checked
   FLAWS tlb.order.flaw.clear-mark-first tlb.order.flaw.mask-without-fence
@@ -923,6 +929,36 @@ add_test(NAME kit_support_test.control-slow
   COMMAND $<TARGET_FILE:kit_support_test_flaw_slow> --suite locker --case alone)
 set_tests_properties(kit_support_test.control-slow PROPERTIES LABELS "ktest;h1"
   PASS_REGULAR_EXPRESSION "a locker that nobody wants makes system calls")
+# Loopers, in the debug build, which reports orders of locks (LLD-04.3 §8).
+function(kaos_looper_kit target) # and flaws
+  add_library(${target} STATIC ${KAOS_BE_LOOPER_SOURCES} ${S}/tests/host/kits/host_threads.cpp)
+  target_compile_options(${target} PRIVATE -fvisibility=hidden -Wweak-vtables)
+  target_compile_definitions(${target} PUBLIC KAOS_BE_COUNTS=1 PRIVATE KAOS_BE_DEBUG=1 ${ARGN})
+  target_link_libraries(${target} PUBLIC message_kit kaos_sync kaos_host_kernel_kit ${CMAKE_DL_LIBS})
+endfunction()
+kaos_looper_kit(looper_kit)
+kaos_add_ktest(looper_test SOURCES ${S}/tests/host/kits/looper_test.cpp ${KAOS_BE_SUPPORT_SOURCES}
+  LIBS looper_kit LABELS h1)
+foreach(c IN ITEMS
+    "local-bound|KAOS_BE_FLAW_LOOPER=local_bound|looper|posts|a post within the team is refused"
+    "gone-late|KAOS_BE_FLAW_LOOPER=gone_late|looper|lock_of_the_gone|the lock of a looper that is gone was given"
+    "arm-all|KAOS_BE_FLAW_LOOPER=arm_all|looper|fanin|every source is looked at for each wake"
+    "no-way|KAOS_BE_FLAW_LOOPER=no_way|looper|fair|the looper does not let others have its lock"
+    "keeps-waiting|KAOS_BE_FLAW_LOOPER=keeps_waiting|wait|worker|a request that a worker has is taken for a deadlock"
+    "unlinked|KAOS_BE_FLAW_WAIT=unlinked|wait|cycles|loopers that wait for each other are not told"
+    "all-edges|KAOS_BE_FLAW_LOOPER=all_edges|wait|order|an order that cannot hang is reported"
+    "debt-copied|KAOS_BE_FLAW_LOOPER=debt_copied|message|reply_owner|a copy owes the answer"
+    "untagged|KAOS_BE_FLAW_LOOPER=untagged|runner|skip|a runner's messages pile up")
+  string(REPLACE "|" ";" c "${c}")
+  list(POP_FRONT c name def suite case regex)
+  kaos_looper_kit(looper_kit_${name} ${def})
+  add_executable(looper_test_flaw_${name} ${S}/tests/host/kits/looper_test.cpp ${KAOS_BE_SUPPORT_SOURCES}
+    $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(looper_test_flaw_${name} PRIVATE kaos_ktest looper_kit_${name})
+  add_test(NAME looper_test.control-${name}
+    COMMAND $<TARGET_FILE:looper_test_flaw_${name}> --suite ${suite} --case ${case})
+  set_tests_properties(looper_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
 add_test(NAME golden-messages COMMAND ${Python3_EXECUTABLE} ${S}/tests/host/kits/golden.py --check
   ${S}/tests/host/kits/golden.inc)
 set_tests_properties(golden-messages PROPERTIES LABELS h1)

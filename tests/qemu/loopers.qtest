@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# libbe's loopers (LLD-04.3 §8): asking, posts, runners, watching, cycles, ends, a BApplication,
+# and looper.throw: a hook that threw is on the stack that a crash report would show. The control: a
+# libbe whose loop is noexcept.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/loopers.manifest
+cmdline   kaos.test.only=init
+timeout   120
+expect    ^loopers: selftest=ok$
+expect    ^init: loopers ended with code 0$
+forbid    ^PANIC
+forbid    selftest=FAIL
+forbid    ^init: \S+ ended (by signal|with code [1-9])
+control   noexcept bootfs tests/qemu/manifests/loopers-noexcept.manifest because ^loopers: wrong: the hook that threw is not on the stack any more

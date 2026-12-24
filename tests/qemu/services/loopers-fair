@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# libbe's loopers, looper.fair alone.
+service loopers
+	image      system/test/loopers
+	signature  application/x-vnd.kaos-test-loopers
+	policy     once
+	endpoint   none
+	faults     init
+	authority  log
+	ready      3600
+	arg        fair

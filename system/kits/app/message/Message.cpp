@@ -20,8 +20,15 @@ const MessageData* MessageAccess::data(const BMessage& message)
 }
 void MessageAccess::put(BMessage& message, uint32_t what, std::unique_ptr<MessageData> data)
 {
-	delete message.fData;
-	message.fData = data.release();
+	// What was delivered is the object, whatever is put into it.
+	if (data == nullptr) {
+		(void)message.MakeEmpty();
+	} else {
+		if (message.fData != nullptr && message.fData->delivery != nullptr) {
+			data->delivery = std::move(message.fData->delivery);
+		}
+		delete std::exchange(message.fData, data.release());
+	}
 	message.what = what;
 }
 
@@ -245,7 +252,11 @@ status_t BMessage::RemoveName(const char* name)
 }
 status_t BMessage::MakeEmpty()
 {
-	delete std::exchange(fData, nullptr);
+	if (fData != nullptr && fData->delivery != nullptr) {
+		fData->make_empty();
+	} else {
+		delete std::exchange(fData, nullptr);
+	}
 	return B_OK;
 }
 status_t BMessage::Append(const BMessage& message)
@@ -269,6 +280,10 @@ status_t BMessage::Append(const BMessage& message)
 					return status;
 				}
 			}
+		}
+		if (fData != nullptr) {
+			to->delivery = std::move(fData->delivery);
+			to->next = fData->next;
 		}
 		delete std::exchange(fData, to.release());
 		return B_OK;
