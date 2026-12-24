@@ -292,6 +292,17 @@ vtable BStatable 0 2 status_t GetStat(struct stat *) const [pure]
 vtable BStatable 0 3 status_t node_of(uint32 *, uint32 *, bool *) const [pure]
 class BString size=8 align=8
 field BString 0 8 fText char *
+class BStringList size=16 align=8
+base BStringList 0 BFlattenable
+field BStringList 8 8 fRow Row *
+vtable BStringList 0 0 bool IsFixedSize() const
+vtable BStringList 0 1 type_code TypeCode() const
+vtable BStringList 0 2 ssize_t FlattenedSize() const
+vtable BStringList 0 3 status_t Flatten(void *, ssize_t) const
+vtable BStringList 0 4 bool AllowsTypeCode(type_code) const
+vtable BStringList 0 5 status_t Unflatten(type_code, const void *, ssize_t)
+vtable BStringList 0 6 ~() [complete]
+vtable BStringList 0 7 ~() [deleting]
 class BSymLink size=16 align=8
 base BSymLink 0 BNode
 vtable BSymLink 0 0 ~() [complete]
@@ -780,7 +791,7 @@ func _ZN10BMessenger5SetToEPK8BHandlerPK7BLooper status_t (const BHandler *, con
 func _ZN10BMessengerC1EOS_ void (BMessenger &&) noexcept
 func _ZN10BMessengerC1EPK8BHandlerPK7BLooperPi void (const BHandler *, const BLooper *, status_t *)
 func _ZN10BMessengerC1ERKS_ void (const BMessenger &) noexcept
-func _ZN10BMessengerD1Ev void ()
+func _ZN10BMessengerD1Ev void () noexcept
 func _ZN10BMessengeraSEOS_ BMessenger &(BMessenger &&) noexcept
 func _ZN10BMessengeraSERKS_ BMessenger &(const BMessenger &) noexcept
 func _ZN11BArchivable11InstantiateEP8BMessage BArchivable *(BMessage *)
@@ -800,6 +811,26 @@ func _ZN11BPositionIO7SetSizeEl status_t (off_t)
 func _ZN11BPositionIO7WriteAtElPKvm ssize_t (off_t, const void *, size_t)
 func _ZN11BPositionIOC1Ev void ()
 func _ZN11BPositionIOD1Ev void () noexcept
+func _ZN11BStringList3AddERK7BString bool (const BString &)
+func _ZN11BStringList3AddERK7BStringi bool (const BString &, int32)
+func _ZN11BStringList3AddERKS_ bool (const BStringList &)
+func _ZN11BStringList3AddERKS_i bool (const BStringList &, int32)
+func _ZN11BStringList4MoveEii bool (int32, int32)
+func _ZN11BStringList4SortEb void (bool)
+func _ZN11BStringList4SwapEii bool (int32, int32)
+func _ZN11BStringList6RemoveERK7BStringb bool (const BString &, bool)
+func _ZN11BStringList6RemoveERKS_b void (const BStringList &, bool)
+func _ZN11BStringList6RemoveEi BString (int32)
+func _ZN11BStringList6RemoveEii bool (int32, int32)
+func _ZN11BStringList7ReplaceEiRK7BString bool (int32, const BString &)
+func _ZN11BStringList9MakeEmptyEv void ()
+func _ZN11BStringList9UnflattenEjPKvl status_t (type_code, const void *, ssize_t)
+func _ZN11BStringListC1EOS_ void (BStringList &&) noexcept
+func _ZN11BStringListC1ERKS_ void (const BStringList &)
+func _ZN11BStringListC1Ei void (int32)
+func _ZN11BStringListD1Ev void () noexcept
+func _ZN11BStringListaSEOS_ BStringList &(BStringList &&) noexcept
+func _ZN11BStringListaSERKS_ BStringList &(const BStringList &)
 func _ZN12BApplication10ReadyToRunEv void ()
 func _ZN12BApplication11InstantiateEP8BMessage BArchivable *(BMessage *)
 func _ZN12BApplication12AppActivatedEb void (bool)
@@ -831,7 +862,7 @@ func _ZN13BMessageQueue4LockEv bool ()
 func _ZN13BMessageQueue6UnlockEv void ()
 func _ZN13BMessageQueueC1EPN8BPrivate5QueueE void (BPrivate::Queue *)
 func _ZN13BMessageQueueC1Ev void ()
-func _ZN13BMessageQueueD1Ev void ()
+func _ZN13BMessageQueueD1Ev void () noexcept
 func _ZN13BPropertyInfo11FindCommandEjiPK13property_info bool (uint32, int32, const property_info *)
 func _ZN13BPropertyInfo13FindSpecifierEjPK13property_info bool (uint32, const property_info *)
 func _ZN13BPropertyInfo9UnflattenEjPKvl status_t (type_code, const void *, ssize_t)
@@ -844,13 +875,13 @@ func _ZN13BVolumeRoster13StartWatchingE10BMessenger status_t (BMessenger)
 func _ZN13BVolumeRoster13StartWatchingEv status_t ()
 func _ZN13BVolumeRoster6RewindEv void ()
 func _ZN13BVolumeRosterC1Ev void ()
-func _ZN13BVolumeRosterD1Ev void ()
+func _ZN13BVolumeRosterD1Ev void () noexcept
 func _ZN14BMessageFilter6FilterEP8BMessagePP8BHandler filter_result (BMessage *, BHandler **)
 func _ZN14BMessageFilterC1E16message_delivery14message_sourcePF13filter_resultP8BMessagePP8BHandlerPS_E void (message_delivery, message_source, filter_hook)
 func _ZN14BMessageFilterC1E16message_delivery14message_sourcejPF13filter_resultP8BMessagePP8BHandlerPS_E void (message_delivery, message_source, uint32, filter_hook)
 func _ZN14BMessageFilterC1ERKS_ void (const BMessageFilter &)
 func _ZN14BMessageFilterC1EjPF13filter_resultP8BMessagePP8BHandlerPS_E void (uint32, filter_hook)
-func _ZN14BMessageFilterD1Ev void ()
+func _ZN14BMessageFilterD1Ev void () noexcept
 func _ZN14BMessageFilteraSERKS_ BMessageFilter &(const BMessageFilter &)
 func _ZN14BMessageRunner11SetIntervalEl status_t (bigtime_t)
 func _ZN14BMessageRunner12StartSendingERK10BMessengerPK8BMessageli status_t (const BMessenger &, const BMessage *, bigtime_t, int32)
@@ -861,7 +892,7 @@ func _ZN14BMessageRunnerC1ERK10BMessengerPK8BMessageli void (const BMessenger &,
 func _ZN14BMessageRunnerC1ERK10BMessengerPK8BMessageliS2_ void (const BMessenger &, const BMessage *, bigtime_t, int32, const BMessenger &)
 func _ZN14BMessageRunnerC1ERK10BMessengerRK8BMessageli void (const BMessenger &, const BMessage &, bigtime_t, int32)
 func _ZN14BMessageRunnerC1ERK10BMessengerRK8BMessageliS2_ void (const BMessenger &, const BMessage &, bigtime_t, int32, const BMessenger &)
-func _ZN14BMessageRunnerD1Ev void ()
+func _ZN14BMessageRunnerD1Ev void () noexcept
 func _ZN5BFile4ReadEPvm ssize_t (void *, size_t)
 func _ZN5BFile4SeekElj off_t (off_t, uint32)
 func _ZN5BFile5SetToEPK10BDirectoryPKcj status_t (const BDirectory *, const char *, uint32)
@@ -900,7 +931,7 @@ func _ZN5BList9SwapItemsEii bool (int32, int32)
 func _ZN5BListC1EOS_ void (BList &&) noexcept
 func _ZN5BListC1ERKS_ void (const BList &)
 func _ZN5BListC1Ei void (int32)
-func _ZN5BListD1Ev void ()
+func _ZN5BListD1Ev void () noexcept
 func _ZN5BListaSEOS_ BList &(BList &&) noexcept
 func _ZN5BListaSERKS_ BList &(const BList &)
 func _ZN5BNode10RemoveAttrEPKc status_t (const char *)
@@ -941,7 +972,7 @@ func _ZN5BPathC1EPK9entry_ref void (const entry_ref *)
 func _ZN5BPathC1EPKcS1_b void (const char *, const char *, bool)
 func _ZN5BPathC1ERKS_ void (const BPath &)
 func _ZN5BPathC1Ev void ()
-func _ZN5BPathD1Ev void ()
+func _ZN5BPathD1Ev void () noexcept
 func _ZN5BPathaSEPKc BPath &(const char *)
 func _ZN5BPathaSERKS_ BPath &(const BPath &)
 func _ZN6BEntry5SetToEPK10BDirectoryPKcb status_t (const BDirectory *, const char *, bool)
@@ -999,7 +1030,7 @@ func _ZN7BLocker6UnlockEv void ()
 func _ZN7BLockerC1EPKc void (const char *)
 func _ZN7BLockerC1EPKcb void (const char *, bool)
 func _ZN7BLockerC1Eb void (bool)
-func _ZN7BLockerD1Ev void ()
+func _ZN7BLockerD1Ev void () noexcept
 func _ZN7BLooper10AddHandlerEP8BHandler void (BHandler *)
 func _ZN7BLooper11InstantiateEP8BMessage BArchivable *(BMessage *)
 func _ZN7BLooper11PostMessageEP8BMessage status_t (BMessage *)
@@ -1029,29 +1060,57 @@ func _ZN7BLooper7PerformEjPv status_t (perform_code, void *)
 func _ZN7BLooperC1EP8BMessage void (BMessage *)
 func _ZN7BLooperC1EPKcii void (const char *, int32, int32)
 func _ZN7BLooperD1Ev void () noexcept
+func _ZN7BString10CapitalizeEv BString &()
 func _ZN7BString10LockBufferEi char *(int32)
+func _ZN7BString10RemoveLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE BString &(std::string_view)
 func _ZN7BString10ReplaceAllENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_ BString &(std::string_view, std::string_view)
+func _ZN7BString10ReplaceAllEcci BString &(char, char, int32)
+func _ZN7BString10ReplaceSetEPKcNSt3__117basic_string_viewIcNS2_11char_traitsIcEEEE BString &(const char *, std::string_view)
+func _ZN7BString10ReplaceSetEPKcc BString &(const char *, char)
+func _ZN7BString11IReplaceAllENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_i BString &(std::string_view, std::string_view, int32)
+func _ZN7BString11RemoveFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE BString &(std::string_view)
+func _ZN7BString11ReplaceLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_ BString &(std::string_view, std::string_view)
 func _ZN7BString11SetToFormatEPKcz BString &(const char *, ...)
+func _ZN7BString12IReplaceLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_ BString &(std::string_view, std::string_view)
+func _ZN7BString12ReplaceFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_ BString &(std::string_view, std::string_view)
 func _ZN7BString12UnlockBufferEi BString &(int32)
+func _ZN7BString13IReplaceFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_ BString &(std::string_view, std::string_view)
+func _ZN7BString15CharacterEscapeEPKcc BString &(const char *, char)
+func _ZN7BString17CharacterDeescapeEc BString &(char)
+func _ZN7BString18CapitalizeEachWordEv BString &()
 func _ZN7BString4TrimEv BString &()
+func _ZN7BString5AdoptERS_ BString &(BString &)
 func _ZN7BString5SetToENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE BString &(std::string_view)
 func _ZN7BString5SetToEPKc BString &(const char *)
 func _ZN7BString5SetToEPKci BString &(const char *, int32)
+func _ZN7BString5SetToEci BString &(char, int32)
 func _ZN7BString6AppendENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE BString &(std::string_view)
+func _ZN7BString6AppendEPKci BString &(const char *, int32)
 func _ZN7BString6AppendEci BString &(char, int32)
 func _ZN7BString6InsertENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi BString &(std::string_view, int32)
+func _ZN7BString6InsertEPKcii BString &(const char *, int32, int32)
+func _ZN7BString6InsertEcii BString &(char, int32, int32)
 func _ZN7BString6RemoveEii BString &(int32, int32)
 func _ZN7BString6SpliceEiiNSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE bool (int32, int32, std::string_view)
 func _ZN7BString7PrependENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE BString &(std::string_view)
+func _ZN7BString7PrependEPKci BString &(const char *, int32)
+func _ZN7BString7PrependEci BString &(char, int32)
+func _ZN7BString7ReplaceENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_ii BString &(std::string_view, std::string_view, int32, int32)
 func _ZN7BString7ToLowerEv BString &()
 func _ZN7BString7ToUpperEv BString &()
+func _ZN7BString8ExchangeENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_iib bool (std::string_view, std::string_view, int32, int32, bool)
+func _ZN7BString8IReplaceENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_ii BString &(std::string_view, std::string_view, int32, int32)
+func _ZN7BString8MoveIntoEPcii void (char *, int32, int32)
+func _ZN7BString8MoveIntoERS_ii BString &(BString &, int32, int32)
 func _ZN7BString8TruncateEi BString &(int32)
+func _ZN7BString9RemoveAllENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE BString &(std::string_view)
+func _ZN7BString9RemoveSetEPKc BString &(const char *)
 func _ZN7BStringC1ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE void (std::string_view)
 func _ZN7BStringC1EOS_ void (BString &&) noexcept
 func _ZN7BStringC1EPKc void (const char *)
 func _ZN7BStringC1EPKci void (const char *, int32)
 func _ZN7BStringC1ERKS_ void (const BString &)
-func _ZN7BStringD1Ev void ()
+func _ZN7BStringD1Ev void () noexcept
 func _ZN7BStringaSENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE BString &(std::string_view)
 func _ZN7BStringaSEOS_ BString &(BString &&) noexcept
 func _ZN7BStringaSEPKc BString &(const char *)
@@ -1067,7 +1126,7 @@ func _ZN7BVolume5UnsetEv void ()
 func _ZN7BVolumeC1ERKS_ void (const BVolume &)
 func _ZN7BVolumeC1Ei void (dev_t)
 func _ZN7BVolumeC1Ev void ()
-func _ZN7BVolumeD1Ev void ()
+func _ZN7BVolumeD1Ev void () noexcept
 func _ZN7BVolumeaSERKS_ BVolume &(const BVolume &)
 func _ZN8BHandler10FilterListEv BList *()
 func _ZN8BHandler10LockLooperEv bool ()
@@ -1108,10 +1167,11 @@ func _ZN8BInvoker9SetTargetEPK8BHandlerPK7BLooper status_t (const BHandler *, co
 func _ZN8BInvokerC1EP8BMessagePK8BHandlerPK7BLooper void (BMessage *, const BHandler *, const BLooper *)
 func _ZN8BInvokerC1EP8BMessageRK10BMessenger void (BMessage *, const BMessenger &)
 func _ZN8BInvokerC1Ev void ()
-func _ZN8BInvokerD1Ev void ()
+func _ZN8BInvokerD1Ev void () noexcept
 func _ZN8BMessage10AddMessageEPKcPKS_ status_t (const char *, const BMessage *)
 func _ZN8BMessage10AddNodeRefEPKcPK8node_ref status_t (const char *, const node_ref *)
 func _ZN8BMessage10AddPointerEPKcPKv status_t (const char *, const void *)
+func _ZN8BMessage10AddStringsEPKcRK11BStringList status_t (const char *, const BStringList &)
 func _ZN8BMessage10RemoveDataEPKci status_t (const char *, int32)
 func _ZN8BMessage10RemoveNameEPKc status_t (const char *)
 func _ZN8BMessage10ReplaceRefEPKcPK9entry_ref status_t (const char *, const entry_ref *)
@@ -1245,7 +1305,7 @@ func _ZN8BMessageC1EOS_ void (BMessage &&) noexcept
 func _ZN8BMessageC1ERKS_ void (const BMessage &)
 func _ZN8BMessageC1Ej void (uint32)
 func _ZN8BMessageC1Ev void ()
-func _ZN8BMessageD1Ev void ()
+func _ZN8BMessageD1Ev void () noexcept
 func _ZN8BMessageaSEOS_ BMessage &(BMessage &&) noexcept
 func _ZN8BMessageaSERKS_ BMessage &(const BMessage &)
 func _ZN8BSymLink10IsAbsoluteEv bool ()
@@ -1261,7 +1321,7 @@ func _ZN8BSymLinkD1Ev void () noexcept
 func _ZN8BSymLinkaSERKS_ BSymLink &(const BSymLink &)
 func _ZN8node_refC1ERKS_ void (const node_ref &)
 func _ZN8node_refC1Eim void (dev_t, ino_t)
-func _ZN8node_refD1Ev void ()
+func _ZN8node_refD1Ev void () noexcept
 func _ZN8node_refaSERKS_ node_ref &(const node_ref &)
 func _ZN9BMallocIO12SetBlockSizeEm void (size_t)
 func _ZN9BMallocIO4SeekElj off_t (off_t, uint32)
@@ -1282,7 +1342,7 @@ func _ZN9BNodeInfo5SetToEP5BNode status_t (BNode *)
 func _ZN9BNodeInfo7SetTypeEPKc status_t (const char *)
 func _ZN9BNodeInfoC1EP5BNode void (BNode *)
 func _ZN9BNodeInfoC1Ev void ()
-func _ZN9BNodeInfoD1Ev void ()
+func _ZN9BNodeInfoD1Ev void () noexcept
 func _ZN9BStatable13SetAccessTimeEl status_t (time_t)
 func _ZN9BStatable14SetPermissionsEj status_t (mode_t)
 func _ZN9BStatable15SetCreationTimeEl status_t (time_t)
@@ -1297,7 +1357,7 @@ func _ZN9entry_ref8set_nameEPKc status_t (const char *)
 func _ZN9entry_refC1EOS_ void (entry_ref &&) noexcept
 func _ZN9entry_refC1ERKS_ void (const entry_ref &)
 func _ZN9entry_refC1EimPKc void (dev_t, ino_t, const char *)
-func _ZN9entry_refD1Ev void ()
+func _ZN9entry_refD1Ev void () noexcept
 func _ZN9entry_refaSEOS_ entry_ref &(entry_ref &&) noexcept
 func _ZN9entry_refaSERKS_ entry_ref &(const entry_ref &)
 func _ZNK10BDirectory10walk_flagsEv uint32 () const
@@ -1325,6 +1385,18 @@ func _ZNK10BMessengereqERKS_ bool (const BMessenger &) const
 func _ZNK11BArchivable7ArchiveEP8BMessageb status_t (BMessage *, bool) const
 func _ZNK11BPositionIO7GetSizeEPl status_t (off_t *) const
 func _ZNK11BPositionIO8PositionEv off_t () const
+func _ZNK11BStringList11IsFixedSizeEv bool () const
+func _ZNK11BStringList12CountStringsEv int32 () const
+func _ZNK11BStringList13FlattenedSizeEv ssize_t () const
+func _ZNK11BStringList4JoinENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi BString (std::string_view, int32) const
+func _ZNK11BStringList7FlattenEPvl status_t (void *, ssize_t) const
+func _ZNK11BStringList7IndexOfERK7BStringb int32 (const BString &, bool) const
+func _ZNK11BStringList8StringAtEi BString (int32) const
+func _ZNK11BStringList8TypeCodeEv type_code () const
+func _ZNK11BStringList9DoForEachEPFbRK7BStringE void (bool (*)(const BString &)) const
+func _ZNK11BStringList9DoForEachEPFbRK7BStringPvES3_ void (bool (*)(const BString &, void *), void *) const
+func _ZNK11BStringList9HasStringERK7BStringb bool (const BString &, bool) const
+func _ZNK11BStringListeqERKS_ bool (const BStringList &) const
 func _ZNK12BApplication11IsLaunchingEv bool () const
 func _ZNK12BApplication12CountLoopersEv int32 () const
 func _ZNK12BApplication7ArchiveEP8BMessageb status_t (BMessage *, bool) const
@@ -1427,15 +1499,28 @@ func _ZNK7BLooper7IndexOfEP8BHandler int32 (BHandler *) const
 func _ZNK7BLooper8IsLockedEv bool () const
 func _ZNK7BLooper9HandlerAtEi BHandler *(int32) const
 func _ZNK7BString10CountCharsEv int32 () const
+func _ZNK7BString10IFindFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi int32 (std::string_view, int32) const
 func _ZNK7BString10StartsWithENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE bool (std::string_view) const
+func _ZNK7BString4PartEii std::string_view (int32, int32) const
+func _ZNK7BString5SplitENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEbR11BStringList bool (std::string_view, bool, BStringList &) const
 func _ZNK7BString6ByteAtEi char (int32) const
 func _ZNK7BString6LengthEv int32 () const
 func _ZNK7BString6StringEv const char *() const
 func _ZNK7BString7CompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE int (std::string_view) const
+func _ZNK7BString7CompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi int (std::string_view, int32) const
+func _ZNK7BString8CopyIntoEPcii void (char *, int32, int32) const
+func _ZNK7BString8CopyIntoERS_ii BString &(BString &, int32, int32) const
 func _ZNK7BString8EndsWithENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE bool (std::string_view) const
 func _ZNK7BString8FindLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE int32 (std::string_view) const
+func _ZNK7BString8FindLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi int32 (std::string_view, int32) const
+func _ZNK7BString8FindLastEc int32 (char) const
+func _ZNK7BString8FindLastEci int32 (char, int32) const
 func _ZNK7BString8ICompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE int (std::string_view) const
+func _ZNK7BString8ICompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi int (std::string_view, int32) const
 func _ZNK7BString9FindFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi int32 (std::string_view, int32) const
+func _ZNK7BString9FindFirstEci int32 (char, int32) const
+func _ZNK7BString9IFindLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE int32 (std::string_view) const
+func _ZNK7BString9IFindLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi int32 (std::string_view, int32) const
 func _ZNK7BVolume10IsReadOnlyEv bool () const
 func _ZNK7BVolume10KnowsQueryEv bool () const
 func _ZNK7BVolume12IsPersistentEv bool () const
@@ -1493,6 +1578,7 @@ func _ZNK8BMessage11FindNodeRefEPKcP8node_ref status_t (const char *, node_ref *
 func _ZNK8BMessage11FindNodeRefEPKciP8node_ref status_t (const char *, int32, node_ref *) const
 func _ZNK8BMessage11FindPointerEPKcPPv status_t (const char *, void **) const
 func _ZNK8BMessage11FindPointerEPKciPPv status_t (const char *, int32, void **) const
+func _ZNK8BMessage11FindStringsEPKcP11BStringList status_t (const char *, BStringList *) const
 func _ZNK8BMessage11HasSameDataERKS_bb bool (const BMessage &, bool, bool) const
 func _ZNK8BMessage12GetAlignmentEPKc10BAlignment BAlignment (const char *, BAlignment) const
 func _ZNK8BMessage12GetAlignmentEPKci10BAlignment BAlignment (const char *, int32, BAlignment) const
@@ -1740,6 +1826,9 @@ inline BString::operator+=(std::__1::basic_string_view<char, std::__1::char_trai
 inline BString::operator<<(char) c8b3025a
 inline BString::operator<<(std::__1::basic_string_view<char, std::__1::char_traits<char>>) 1ad8b327
 inline BString::operator[](int) const d11c093a
+inline BStringList::First() const 08c4ecec
+inline BStringList::IsEmpty() const 1f22051d
+inline BStringList::Last() const f98682d8
 inline atomic_add(int*, int) f80e3266
 inline atomic_add64(long*, long) 16628fa9
 inline atomic_and(int*, int) c0bf73be

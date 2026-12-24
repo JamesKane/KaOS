@@ -468,9 +468,9 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-162 | open | P2.llds.messaging | `B_CAN_INTERRUPT`, and `EINTR` for `sem_wait`, with the test `sync.interrupt` (LLD-04.4 §4.3, §4.4): they need libroot's signals | P2.libroot |
 | D-163 | closed | P2.llds.transport | `KAOS_META_BOUNDED`: without it one program that takes calls and never answers holds each thread that sends to it, the registrar's too (LLD-04.2 §1) | P2.boundcall |
 | D-164 | open | P2.messaging | `instantiate_object()` with an id finds an installed add-on by its signature and loads it (LLD-04.1 §4.7) | P2.registrar |
-| D-165 | open | P2.messaging | `BStringList` with `AddStrings()` and `FindStrings()`, and the rest of `BString`'s calls (LLD-04.1 §4.8) | P2.storage |
+| D-165 | closed | P2.messaging | `BStringList` with `AddStrings()` and `FindStrings()`, and the rest of `BString`'s calls (LLD-04.1 §4.8). Done: `message_test` `support` | P2.storage |
 | D-166 | open | P2.messaging | `hey` finds programs by signature: `programs_of()` in `system/tools/hey/main.cpp`, and the test `hey.app` (LLD-04.5 §4.6) | P2.registrar |
-| D-167 | open | P2.messaging | `hey`'s `file()`: `open_ref()` in `system/tools/hey/main.cpp` (LLD-04.5 §4.6) | P2.storage |
+| D-167 | closed | P2.messaging | `hey`'s `file()`: `open_ref()` (LLD-04.5 §4.6). Done: `system/tools/hey/ref.cpp`, tested on KFS in `h3_kfs` `storage_kit` and `qemu.storagekit` | P2.storage |
 | D-168 | closed | P2.messaging | An image that is not from `/system` and needs `KAOS_PRIVATE` is refused, and the test `abi.private` (LLD-11.1 §4.7). Done: `rld_scope` `private_version`, `qemu.kfs` | P2.storage |
 | D-169 | open | P2.llds.storage | The registrar's side: exports for namespaces, `BY_ID` for the directory of a ref, `DESCRIBE` before a launch (LLD-06.2 §4.6); its guess at a type for the copy check (LLD-06.9 §4.1) | P2.registrar |
 | D-170 | open | P2.llds.storage | libroot over `libs/fs`: `mmap` over several segments, a server's restart, writes that were lost (LLD-06.2 §4.12, LLD-06.8 §4.1) | P2.libroot |

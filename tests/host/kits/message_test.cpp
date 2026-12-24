@@ -5,6 +5,7 @@
 #include "../../../system/kits/app/message/message_data.hpp"
 #include "golden.hpp"
 
+#include <StringList.h>
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -704,6 +705,155 @@ KTEST_CASE(support, string)
 	const BString copy = s;
 	s = std::move(s.SetTo("other"));
 	CHECK(copy == "written" && std::string_view(copy).size() == 7 && sizeof s == sizeof(void*));
+}
+
+// The calls that few programs need.
+KTEST_CASE(support, string_more)
+{
+	const auto is = [](const BString& s, std::string_view want) {
+		return std::string_view(s) == want;
+	};
+	CHECK(is(BString("aXbX").ReplaceFirst("X", "--"), "a--bX") &&
+	      is(BString("aXbX").ReplaceLast("X", "--"), "aXb--"));
+	CHECK(is(BString("aXbXcX").Replace("X", "XX", 2, 2), "aXbXXcXX") &&
+	      is(BString("aXbX").Replace("X", "", 0), "aXbX"));
+	CHECK(is(BString("Ab aB AB").IReplaceAll("ab", "x"), "x x x") &&
+	      is(BString("Ab aB AB").IReplace("ab", "x", 1, 1), "Ab x AB") &&
+	      is(BString("Ab aB").IReplaceLast("AB", "x"), "Ab x") &&
+	      is(BString("Ab aB").IReplaceFirst("AB", "x"), "x aB"));
+	CHECK(is(BString("a.b.c").ReplaceAll('.', '/', 2), "a.b/c") &&
+	      is(BString("a.b,c").ReplaceSet(".,", '_'), "a_b_c") &&
+	      is(BString(".a.b,").ReplaceSet(".,", "<>"), "<>a<>b<>") &&
+	      is(BString("a.b,c").RemoveSet(".,"), "abc"));
+	CHECK(is(BString("ababa").RemoveAll("ab"), "a") &&
+	      is(BString("abab").RemoveFirst("b"), "aab") &&
+	      is(BString("abab").RemoveLast("a"), "abb"));
+	BString s("aa");
+	CHECK(is(s.ReplaceAll("a", s), "aaaa") && is(s.ReplaceLast("aa", s), "aaaaaa"));
+	CHECK(is(s.ReplaceAll("", "x"), "aaaaaa"));
+
+	s = "One two ONE";
+	CHECK(s.FindFirst('o') == 6 && s.FindFirst('O', 1) == 8 && s.FindLast('O') == 8 &&
+	      s.FindLast('O', 8) == 0 && s.FindLast('O', 0) == B_ERROR);
+	CHECK(s.IFindFirst("one", 1) == 8 && s.IFindLast("one") == 8 && s.IFindLast("one", 10) == 0 &&
+	      s.IFindLast("one", 2) == B_ERROR && s.IFindFirst("none") == B_ERROR);
+	CHECK(s.FindLast("ONE", 11) == 8 && s.FindLast("ONE", 10) == B_ERROR &&
+	      s.FindLast("", 4) == 4 && s.IFindLast("", 4) == 4 && s.FindLast("One", -1) == B_ERROR);
+	CHECK(s.FindFirst("x", 100) == B_ERROR && s.IFindFirst("x", 100) == B_ERROR &&
+	      BString().IFindFirst("a") == B_ERROR && BString().IFindFirst("") == 0);
+	CHECK(s.Compare("One TWO", 4) == 0 && s.Compare("One TWO", 5) > 0 &&
+	      s.ICompare("ONE TWO x", 7) == 0 && s.ICompare("ONE TWO x", 9) < 0 &&
+	      s.Compare("z", 0) == 0);
+
+	CHECK(is(BString("hELLO wORLD").Capitalize(), "Hello world") &&
+	      is(BString("it's a grün-TEST").CapitalizeEachWord(), "It's A Grün-Test") &&
+	      BString().Capitalize().IsEmpty());
+	CHECK(is(BString("a b\\c").CharacterEscape(" \\", '\\'), "a\\ b\\\\c") &&
+	      is(BString("a\\ b\\\\c").CharacterDeescape('\\'), "a b\\c") &&
+	      is(BString("a\\").CharacterDeescape('\\'), "a\\"));
+
+	CHECK(
+	    is(BString().SetTo('x', 3), "xxx") && is(BString("a").SetTo('x', -1), "") &&
+	    is(BString("ad").Insert('x', 2, 1), "axxd") && is(BString("ad").Prepend('x', 2), "xxad") &&
+	    is(BString("ad").Insert("bcz", 2, 1), "abcd") && is(BString("a").Append("bcz", 2), "abc") &&
+	    is(BString("c").Prepend("abz", 2), "abc") && is(BString("a").Insert('x', 1, 5), "a"));
+	BString from("from"), to("to");
+	CHECK(is(to.Adopt(from), "from") && from.IsEmpty() && is(to.Adopt(to), "from"));
+	CHECK(is(to.CopyInto(from, 1, 2), "ro") && is(to.CopyInto(from, 2, 99), "om") &&
+	      is(to.CopyInto(from, 9, 1), "") && is(to.CopyInto(from, -1, 1), ""));
+	CHECK(is(to.MoveInto(from, 1, 2), "ro") && to == "fm");
+	char bytes[4] = "...";
+	to.CopyInto(bytes, 1, 5);
+	CHECK(std::string_view(bytes) == "m..");
+	to.MoveInto(bytes, 0, 1);
+	CHECK(std::string_view(bytes) == "f.." && to == "m");
+	// Into itself: the part is what is left.
+	to = "abcd";
+	CHECK(is(to.CopyInto(to, 1, 2), "bc"));
+
+	BStringList list;
+	CHECK(BString("a,,b,").Split(",", false, list) && list.CountStrings() == 4 &&
+	      is(list.Join("|"), "a||b|"));
+	CHECK(BString("a,,b,").Split(",", true, list) && list.CountStrings() == 6 &&
+	      is(list.Join("|"), "a||b||a|b"));
+	CHECK(!BString("a").Split("", false, list) && list.CountStrings() == 6);
+	list.MakeEmpty();
+	CHECK(BString().Split(",", false, list) && list.CountStrings() == 1 &&
+	      BString().Split(",", true, list) && list.CountStrings() == 1);
+}
+
+KTEST_CASE(support, string_list)
+{
+	const auto is = [](const BStringList& l, std::string_view want) {
+		return std::string_view(l.Join(" ")) == want;
+	};
+	BStringList list;
+	CHECK(list.IsEmpty() && list.First().IsEmpty() && !list.Remove("a") && list.Join(" ") == "" &&
+	      list == BStringList());
+	CHECK(list.Add("b") && list.Add("a", 0) && list.Add("C") && !list.Add("x", 4) &&
+	      !list.Add("x", -1) && is(list, "a b C"));
+	CHECK(list.Add(list) && is(list, "a b C a b C") && list.Add(list, 1) &&
+	      is(list, "a a b C a b C b C a b C"));
+	CHECK(list.Remove(2, 100) && is(list, "a a") && list.Remove(2, 1) && !list.Remove(3, 1) &&
+	      !list.Remove(0, -1));
+	CHECK(list.Remove(list.StringAt(0)) && list.IsEmpty());
+
+	CHECK(BString("d B c A").Split(" ", true, list));
+	const BStringList copy(list);
+	list.Sort();
+	CHECK(is(list, "A B c d") && is(copy, "d B c A") && list != copy);
+	CHECK(list.Swap(0, 3) && !list.Swap(0, 4) && is(list, "d B c A") && list == copy);
+	list.Sort(true);
+	CHECK(is(list, "A B c d") && list.Move(0, 2) && is(list, "B c A d") && list.Move(3, 0) &&
+	      is(list, "d B c A") && !list.Move(0, 4));
+	CHECK(list.IndexOf("b") == -1 && list.IndexOf("b", true) == 1 && list.HasString("A") &&
+	      list.Last() == "A" && list.StringAt(9).IsEmpty());
+	CHECK(list.Replace(1, "x") && !list.Replace(4, "x") && list.Remove(int32(0)) == "d" &&
+	      list.Remove(int32(7)).IsEmpty() && is(list, "x c A") && is(copy, "d B c A"));
+	list.Remove(copy, true);
+	CHECK(is(list, "x") && is(copy, "d B c A") && std::string_view(copy.Join(", ", 2)) == "d, B");
+	int32 seen = 0;
+	copy.DoForEach(
+	    [](const BString& s, void* n) {
+		    ++*static_cast<int32*>(n);
+		    return s == "c";
+	    },
+	    &seen);
+	CHECK(seen == 3);
+	list = copy;
+	const BStringList taken(std::move(list));
+	CHECK(taken == copy);
+
+	// Its bytes, and what is none.
+	char bytes[16];
+	CHECK(copy.FlattenedSize() == 8 && copy.Flatten(bytes, 7) == B_NO_MEMORY &&
+	      copy.Flatten(bytes, sizeof bytes) == B_OK && std::memcmp(bytes, "d\0B\0c\0A", 8) == 0);
+	BStringList back;
+	CHECK(back.Unflatten(B_STRING_LIST_TYPE, bytes, 8) == B_OK && back == copy);
+	CHECK(back.Unflatten(B_STRING_LIST_TYPE, bytes, 7) == B_BAD_VALUE &&
+	      back.Unflatten(B_STRING_TYPE, bytes, 8) == B_BAD_VALUE &&
+	      back.Unflatten(B_STRING_LIST_TYPE, nullptr, 8) == B_BAD_VALUE && back == copy);
+	CHECK(back.Unflatten(B_STRING_LIST_TYPE, "\0", 2) == B_OK && back.CountStrings() == 2 &&
+	      back.Unflatten(B_STRING_LIST_TYPE, nullptr, 0) == B_OK && back.IsEmpty());
+	CHECK(back.Add(BString(std::string_view("a\0b", 3))) && back.Flatten(bytes, 16) == B_BAD_VALUE);
+
+	// In a message: items of one name, like those that AddString() makes.
+	BMessage m('test');
+	CHECK(m.AddString("s", "first") == B_OK && m.AddStrings("s", copy) == B_OK);
+	CHECK(BString(m.GetString("s", 4, "")) == "A" && m.FindStrings("s", &list) == B_OK &&
+	      is(list, "first d B c A"));
+	list = copy;
+	CHECK(list.Add(back) && m.AddStrings("s", list) == B_BAD_VALUE); // none of it
+	int32 count = 0;
+	type_code type = 0;
+	CHECK(m.GetInfo("s", &type, &count) == B_OK && count == 5 && type == B_STRING_TYPE);
+	CHECK(m.AddStrings("new", list) == B_BAD_VALUE && !m.HasString("new"));
+	CHECK(m.AddInt32("n", 1) == B_OK && m.AddStrings("n", copy) == B_BAD_TYPE &&
+	      m.FindStrings("n", &list) == B_BAD_TYPE && list.IsEmpty() &&
+	      m.FindStrings("none", &list) == B_NAME_NOT_FOUND &&
+	      m.FindStrings("s", nullptr) == B_BAD_VALUE);
+	CHECK(m.AddStrings("none", BStringList()) == B_OK && !m.HasString("none"));
+	CHECK(m.AddFlat("flat", &copy) == B_OK && m.FindFlat("flat", &list) == B_OK && list == copy);
 }
 
 KTEST_CASE(support, data_io)

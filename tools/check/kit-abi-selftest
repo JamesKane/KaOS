@@ -49,6 +49,7 @@ RULES = [
     ("nothing", [], [], "", False, None),
     ("a new class", [("class B_PUBLIC Derived", "class B_PUBLIC New { void* fP; public: New(const New&); };\nclass B_PUBLIC Derived")], [], "", False, None),
     ("a new function", [("int32 Plain()", "int32 More(); int32 Plain()")], [], "", False, None),
+    ("a destructor that an inline body uses", [("class B_PUBLIC Derived", "inline void Use() { Final here; }\nclass B_PUBLIC Derived")], [], "", False, None),
     ("a new enum value", [("GREEN = 2", "GREEN = 2, BLUE = 3")], [], "", False, None),
     ("a new constant", [("#define LIMIT 7", "#define LIMIT 7\n#define OTHER 8")], [], "", False, None),
     ("a new slot at the end, open", [("virtual void One();\n  Final", "virtual void One(); virtual void New();\n  Final")],

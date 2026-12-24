@@ -49,7 +49,8 @@ target_compile_options(bemessage-hidden PRIVATE -fvisibility=hidden) # the contr
 add_executable(loopers loopers.cpp)
 target_link_libraries(loopers PRIVATE be)
 # The Storage Kit against the vfs and KFS's server: the host tests' program.
-add_executable(storagekit ${KAOS_SRC}/tests/h3/programs/storage_kit.cpp)
+add_executable(storagekit ${KAOS_SRC}/tests/h3/programs/storage_kit.cpp ${KAOS_SRC}/system/tools/hey/parse.cpp
+  ${KAOS_SRC}/system/tools/hey/ref.cpp)
 target_link_libraries(storagekit PRIVATE be)
 
 # Teams that send each other messages. The second is the host tests' program, with libbe's sources

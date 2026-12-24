@@ -14,6 +14,7 @@
 #endif
 
 #include "../../../system/kits/storage/private/copy_check.hpp"
+#include "../../../system/tools/hey/hey.hpp"
 
 #include <AppDefs.h>
 #include <Directory.h>
@@ -561,6 +562,17 @@ void refs()
 	NEED(node.ReadAttr("test:text", B_STRING_TYPE, 0, text, 5) == 5 &&
 	         std::strcmp(text, "mine") == 0,
 	     0);
+	// hey's file() is one with a capability, and not of a file that is not there.
+	const std::vector<std::string> load{"x", "load", "with", "file(/work/kit/a.txt)"};
+	const hey::Line line = hey::parse(load, hey::open_ref);
+	entry_ref sent;
+	OK(line.message.FindRef("refs", &sent));
+	BFile opened(&sent, B_READ_ONLY);
+	OK(opened.InitCheck());
+	NEED(line.message.what == B_REFS_RECEIVED && read_all(opened) == "Fresh", 0);
+	for (const char* const none : {"/work/kit/none", "/none/a", ""}) {
+		NEED(hey::open_ref(none, sent) != B_OK, 0);
+	}
 	// An entry from a ref is that name alone.
 	BEntry of(&ref);
 	OK(of.InitCheck());

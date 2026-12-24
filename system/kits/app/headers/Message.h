@@ -24,6 +24,8 @@
 #include <TypeConstants.h>
 #include <string_view>
 
+class BStringList;
+
 #define B_FIELD_NAME_LENGTH 255
 #define B_PROPERTY_NAME_LENGTH 255
 
@@ -139,11 +141,15 @@ class B_PUBLIC BMessage
 	status_t AddString(const char* name, const char* string);
 	status_t AddString(const char* name, const BString& string);
 	status_t AddString(std::string_view name, std::string_view string); /* without a NUL inside */
+	/* All of them, or none if one is refused. */
+	status_t AddStrings(const char* name, const BStringList& strings);
 	status_t FindString(const char* name, const char** string) const;
 	status_t FindString(const char* name, int32 index, const char** string) const;
 	status_t FindString(const char* name, BString* string) const;
 	status_t FindString(const char* name, int32 index, BString* string) const;
 	status_t FindString(std::string_view name, std::string_view* string) const;
+	status_t FindStrings(const char* name,
+	                     BStringList* strings) const; /* in place of what it had */
 	status_t ReplaceString(const char* name, const char* string);
 	status_t ReplaceString(const char* name, int32 index, const char* string);
 	status_t ReplaceString(const char* name, const BString& string);

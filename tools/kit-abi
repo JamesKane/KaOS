@@ -295,7 +295,11 @@ class Headers:
             if mangled is None:
                 raise Stop(f"a function without a mangled name: {name}")
             if has_body or mangled not in self.functions:
-                self.functions[mangled] = (d["type"]["qualType"], self.hash(d) if has_body else None)
+                # Clang says a destructor's `noexcept` only once something in the headers has used it.
+                kept = d["type"]["qualType"]
+                if kind == "CXXDestructorDecl" and "noexcept" not in kept:
+                    kept += " noexcept"
+                self.functions[mangled] = (kept, self.hash(d) if has_body else None)
         elif kind == "EnumDecl":
             if in_private:
                 self.defined_in_private.append(name)
@@ -528,6 +532,8 @@ def key_of(line):
 
 def compare(old, new):
     """[(verdict, lines, why)]; verdict: break, inline. What is good is not in it."""
+    # Dumps of before 2026-12-24 have destructors without their `noexcept`.
+    old = [re.sub(r"^(func \S+D[012]Ev void \(\))$", r"\1 noexcept", x) for x in old]
     a, b = {key_of(x): x for x in old}, {key_of(x): x for x in new}
     marks = {k[1]: v.split()[4:] for k, v in b.items() if k[0] == "class"}
     longest = {}

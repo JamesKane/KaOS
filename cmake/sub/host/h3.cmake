@@ -249,7 +249,8 @@ set(kfs_real SOURCES ${KAOS_SERVER_kfs} ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_KFS_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_ring)
 kaos_host_server(kfs-real ${kfs_real} DEFINES KAOS_KFS_TEST_ORDERS)
 # The Storage Kit: libbe's sources over the tests' Kernel Kit, in a service of `init`.
-set(storagekit SOURCES ${P}/storage_kit.cpp ${P}/kernel_kit.cpp ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT_SOURCES}
+set(storagekit SOURCES ${P}/storage_kit.cpp ${P}/kernel_kit.cpp ${S}/system/tools/hey/parse.cpp
+    ${S}/system/tools/hey/ref.cpp ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT_SOURCES}
     ${KAOS_BE_LOOPER_SOURCES} ${KAOS_BE_TRANSPORT_SOURCES} ${KAOS_BE_STORAGE_SOURCES}
     ${S}/system/kits/app/message/handles.cpp ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_KIT_HEADERS} ${KAOS_BE_STORAGE_INCLUDES} ${KAOS_SERVICE_INCLUDES} LIBS kaos_bootfs kaos_ring
@@ -409,7 +410,8 @@ add_test(NAME check_host_symbols COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/
   $<TARGET_OBJECTS:kaos_bootfs> $<TARGET_OBJECTS:kaos_elf> $<TARGET_OBJECTS:kaos_fdt>
   COMMAND_EXPAND_LISTS)
 set(from_libroot "")
-foreach(f IN ITEMS mallopt strlcpy dlsym printf puts putchar vasprintf strtoul __isoc23_strtoul wmemchr __errno_location __dynamic_cast)
+foreach(f IN ITEMS mallopt strlcpy dlsym printf puts putchar vasprintf strtoul __isoc23_strtoul wmemchr __errno_location __dynamic_cast
+    __ctype_b_loc __ctype_tolower_loc)
   list(APPEND from_libroot --allow ${f})
 endforeach()
 add_test(NAME check_host_symbols.kits COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-host-symbols

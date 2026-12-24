@@ -12,7 +12,8 @@ set(KAOS_BE_MESSAGE_SOURCES
   ${K}/app/message/Message.cpp ${K}/app/message/PropertyInfo.cpp ${K}/app/message/caps.cpp
   ${K}/app/message/specifiers.cpp ${K}/app/message/message_data.cpp
   ${K}/interface/geometry.cpp ${K}/storage/refs.cpp
-  ${K}/support/DataIO.cpp ${K}/support/Flattenable.cpp ${K}/support/String.cpp)
+  ${K}/support/DataIO.cpp ${K}/support/Flattenable.cpp ${K}/support/String.cpp
+  ${K}/support/StringList.cpp)
 # On the Kernel Kit's locks, and on dlsym().
 set(KAOS_BE_SUPPORT_SOURCES ${K}/support/Archivable.cpp ${K}/support/Locker.cpp)
 # Loopers, handlers and messengers, on what looper/system.hpp asks for.

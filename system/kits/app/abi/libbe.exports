@@ -86,6 +86,31 @@ _ZN11BPositionIOC2Ev                                          BPositionIO::BPosi
 _ZN11BPositionIOD0Ev                                          BPositionIO::~BPositionIO()
 _ZN11BPositionIOD1Ev                                          BPositionIO::~BPositionIO()
 _ZN11BPositionIOD2Ev                                          BPositionIO::~BPositionIO()
+_ZN11BStringList3AddERK7BString                               BStringList::Add(BString const&)
+_ZN11BStringList3AddERK7BStringi                              BStringList::Add(BString const&, int)
+_ZN11BStringList3AddERKS_                                     BStringList::Add(BStringList const&)
+_ZN11BStringList3AddERKS_i                                    BStringList::Add(BStringList const&, int)
+_ZN11BStringList4MoveEii                                      BStringList::Move(int, int)
+_ZN11BStringList4SortEb                                       BStringList::Sort(bool)
+_ZN11BStringList4SwapEii                                      BStringList::Swap(int, int)
+_ZN11BStringList6RemoveERK7BStringb                           BStringList::Remove(BString const&, bool)
+_ZN11BStringList6RemoveERKS_b                                 BStringList::Remove(BStringList const&, bool)
+_ZN11BStringList6RemoveEi                                     BStringList::Remove(int)
+_ZN11BStringList6RemoveEii                                    BStringList::Remove(int, int)
+_ZN11BStringList7ReplaceEiRK7BString                          BStringList::Replace(int, BString const&)
+_ZN11BStringList9MakeEmptyEv                                  BStringList::MakeEmpty()
+_ZN11BStringList9UnflattenEjPKvl                              BStringList::Unflatten(unsigned int, void const*, long)
+_ZN11BStringListC1EOS_                                        BStringList::BStringList(BStringList&&)
+_ZN11BStringListC1ERKS_                                       BStringList::BStringList(BStringList const&)
+_ZN11BStringListC1Ei                                          BStringList::BStringList(int)
+_ZN11BStringListC2EOS_                                        BStringList::BStringList(BStringList&&)
+_ZN11BStringListC2ERKS_                                       BStringList::BStringList(BStringList const&)
+_ZN11BStringListC2Ei                                          BStringList::BStringList(int)
+_ZN11BStringListD0Ev                                          BStringList::~BStringList()
+_ZN11BStringListD1Ev                                          BStringList::~BStringList()
+_ZN11BStringListD2Ev                                          BStringList::~BStringList()
+_ZN11BStringListaSEOS_                                        BStringList::operator=(BStringList&&)
+_ZN11BStringListaSERKS_                                       BStringList::operator=(BStringList const&)
 _ZN12BApplication10ReadyToRunEv                               BApplication::ReadyToRun()
 _ZN12BApplication11InstantiateEP8BMessage                     BApplication::Instantiate(BMessage*)
 _ZN12BApplication12AppActivatedEb                             BApplication::AppActivated(bool)
@@ -393,23 +418,51 @@ _ZN7BLooperC2EPKcii                                           BLooper::BLooper(c
 _ZN7BLooperD0Ev                                               BLooper::~BLooper()
 _ZN7BLooperD1Ev                                               BLooper::~BLooper()
 _ZN7BLooperD2Ev                                               BLooper::~BLooper()
+_ZN7BString10CapitalizeEv                                     BString::Capitalize()
 _ZN7BString10LockBufferEi                                     BString::LockBuffer(int)
+_ZN7BString10RemoveLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::RemoveLast(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
 _ZN7BString10ReplaceAllENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_  BString::ReplaceAll(std::__1::basic_string_view<char, std::__1::char_traits<char>>, std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString10ReplaceAllEcci                                   BString::ReplaceAll(char, char, int)
+_ZN7BString10ReplaceSetEPKcNSt3__117basic_string_viewIcNS2_11char_traitsIcEEEE  BString::ReplaceSet(char const*, std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString10ReplaceSetEPKcc                                  BString::ReplaceSet(char const*, char)
+_ZN7BString11IReplaceAllENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_i  BString::IReplaceAll(std::__1::basic_string_view<char, std::__1::char_traits<char>>, std::__1::basic_string_view<char, std::__1::char_traits<char>>, int)
+_ZN7BString11RemoveFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::RemoveFirst(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString11ReplaceLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_  BString::ReplaceLast(std::__1::basic_string_view<char, std::__1::char_traits<char>>, std::__1::basic_string_view<char, std::__1::char_traits<char>>)
 _ZN7BString11SetToFormatEPKcz                                 BString::SetToFormat(char const*, ...)
+_ZN7BString12IReplaceLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_  BString::IReplaceLast(std::__1::basic_string_view<char, std::__1::char_traits<char>>, std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString12ReplaceFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_  BString::ReplaceFirst(std::__1::basic_string_view<char, std::__1::char_traits<char>>, std::__1::basic_string_view<char, std::__1::char_traits<char>>)
 _ZN7BString12UnlockBufferEi                                   BString::UnlockBuffer(int)
+_ZN7BString13IReplaceFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_  BString::IReplaceFirst(std::__1::basic_string_view<char, std::__1::char_traits<char>>, std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString15CharacterEscapeEPKcc                             BString::CharacterEscape(char const*, char)
+_ZN7BString17CharacterDeescapeEc                              BString::CharacterDeescape(char)
+_ZN7BString18CapitalizeEachWordEv                             BString::CapitalizeEachWord()
 _ZN7BString4TrimEv                                            BString::Trim()
+_ZN7BString5AdoptERS_                                         BString::Adopt(BString&)
 _ZN7BString5SetToENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::SetTo(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
 _ZN7BString5SetToEPKc                                         BString::SetTo(char const*)
 _ZN7BString5SetToEPKci                                        BString::SetTo(char const*, int)
+_ZN7BString5SetToEci                                          BString::SetTo(char, int)
 _ZN7BString6AppendENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::Append(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString6AppendEPKci                                       BString::Append(char const*, int)
 _ZN7BString6AppendEci                                         BString::Append(char, int)
 _ZN7BString6InsertENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BString::Insert(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int)
+_ZN7BString6InsertEPKcii                                      BString::Insert(char const*, int, int)
+_ZN7BString6InsertEcii                                        BString::Insert(char, int, int)
 _ZN7BString6RemoveEii                                         BString::Remove(int, int)
 _ZN7BString6SpliceEiiNSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::Splice(int, int, std::__1::basic_string_view<char, std::__1::char_traits<char>>)
 _ZN7BString7PrependENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::Prepend(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString7PrependEPKci                                      BString::Prepend(char const*, int)
+_ZN7BString7PrependEci                                        BString::Prepend(char, int)
+_ZN7BString7ReplaceENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_ii  BString::Replace(std::__1::basic_string_view<char, std::__1::char_traits<char>>, std::__1::basic_string_view<char, std::__1::char_traits<char>>, int, int)
 _ZN7BString7ToLowerEv                                         BString::ToLower()
 _ZN7BString7ToUpperEv                                         BString::ToUpper()
+_ZN7BString8ExchangeENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_iib  BString::Exchange(std::__1::basic_string_view<char, std::__1::char_traits<char>>, std::__1::basic_string_view<char, std::__1::char_traits<char>>, int, int, bool)
+_ZN7BString8IReplaceENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEES4_ii  BString::IReplace(std::__1::basic_string_view<char, std::__1::char_traits<char>>, std::__1::basic_string_view<char, std::__1::char_traits<char>>, int, int)
+_ZN7BString8MoveIntoEPcii                                     BString::MoveInto(char*, int, int)
+_ZN7BString8MoveIntoERS_ii                                    BString::MoveInto(BString&, int, int)
 _ZN7BString8TruncateEi                                        BString::Truncate(int)
+_ZN7BString9RemoveAllENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::RemoveAll(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
+_ZN7BString9RemoveSetEPKc                                     BString::RemoveSet(char const*)
 _ZN7BStringC1ENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::BString(std::__1::basic_string_view<char, std::__1::char_traits<char>>)
 _ZN7BStringC1EOS_                                             BString::BString(BString&&)
 _ZN7BStringC1EPKc                                             BString::BString(char const*)
@@ -495,6 +548,7 @@ _ZN8BInvokerD2Ev                                              BInvoker::~BInvoke
 _ZN8BMessage10AddMessageEPKcPKS_                              BMessage::AddMessage(char const*, BMessage const*)
 _ZN8BMessage10AddNodeRefEPKcPK8node_ref                       BMessage::AddNodeRef(char const*, node_ref const*)
 _ZN8BMessage10AddPointerEPKcPKv                               BMessage::AddPointer(char const*, void const*)
+_ZN8BMessage10AddStringsEPKcRK11BStringList                   BMessage::AddStrings(char const*, BStringList const&)
 _ZN8BMessage10RemoveDataEPKci                                 BMessage::RemoveData(char const*, int)
 _ZN8BMessage10RemoveNameEPKc                                  BMessage::RemoveName(char const*)
 _ZN8BMessage10ReplaceRefEPKcPK9entry_ref                      BMessage::ReplaceRef(char const*, entry_ref const*)
@@ -740,6 +794,18 @@ _ZNK10BMessenger9HashValueEv                                  BMessenger::HashVa
 _ZNK10BMessengereqERKS_                                       BMessenger::operator==(BMessenger const&) const
 _ZNK11BArchivable7ArchiveEP8BMessageb                         BArchivable::Archive(BMessage*, bool) const
 _ZNK11BPositionIO7GetSizeEPl                                  BPositionIO::GetSize(long*) const
+_ZNK11BStringList11IsFixedSizeEv                              BStringList::IsFixedSize() const
+_ZNK11BStringList12CountStringsEv                             BStringList::CountStrings() const
+_ZNK11BStringList13FlattenedSizeEv                            BStringList::FlattenedSize() const
+_ZNK11BStringList4JoinENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BStringList::Join(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int) const
+_ZNK11BStringList7FlattenEPvl                                 BStringList::Flatten(void*, long) const
+_ZNK11BStringList7IndexOfERK7BStringb                         BStringList::IndexOf(BString const&, bool) const
+_ZNK11BStringList8StringAtEi                                  BStringList::StringAt(int) const
+_ZNK11BStringList8TypeCodeEv                                  BStringList::TypeCode() const
+_ZNK11BStringList9DoForEachEPFbRK7BStringE                    BStringList::DoForEach(bool (*)(BString const&)) const
+_ZNK11BStringList9DoForEachEPFbRK7BStringPvES3_               BStringList::DoForEach(bool (*)(BString const&, void*), void*) const
+_ZNK11BStringList9HasStringERK7BStringb                       BStringList::HasString(BString const&, bool) const
+_ZNK11BStringListeqERKS_                                      BStringList::operator==(BStringList const&) const
 _ZNK12BApplication11IsLaunchingEv                             BApplication::IsLaunching() const
 _ZNK12BApplication12CountLoopersEv                            BApplication::CountLoopers() const
 _ZNK12BApplication7ArchiveEP8BMessageb                        BApplication::Archive(BMessage*, bool) const
@@ -838,15 +904,28 @@ _ZNK7BLooper7IndexOfEP8BHandler                               BLooper::IndexOf(B
 _ZNK7BLooper8IsLockedEv                                       BLooper::IsLocked() const
 _ZNK7BLooper9HandlerAtEi                                      BLooper::HandlerAt(int) const
 _ZNK7BString10CountCharsEv                                    BString::CountChars() const
+_ZNK7BString10IFindFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BString::IFindFirst(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int) const
 _ZNK7BString10StartsWithENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::StartsWith(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
+_ZNK7BString4PartEii                                          BString::Part(int, int) const
+_ZNK7BString5SplitENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEbR11BStringList  BString::Split(std::__1::basic_string_view<char, std::__1::char_traits<char>>, bool, BStringList&) const
 _ZNK7BString6ByteAtEi                                         BString::ByteAt(int) const
 _ZNK7BString6LengthEv                                         BString::Length() const
 _ZNK7BString6StringEv                                         BString::String() const
 _ZNK7BString7CompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::Compare(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
+_ZNK7BString7CompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BString::Compare(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int) const
+_ZNK7BString8CopyIntoEPcii                                    BString::CopyInto(char*, int, int) const
+_ZNK7BString8CopyIntoERS_ii                                   BString::CopyInto(BString&, int, int) const
 _ZNK7BString8EndsWithENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::EndsWith(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
 _ZNK7BString8FindLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::FindLast(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
+_ZNK7BString8FindLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BString::FindLast(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int) const
+_ZNK7BString8FindLastEc                                       BString::FindLast(char) const
+_ZNK7BString8FindLastEci                                      BString::FindLast(char, int) const
 _ZNK7BString8ICompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::ICompare(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
+_ZNK7BString8ICompareENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BString::ICompare(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int) const
 _ZNK7BString9FindFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BString::FindFirst(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int) const
+_ZNK7BString9FindFirstEci                                     BString::FindFirst(char, int) const
+_ZNK7BString9IFindLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::IFindLast(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
+_ZNK7BString9IFindLastENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BString::IFindLast(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int) const
 _ZNK7BVolume10IsReadOnlyEv                                    BVolume::IsReadOnly() const
 _ZNK7BVolume10KnowsQueryEv                                    BVolume::KnowsQuery() const
 _ZNK7BVolume12IsPersistentEv                                  BVolume::IsPersistent() const
@@ -904,6 +983,7 @@ _ZNK8BMessage11FindNodeRefEPKcP8node_ref                      BMessage::FindNode
 _ZNK8BMessage11FindNodeRefEPKciP8node_ref                     BMessage::FindNodeRef(char const*, int, node_ref*) const
 _ZNK8BMessage11FindPointerEPKcPPv                             BMessage::FindPointer(char const*, void**) const
 _ZNK8BMessage11FindPointerEPKciPPv                            BMessage::FindPointer(char const*, int, void**) const
+_ZNK8BMessage11FindStringsEPKcP11BStringList                  BMessage::FindStrings(char const*, BStringList*) const
 _ZNK8BMessage11HasSameDataERKS_bb                             BMessage::HasSameData(BMessage const&, bool, bool) const
 _ZNK8BMessage12GetAlignmentEPKc10BAlignment                   BMessage::GetAlignment(char const*, BAlignment) const
 _ZNK8BMessage12GetAlignmentEPKci10BAlignment                  BMessage::GetAlignment(char const*, int, BAlignment) const
@@ -1050,6 +1130,7 @@ _ZTI10BDirectory                                              typeinfo for BDire
 _ZTI10BEntryList                                              typeinfo for BEntryList
 _ZTI11BArchivable                                             typeinfo for BArchivable
 _ZTI11BPositionIO                                             typeinfo for BPositionIO
+_ZTI11BStringList                                             typeinfo for BStringList
 _ZTI12BApplication                                            typeinfo for BApplication
 _ZTI12BFlattenable                                            typeinfo for BFlattenable
 _ZTI13BMessageQueue                                           typeinfo for BMessageQueue
@@ -1075,6 +1156,7 @@ _ZTS10BDirectory                                              typeinfo name for 
 _ZTS10BEntryList                                              typeinfo name for BEntryList
 _ZTS11BArchivable                                             typeinfo name for BArchivable
 _ZTS11BPositionIO                                             typeinfo name for BPositionIO
+_ZTS11BStringList                                             typeinfo name for BStringList
 _ZTS12BApplication                                            typeinfo name for BApplication
 _ZTS12BFlattenable                                            typeinfo name for BFlattenable
 _ZTS13BMessageQueue                                           typeinfo name for BMessageQueue
@@ -1100,6 +1182,7 @@ _ZTV10BDirectory                                              vtable for BDirect
 _ZTV10BEntryList                                              vtable for BEntryList
 _ZTV11BArchivable                                             vtable for BArchivable
 _ZTV11BPositionIO                                             vtable for BPositionIO
+_ZTV11BStringList                                             vtable for BStringList
 _ZTV12BApplication                                            vtable for BApplication
 _ZTV12BFlattenable                                            vtable for BFlattenable
 _ZTV13BMessageQueue                                           vtable for BMessageQueue

@@ -5,6 +5,7 @@
 #include "message_data.hpp"
 
 #include <Message.h>
+#include <StringList.h>
 #include <algorithm>
 #include <cstdio>
 
@@ -606,6 +607,44 @@ status_t BMessage::AddString(std::string_view name, std::string_view string)
 		return add(fData, name, B_STRING_TYPE, false,
 		           item_of(std::string_view(text.data(), string.size())));
 	});
+}
+status_t BMessage::AddStrings(const char* name, const BStringList& strings)
+{
+	int32 before = 0;
+	type_code type = 0;
+	(void)GetInfo(name, &type, &before);
+	for (int32 i = 0, count = strings.CountStrings(); i < count; i++) {
+		const BString string = strings.StringAt(i);
+		const status_t status = AddString(view(name), std::string_view(string));
+		if (status != B_OK) {
+			for (; i > 0; i--) {
+				(void)RemoveData(name, before + i - 1);
+			}
+			return status;
+		}
+	}
+	return B_OK;
+}
+status_t BMessage::FindStrings(const char* name, BStringList* strings) const
+{
+	if (strings == nullptr) {
+		return B_BAD_VALUE;
+	}
+	strings->MakeEmpty();
+	const char* text = nullptr;
+	status_t status = FindString(name, 0, &text);
+	BStringList found;
+	for (int32 i = 0; status == B_OK; status = FindString(name, ++i, &text)) {
+		const BString string(text);
+		if ((string.IsEmpty() && *text != 0) || !found.Add(string)) {
+			return B_NO_MEMORY;
+		}
+	}
+	if (status == B_BAD_INDEX) { // behind the last one
+		*strings = std::move(found);
+		return B_OK;
+	}
+	return status;
 }
 status_t BMessage::FindString(const char* name, int32 index, const char** string) const
 {

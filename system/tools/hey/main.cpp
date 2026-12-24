@@ -17,15 +17,10 @@ constexpr const char* kUsage =
     "  value       12  1.5  true  \"text\"  BRect(0,0,9,9)  file(path)  int8 ... uint64(1)\n"
     "  -o prints the result alone, -s nothing\n";
 
-// The registrar knows who runs, and which files a name means the storage kit. Until they are there
-// (P2.registrar, P2.storage) nobody is found.
+// The registrar knows who runs. Until it is there (P2.registrar) nobody is found.
 std::vector<BMessenger> programs_of(const hey::Line&)
 {
 	return {};
-}
-status_t open_ref(const std::string&, entry_ref&)
-{
-	return B_UNSUPPORTED;
 }
 
 } // namespace
@@ -38,7 +33,7 @@ int main(int argc, char** argv)
 			(void)std::fputs(kUsage, stderr);
 			return int(hey::Exit::mistake);
 		}
-		const hey::Line line = hey::parse(words, open_ref);
+		const hey::Line line = hey::parse(words, hey::open_ref);
 		std::string out;
 		std::string err;
 		const hey::Exit exit = hey::run(line, programs_of(line), out, err);

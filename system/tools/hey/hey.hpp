@@ -33,6 +33,8 @@ struct Line {
 };
 
 using OpenRef = std::function<status_t(const std::string& path, entry_ref& ref)>;
+// With the storage kit. A file that is not there is an error.
+status_t open_ref(const std::string& path, entry_ref& ref);
 
 // The words are those of the shell, without the program's name. Throws Mistake.
 Line parse(std::span<const std::string> words, const OpenRef& open);
