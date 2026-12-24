@@ -63,6 +63,11 @@ inline constexpr u64 kCallSyncKey = 0x4B4F'0001;
 // A register (§4.9): its address, size, value and 1 to write. r1: the value read. Status 1: nothing
 // is mapped there.
 inline constexpr u64 kCallMmio = 0x4B4F'0002;
+// kaos/syshost/host_io.h: a HostIo, the file, the place there or the device's address, the
+// program's memory, and the bytes. r1: what was done, or -1.
+inline constexpr u64 kCallHostIo = 0x4B4F'0003;
+enum class HostIo : u64 { Size, Read, Write, DmaRead, DmaWrite };
+inline constexpr u64 kHostIoBytes = 65536; // most in one call
 
 // The tests' controls that are in the program's process.
 enum Flaw : u32 {

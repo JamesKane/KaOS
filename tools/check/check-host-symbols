@@ -4,7 +4,8 @@
 #
 # check-host-symbols (LLD-12.2 §4.6): KaOS code that runs in a host program takes from the host only
 # memory and string functions, malloc, mathematics, formatting to memory and the C++ runtime. A
-# host lock, thread, file or clock in it would be outside the KaOS kernel's knowledge.
+# host lock, thread, file or clock in it would be outside the KaOS kernel's knowledge. The door to host
+# files, kaos/syshost/host_io.h, is open to objects of tests/fakes alone (§4.9).
 #
 #   check-host-symbols --nm <nm> [--allow <name>]... <object or archive>...
 import argparse
@@ -36,6 +37,9 @@ REFUSED = re.compile(
     r"|St3__14__fs|__libcpp_atomic_wait|__cxx_atomic_")
 
 
+DOOR = re.compile(r"kaos_host_(file|dma)_\w+")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--nm", required=True)
@@ -46,7 +50,7 @@ def main():
     if r.returncode != 0:
         print(f"check-host-symbols: {r.stderr.strip()}", file=sys.stderr)
         return 1
-    defined, wanted, where = set(), {}, a.files[0]
+    defined, wanted, doors, where = set(), {}, [], a.files[0]
     for line in r.stdout.splitlines():
         if line.endswith(":"):
             where = line[:-1]
@@ -56,14 +60,17 @@ def main():
             continue
         if f[1] in "Uwv":
             wanted.setdefault(f[0], where)
+            if DOOR.fullmatch(f[0]) and "/tests/fakes/" not in where:
+                doors.append(f"{where}: takes {f[0]}, which is for tests/fakes alone")
         elif f[1].isupper() or f[1] == "u":
             defined.add(f[0])
     bad = sorted(s for s in wanted if s not in defined and s not in a.allow
                  and (not ALLOWED.match(s) or REFUSED.search(s)))
     for s in bad:
         print(f"{wanted[s]}: takes {s} from the host")
-    if bad or not wanted:
-        print(f"check-host-symbols: {len(bad)} symbol(s) that KaOS code may not have")
+    print("\n".join(doors), end="\n" if doors else "")
+    if bad or doors or not wanted:
+        print(f"check-host-symbols: {len(bad) + len(doors)} symbol(s) that KaOS code may not have")
         return 1
     print(f"check-host-symbols: {len(a.files)} files take {len(set(wanted) - defined)} symbols, all allowed")
     return 0

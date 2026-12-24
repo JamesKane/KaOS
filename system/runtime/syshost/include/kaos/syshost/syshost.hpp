@@ -64,7 +64,8 @@ struct Options {
 	std::string stop_first;               // the program that waits for a debugger
 	std::vector<std::uint8_t> devicetree; // for `init`, instead of the machine's own
 	Board* board = nullptr;
-	bool svpbmt = false;                           // there is uncached memory
+	std::vector<int> files; // descriptors, the test's: for the programs of tests/fakes
+	bool svpbmt = false;    // there is uncached memory
 	std::uint64_t noncoherent = ~std::uint64_t{0}; // the device the caches do not see
 	HostFlaws flaws;
 };

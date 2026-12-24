@@ -12,7 +12,7 @@ function(kaos_driver name)
     ${L}/logclient/src/logclient.cpp ${KAOS_SERVICE_SOURCES} ${KAOS_SRC}/lib/fdt/src/fdt.cpp
     ${KAOS_SRC}/lib/bootfs/src/boot.cpp ${KAOS_SRC}/lib/bootfs/src/tables.cpp)
   target_include_directories(${name} PRIVATE ${KAOS_SERVICE_INCLUDES} ${L}/driver/include
-    ${L}/virtio/include ${KAOS_SRC}/kernel/include ${KAOS_SRC}/lib/bootfs/include
+    ${L}/virtio/include ${KAOS_SRC}/lib/ring/include ${KAOS_SRC}/kernel/include ${KAOS_SRC}/lib/bootfs/include
     ${KAOS_SRC}/lib/fdt/include ${KAOS_SRC}/lib/sync/include)
   target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -O2 -fno-exceptions -fno-rtti
     -fno-threadsafe-statics -ffile-prefix-map=${KAOS_SRC}=/kaos)

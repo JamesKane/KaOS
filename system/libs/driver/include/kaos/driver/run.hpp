@@ -12,7 +12,8 @@
 //   uint8_t access(uint64_t tag);          what a tag needs, before serve(): KAOS_ACCESS_*
 //   void   closed(Client&);
 //   ProviderServer& provider();
-//   GenericServer& generic();              for the class in PROBE's answer
+//   void   badge_gone(uint64_t badge);     of any client, after closed()
+//   GenericServer& generic();              for the class in PROBE's answer; or a BlockServer
 //
 // and its service_main() is `return kaos::driver::run<MyDriver>();`.
 #pragma once
@@ -58,6 +59,7 @@ template <class D> int run()
 	if (Status s = device.open(); s != Status::Ok || !life.open() || !device.loop.good()) {
 		return life.failed(s != Status::Ok ? s : Status::NoMemory);
 	}
+	device.endpoint = life.endpoint();
 	(void)service::set_priority(kLoopPriority);
 	const kaos_handle_t lease = self.named("lease");
 	if (lease != 0) {
@@ -103,6 +105,9 @@ template <class D> int run()
 						d.mine.closed(c);
 					}
 				});
+				if constexpr (requires { d.mine.badge_gone(ask.badge); }) {
+					d.mine.badge_gone(ask.badge); // also of one that never said anything
+				}
 			}
 			return;
 		}
@@ -141,7 +146,7 @@ template <class D> int run()
 	if (d.mine.stop_device(device) == Status::Ok && lease != 0) {
 		(void)service::kcall(KAOS_SYS_LEASE, KAOS_LEASE_OP_DONE, lease);
 	}
-	return 0;
+	return device.failed ? 1 : 0;
 }
 
 } // namespace kaos::driver

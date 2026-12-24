@@ -4,7 +4,9 @@
 #ifndef KAOS_DEVICES_DISK_H
 #define KAOS_DEVICES_DISK_H
 
+#include <kaos/abi/ring.h>
 #include <kaos/abi/types.h>
+#include <kaos/devices/device.h>
 
 enum {
 	KAOS_BLOCK_VERSION = 1,
@@ -22,6 +24,8 @@ enum {
 	KAOS_BLOCK_POOL_MAX = 8 << 20,
 	KAOS_BLOCK_POOL_UNIT = 4096,
 	KAOS_BLOCK_TRANSFER_MAX = 1 << 20,
+
+	KAOS_BLOCK_OP_FLUSH = KAOS_DEVICE_BLOCK * 0x10000 + 1, /* of CONTROL */
 
 	KAOS_BLOCK_READ = 1, /* kaos_block_request.op */
 	KAOS_BLOCK_WRITE = 2,
@@ -79,5 +83,20 @@ struct kaos_block_completion {
 	uint64_t reserved1; /* +24 */
 };
 KAOS_ABI_SIZE(struct kaos_block_completion, 32);
+
+/* The regions: the client's has the producer part of the requests, then a page with the consumer
+ * part of the completions; the driver's the two others. */
+static inline uint64_t kaos_block_ring_bytes(uint64_t slot, uint64_t depth)
+{
+	return (KAOS_RING_OFF_SLOTS + slot * depth + 4095) & ~(uint64_t)4095;
+}
+static inline uint64_t kaos_block_requests_bytes(uint64_t depth)
+{
+	return kaos_block_ring_bytes(sizeof(struct kaos_block_request), depth);
+}
+static inline uint64_t kaos_block_completions_bytes(uint64_t depth)
+{
+	return kaos_block_ring_bytes(sizeof(struct kaos_block_completion), depth);
+}
 
 #endif /* KAOS_DEVICES_DISK_H */

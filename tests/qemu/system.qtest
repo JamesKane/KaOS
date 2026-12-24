@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# A normal boot (LLD-05.3 §4): the product's services and drivers, with a disk, a network card and random
+# numbers. A client of the test, the one thing added, finds a node of each driver. In the control
+# another program is where virtio_rng belongs.
+configs   virt-plic-1 virt-plic-4 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/system.manifest
+disk      1024
+extra     -device virtio-rng-device
+extra     -netdev user,id=n0,restrict=on -device virtio-net-device,netdev=n0
+cmdline   kaos.test.only=init
+timeout   60
+expect    ^init: debug_server is ready after
+expect    ^application/x-vnd.kaos-test-vfs: scenario product: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time
+control   wrong bootfs tests/qemu/manifests/system-wrong.manifest because FAIL line [0-9]+: now\(\) < until

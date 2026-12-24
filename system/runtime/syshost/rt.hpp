@@ -18,6 +18,7 @@ const char* attach(Area* area, int ram_fd);
 void take(Slot* slot);
 // fn(a0, a1) as the KaOS thread of the slot taken: back when it has called thread_exit.
 void run(void (*fn)(u64, u64), u64 a0, u64 a1);
+u64 host_io(HostIo op, u64 file, u64 at, u64 memory, u64 bytes); // kCallHostIo
 [[noreturn]] void park_forever();
 [[noreturn]] void die(const char* what);
 

@@ -11,6 +11,11 @@ foreach(t IN LISTS tables)
     configure_file(${t} ${CMAKE_BINARY_DIR}/services/${name} COPYONLY)
   endif()
 endforeach()
+# The product's own table, with a client of the test's after it.
+set(parts ${KAOS_SRC}/system/boot/services ${KAOS_SRC}/tests/qemu/services/system-client)
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/services/system
+  COMMAND ${CMAKE_COMMAND} -E cat ${parts} > ${CMAKE_BINARY_DIR}/services/system DEPENDS ${parts} VERBATIM)
+add_custom_target(services-system ALL DEPENDS ${CMAKE_BINARY_DIR}/services/system)
 
 # The libraries a program shares with the kernel, built with the programs' flags: the boot
 # image's reader and the string functions.

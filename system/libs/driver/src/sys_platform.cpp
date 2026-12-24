@@ -161,6 +161,19 @@ Expected<DmaRegion> SysPlatform::dma(uint32_t stream, DmaKind kind, size_t bytes
 	return {s1, {}};
 }
 
+void SysPlatform::drop(DmaRegion& m)
+{
+	const uint64_t pages = m.size / kPageBytes, chunks = (pages + kAttachPages - 1) / kAttachPages;
+	for (uint64_t i = 0; i < chunks; i++) {
+		(void)kcall(KAOS_SYS_LEASE, KAOS_LEASE_OP_DETACH, m.stream, m.attachments[i]);
+	}
+	unmap(reinterpret_cast<uint64_t>(m.data), pages);
+	unmap(reinterpret_cast<uint64_t>(m.addresses),
+	      ((pages + chunks) * 8 + kPageBytes - 1) / kPageBytes);
+	service::close(m.memory);
+	m = {};
+}
+
 Status SysPlatform::kernel_sync(const DmaRegion& m, Range r, Way way)
 {
 	const uint64_t how = way == Way::BeforeRead    ? uint64_t{KAOS_SYNC_TO_DEVICE}

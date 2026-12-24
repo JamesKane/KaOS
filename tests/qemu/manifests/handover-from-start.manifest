@@ -12,3 +12,5 @@ file system/servers/device_manager ../system/files/device_manager exec type=appl
 file system/add-ons/drivers/goldfish_rtc ../system/files/goldfish_rtc exec type=application/x-vnd.kaos-elf-executable
 file system/add-ons/drivers/virtio_rng ../system/files/virtio_rng exec type=application/x-vnd.kaos-elf-executable
 file system/add-ons/drivers/uart16550 ../system/files/uart16550-from-start exec type=application/x-vnd.kaos-elf-executable
+file system/add-ons/drivers/virtio_block ../system/files/virtio_block exec type=application/x-vnd.kaos-elf-executable
+file system/add-ons/drivers/virtio_net ../system/files/virtio_net exec type=application/x-vnd.kaos-elf-executable

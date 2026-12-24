@@ -166,6 +166,15 @@ template <Platform P> class Device : public Part
 	P platform;
 	Loop loop;
 	Clients clients;
+	kaos_handle_t endpoint = 0; // to mint badges on
+	bool failed = false;
+
+	// The device is beyond help: the driver ends with a failure, and the manager starts another.
+	void fail()
+	{
+		failed = true;
+		loop.stop();
+	}
 
 	// The node `index` is gone: `closed(Client&)` for each that had it open, and GONE to those that
 	// come with a badge for it.

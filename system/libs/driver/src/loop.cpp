@@ -113,7 +113,10 @@ void Loop::receive(Source& s)
 	for (uint32_t i = 0; i < kAsksInARow && !over_; i++) {
 		const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_RECV, s.handle, 1, 0, 0, 0);
 		if (r.status != KAOS_OK) {
-			s.more = false;
+			// Without memory for the handles, what is there stays there, and nothing tells of it
+			// again.
+			s.more = r.status == KAOS_NO_MEMORY;
+			starved_ = starved_ || s.more;
 			return;
 		}
 		service::Ask ask(me.words, r, KAOS_DEV_UNSUPPORTED);
@@ -158,19 +161,24 @@ void Loop::run()
 {
 	while (!over_) {
 		bool more = false;
+		starved_ = false;
 		for (Source& s : sources_) {
 			if (s.kind == Kind::Endpoint && s.more && !over_) {
 				receive(s);
 				more = more || s.more;
 			}
 		}
-		const uint64_t next = timers();
+		uint64_t next = timers();
 		if (over_) {
 			return;
 		}
+		if (starved_) {
+			const uint64_t retry = SysPlatform::now() + kStarvedNs;
+			next = next == 0 || retry < next ? retry : next;
+		}
 		kaos_wait_event e[8]{};
-		const kaos_sysret r =
-		    kcall(KAOS_SYS_WAITSET_WAIT, set_, reinterpret_cast<uint64_t>(e), 8, more ? 1 : next);
+		const kaos_sysret r = kcall(KAOS_SYS_WAITSET_WAIT, set_, reinterpret_cast<uint64_t>(e), 8,
+		                            more && !starved_ ? 1 : next);
 		for (uint64_t i = 0; r.status == KAOS_OK && i < r.r1 && !over_; i++) {
 			handle(sources_[e[i].cookie - 1], e[i]);
 		}

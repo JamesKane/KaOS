@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What the test `system` puts after the product's own table (system/boot/services).
+service vfs
+	image      system/test/service
+	signature  application/x-vnd.kaos-test-vfs
+	policy     once
+	endpoint   none
+	ready      3600
+	needs      device_manager loader
+	faults     init
+	authority  log
+	arg        run=product
+service registrar
+	image      system/test/service
+	signature  application/x-vnd.kaos-test-registrar
+	policy     restart
+	needs      vfs
+	faults     init
+	authority  log
+	arg        ready
+	arg        run=turn-off
+	arg        wait

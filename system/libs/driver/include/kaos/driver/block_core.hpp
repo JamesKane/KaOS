@@ -54,8 +54,12 @@ class BlockCore
 	// The next for the device, which has room for one.
 	bool next(BlockWork& out);
 	// The device is done with it, or never had it. `block` counts from the start of the device.
-	// `end(session, const kaos_block_completion&)` for each request that is over.
-	template <class F> void finish(uint32_t token, uint32_t status, uint64_t block, F&& end);
+	// `end(session, const kaos_block_completion&)` for each request that is over. `last`: an
+	// IO_ERROR is not tried again.
+	template <class F>
+	void finish(uint32_t token, uint32_t status, uint64_t block, F&& end, bool last = false);
+	// The device was reset, and has forgotten it: it is to be given it once more.
+	void again(uint32_t token);
 	// The medium is gone: ends all but what the device has.
 	template <class F> void gone(F&& end);
 
@@ -132,7 +136,8 @@ template <class F> void BlockCore::over(uint16_t i, uint32_t status, uint64_t bl
 	                          .reserved1 = 0});
 }
 
-template <class F> void BlockCore::finish(uint32_t token, uint32_t status, uint64_t block, F&& end)
+template <class F>
+void BlockCore::finish(uint32_t token, uint32_t status, uint64_t block, F&& end, bool last)
 {
 	if (token == kFlushToken) {
 		wrong(!flushing_);
@@ -163,7 +168,7 @@ template <class F> void BlockCore::finish(uint32_t token, uint32_t status, uint6
 	const auto i = static_cast<uint16_t>(token);
 	Job& j = jobs_[i];
 	Session& s = sessions_[i / KAOS_BLOCK_DEPTH_MAX];
-	if (status == KAOS_DEV_IO_ERROR && s.open && ++j.tries < kBlockTries) {
+	if (status == KAOS_DEV_IO_ERROR && !last && s.open && ++j.tries < kBlockTries) {
 		j.state = State::Queued;
 		push(s.queue[j.sync ? 0 : 1], i, true);
 		queued_[j.sync ? 0 : 1]++;

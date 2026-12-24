@@ -500,9 +500,14 @@ int Manager::run()
 	const Caller me = service::me();
 	const kaos_handle_t endpoint = service::self().endpoint, control = service::self().control;
 	for (bool more = true;;) {
+		bool starved = false; // a message is there that the kernel had no memory for
 		for (uint32_t i = 0; i < 16 && more; i++) {
 			const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_RECV, endpoint, 1, 0, 0, 0);
-			more = r.status == KAOS_OK;
+			starved = r.status == KAOS_NO_MEMORY; // nothing tells of it again
+			more = r.status == KAOS_OK || starved;
+			if (starved) {
+				break;
+			}
 			if (more) {
 				Ask ask(me.words, r, KAOS_DEV_BAD_REQUEST);
 				answer(ask);
@@ -513,7 +518,10 @@ int Manager::run()
 			return 0;
 		}
 		// A stop may have set a time of its own.
-		const uint64_t until = more ? 1 : stopping_ != 0 ? now() + 100 * kMs : next;
+		const uint64_t soon = now() + (starved ? 10 : 100) * kMs,
+		               until = more && !starved            ? 1
+					           : starved || stopping_ != 0 ? soon
+					                                       : next;
 		kaos_wait_event e[KAOS_WAITSET_MAX_EVENTS]{};
 		const kaos_sysret r = kcall(KAOS_SYS_WAITSET_WAIT, set_, reinterpret_cast<uint64_t>(e),
 		                            KAOS_WAITSET_MAX_EVENTS, until);

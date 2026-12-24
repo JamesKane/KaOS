@@ -357,6 +357,22 @@ void device_region()
 }
 
 // QEMU's: 64 KiB, of which no 16 bytes may be those before them, and half of the bits are 1.
+// A node of each driver in the product's table, and the time that goldfish_rtc gives.
+void product()
+{
+	for (const char* const name :
+	     {"disk/virtio_block/0/raw", "net/virtio_net/0", "random/virtio_rng/0", "ports/serial/0"}) {
+		Line() << name;
+		Device d(open(name, KAOS_ACCESS_READ));
+		DeviceInfo i;
+		const uint32_t tag = d.info(service::me(), i);
+		NEED(tag == KAOS_DEV_DONE, tag);
+	}
+	for (const uint64_t until = now() + 5 * kSecond;
+	     __atomic_load_n(&self().support->utc_seconds, __ATOMIC_ACQUIRE) == 0; pause_ms(5)) {
+		NEED(now() < until, 0);
+	}
+}
 void random_qemu()
 {
 	Device d(open("random/virtio_rng/0", KAOS_ACCESS_READ));
@@ -692,22 +708,15 @@ void console_echo()
 
 } // namespace
 
-const Scenario kGenericScenarios[] = {{"device-calls", device_calls},
-                                      {"stream-read", stream_read},
-                                      {"stream-write", stream_write},
-                                      {"stream-ends", stream_ends},
-                                      {"end-pipe", end_pipe},
-                                      {"device-sized", device_sized},
-                                      {"device-fuzz", device_fuzz},
-                                      {"device-region", device_region},
-                                      {"random-qemu", random_qemu},
-                                      {"serial-pc", serial_pc},
-                                      {"serial-k1", serial_k1},
-                                      {"one-reader", one_reader},
-                                      {"serial-found", serial_found},
-                                      {"port-lines", port_lines},
-                                      {"handover", handover},
-                                      {"console-echo", console_echo},
-                                      {nullptr, nullptr}};
+const Scenario kGenericScenarios[] = {
+    {"device-calls", device_calls}, {"stream-read", stream_read},
+    {"stream-write", stream_write}, {"stream-ends", stream_ends},
+    {"end-pipe", end_pipe},         {"device-sized", device_sized},
+    {"device-fuzz", device_fuzz},   {"device-region", device_region},
+    {"random-qemu", random_qemu},   {"product", product},
+    {"serial-pc", serial_pc},       {"serial-k1", serial_k1},
+    {"one-reader", one_reader},     {"serial-found", serial_found},
+    {"port-lines", port_lines},     {"handover", handover},
+    {"console-echo", console_echo}, {nullptr, nullptr}};
 
 } // namespace scenario

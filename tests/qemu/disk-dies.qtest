@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `block.qemu` (LLD-05.5 §8): the driver is killed twice in the middle of its work, and its client goes
+# on with the next one. Nothing that was completed is lost.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/disk-dies.manifest
+disk      4096
+cmdline   kaos.test.only=init
+timeout   120
+expect    ^application/x-vnd.kaos-test-vfs: scenario block-death: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time

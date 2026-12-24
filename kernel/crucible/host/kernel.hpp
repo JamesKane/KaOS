@@ -154,6 +154,12 @@ class HostKernel
 		}
 		static mem::Pfn alloc_within(const mem::Within& w, bool uncached)
 		{
+			if (const auto p = uncached ? mem::kNoPfn : mem::Pfn(g->reuse_within(w));
+			    p != mem::kNoPfn) {
+				mem::set_counts<FrameWorld>(p, 0, 1);
+				tag(p, false);
+				return p;
+			}
 			return run_alloc(0, w, uncached); // zeroed too
 		}
 
@@ -665,6 +671,30 @@ class HostKernel
 			m.note_frame_alloc(p + i);
 		}
 		frames_out += n;
+		return p;
+	}
+	// The last frame of the RAM is a test's own from now on.
+	void keep_last_frame()
+	{
+		const std::scoped_lock l(frames_mu_);
+		end_--;
+	}
+	// One that was freed, inside `w`. 0: there is none.
+	uint64_t reuse_within(const mem::Within& w)
+	{
+		const std::scoped_lock l(frames_mu_);
+		const auto at = std::find_if(free_.rbegin(), free_.rend(),
+		                             [&](uint64_t p) { return w.holds(p, p + 1); });
+		if (refuse_after == 0 || at == free_.rend()) {
+			return 0;
+		}
+		refuse_after -= refuse_after > 0;
+		const uint64_t p = *at;
+		*at = free_.back();
+		free_.pop_back();
+		std::memset(m.phys(p << 12, 4096), 0, 4096);
+		m.note_frame_alloc(p);
+		frames_out++;
 		return p;
 	}
 	// `n` frames, a power of two and so aligned, inside `w`. What is passed over is free.

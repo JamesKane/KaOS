@@ -40,6 +40,28 @@ foreach(c IN ITEMS "last-match|LAST_MATCH|match|FAIL .*name" "any-provider|ANY_P
     LIBS kaos_drivertable kaos_fdt)
   target_compile_definitions(graph_test_flaw_${name} PRIVATE KAOS_SOURCE="${S}")
 endforeach()
+# The product's table, and for the control the one without its first driver.
+include(${S}/system/drivers/product.cmake)
+set(all_manifests ${KAOS_PRODUCT_MANIFESTS})
+list(POP_FRONT KAOS_PRODUCT_MANIFESTS)
+foreach(t IN ITEMS product product-less)
+  set(manifests ${all_manifests})
+  if(t STREQUAL product-less)
+    set(manifests ${KAOS_PRODUCT_MANIFESTS})
+  endif()
+  add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/${t}.drivers
+    COMMAND mkimage drivers --out ${CMAKE_BINARY_DIR}/${t}.drivers ${manifests}
+    DEPENDS mkimage ${manifests} VERBATIM)
+endforeach()
+add_custom_target(product_tables DEPENDS ${CMAKE_BINARY_DIR}/product.drivers ${CMAKE_BINARY_DIR}/product-less.drivers)
+kaos_add_ktest(tree_drivers_test SOURCES ${device_tests}/tree_test.cpp LIBS kaos_devicegraph LABELS h1)
+target_compile_definitions(tree_drivers_test PRIVATE KAOS_SOURCE="${S}" KAOS_TABLE="${CMAKE_BINARY_DIR}/product.drivers")
+kaos_h1_control(tree_drivers_test one-less KAOS_TREE_CONTROL drivertable tree "FAIL .*rtc@101000 has '', not goldfish_rtc"
+  SOURCES ${device_tests}/tree_test.cpp ${DG}/src/graph.cpp INCLUDES ${graph_includes} LIBS kaos_drivertable kaos_fdt)
+target_compile_definitions(tree_drivers_test_flaw_one-less PRIVATE KAOS_SOURCE="${S}"
+  KAOS_TABLE="${CMAKE_BINARY_DIR}/product-less.drivers")
+add_dependencies(tree_drivers_test product_tables)
+add_dependencies(tree_drivers_test_flaw_one-less product_tables)
 if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
   kaos_fuzz(graph KAOS_GRAPH_FLAW_NO_BOUND "ERROR: AddressSanitizer|runtime error"
     SOURCES ${device_tests}/graph_fuzz.cpp ${DG}/src/graph.cpp ${drivertable_sources} ${S}/lib/fdt/src/fdt.cpp
@@ -92,3 +114,11 @@ foreach(c IN ITEMS "overflow|OVERFLOW|checks|FAIL " "no-marks|NO_MARKS|pool|FAIL
   kaos_h1_control(block_test ${name} KAOS_BLOCK_FLAW_${flaw} block ${case} "${says}"
     ${block} INCLUDES ${driver_includes})
 endforeach()
+
+# The network server's (LLD-05.6 §8).
+set(net SOURCES ${S}/tests/host/driver/net_test.cpp)
+kaos_add_ktest(net_test ${net} LIBS kaos_driver_headers kaos_abi LABELS h1)
+kaos_h1_control(net_test checksum KAOS_NET_FLAW_CHECKSUM net checksum "FAIL a checksum"
+  ${net} INCLUDES ${driver_includes})
+kaos_h1_control(net_test no-map KAOS_NET_FLAW_NO_MAP net map "FAIL a buffer taken twice"
+  ${net} INCLUDES ${driver_includes})

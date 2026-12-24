@@ -37,6 +37,7 @@
 #include <support_words.hpp>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
@@ -257,6 +258,7 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 		start_clock();
 		m_->set_user_port(this);
 		k_ = std::make_unique<HostKernel>(*m_, opt_.cores, kObjects);
+		k_->keep_last_frame(); // the clock's
 		k_->side = this;
 		k_->svpbmt = opt_.svpbmt;
 		k_->noncoherent = opt_.noncoherent;
@@ -815,7 +817,7 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 	}
 	void start_clock()
 	{
-		// The last page of RAM: no bank of the kernel's has it.
+		// The last page of RAM: the kernel gives it to nobody (keep_last_frame).
 		clock_at_ = opt_.ram - kPageBytes;
 		clock_ = static_cast<ClockPage*>(mmap(nullptr, kPageBytes, PROT_READ | PROT_WRITE,
 		                                      MAP_SHARED, ram_fd_, off_t(clock_at_)));
@@ -1404,6 +1406,14 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 			hand(t);
 			return std::nullopt;
 		}
+		if (s.entry == Entry::Syscall && s.a[0] == kCallHostIo) {
+			s.r[0] = KAOS_OK;
+			s.r[1] = uint64_t(host_io(*t.proc, HostIo(s.a[1]), s.a[2], s.a[3], s.a[4], s.a[5]));
+			s.resume = Resume::Return;
+			t.running = true;
+			hand(t);
+			return std::nullopt;
+		}
 		t.pc = s.pc;
 		t.sp = s.sp;
 		f.pc = s.pc;
@@ -1506,6 +1516,43 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 			out = opt_.board->read(pa, size);
 		}
 		return true;
+	}
+
+	// kaos/syshost/host_io.h.
+	int64_t host_io(const Proc& p, HostIo op, uint64_t file, uint64_t at, uint64_t va, uint64_t n)
+	{
+		const bool of_file = op <= HostIo::Write;
+		if ((of_file && file >= opt_.files.size()) || n > kHostIoBytes) {
+			return -1;
+		}
+		const int fd = of_file ? opt_.files[file] : -1;
+		if (op == HostIo::Size) {
+			struct stat s{};
+			return fstat(fd, &s) == 0 ? s.st_size : -1;
+		}
+		std::vector<std::byte> bytes(n);
+		const auto user = [&](bool to_user, uint64_t part) {
+			iovec mine{bytes.data(), part}, theirs{reinterpret_cast<void*>(va), part};
+			return syscall(to_user ? SYS_process_vm_writev : SYS_process_vm_readv, p.pid, &mine,
+			               1UL, &theirs, 1UL, 0UL) == long(part);
+		};
+		switch (op) {
+		case HostIo::Read: {
+			const ssize_t got = pread(fd, bytes.data(), n, off_t(at));
+			return got < 0 || user(true, uint64_t(got)) ? got : -1;
+		}
+		case HostIo::Write:
+			return user(false, n) ? pwrite(fd, bytes.data(), n, off_t(at)) : -1;
+		case HostIo::DmaRead:
+			dma(at, bytes.data(), nullptr, n);
+			return user(true, n) ? int64_t(n) : -1;
+		default:
+			if (!user(false, n)) {
+				return -1;
+			}
+			dma(at, nullptr, bytes.data(), n);
+			return int64_t(n);
+		}
 	}
 
 	// ---- The window (§4.4) ---------------------------------------------------------------------

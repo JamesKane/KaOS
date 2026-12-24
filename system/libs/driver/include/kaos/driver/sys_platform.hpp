@@ -55,6 +55,8 @@ class SysPlatform
 	Expected<uintptr_t> window(uint32_t range, uint32_t bytes) const;
 	Expected<Line> line(uint32_t i) const;
 	Expected<DmaRegion> dma(uint32_t stream, DmaKind kind, size_t bytes, DmaLimits limits) const;
+	// The device has let go of all of it, and nothing of it is lent.
+	static void drop(DmaRegion& m);
 	static Status kernel_sync(const DmaRegion& m, Range r, Way way);
 
 	static uint64_t now() { return service::now(*service::self().support); }

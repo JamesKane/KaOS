@@ -28,7 +28,9 @@ class Ask
 		if (token_ != 0) {
 			(void)kcall(KAOS_SYS_IPC_REPLY, token_, reply_, kaos_meta(words_, caps_));
 		}
-		close(mine_);
+		for (kaos_handle_t& h : mine_) {
+			close(h);
+		}
 		for (kaos_handle_t& h : got) {
 			close(h);
 		}
@@ -44,11 +46,16 @@ class Ask
 	// `h`, which is this request's own, goes behind `n` words.
 	void give(uint64_t with, kaos_handle_t h, uint32_t n)
 	{
-		mine_ = h;
-		words[n] = h;
+		words_ = n;
+		caps_ = 0;
 		reply_ = with;
-		words_ = n + 1;
-		caps_ = 1;
+		also(h);
+	}
+	// One more behind it: three at most.
+	void also(kaos_handle_t h)
+	{
+		mine_[caps_++] = h;
+		words[words_++] = h;
 	}
 	// Somebody else answers.
 	uint64_t take_token()
@@ -75,7 +82,7 @@ class Ask
   private:
 	uint64_t token_, reply_;
 	uint32_t words_ = 0, caps_ = 0;
-	kaos_handle_t mine_ = 0;
+	kaos_handle_t mine_[KAOS_META_CAPS_MASK]{};
 };
 
 inline bool domain_lives(kaos_handle_t domain)

@@ -793,6 +793,19 @@ KAOS_RT u64 mmio(u64 at, u32 size, u64 value, u64 write)
 	}
 }
 } // namespace
+
+KAOS_RT u64 host_io(HostIo op, u64 file, u64 at, u64 memory, u64 bytes)
+{
+	Slot* const s = t_slot;
+	if (s == nullptr) {
+		die("host I/O on a thread that is the host's");
+	}
+	const u64 a[6] = {u64(op), file, at, memory, bytes, 0};
+	return enter_kernel(s, kCallHostIo, a, reinterpret_cast<u64>(__builtin_return_address(0)),
+	                    reinterpret_cast<u64>(__builtin_frame_address(0)) + 16)
+	    .r1;
+}
+
 } // namespace kaos::syshost::rt
 
 extern "C" KAOS_RT uint64_t kaos_host_mmio_read(uint64_t at, uint32_t size)

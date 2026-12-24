@@ -9,6 +9,7 @@
 #include "programs/fake.hpp"
 #include "support/fdt_builder.hpp"
 #include "uart.hpp"
+#include "virtio_model.hpp"
 
 #include <array>
 #include <atomic>
@@ -34,6 +35,9 @@ class FakeBoard final : public Board
 	std::uint64_t read(std::uint64_t pa, std::uint32_t size) override
 	{
 		const auto page = uint32_t((pa - fake::kFirstPage) / 4096);
+		if (const auto v = virtios.find(page); v != virtios.end()) {
+			return v->second->read(uint32_t(pa % 4096), size);
+		}
 		if (const auto u = uarts.find(page); u != uarts.end()) {
 			uint64_t v = 0;
 			with(page, u->second, [&](Uart& of) { v = of.read(uint32_t(pa % 4096), size); });
@@ -60,6 +64,10 @@ class FakeBoard final : public Board
 	void write(std::uint64_t pa, std::uint32_t size, std::uint64_t value) override
 	{
 		const auto page = uint32_t((pa - fake::kFirstPage) / 4096);
+		if (const auto v = virtios.find(page); v != virtios.end()) {
+			v->second->write(uint32_t(pa % 4096), uint32_t(value));
+			return;
+		}
 		if (const auto u = uarts.find(page); u != uarts.end()) {
 			with(page, u->second,
 			     [&](Uart& of) { of.write(uint32_t(pa % 4096), size, uint32_t(value)); });
@@ -111,6 +119,9 @@ class FakeBoard final : public Board
 	// The devices that run write to memory, whatever has become of it.
 	void step()
 	{
+		for (const auto& [page, v] : virtios) {
+			v->step();
+		}
 		std::vector<std::pair<uint64_t, uint32_t>> work;
 		{
 			const std::scoped_lock l(mu_);
@@ -132,8 +143,9 @@ class FakeBoard final : public Board
 	}
 	SysHost* host = nullptr;
 	std::map<uint32_t, Uart> uarts; // by page; made before the start
-	bool sticks = false;            // a device whose word 0 is set does not stop
-	uint32_t line_page = ~0U;       // the device with an interrupt
+	std::map<uint32_t, std::shared_ptr<VirtioModel>> virtios;
+	bool sticks = false;      // a device whose word 0 is set does not stop
+	uint32_t line_page = ~0U; // the device with an interrupt
 
 	std::string sent(uint32_t page)
 	{
@@ -189,6 +201,7 @@ struct FakeDevice {
 	std::vector<std::pair<std::string, uint32_t>> numbers{};
 	std::string clock_name{};
 	const Uart* uart = nullptr; // its registers
+	std::shared_ptr<VirtioModel> virtio{};
 };
 
 class DeviceBoot
@@ -219,6 +232,12 @@ class DeviceBoot
 		for (const FakeDevice& d : devices) {
 			if (d.uart != nullptr) {
 				board_.uarts.emplace(d.page, *d.uart);
+			}
+			if (d.virtio) {
+				d.virtio->source = d.page + 1;
+				board_.virtios.emplace(d.page, d.virtio);
+			}
+			if (d.program != "fake") {
 				o.bootfs.push_back("file system/test/" + name(d.program) + " " + name(d.program) +
 				                   " exec");
 			}
@@ -231,11 +250,18 @@ class DeviceBoot
 		    "\n\tsignature application/x-vnd.kaos-device_manager\n\tpolicy critical\n"
 		    "\tneeds syslog_daemon loader\n\tauthority hardware fixed_high realtime\n"
 		    "\tgrant bootfs devicetree platform-report log-ring\n\tfaults init\n\tstop 20\n";
+		std::vector<std::string> other;
+		if (name("service") != "service") {
+			other = {"service", name("service")};
+		}
 		boot_.emplace(Servers::syslog() + Servers::loader("\tneeds syslog_daemon\n") + manager +
 		                  client,
-		              std::vector<std::string>{}, no_reset, std::string{}, o);
+		              other, no_reset, std::string{}, o);
 		std::filesystem::remove(KAOS_HOST_STUBS "/" + table);
 		board_.host = &*boot_;
+		for (const auto& [page, v] : board_.virtios) {
+			v->host = &*boot_;
+		}
 		hardware_ = std::thread([this] {
 			while (!over_) {
 				board_.step();

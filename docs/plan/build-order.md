@@ -216,7 +216,7 @@ ticked.
 | [ ] | P2.messaging | `BMessage`, the libbe transport, loopers | XL | P2.llds.messaging, P2.llds.transport, P2.libsys, P2.revoke, P2.toolchain | HLD-04 |
 | [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
 | [x] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05, LLD-05.1 to 05.3 |
-| [ ] | P2.drivers | Console, virtio block, net and rng drivers, `goldfish_rtc` | L | P2.devices, P2.toolchain | HLD-05, LLD-05.4 to 05.6 |
+| [x] | P2.drivers | Console, virtio block, net and rng drivers, `goldfish_rtc` | L | P2.devices, P2.toolchain | HLD-05, LLD-05.4 to 05.6 |
 | [ ] | P2.storage | VFS, KFS, the bootfs server, the Storage Kit | XL | P2.llds.storage, P2.drivers, P2.messaging, P2.memops, P2.toolchain | HLD-06 |
 | [ ] | P2.registrar | The registrar, its MIME database, launcher-built namespaces | L | P2.llds.start, P2.init, P2.storage, P2.messaging | HLD-03 |
 | [ ] | P2.defrag | KFS's online defragmenter, with the ageing test | M | P2.storage | LLD-06.4, HLD-06-D14 |
@@ -409,7 +409,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-110 | open | P2.llds.libroot | Stop and continue, `SIGTTIN` and `SIGTTOU`; FreeBSD `sh` without `longjmp` from its handler and with `SETPGROUP` (LLD-10.2 §4.4, §4.8, LLD-10.3) | P2.shell |
 | D-111 | open | P2.llds.libroot | Writable private file mappings by `CLONE_COW` in place of a copy (LLD-10.1 §4.6) | P2.clone |
 | D-112 | closed | P2.llds.libroot | Patch 0009, Scudo for KaOS; libc++'s localization on LLVM libc (LLD-10.1 §4.1, Q-LLD-10.1.2) | P2.toolchain |
-| D-113 | open | P2.libsys | The fake programs `fake_block`, `fake_console` and `fake_display`, and `kaos_host_io.h` with the hold on the clock (LLD-12.2 §4.9): their protocols have no LLD yet | P2.drivers |
+| D-113 | closed | P2.libsys | The fake programs `fake_block`, `fake_console` and `fake_display`, and `kaos_host_io.h` with the hold on the clock (LLD-12.2 §4.9): their protocols have no LLD yet Done: `fake_block` with `block.durable`, `kaos/syshost/host_io.h`; `fake_console` is `tests/h3/uart.hpp` under `uart16550`; the display is D-156, `host-run`'s input D-157 | P2.drivers |
 | D-114 | closed | P2.libsys | `@startup` stubs: the program named in the startup block (LLD-12.2 §4.2); `tools/host-run` starts `init`, with arguments and a console (§5.3) | P2.init |
 | D-115 | open | P2.libsys | libroot's POSIX functions under other names on the host, by one forced header, and `check-host-symbols` over libroot (LLD-12.2 §4.6) | P2.libroot |
 | D-116 | open | P2.toolchain | libroot's tests of LLD-10.1 §8 that are not there yet: `fd.*`, `path.walk`, `thread.life`, `clock` over 4 harts, FreeBSD's and LLVM libc's own tests, `strerror` over every code (Q-LLD-10.1.1) | P2.libroot |
@@ -442,8 +442,8 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-143 | open | P2.llds.drivers | Large frames, pieces, hashes, time stamps, moderation and several ring sets of the network protocol (LLD-05.6 §1) | P4.net |
 | D-144 | closed | P2.llds.drivers | LLD-12.3 must say: the RV2's devicetree with the watchdog's node, and a boot script that stops both watchdogs and the EMAC (LLD-05.8 §4.11, §10) | P2.llds.boards |
 | D-145 | open | P2.reach | On the RV2, which has caches: uncached and write-combined memory after its frames were cached and dirty, a device that writes it without maintenance, frames given back to the direct map; the K1's `Low` zone and 64 MiB pool with a device of 2 GiB reach (LLD-02.4 §4.4, §4.6) | P2.board |
-| D-146 | open | P2.devices | The product's `system/boot/drivers` from the manifests of the real drivers, `device_manager` in a normal boot with it, and `drivertable.tree` (LLD-05.3 §4, §8) | P2.drivers |
-| D-147 | open | P2.devices | A line thread at 176 in libdriver, for the drivers that must answer soon (LLD-05.2 §4.5) | P2.drivers |
+| D-146 | closed | P2.devices | The product's `system/boot/drivers` from the manifests of the real drivers, `device_manager` in a normal boot with it, and `drivertable.tree` (LLD-05.3 §4, §8) Done: `system/drivers/product.cmake`, `drivertable.tree` (H1), `system.qtest` | P2.drivers |
+| D-147 | closed | P2.devices | A line thread at 176 in libdriver, for the drivers that must answer soon (LLD-05.2 §4.5) Done: `LineThread`, used by `virtio_net` | P2.drivers |
 | D-148 | open | P2.devices | `provider.peer` for fields: one outside the mask is refused (LLD-05.8 §4.5, §8) | P2.k1drivers |
 | D-149 | open | P2.llds.boards | The probe card's answers: where `booti` puts the kernel, which commands the vendor's U-Boot has, `scriptaddr`, whether the firmware's tree has the real memory size (Q-LLD-12.3.1 to 12.3.3, 12.3.6); and whether its `booti` sets the watchdog itself (Q-LLD-12.3.4) | P2.firstboot |
 | D-150 | open | P2.llds.boards | `kaos.off=reset` in `init`, with its test (LLD-12.4 §4.4). Done, closes with the row: `init.off_is_reset` (H3) | P2.boardkit |
@@ -452,3 +452,5 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-153 | open | P2.llds.boards | Does the watchdog reset the board from every state: all harts in `wfi`, a running DMA, a stalled hart (Q-LLD-12.4.2)? | P2.k1 |
 | D-154 | open | P2.llds.boards | `card` and `send` in a `.qtest` (LLD-12.4 §3.3) | P2.serial |
 | D-155 | open | P2.llds.boards | The root volume grows to the card's size (Q-LLD-12.3.5) | P2.sdroot |
+| D-156 | open | P2.drivers | `fake_display` (LLD-12.2 §4.9), once LLD-05.7 has the display protocol | P3.display |
+| D-157 | open | P2.drivers | `tools/host-run`: the keyboard's input to the program that it runs (LLD-12.2 §5.3) | P2.shell |

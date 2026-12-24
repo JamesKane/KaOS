@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Disks of a virtual machine (LLD-05.5).
+driver virtio_block
+	image     system/add-ons/drivers/virtio_block
+	match     virtio 2
+	class     block
+	dma       yes

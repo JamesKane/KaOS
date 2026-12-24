@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Network cards of a virtual machine (LLD-05.6).
+driver virtio_net
+	image     system/add-ons/drivers/virtio_net
+	match     virtio 1
+	class     network
+	dma       yes

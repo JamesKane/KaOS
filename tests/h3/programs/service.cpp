@@ -39,8 +39,9 @@ void receive(uint64_t /*argument*/)
 
 bool run(kstd::StrView name)
 {
-	for (const Scenario* list : {kInitScenarios, kLaunchScenarios, kServerScenarios,
-	                             kDeviceScenarios, kVirtioScenarios, kGenericScenarios}) {
+	for (const Scenario* list :
+	     {kInitScenarios, kLaunchScenarios, kServerScenarios, kDeviceScenarios, kVirtioScenarios,
+	      kGenericScenarios, kBlockScenarios, kNetScenarios}) {
 		for (; list->name != nullptr; list++) {
 			if (name == list->name) {
 				list->run();

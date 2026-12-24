@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `block.qemu` (LLD-05.5 §8): virtio_block from the product's table. Four sessions write, flush and read
+# a quarter of the disk each at once, and the generic calls read all of it after them. In the control
+# a range of a range starts at the disk's first block, so the four write over each other.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/disk.manifest
+disk      4096
+cmdline   kaos.test.only=init
+timeout   120
+expect    ^application/x-vnd.kaos-test-vfs: scenario block-io: ok$
+expect    ^init: the system turns off$
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time
+control   range bootfs tests/qemu/manifests/disk-range.manifest because FAIL line [0-9]+: (op == KAOS_BLOCK_WRITE|who >= kWorkers)

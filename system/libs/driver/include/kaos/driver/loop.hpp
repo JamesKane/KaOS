@@ -36,6 +36,7 @@ template <class... Args> class Call
 	void (*call_)(void*, Args...) = nullptr;
 };
 
+inline constexpr uint64_t kStarvedNs = 10'000'000; // before it is asked for again
 inline constexpr uint32_t kSourcesMax = 32, kTimersMax = 16, kAsksInARow = 16, kIdleMax = 1000;
 
 class Loop
@@ -86,6 +87,7 @@ class Loop
 
 	kaos_handle_t set_ = 0;
 	bool over_ = false;
+	bool starved_ = false; // a message is there that the kernel had no memory for
 	uint32_t slowed_ = 0;
 	Source sources_[kSourcesMax];
 	Timer timers_[kTimersMax];

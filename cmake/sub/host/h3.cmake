@@ -85,11 +85,12 @@ set(L ${S}/system/libs)
 set(service SOURCES ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.cpp
     ${P}/service_servers.cpp ${L}/launch/src/launch.cpp ${L}/imageload/src/client.cpp
     ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
-    ${L}/debugclient/src/debugclient.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp ${P}/service_generic.cpp
-    ${L}/deviceclient/src/deviceclient.cpp ${L}/deviceclient/src/device.cpp ${KAOS_SERVICE_SOURCES}
-  INCLUDES ${KAOS_SERVICE_INCLUDES} ${L}/deviceclient/include ${S}/lib/sync/include LIBS kaos_bootfs)
+    ${L}/debugclient/src/debugclient.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp ${P}/service_generic.cpp ${P}/service_block.cpp ${P}/service_net.cpp
+    ${L}/deviceclient/src/deviceclient.cpp ${L}/deviceclient/src/device.cpp ${L}/deviceclient/src/disk.cpp ${L}/deviceclient/src/network.cpp ${KAOS_SERVICE_SOURCES}
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${L}/deviceclient/include ${S}/lib/sync/include LIBS kaos_bootfs kaos_ring
+  DEFINES KAOS_DIES=40)
 kaos_host_server(service ${service})
-kaos_host_server(service-undo ${service} DEFINES KAOS_KCALL_HOOK)
+kaos_host_server(service-undo ${service} KAOS_KCALL_HOOK)
 kaos_host_server(debug_server-dies SOURCES ${KAOS_SERVER_debug_server} ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf
   DEFINES KAOS_DEBUG_TEST_DIES)
@@ -128,7 +129,7 @@ foreach(c IN ITEMS
     kaos_host_program(init-${what} SOURCES ${KAOS_INIT_SOURCES} INCLUDES ${KAOS_INIT_INCLUDES}
       LIBS kaos_bootfs kaos_elf kaos_fdt DEFINES ${defines})
   elseif(name STREQUAL "service")
-    kaos_host_server(service-${what} ${service} DEFINES ${defines})
+    kaos_host_server(service-${what} ${service} ${defines})
   else()
     kaos_host_server(${name}-${what} SOURCES ${KAOS_SERVER_${name}} ${KAOS_SERVICE_SOURCES}
       INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf
@@ -149,9 +150,35 @@ set(uart16550 ${fake})
 list(TRANSFORM uart16550 REPLACE "^${P}/fake.cpp$" "${S}/system/drivers/uart16550/uart16550.cpp")
 list(REMOVE_ITEM uart16550 KAOS_KCALL_HOOK) # the last: what follows DEFINES
 kaos_host_server(uart16550 ${uart16550})
+set(virtio_block ${uart16550})
+list(TRANSFORM virtio_block REPLACE "^.*/uart16550.cpp$" "${S}/system/drivers/virtio_block/virtio_block.cpp")
+list(TRANSFORM virtio_block REPLACE "^kaos_fdt$" "kaos_fdt;kaos_ring")
+list(INSERT virtio_block 1 ${L}/driver/src/block_server.cpp ${L}/driver/src/block_core.cpp)
+list(FIND virtio_block INCLUDES at)
+math(EXPR at "${at} + 1")
+list(INSERT virtio_block ${at} ${L}/virtio/include)
+kaos_host_server(virtio_block ${virtio_block})
+set(virtio_net ${virtio_block})
+list(TRANSFORM virtio_net REPLACE "virtio_block/virtio_block.cpp$" "virtio_net/virtio_net.cpp")
+list(TRANSFORM virtio_net REPLACE "block_server.cpp$" "network_server.cpp")
+list(TRANSFORM virtio_net REPLACE "block_core.cpp$" "line_thread.cpp")
+kaos_host_server(virtio_net ${virtio_net})
+kaos_host_server(virtio_net-dies ${virtio_net} KAOS_KCALL_HOOK KAOS_DIES=40 KAOS_DIES_CALLS=1 KAOS_DIES_LATE_S=40)
+target_sources(prog_virtio_net-dies PRIVATE ${P}/dies.cpp)
+# The door to the host's files is for the programs of tests/fakes, and those alone (LLD-12.2 §4.9).
+add_library(kaos_host_io STATIC ${H}/host_io.cpp)
+target_link_libraries(kaos_host_io PRIVATE kaos_syshost_rt)
+set(fake_block ${virtio_block})
+list(TRANSFORM fake_block REPLACE "^.*/virtio_block.cpp$" "${S}/tests/fakes/fake_block/fake_block.cpp")
+list(TRANSFORM fake_block REPLACE "^kaos_ring$" "kaos_ring;kaos_host_io")
+kaos_host_server(fake_block ${fake_block})
+kaos_host_server(virtio_block-lies ${virtio_block} KAOS_BLOCK_TEST_LIES)
+set(dies ${virtio_block})
+list(INSERT dies 1 ${P}/dies.cpp)
+kaos_host_server(virtio_block-dies ${dies} KAOS_KCALL_HOOK KAOS_DIES=40 KAOS_DIES_CALLS=1 KAOS_DIES_LATE_S=40)
 kaos_add_h3(h3_devices SOURCES ${S}/tests/h3/devices_test.cpp ${L}/drivertable/src/table.cpp
     ${L}/drivertable/src/parse.cpp
-  PROGRAMS init ${KAOS_SERVERS} service fake uart16550
+  PROGRAMS init ${KAOS_SERVERS} service fake uart16550 virtio_block virtio_block-lies virtio_block-dies virtio_net virtio_net-dies fake_block
   DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
 target_include_directories(h3_devices PRIVATE ${L}/servicetable/include ${L}/devices/include ${L}/drivertable/include
   ${S}/tests/host ${KAOS_SERVICE_INCLUDES})
@@ -178,6 +205,14 @@ foreach(c IN ITEMS
     "fake|length|KAOS_GENERIC_FLAW_LENGTH|device|fuzz"
     "fake|no-copy|KAOS_GENERIC_FLAW_NO_COPY|device|region"
     "fake|open-region|KAOS_DRIVER_FLAW_ACCESS|device|calls"
+    "virtio_block|range|KAOS_BLOCK_FLAW_RANGE|block|calls"
+    "virtio_block|overflow|KAOS_BLOCK_FLAW_OVERFLOW|block|hostile"
+    "fake_block|no-flush|KAOS_FAKE_FLAW_NO_FLUSH|block|durable"
+    "fake_block|no-fua|KAOS_BLOCK_FLAW_NO_FUA|block|durable"
+    "virtio_net|no-map|KAOS_NET_FLAW_NO_MAP|net|owner"
+    "virtio_net|dry|KAOS_NET_FLAW_DRY|net|dry"
+    "service|any-tag|KAOS_DISK_FLAW_ANY_TAG|block|liar"
+    "service|not-again|KAOS_TEST_FLAW_NOT_AGAIN|block|death"
     "uart16550|any-rate|KAOS_UART_FLAW_ANY_RATE|serial|pc"
     "uart16550|no-unit|KAOS_UART_FLAW_NO_UNIT|serial|k1"
     "uart16550|readers|KAOS_UART_FLAW_READERS|serial|one_reader")
@@ -187,7 +222,7 @@ foreach(c IN ITEMS
   list(GET c 2 define)
   list(GET c 3 suite)
   list(GET c 4 case)
-  if(name MATCHES "^(fake|uart16550)$")
+  if(name MATCHES "^(fake|uart16550|virtio_block|virtio_net|fake_block|service)$")
     kaos_host_server(${name}-${what} ${${name}} ${define})
   else()
     kaos_host_server(${name}-${what} SOURCES ${KAOS_SERVER_${name}} ${KAOS_SERVICE_SOURCES}

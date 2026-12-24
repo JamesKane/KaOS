@@ -253,4 +253,30 @@ bool BlockCore::next(BlockWork& out)
 	}
 }
 
+void BlockCore::again(uint32_t token)
+{
+	if (token == kFlushToken) {
+		wrong(!flushing_);
+		flushing_ = false;
+		for (Session& s : sessions_) {
+			s.dirty = s.dirty || s.covered;
+			s.covered = false;
+		}
+		for (uint16_t i = pop(covered_); i != kNone; i = pop(covered_)) {
+			push(waiting_, i);
+		}
+		return;
+	}
+	wrong(token > kFlushToken || jobs_[token].state != State::Device);
+	const uint32_t n = token / KAOS_BLOCK_DEPTH_MAX, c = jobs_[token].sync ? 0 : 1;
+	if (!sessions_[n].open) { // nobody waits for it
+		over(static_cast<uint16_t>(token), KAOS_DEV_GONE, 0,
+		     [](uint32_t, const kaos_block_completion&) {});
+		return;
+	}
+	jobs_[token].state = State::Queued;
+	push(sessions_[n].queue[c], static_cast<uint16_t>(token), true);
+	queued_[c]++;
+}
+
 } // namespace kaos::driver

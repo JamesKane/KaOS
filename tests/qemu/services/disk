@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# A disk, and then the way down.
+service syslog_daemon
+	image      system/servers/syslog_daemon
+	signature  application/x-vnd.kaos-syslog_daemon
+	policy     restart
+	authority  log fixed_high
+	grant      log-ring
+	endpoint   keep
+	faults     init
+service loader
+	image      system/servers/loader
+	signature  application/x-vnd.kaos-loader
+	policy     critical
+	needs      syslog_daemon
+	authority  mint_exec fixed_high
+	grant      bootfs
+	faults     init
+service device_manager
+	image      system/servers/device_manager
+	signature  application/x-vnd.kaos-device_manager
+	policy     critical
+	needs      syslog_daemon loader
+	authority  hardware fixed_high realtime
+	grant      bootfs devicetree platform-report log-ring
+	faults     init
+	stop       20
+service vfs
+	image      system/test/service
+	signature  application/x-vnd.kaos-test-vfs
+	policy     once
+	endpoint   none
+	ready      3600
+	needs      device_manager loader
+	faults     init
+	authority  log
+	arg        run=block-io
+service registrar
+	image      system/test/service
+	signature  application/x-vnd.kaos-test-registrar
+	policy     restart
+	needs      vfs
+	faults     init
+	authority  log
+	arg        ready
+	arg        run=turn-off
+	arg        wait

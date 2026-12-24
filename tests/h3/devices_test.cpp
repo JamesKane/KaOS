@@ -5,6 +5,9 @@
 // The scenarios are in programs/service_devices.cpp, and the devices in devices_boot.hpp.
 #include "devices_boot.hpp"
 
+#include <sys/mman.h>
+#include <unistd.h>
+
 using namespace kaos::hosttest;
 
 namespace {
@@ -337,4 +340,142 @@ KTEST_CASE(serial, found)
 	d[0].uart = &u;
 	DeviceBoot b(d, DeviceBoot::client("serial-found"));
 	CHECK(b.passes("serial-found"));
+}
+
+// ---- Disks: virtio_block over a model of virtio (LLD-05.5 §8)
+// ------------------------------------
+
+namespace {
+
+std::vector<FakeDevice> disk(const std::shared_ptr<VirtioDisk>& of,
+                             const std::string& program = "virtio_block")
+{
+	return {{.name = "virtio_block",
+	         .extra = "\tclass block\n\tdma yes\n",
+	         .line = true,
+	         .program = program,
+	         .virtio = of}};
+}
+
+} // namespace
+
+KTEST_CASE(block, calls)
+{
+	DeviceBoot b(disk(std::make_shared<VirtioDisk>()), DeviceBoot::client("block-calls"),
+	             {{"virtio_block", "range"}});
+	CHECK(b.passes("block-calls"));
+}
+KTEST_CASE(block, io)
+{
+	const auto d = std::make_shared<VirtioDisk>();
+	DeviceBoot b(disk(d), DeviceBoot::client("block-io"));
+	CHECK(b.passes("block-io"));
+	CHECK(d->flushes > 32);
+}
+KTEST_CASE(block, death)
+{
+	DeviceBoot b(disk(std::make_shared<VirtioDisk>(), "virtio_block-dies"),
+	             DeviceBoot::client("block-death"), {{"service", "not-again"}});
+	CHECK(b.passes("block-death"));
+}
+// `block.durable` (LLD-05.5 §8). The disk is a file, and has no FUA: the server makes it.
+KTEST_CASE(block, durable)
+{
+	const int file = memfd_create("disk", MFD_CLOEXEC);
+	REQUIRE(file >= 0 && ftruncate(file, off_t{256} * 512) == 0);
+	Options o;
+	o.files = {file};
+	{
+		DeviceBoot b({{.name = "fake_block",
+		               .words = {"file=0", "cuts=60"},
+		               .extra = "\tclass block\n\tdma yes\n",
+		               .program = "fake_block"}},
+		             DeviceBoot::client("block-power"),
+		             {{"fake_block", "no-flush"}, {"fake_block", "no-fua"}}, o);
+		CHECK(b.passes("block-power"));
+	}
+	uint64_t first[2]{}; // and the host has the bytes
+	CHECK(pread(file, first, sizeof first, 512) == sizeof first && first[0] == 1 && first[1] != 0);
+	close(file);
+}
+KTEST_CASE(block, slow)
+{
+	const char* const scenarios[] = {"block-slow", "block-slower", "block-slowest"};
+	for (uint32_t n = 0; n < 3; n++) {
+		const auto d = std::make_shared<VirtioDisk>();
+		d->deaf_from_open = n + 1;
+		DeviceBoot b(disk(d), DeviceBoot::client(scenarios[n]));
+		CHECK(b.passes(scenarios[n]));
+	}
+}
+KTEST_CASE(block, bad)
+{
+	const auto d = std::make_shared<VirtioDisk>();
+	d->bad_sector = 100;
+	DeviceBoot b(disk(d), DeviceBoot::client("block-bad"));
+	CHECK(b.passes("block-bad"));
+}
+KTEST_CASE(block, hostile)
+{
+	DeviceBoot b(disk(std::make_shared<VirtioDisk>()), DeviceBoot::client("block-hostile"),
+	             {{"virtio_block", "overflow"}});
+	CHECK(b.passes("block-hostile"));
+}
+KTEST_CASE(block, liar)
+{
+	DeviceBoot b(disk(std::make_shared<VirtioDisk>(), "virtio_block-lies"),
+	             DeviceBoot::client("block-liar"), {{"service", "any-tag"}});
+	CHECK(b.passes("block-liar"));
+}
+
+// ---- Network cards: virtio_net over a model of virtio (LLD-05.6 §8)
+// ------------------------------
+
+namespace {
+
+bool net_passes(const std::string& scenario, const std::string& program = "virtio_net",
+                const std::vector<std::pair<std::string, std::string>>& flaws = {})
+{
+	DeviceBoot b({{.name = "virtio_net",
+	               .extra = "\tclass network\n\tdma yes\n",
+	               .line = true,
+	               .program = program,
+	               .virtio = std::make_shared<VirtioNetModel>()}},
+	             DeviceBoot::client(scenario), flaws);
+	return b.passes(scenario);
+}
+
+} // namespace
+
+KTEST_CASE(net, calls)
+{
+	CHECK(net_passes("net-calls"));
+}
+KTEST_CASE(net, flow)
+{
+	CHECK(net_passes("net-flow"));
+}
+KTEST_CASE(net, owner)
+{
+	CHECK(net_passes("net-owner", "virtio_net", {{"virtio_net", "no-map"}}));
+}
+KTEST_CASE(net, dry)
+{
+	CHECK(net_passes("net-dry", "virtio_net", {{"virtio_net", "dry"}}));
+}
+KTEST_CASE(net, link)
+{
+	CHECK(net_passes("net-link"));
+}
+KTEST_CASE(net, stops)
+{
+	CHECK(net_passes("net-stops"));
+}
+KTEST_CASE(net, death)
+{
+	CHECK(net_passes("net-death", "virtio_net-dies"));
+}
+KTEST_CASE(net, gone)
+{
+	CHECK(net_passes("net-gone"));
 }
