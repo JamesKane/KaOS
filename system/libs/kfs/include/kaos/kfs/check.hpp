@@ -12,8 +12,19 @@
 
 namespace kaos::kfs {
 
+// What a run of blocks is used for: a copy of a tree's node, or a part of a file's data.
+struct BlockUse {
+	u64 at = 0, blocks = 0;
+	u64 tree = 0; // of a node; 0: data
+	unsigned copy = 0;
+	u64 node = 0;           // a node's first copy is there
+	u64 ino = 0, first = 0; // data: the file, and its block that is at `at`
+	bool written = true;    // data: it has checksums
+};
+
 struct CheckOptions {
-	bool data = false; // every data block's checksum too
+	bool data = false;                     // every data block's checksum too
+	std::vector<BlockUse>* uses = nullptr; // filled, if it is asked for
 };
 
 struct CheckReport {

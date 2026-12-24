@@ -68,6 +68,9 @@ void Engine::reset()
 	unplaced_ = 0;
 	changed_any_ = false;
 	ops_ = 0;
+	scrub_ = Scrubbing{};
+	scrub_bad_.clear();
+	space_heal_.clear();
 }
 
 Step Engine::format(const FormatOptions& options)
@@ -233,6 +236,7 @@ Step Engine::try_volume(const Superblock& sb)
 				t.items = r.items;
 				t.state = r.state;
 				t.cursor = r.cursor;
+				t.scrub = id == kTreeNodes ? r.scrub : 0;
 			} else {
 				t.type = as<IndexInfo>(value).type;
 				t.name = value.substr(sizeof(IndexInfo));
@@ -378,6 +382,13 @@ Step Engine::mount(const MountOptions& options)
 		return Step::fail(Error::Io);
 	}
 	mounted_ = true;
+	// A pass of the scrub that was under way goes on where it was (§4.11).
+	if (const u64 at = nodes().scrub; (at & kScrubWhat) != 0) {
+		scrub_.active = true;
+		const bool others = (at & kScrubWhat) == kScrubOthers;
+		scrub_.tree = others ? kTreeRoot : kTreeNodes;
+		scrub_.key = others ? std::string() : S(KeyBuf().be64(at & ~kScrubWhat));
+	}
 	return {};
 }
 
@@ -388,6 +399,9 @@ Step Engine::unmount()
 	}
 	if (!read_only_) {
 		if (!clean_sent_) {
+			if (scrub_.active && !committing()) { // once, and not at each return after a miss
+				changed_any_ = true;              // its place
+			}
 			request_commit();
 			const Step s = commit_step();
 			if (s.miss()) {

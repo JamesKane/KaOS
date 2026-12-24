@@ -174,6 +174,7 @@ class Core
 	Step lock(uint32_t session, const Request& r, Answer& a);
 	void unlock(const Fid& f);
 	Step index_call(uint32_t session, const Request& r, Answer& a);
+	Step tend_call(uint32_t session, const Request& r, Answer& a);
 	Step query(uint32_t session, const Request& r, Answer& a);
 	Step query_next(uint32_t session, const Request& r, Answer& a);
 	Step query_step(Query& q);

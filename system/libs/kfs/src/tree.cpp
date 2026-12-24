@@ -11,8 +11,6 @@
 
 namespace kaos::kfs {
 
-namespace {
-
 // The entry whose subtree has `key`: the last one that is not greater.
 std::size_t child_index(const Node& n, Key key)
 {
@@ -27,6 +25,8 @@ std::size_t child_index(const Node& n, Key key)
 	}
 	return lo == 0 ? 0 : lo - 1;
 }
+
+namespace {
 
 // The first entry that is not less than `key`.
 std::size_t lower(const Node& n, Key key)

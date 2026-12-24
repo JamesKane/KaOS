@@ -303,7 +303,8 @@ Damage check_item(const Volume& v, u64 tree, Key key, Bytes value)
 			    (id > kTreeOrphans && id < kTreeFirstIndex) || r.state > kRootRemoving) {
 				return Damage::Item;
 			}
-			if (r.zero0 != 0 || r.zero1 != 0) {
+			if (r.zero0 != 0 || (r.scrub != 0 && id != kTreeNodes) ||
+			    (r.scrub & kScrubWhat) == kScrubWhat) {
 				return Damage::Reserved;
 			}
 			return r.pointer.null()

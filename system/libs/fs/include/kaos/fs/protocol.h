@@ -108,6 +108,10 @@ KAOS_FS_ENUM{
     KAOS_FS_WATCH_CALL = 47,
     KAOS_FS_UNWATCH = 48,
     KAOS_FS_TEND = 49,
+    /* TEND's op (LLD-06.4 section 4.12). */
+    KAOS_FS_TEND_STATE = 1,
+    KAOS_FS_TEND_SCRUB = 2,
+    KAOS_FS_TEND_SCRUB_STOP = 3,
     /* From the vfs only, on the master badge. */
     KAOS_FS_ROOT = 64,
     KAOS_FS_COVER = 65,

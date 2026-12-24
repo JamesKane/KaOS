@@ -117,7 +117,8 @@ struct Tree {
 	u64 items = 0;
 	u32 state = kRootReady;
 	u64 cursor = 0;
-	u32 type = 0; // of an index
+	u64 scrub = 0; // of the Nodes tree: where the scrub is (format.hpp)
+	u32 type = 0;  // of an index
 	std::string name;
 	bool empty() const { return !root && ptr.null(); }
 };
@@ -248,6 +249,27 @@ class Engine
 	// Burying, a step at a time. Done with `more` false: there is nothing left to do.
 	Step background_step(bool& more);
 
+	// LLD-06.4 §4.11: the scrub. It walks the trees: both copies of every node are read, and a
+	// node with a bad copy is written again; every block of data is read and compared with its
+	// checksum. scrub_start() begins a pass unless one is under way (a mount goes on with the
+	// one that it finds). scrub_step() does one piece: a leaf's nodes, or 64 blocks of data; a
+	// miss as anywhere: pump() and again. `more` false: the pass is over.
+	struct ScrubBad {
+		u64 ino = 0, offset = 0; // a block of the file's data that is bad
+	};
+	struct ScrubStat {
+		bool running = false;
+		u64 nodes = 0, healed = 0, lost = 0, blocks = 0, bad = 0;
+	};
+	void scrub_start();
+	void scrub_stop(); // the pass is over where it is; it does not count as one
+	Step scrub_step(bool& more);
+	// When the last pass ended, in ns since 1970. A volume that had none, or one from the
+	// future, counts from now on.
+	i64 scrub_last();
+	const std::vector<ScrubBad>& scrub_bad() const { return scrub_bad_; }
+	ScrubStat scrub_stat() const;
+
 	// A commit of the open transaction is wanted. commit_step() runs it until it must wait
 	// (Miss) or nothing is left to do (Done).
 	void request_commit() { want_commit_ = true; }
@@ -275,7 +297,7 @@ class Engine
 	friend struct Op;
 	enum class Phase : u8 { Idle, Flushing, Writing, Writes, Flush, Super, SuperFlush };
 	struct Io {
-		enum Kind : u8 { NodeRead, DataRead, SlotRead, Write, Flush, Super } kind = NodeRead;
+		enum Kind : u8 { NodeRead, DataRead, SlotRead, Write, Flush, Super, Scrub } kind = NodeRead;
 		std::vector<u8> buffer;
 		Pointer ptr{};
 		u64 tree = 0, at = 0;
@@ -361,6 +383,9 @@ class Engine
 	Error block_for_change(u64 ino, u64 block);
 	Error bury(u64 ino);
 	Step build_index_step(Tree& t);
+	Tree* scrub_tree(u64 id);
+	void scrub_next_tree();
+	void scrub_answer(const Io& io, bool ok);
 	bool cover(u64 ino, u64 block, u64& first, Extent& x, std::string& sums);
 
 	BlockDevice& dev_;
@@ -410,6 +435,30 @@ class Engine
 	Run spare_{}; // of the last superblock: the open transaction frees it
 	u16 super_flags_ = 0;
 	bool super_only_ = false;
+
+	struct Scrubbing {
+		struct Verdict {
+			u8 sum[kSumSize] = {}; // of the node that was asked for
+			unsigned open = 0;     // answers that are not there yet
+			u8 bad = 0;            // bit c: copy c is bad
+		};
+		bool active = false;
+		u64 tree = kTreeNodes;
+		std::string key;              // the leaf that has it is the next
+		std::set<u64> done;           // the nodes of the last path, by their first block
+		std::map<u64, Verdict> nodes; // by their first block
+		// The data of the leaf: the extent in work and the blocks of it that are done.
+		std::string extent, asked_value;
+		u64 block = 0, asked_at = 0, asked_from = 0;
+		bool asked = false, answered = false;
+		std::vector<bool> bad_blocks;
+		u64 last = 0;  // what a pass that is stopped puts back
+		u64 since = 0; // reads since the place was last given to a commit
+		ScrubStat stat;
+	};
+	Scrubbing scrub_;
+	std::vector<ScrubBad> scrub_bad_;
+	std::vector<std::string> space_heal_; // keys of Space whose path the commit writes again
 
 	std::map<u64, unsigned> held_;
 	std::set<u64> orphans_;

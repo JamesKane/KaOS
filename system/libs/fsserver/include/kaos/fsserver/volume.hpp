@@ -183,6 +183,15 @@ class Volume
 		return s;
 	}
 
+	// The scrub (LLD-06.4 §4.11): to start or to stop it, and what it is doing. `bad`: the bad
+	// blocks of files from the number `from` on, as many as there is room for; `count`: so many.
+	virtual Step scrub(bool /*start*/) { return Step::fail(kNotSupported); }
+	virtual Step scrub_state(uint64_t /*from*/, std::span<kaos_fs_bad> /*bad*/, size_t& /*count*/,
+	                         kaos_fs_tend& /*out*/)
+	{
+		return Step::fail(kNotSupported);
+	}
+
 	// After a Miss: until something that was asked for may have come.
 	virtual void pump() {}
 	// A node that a fid or an export has stays, also without a name.

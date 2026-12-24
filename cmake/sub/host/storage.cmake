@@ -32,7 +32,8 @@ endif()
 # ---- The engine (LLD-06.4): system/libs/kfs, on the host ----
 set(KAOS_KFS_ENGINE ${S}/system/libs/kfs/src/tree.cpp ${S}/system/libs/kfs/src/space.cpp
   ${S}/system/libs/kfs/src/commit.cpp ${S}/system/libs/kfs/src/mount.cpp ${S}/system/libs/kfs/src/ops.cpp
-  ${S}/system/libs/kfs/src/data.cpp ${S}/system/libs/kfs/src/check.cpp)
+  ${S}/system/libs/kfs/src/data.cpp ${S}/system/libs/kfs/src/check.cpp
+  ${S}/system/libs/kfs/src/scrub.cpp)
 add_library(kaos_kfs_engine STATIC ${KAOS_KFS_ENGINE})
 target_include_directories(kaos_kfs_engine PUBLIC ${S}/system/libs/kfs/include)
 target_link_libraries(kaos_kfs_engine PUBLIC kaos_kfs)
@@ -82,6 +83,7 @@ kaos_kfs_control(kfs_engine_test reserve KAOS_KFS_FLAW_NO_RESERVE kfs_engine ful
 kaos_kfs_control(kfs_engine_test leak KAOS_KFS_FLAW_LEAK kfs_engine random "is lost: neither used nor free")
 kaos_kfs_control(kfs_engine_test flush-retry KAOS_KFS_FLAW_FLUSH_RETRY kfs_engine disk_errors "FAIL .*a failed flush must end the commit")
 kaos_kfs_control(kfs_engine_test data-sum KAOS_KFS_FLAW_NO_DATA_SUM kfs_engine flip "FAIL .*a flipped bit gave other data")
+kaos_kfs_control(kfs_engine_test scrub-one-copy KAOS_KFS_FLAW_SCRUB_ONE_COPY kfs_engine scrub "FAIL .*stat.healed")
 
 # The simulator's own tests.
 kaos_add_ktest(blocksim_test SOURCES ${storage_tests}/blocksim_test.cpp LIBS kaos_blocksim LABELS h1)

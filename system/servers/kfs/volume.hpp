@@ -21,6 +21,10 @@ namespace kaos::kfs {
 
 inline constexpr i64 kCommitEvery = 5'000'000'000; // LLD-06.4 §2
 inline constexpr u64 kDirtyMax = 16384;            // pages: 64 MiB
+inline constexpr i64 kScrubEvery = i64{30} * 24 * 3600 * 1'000'000'000;
+inline constexpr i64 kScrubShare = 8;               // one part in so many of the time
+inline constexpr i64 kScrubPause = 1'000'000;       // at least, between two steps
+inline constexpr i64 kScrubStepMax = 1'000'000'000; // what a step counts for at most
 
 class Served final : public fsserver::Volume, public Events
 {
@@ -42,9 +46,14 @@ class Served final : public fsserver::Volume, public Events
 	bool unmount();
 	// Between requests: a commit when one is due or `now` is asked for, and what waits in the
 	// background, a step at a time. True: there is more to do at once.
-	bool tend(bool now = false);
-	// The time of the next commit, on the host's clock.
-	i64 next_commit() const { return last_commit_ + kCommitEvery; }
+	// `idle`: no client has asked for anything, so a step of the scrub may be in order.
+	bool tend(bool now = false, bool idle = true);
+	// When tend() has something to do next, on the host's clock.
+	i64 next_tend() const
+	{
+		const i64 commit = last_commit_ + kCommitEvery;
+		return engine_.scrub_stat().running && next_scrub_ < commit ? next_scrub_ : commit;
+	}
 	// A page fault of a mapping (§4.7). False: a bus error.
 	bool fault(u64 value, u64 page);
 	// §4.6.
@@ -66,6 +75,9 @@ class Served final : public fsserver::Volume, public Events
 	bool index_info(std::string_view name, uint32_t& type, bool& ready) override;
 	fsserver::Step index_next(std::string_view name, std::span<const uint8_t> after,
 	                          std::string& key) override;
+	fsserver::Step scrub(bool start) override;
+	fsserver::Step scrub_state(uint64_t from, std::span<kaos_fs_bad> bad, size_t& count,
+	                           kaos_fs_tend& out) override;
 	fsserver::Step node_next(fsserver::Ino after, fsserver::Ino& out) override;
 	fsserver::Step names_of(fsserver::Ino node, uint64_t cookie[2], fsserver::Ino& directory,
 	                        std::string& name, bool& more) override;
@@ -118,7 +130,8 @@ class Served final : public fsserver::Volume, public Events
 	CachePages pages_;
 	Engine engine_;
 	bool dead_ = false, more_ = false;
-	i64 last_commit_ = 0;
+	void scrub_piece();
+	i64 last_commit_ = 0, next_scrub_ = 0;
 	std::map<u64, u64> reserved_; // ino: blocks kept for a mapping's stores
 	std::unordered_map<u64, fsserver::ReadAhead> readers_;
 };

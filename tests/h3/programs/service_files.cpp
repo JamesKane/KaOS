@@ -1207,6 +1207,12 @@ void kfs_query()
 	Session& session = *s.ns.session(s.me, top.volume);
 	fs::status_t st = session.index_create(s.me, top.number, "rank", kTypeInt32);
 	NEED(st == 0, uint64_t(uint32_t(st)));
+	// The scrub goes on beside all that follows (LLD-06.4 §4.11); its end is waited for below.
+	kaos_fs_tend scrub{};
+	kaos_fs_bad bad[KAOS_FS_BAD_MAX]{};
+	size_t bads = 0;
+	st = session.tend(s.me, KAOS_FS_TEND_SCRUB, top.number, 0, bad, bads, scrub);
+	NEED(st == 0 && scrub.running == 1, uint64_t(uint32_t(st)));
 	const fs::Fid dir =
 	    s.open("/work/asked", kAllRights, KAOS_FS_WALK_CREATE | KAOS_FS_WALK_MAKE_DIR);
 	NEED(dir, uint64_t(uint32_t(s.last)));
@@ -1309,6 +1315,14 @@ void kfs_query()
 	NEED(st == fsserver::kBadValue && q.fault == 5 && q.place == 22, q.place);
 	st = session.query(s.me, dir.number, "colour == red", 0, 0, q);
 	NEED(st == fsserver::kBadValue && q.fault == 9, q.fault);
+	st = session.tend(s.me, KAOS_FS_TEND_SCRUB, dir.number + 1000, 0, bad, bads, scrub);
+	NEED(st != 0, 0); // no such fid
+	until_done([&] {
+		return session.tend(s.me, KAOS_FS_TEND_STATE, top.number, 0, bad, bads, scrub) == 0 &&
+		       scrub.running == 0;
+	});
+	NEED(scrub.nodes != 0 && scrub.healed == 0 && scrub.lost == 0 && scrub.bad == 0 && bads == 0,
+	     scrub.nodes);
 	s.close(dir);
 	s.close(top);
 }

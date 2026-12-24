@@ -168,8 +168,13 @@ struct Root {
 	u32 state;
 	u32 zero0;
 	u64 cursor; // where the building is; for the Nodes tree the next ino
-	u64 zero1;
+	u64 scrub;  // of the Nodes tree: the scrub (below); else 0
 };
+// LLD-06.4 §4.11: the two highest bits say what the others are. 0: no pass is under way, and the
+// time of the last one's end, in seconds since 1970 (0: there was none). kScrubNodes: the pass is
+// at this ino in the Nodes tree. kScrubOthers: that tree is done, the others are not.
+inline constexpr u64 kScrubNodes = u64{1} << 62, kScrubOthers = u64{2} << 62,
+                     kScrubWhat = u64{3} << 62;
 static_assert(sizeof(Root) == 96 && offsetof(Root, items) == 64 && offsetof(Root, cursor) == 80);
 
 struct IndexInfo { // the value of (tree, 1) in the Root tree; the name follows

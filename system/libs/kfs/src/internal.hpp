@@ -61,7 +61,11 @@ inline Tree make_tree(u64 id, u32 type = 0, std::string name = {}, u64 cursor = 
 	return t;
 }
 
+// The entry of an inner node whose subtree has `key` (tree.cpp).
+std::size_t child_index(const Node& n, Key key);
+
 inline constexpr u64 kBlock = 4096;
+inline constexpr u64 kScrubBatch = 64; // blocks of data in one step of the scrub
 inline constexpr u64 kAttrMax = u64{64} * 1024;
 inline constexpr u64 kTreeName = 16, kTreeSize = 17, kTreeModified = 18, kTreeCreated = 19;
 

@@ -9,6 +9,7 @@
 #include "fake_pages.hpp"
 #include "harness.hpp"
 
+#include <algorithm>
 #include <kaos/ktest/ktest.hpp>
 
 using namespace kaos::kfs;
@@ -261,4 +262,124 @@ KTEST_CASE(kfs_volume, map)
 	const char want[] = {data[2 * kMiB + 7 * kBlock], '#', '$', 0};
 	CHECK(d.read(1, 2 * kMiB + 7 * kBlock, 3, text) == 0 && text == want);
 	CHECK(d.read(2, 0, 10, text) == 0 && text == "Tiny!");
+}
+
+// The scrub in the server (LLD-06.4 §4.11): asked for by TEND, and by itself every 30 days; one
+// part in eight of the time, and never while a client asks.
+KTEST_CASE(kfs_volume, scrub)
+{
+	World w(kt_.seed + 4);
+	std::string data = pattern(3 * kMiB, 3);
+	for (u64 b = 0; b < data.size() / kBlock; b++) {
+		std::memcpy(data.data() + b * kBlock, &b, sizeof b); // no two blocks are alike
+	}
+	const auto state_of = [](KfsClient& c, uint64_t op, uint32_t fid, uint64_t from,
+	                         std::vector<kaos_fs_bad>* bad = nullptr) {
+		const Answer a = c.ask(KAOS_FS_TEND, {op, fid, from});
+		kaos_fs_tend t{};
+		if (a.tag != KAOS_FS_DONE || a.bytes.size() < sizeof t) {
+			t.running = 99;
+			return t;
+		}
+		std::memcpy(&t, a.bytes.data(), sizeof t);
+		for (size_t at = sizeof t; bad != nullptr && at < a.bytes.size();
+		     at += sizeof(kaos_fs_bad)) {
+			std::memcpy(&bad->emplace_back(), a.bytes.data() + at, sizeof(kaos_fs_bad));
+		}
+		return t;
+	};
+	u64 ino = 0;
+	{
+		KfsServer s(w.host(), fss::CacheOptions{});
+		REQUIRE(s.volume.mount(false));
+		KfsClient c(s);
+		REQUIRE(c.walk(0, "big", 1, kAll, KAOS_FS_WALK_CREATE).status == 0);
+		REQUIRE(write_all(c, 1, data) == 0);
+		kaos_node_info n{};
+		REQUIRE(c.stat(1, n) == 0);
+		ino = n.ino;
+		REQUIRE(s.volume.unmount());
+	}
+	// Twelve of its blocks go bad: more than one reply has room for.
+	std::vector<u8> image = w.disk.image();
+	std::set<u64> spoiled;
+	for (u64 b = 0; b < 12; b++) {
+		const u64 at = b * 61 * kBlock;
+		const auto it = std::search(image.begin(), image.end(), data.begin() + ptrdiff_t(at),
+		                            data.begin() + ptrdiff_t(at + kBlock),
+		                            [](u8 x, char y) { return x == u8(y); });
+		REQUIRE(it != image.end());
+		it[9] ^= 4;
+		spoiled.insert(at);
+	}
+	BlockSim bad({.units = kUnits, .seed = 9}, image);
+	Served::Host host = w.host();
+	host.device = &bad;
+	KfsServer s(host, fss::CacheOptions{});
+	REQUIRE(s.volume.mount(false));
+	KfsClient c(s);
+	REQUIRE(c.walk(0, "big", 1).status == 0);
+
+	// It is the volume's: MANAGE is needed. The defragmenter's ops are not there.
+	REQUIRE(c.dup(1, 2, KAOS_FS_READ) == 0);
+	CHECK(status_of(c.ask(KAOS_FS_TEND, {KAOS_FS_TEND_SCRUB, 2, 0})) == kRefused);
+	CHECK(c.ask(KAOS_FS_TEND, {5, 1, 0}).tag == KAOS_FS_UNSUPPORTED);
+	const kaos_fs_tend before = state_of(c, KAOS_FS_TEND_STATE, 1, 0);
+	CHECK(before.running == 0 && before.nodes == 0);
+
+	// A new volume counts from its first use: nothing before the 30 days are over.
+	(void)s.volume.tend();
+	w.clock.time += kScrubEvery - 10'000'000'000;
+	(void)s.volume.tend();
+	CHECK(!s.volume.engine().scrub_stat().running);
+	w.clock.time += 20'000'000'000;
+	(void)s.volume.tend(false, false); // a client has asked: not now
+	CHECK(!s.volume.engine().scrub_stat().running);
+	(void)s.volume.tend();
+	CHECK(s.volume.engine().scrub_stat().running);
+	// Stopped, it does not count as done: it begins again.
+	CHECK(state_of(c, KAOS_FS_TEND_SCRUB_STOP, 1, 0).running == 0);
+	w.clock.time += kScrubPause * kScrubShare;
+	(void)s.volume.tend();
+	CHECK(s.volume.engine().scrub_stat().running);
+	CHECK(state_of(c, KAOS_FS_TEND_SCRUB_STOP, 1, 0).running == 0);
+
+	// Asked for. Between two steps is a pause; a tend() before its end does nothing.
+	CHECK(state_of(c, KAOS_FS_TEND_SCRUB, 1, 0).running == 1);
+	(void)s.volume.tend();
+	const Engine::ScrubStat one = s.volume.engine().scrub_stat();
+	(void)s.volume.tend();
+	const Engine::ScrubStat same = s.volume.engine().scrub_stat();
+	CHECK(one.nodes == same.nodes && one.blocks == same.blocks);
+	CHECK(s.volume.next_tend() > w.clock.time);
+	for (unsigned i = 0; s.volume.engine().scrub_stat().running; i++) {
+		REQUIRE(i < 100000);
+		w.clock.time = s.volume.next_tend();
+		(void)s.volume.tend();
+	}
+	std::vector<kaos_fs_bad> found;
+	const kaos_fs_tend after = state_of(c, KAOS_FS_TEND_STATE, 1, 0, &found);
+	CHECK(after.running == 0 && after.bad == 12 && after.lost == 0 && after.healed == 0);
+	CHECK(after.blocks >= 3 * kMiB / kBlock && after.nodes > 0);
+	CHECK(after.last >= u64(w.clock.time / 1'000'000'000) - 1);
+	REQUIRE(found.size() == KAOS_FS_BAD_MAX);
+	(void)state_of(c, KAOS_FS_TEND_STATE, 1, found.size(), &found);
+	REQUIRE(found.size() == 12);
+	std::set<u64> places;
+	for (const kaos_fs_bad& b : found) {
+		CHECK(b.ino == ino);
+		places.insert(b.offset);
+	}
+	CHECK(places == spoiled);
+
+	// When it ended is on the disk: after a restart the next 30 days are not over at once.
+	REQUIRE(s.volume.unmount());
+	KfsServer again(host, fss::CacheOptions{});
+	REQUIRE(again.volume.mount(false));
+	w.clock.time += kScrubEvery / 2;
+	(void)again.volume.tend();
+	CHECK(!again.volume.engine().scrub_stat().running);
+	w.clock.time += kScrubEvery / 2 + 2'000'000'000;
+	(void)again.volume.tend();
+	CHECK(again.volume.engine().scrub_stat().running);
 }

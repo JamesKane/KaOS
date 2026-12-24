@@ -607,6 +607,10 @@ void Vfs::stop_server(Remote& r, bool even_if, uint64_t token)
 			if (r == nullptr || r->start_number != number || r->state != Remote::State::Stopping) {
 				return;
 			}
+			if (tag != KAOS_FS_DONE && even_if) {
+				say(3, "volume " + std::to_string(id) + ": its server did not stop in order, " +
+				           std::to_string(tag) + ": what was not synced may be lost");
+			}
 			if (tag == KAOS_FS_DONE || even_if) {
 				return drop(*r, KAOS_VFS_PART_KNOWN, nullptr);
 			}

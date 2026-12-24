@@ -104,6 +104,9 @@ void Engine::completed(const BlockCompletion& c)
 		supers_open_--;
 		supers_ok_ += c.ok ? 1 : 0;
 		break;
+	case Io::Scrub:
+		scrub_answer(io, c.ok);
+		break;
 	}
 }
 
@@ -298,6 +301,7 @@ bool Engine::write_all()
 			r.items = t.items;
 			r.state = t.state;
 			r.cursor = t.cursor;
+			r.scrub = t.id == kTreeNodes ? t.scrub : 0;
 			const std::string* item = get(root_tree_, root_key(t.id));
 			*const_cast<std::string*>(item) = raw(r);
 		};

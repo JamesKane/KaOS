@@ -106,6 +106,13 @@ struct Checker {
 		report.tree_nodes++;
 		for (unsigned c = 0; c < vol.sb.copies; c++) {
 			mark(p.at[c], vol.sb.node_blocks(), kTreeNode, "a node");
+			if (options.uses != nullptr) {
+				options.uses->push_back({.at = p.at[c],
+				                         .blocks = vol.sb.node_blocks(),
+				                         .tree = tree,
+				                         .copy = c,
+				                         .node = p.at[0]});
+			}
 		}
 		const NodeView v(bytes_);
 		u64 count = 0;
@@ -126,6 +133,13 @@ struct Checker {
 		const Extent x = as<Extent>(value);
 		mark(x.at, x.blocks, kData, "an extent");
 		report.data_blocks += x.blocks;
+		if (options.uses != nullptr) {
+			options.uses->push_back({.at = x.at,
+			                         .blocks = x.blocks,
+			                         .ino = ino,
+			                         .first = first,
+			                         .written = of_file && (x.flags & kExtentUnwritten) == 0});
+		}
 		if (!of_file) {
 			return;
 		}

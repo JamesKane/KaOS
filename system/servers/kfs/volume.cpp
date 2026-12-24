@@ -173,17 +173,75 @@ bool Served::commit()
 	return s.done();
 }
 
-bool Served::tend(bool now)
+// LLD-06.4 §4.11: every 30 days, and when asked. One step, and then a pause of seven times as
+// long as it took: at most 1/8 of the disk's time.
+void Served::scrub_piece()
+{
+	const i64 start = host_.clock->now();
+	if (!engine_.scrub_stat().running) {
+		if (engine_.read_only() || start - engine_.scrub_last() < kScrubEvery) {
+			return;
+		}
+		log("kfs: scrub: begins");
+		engine_.scrub_start();
+	}
+	// The clock may have been set: a pause is never longer than its longest.
+	if (start < next_scrub_ && next_scrub_ - start <= kScrubStepMax * kScrubShare) {
+		return;
+	}
+	bool more = false;
+	const FsStep s = drive([&] { return engine_.scrub_step(more); });
+	if (s.status == fsserver::kDeviceFull) {
+		(void)commit(); // what is freed has to be on the disk before it can be used
+	}
+	const i64 took = std::clamp<i64>(host_.clock->now() - start, 0, kScrubStepMax);
+	next_scrub_ = start + took + std::max(took * (kScrubShare - 1), kScrubPause);
+}
+
+FsStep Served::scrub(bool start)
+{
+	if (start) {
+		engine_.scrub_start();
+		next_scrub_ = 0;
+	} else {
+		engine_.scrub_stop();
+	}
+	return {};
+}
+
+FsStep Served::scrub_state(uint64_t from, std::span<kaos_fs_bad> bad, size_t& count,
+                           kaos_fs_tend& out)
+{
+	const Engine::ScrubStat stat = engine_.scrub_stat();
+	out = {.running = stat.running ? 1U : 0U,
+	       .last = u64(engine_.scrub_last() / 1'000'000'000),
+	       .nodes = stat.nodes,
+	       .healed = stat.healed,
+	       .lost = stat.lost,
+	       .blocks = stat.blocks,
+	       .bad = stat.bad};
+	const std::vector<Engine::ScrubBad>& all = engine_.scrub_bad();
+	count = from < all.size() ? std::min<size_t>(bad.size(), all.size() - from) : 0;
+	for (size_t i = 0; i < count; i++) {
+		bad[i] = {.ino = all[from + i].ino, .offset = all[from + i].offset};
+	}
+	return {};
+}
+
+bool Served::tend(bool now, bool idle)
 {
 	if (!engine_.mounted() || dead_) {
 		return false;
 	}
-	if (now || cache_.dirty() > kDirtyMax || host_.clock->now() >= next_commit()) {
+	if (now || cache_.dirty() > kDirtyMax || host_.clock->now() >= last_commit_ + kCommitEvery) {
 		(void)commit();
 	}
 	bool more = false;
 	if (!engine_.read_only()) {
 		(void)drive([&] { return engine_.background_step(more); });
+	}
+	if (idle && !more) {
+		scrub_piece();
 	}
 	cache_.balance();
 	engine_.trim(4096);

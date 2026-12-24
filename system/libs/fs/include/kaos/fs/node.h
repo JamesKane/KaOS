@@ -40,7 +40,19 @@ struct kaos_fs_info {
 	char volume_name[40]; /* with its NUL; a longer one is cut here */
 };
 
+/* TEND's reply (LLD-06.4 section 4.12); up to KAOS_FS_BAD_MAX kaos_fs_bad follow. */
+struct kaos_fs_tend {
+	uint64_t running;             /* 1: a scrub is under way */
+	uint64_t last;                /* when the last whole one ended, in seconds since 1970 */
+	uint64_t nodes, healed, lost; /* of this pass, or of the last: of the trees */
+	uint64_t blocks, bad;         /* of files: read, and with a wrong checksum */
+};
+struct kaos_fs_bad {
+	uint64_t ino, offset;
+};
+
 KAOS_FS_ENUM{
+    KAOS_FS_BAD_MAX = 8, /* in one reply */
     KAOS_NODE_UNSTABLE = 1 << 0,
     KAOS_NODE_COVERED = 1 << 1,
     KAOS_NODE_HAS_ATTRIBUTES = 1 << 2,

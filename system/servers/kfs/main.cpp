@@ -427,8 +427,9 @@ int kaos::service::service_main()
 	}
 	bool more = true;
 	for (;;) {
-		// Until the next commit is due; at once if something waits in the background.
-		const kfs::i64 wall = clock.now(), due = volume.next_commit();
+		// Until the next commit or the scrub's next step is due; at once if something waits in
+		// the background.
+		const kfs::i64 wall = clock.now(), due = volume.next_tend();
 		// And until a notice that waits for its time is due (LLD-06.6 §4.1).
 		const uint64_t notice = files.tend();
 		uint64_t until =
@@ -448,7 +449,7 @@ int kaos::service::service_main()
 				}
 			}
 		}
-		more = volume.tend();
+		more = volume.tend(false, r.status != KAOS_OK || r.r1 == 0);
 		if (volume.failed()) {
 			return 30; // the vfs starts another, which finds what was committed
 		}

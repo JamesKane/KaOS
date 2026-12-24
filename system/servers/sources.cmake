@@ -33,7 +33,7 @@ set(KAOS_FSCORE_INCLUDES ${L}/query/include ${KAOS_SRC}/lib/ring/include ${KAOS_
 set(K ${KAOS_SRC}/system/servers/kfs)
 set(KL ${KAOS_SRC}/system/libs/kfs/src)
 set(KAOS_SERVER_kfs ${K}/main.cpp ${K}/volume.cpp ${KL}/tree.cpp ${KL}/space.cpp ${KL}/commit.cpp
-  ${KL}/mount.cpp ${KL}/ops.cpp ${KL}/data.cpp ${KAOS_SRC}/lib/kfs/src/node.cpp
+  ${KL}/mount.cpp ${KL}/ops.cpp ${KL}/data.cpp ${KL}/scrub.cpp ${KAOS_SRC}/lib/kfs/src/node.cpp
   ${KAOS_FSCORE_KEYS} ${KAOS_FSCORE}
   ${L}/fsserver/src/service.cpp ${L}/fsserver/src/pages.cpp
   ${L}/deviceclient/src/disk.cpp ${L}/logclient/src/logclient.cpp)

@@ -614,6 +614,28 @@ status_t Session::index_list(const Caller& me, uint64_t cookie, uint64_t& next, 
 	return 0;
 }
 
+status_t Session::tend(const Caller& me, uint32_t op, uint32_t fid, uint64_t from,
+                       std::span<kaos_fs_bad> bad, size_t& records, kaos_fs_tend& out)
+{
+	uint32_t count = 0, got = 0;
+	records = 0;
+	me.words[0] = op;
+	me.words[1] = fid;
+	me.words[2] = from;
+	if (const status_t s = call(me, KAOS_FS_TEND, 3, 0, count, got); s != 0) {
+		return s;
+	}
+	constexpr uint32_t kHead = sizeof(kaos_fs_tend) / 8, kEach = sizeof(kaos_fs_bad) / 8;
+	if (count < kHead) {
+		return kIoError;
+	}
+	__builtin_memcpy(&out, &me.words[0], sizeof out);
+	const size_t there = (count - kHead) / kEach;
+	records = there < bad.size() ? there : bad.size();
+	__builtin_memcpy(bad.data(), &me.words[kHead], records * sizeof(kaos_fs_bad));
+	return 0;
+}
+
 status_t Session::query(const Caller& me, uint32_t fid, std::string_view text, uint32_t flags,
                         uint64_t cookie, Query& out)
 {

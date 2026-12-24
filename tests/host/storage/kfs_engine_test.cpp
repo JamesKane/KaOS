@@ -381,6 +381,168 @@ KTEST_CASE(kfs_engine, flip)
 	CHECK(errors > 5);
 }
 
+// LLD-06.4 §8 `kfs.scrub`: 100 blocks spoiled. Every one is found: a block of data with its file
+// and its place in it, a copy of a node by the copy; and the nodes are whole again afterwards.
+KTEST_CASE(kfs_engine, scrub)
+{
+	BlockSim disk({.units = kUnits, .seed = 4});
+	Model model(0);
+	{
+		Fs fs(disk);
+		REQUIRE(fs.format({.node_shift = 12}).done()); // small nodes: many of them
+		REQUIRE(fs.mount().done());
+		Runner run(fs, nullptr);
+		std::mt19937_64 rng(kt_.seed + 91);
+		for (unsigned i = 0; i < 400; i++) {
+			Do d = random_do(rng, run.model);
+			if (d.kind != Do::Hold && d.kind != Do::Trim) {
+				REQUIRE(run.apply(d));
+			}
+		}
+		// Files that are sure to have blocks of their own.
+		for (unsigned i = 0; i < 6; i++) {
+			u64 ino = 0;
+			REQUIRE(fs.create(kRootIno, "scrubbed" + std::to_string(i), kFile, ino).done());
+			REQUIRE(fs.write(ino, 0, pattern(300000 + i * 4096, int(i) + 1)).done());
+		}
+		REQUIRE(fs.unmount().done());
+	}
+	std::vector<u8> image = disk.image();
+	std::vector<BlockUse> uses;
+	{
+		const std::vector<u8>& good = image;
+		const CheckReport report = check_volume(
+		    [&](u64 offset, std::span<u8> to) {
+			    std::memcpy(to.data(), good.data() + offset, to.size());
+			    return true;
+		    },
+		    good.size(), {.data = true, .uses = &uses});
+		REQUIRE(report.ok());
+	}
+	// 100 blocks: of each node at most one copy, so that none is lost; of the data any.
+	std::vector<const BlockUse*> of_nodes, of_data;
+	for (const BlockUse& u : uses) {
+		(u.tree != 0 ? of_nodes : u.written ? of_data : of_nodes).push_back(&u);
+	}
+	std::erase_if(of_nodes, [](const BlockUse* u) { return u->tree == 0; });
+	REQUIRE(of_nodes.size() >= 40 && of_data.size() >= 6);
+	std::mt19937_64 rng(kt_.seed + 3);
+	std::set<u64> spoiled, nodes_hit;
+	std::set<std::pair<u64, u64>> data_hit; // ino, offset
+	std::set<u64> trees_hit;
+	const auto spoil = [&](u64 block) {
+		image[block * 4096 + rng() % 4096] ^= u8(1U << (rng() % 8));
+		spoiled.insert(block);
+	};
+	// One copy of the root of each of Root, Space and Nodes for sure, the second copy of one.
+	for (const u64 tree : {u64{kTreeRoot}, u64{kTreeSpace}, u64{kTreeNodes}}) {
+		for (const BlockUse* u : of_nodes) {
+			if (u->tree == tree && u->copy == (tree == kTreeSpace ? 1U : 0U) &&
+			    nodes_hit.insert(u->node).second) {
+				spoil(u->at + rng() % u->blocks);
+				trees_hit.insert(tree);
+				break;
+			}
+		}
+	}
+	REQUIRE(trees_hit.size() == 3);
+	// 50 nodes, or half of them (each has two copies) if there are fewer; the rest is data.
+	const std::size_t most = std::min<std::size_t>(50, of_nodes.size() / 4);
+	while (nodes_hit.size() < most) {
+		const BlockUse* u = of_nodes[rng() % of_nodes.size()];
+		if (nodes_hit.insert(u->node).second) {
+			spoil(u->at + rng() % u->blocks);
+		}
+	}
+	while (spoiled.size() < 100) {
+		const BlockUse* u = of_data[rng() % of_data.size()];
+		const u64 b = rng() % u->blocks;
+		if (spoiled.insert(u->at + b).second) {
+			spoiled.erase(u->at + b);
+			spoil(u->at + b);
+			data_hit.insert({u->ino, (u->first + b) * 4096});
+		}
+	}
+	const std::size_t second_copies =
+	    std::size_t(std::count_if(of_nodes.begin(), of_nodes.end(), [&](const BlockUse* u) {
+		    return u->copy == 1 && spoiled.lower_bound(u->at) != spoiled.end() &&
+			       *spoiled.lower_bound(u->at) < u->at + u->blocks;
+	    }));
+	REQUIRE(second_copies >= 5); // else the control would have nothing to miss
+
+	BlockSim bad({.units = kUnits, .seed = 2}, image);
+	{
+		Fs fs(bad);
+		REQUIRE(fs.mount().done());
+		CHECK(!fs.engine.scrub_stat().running);
+		fs.engine.scrub_start();
+		u64 steps = 0;
+		for (bool more = true; more; steps++) {
+			REQUIRE(fs.run([&] { return fs.engine.scrub_step(more); }).done());
+			REQUIRE(steps < 1000000);
+		}
+		const Engine::ScrubStat stat = fs.engine.scrub_stat();
+		CHECK(!stat.running);
+		CHECK(stat.healed == nodes_hit.size());
+		CHECK(stat.lost == 0);
+		CHECK(stat.bad == data_hit.size());
+		CHECK(stat.nodes * 2 == of_nodes.size());
+		std::set<std::pair<u64, u64>> found;
+		for (const Engine::ScrubBad& b : fs.engine.scrub_bad()) {
+			CHECK(found.insert({b.ino, b.offset}).second);
+		}
+		CHECK(found == data_hit);
+		// What it found is written again by the next commit.
+		REQUIRE(fs.commit().done());
+		REQUIRE(fs.unmount().done());
+	}
+	{
+		// The nodes are whole: only the data is still bad, and nothing else is wrong.
+		const std::vector<u8> after = bad.image();
+		const CheckReport report = check_image(after, true);
+		std::size_t bad_data = 0;
+		for (const std::string& p : report.problems) {
+			const bool data = p.find("of its data is bad") != std::string::npos;
+			bad_data += data ? 1 : 0;
+			CHECK_MSG(data, p.c_str());
+		}
+		CHECK(bad_data == data_hit.size());
+	}
+	{
+		// A pass that is cut short goes on after the next mount, and not from the beginning.
+		BlockSim again({.units = kUnits, .seed = 2}, disk.image());
+		u64 first_pass = 0, at = 0;
+		{
+			Fs fs(again);
+			REQUIRE(fs.mount().done());
+			fs.engine.scrub_start();
+			bool more = true;
+			while (more && fs.engine.scrub_stat().blocks < 200) {
+				REQUIRE(fs.run([&] { return fs.engine.scrub_step(more); }).done());
+			}
+			REQUIRE(more);
+			first_pass = fs.engine.scrub_stat().blocks;
+			u64 ino = 0;
+			REQUIRE(fs.create(kRootIno, "meanwhile", kFile, ino).done());
+			REQUIRE(fs.unmount().done());
+		}
+		Fs fs(again);
+		REQUIRE(fs.mount().done());
+		CHECK(fs.engine.scrub_stat().running);
+		for (bool more = true; more;) {
+			REQUIRE(fs.run([&] { return fs.engine.scrub_step(more); }).done());
+		}
+		at = fs.engine.scrub_stat().blocks;
+		u64 all = 0;
+		for (const BlockUse* u : of_data) {
+			all += u->blocks;
+		}
+		CHECK(at < all && at + first_pass + u64{2} * 64 >= all);
+		CHECK(fs.engine.scrub_bad().empty());
+		REQUIRE(fs.unmount().done());
+	}
+}
+
 // LLD-06.4 §8 `kfs.check`: faults planted in an image; each is found.
 KTEST_CASE(kfs_engine, check_finds)
 {

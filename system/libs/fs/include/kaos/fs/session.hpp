@@ -143,6 +143,10 @@ class Session
 	status_t index_remove(const Caller& me, uint32_t fid, std::string_view name);
 	// 0 in `next` at the end.
 	status_t index_list(const Caller& me, uint64_t cookie, uint64_t& next, IndexInfo& out);
+	// TEND (LLD-06.4 §4.12), `op`: KAOS_FS_TEND_*; `fid`: one with MANAGE. `bad`: the bad blocks
+	// of files from the number `from` on; `count`: how many came.
+	status_t tend(const Caller& me, uint32_t op, uint32_t fid, uint64_t from,
+	              std::span<kaos_fs_bad> bad, size_t& count, kaos_fs_tend& out);
 	// `fid`: a directory with QUERY; what is beneath it is asked. `flags`: KAOS_FS_QUERY_*.
 	status_t query(const Caller& me, uint32_t fid, std::string_view text, uint32_t flags,
 	               uint64_t cookie, Query& out);

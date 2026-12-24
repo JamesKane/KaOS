@@ -468,6 +468,38 @@ Answer Core::call(const Request& r)
 	return a;
 }
 
+// TEND (LLD-06.4 §4.12). 0: op; 1: a fid with MANAGE; 2: of the bad blocks, the first that is
+// wanted. The reply is the state after the op.
+Step Core::tend_call(uint32_t session, const Request& r, Answer& a)
+{
+	const Fid* f = fid(session, low(r.word(1)));
+	if (f == nullptr || f->ino == kDead) {
+		return Step::fail(f == nullptr ? kFileError : kEntryNotFound);
+	}
+	if ((f->rights & KAOS_FS_MANAGE) == 0) {
+		return refuse(KAOS_FS_NOT_ALLOWED);
+	}
+	const uint64_t op = r.word(0);
+	if (op == KAOS_FS_TEND_SCRUB || op == KAOS_FS_TEND_SCRUB_STOP) {
+		if (const Step s = volume_.scrub(op == KAOS_FS_TEND_SCRUB); !s.done()) {
+			return s;
+		}
+	} else if (op != KAOS_FS_TEND_STATE) {
+		return refuse(KAOS_FS_UNSUPPORTED); // the defragmenter's
+	}
+	kaos_fs_tend state{};
+	kaos_fs_bad bad[KAOS_FS_BAD_MAX]{};
+	size_t count = 0;
+	if (const Step s = volume_.scrub_state(r.word(2), bad, count, state); !s.done()) {
+		return s;
+	}
+	append(a.bytes, state);
+	for (size_t i = 0; i < count; i++) {
+		append(a.bytes, bad[i]);
+	}
+	return {};
+}
+
 Step Core::call_master(const Request& r, Answer& a)
 {
 	switch (r.tag) {
@@ -587,6 +619,8 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 	case KAOS_FS_INDEX_REMOVE:
 	case KAOS_FS_INDEX_LIST:
 		return index_call(session, r, a);
+	case KAOS_FS_TEND:
+		return tend_call(session, r, a);
 	case KAOS_FS_QUERY_CALL:
 		return query(session, r, a);
 	case KAOS_FS_QUERY_NEXT:
@@ -634,7 +668,6 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 	}
 	case KAOS_FS_PREALLOCATE:
 	case KAOS_FS_NOTICES: // the transport's, which has the memory
-	case KAOS_FS_TEND:
 		return refuse(KAOS_FS_UNSUPPORTED);
 	default:
 		break;

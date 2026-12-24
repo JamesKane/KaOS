@@ -324,6 +324,14 @@ bool Engine::space_commit()
 	RunSet* keep = keep_;
 	keep[0].clear();
 	keep[1].clear();
+	// The scrub found a bad copy on the way to these keys: the way is written again.
+	for (const std::string& key : space_heal_) {
+		if (const std::string* value = get(space_tree_, K(key)); value != nullptr) {
+			const std::string same = *value;
+			put(space_tree_, K(key), K(same));
+		}
+	}
+	space_heal_.clear();
 	for (unsigned round = 0;; round++) {
 		while (!dead_->empty() || !touched_.empty()) {
 			resolve_dead();
