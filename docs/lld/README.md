@@ -68,6 +68,14 @@ Written in batches; [the build order](../plan/build-order.md) has a row for each
 | [05.5](05.5-block-protocol.md) | The block protocol (also LLD-06.1) | P2.drivers, P2.storage | Accepted |
 | [05.6](05.6-network-device-protocol.md) | The network device protocol (also LLD-09.3) | P2.drivers, P2.k1drivers | Accepted |
 | [05.8](05.8-providers-and-k1-supplies.md) | Providers; the K1's clocks, pins, GPIO, I2C, PMIC and watchdog | P2.k1drivers | Accepted |
+| [06.2](06.2-vfs-and-file-protocol.md) | The vfs and the file protocol: fids, floors, exports, crossing, restart | P2.fsproto | Accepted |
+| [06.3](06.3-kfs-format.md) | KFS: the format on disk | P2.kfscore, P2.sdroot | Accepted |
+| [06.4](06.4-kfs-transactions.md) | KFS: transactions, free space, scrub, the defragmenter, `kfs_check` | P2.kfscore, P2.defrag | Accepted |
+| [06.5](06.5-queries.md) | Indexes, the query language, live queries | P2.query | Accepted |
+| [06.6](06.6-notifications.md) | Notices: node monitor, live queries, mounts | P2.query | Accepted |
+| [06.7](06.7-bootfs-server.md) | The boot image as a volume | P2.fsproto | Accepted |
+| [06.8](06.8-page-cache.md) | The page cache and the pager | P2.kfsserver | Accepted |
+| [06.9](06.9-attribute-archive.md) | Copies that would lose attributes, and the pax archive | P2.attrarchive | Accepted |
 | [10.1](10.1-libroot-os-layer.md) | libroot's OS layer: origins of the functions, `errno`, descriptors, files, memory, threads | P2.toolchain, P2.libroot | Accepted |
 | [10.2](10.2-signals.md) | Signals: the control signal, the signal and fault threads, frames, `EINTR` | P2.libroot | Accepted |
 | [10.3](10.3-spawn.md) | `posix_spawn`, children, `waitpid`, process groups | P2.libroot | Accepted |
@@ -77,6 +85,7 @@ Written in batches; [the build order](../plan/build-order.md) has a row for each
 | [12.2](12.2-libsys-host.md) | libsys-host: user-space programs on the host | P2.libsys | Accepted |
 | [12.3](12.3-sd-images.md) | SD card images: partitions, the boot script, the RV2's devicetree | P2.boardkit, P2.sdroot | Accepted |
 | [12.4](12.4-board-harness.md) | The board harness: delivery, recovery, verdicts | P2.boardkit, P2.firstboot, P2.k1 | Accepted |
+| [12.5](12.5-crash-injection.md) | Crash injection: the disk that loses power, the oracle | P2.kfscore, P2.defrag | Accepted |
 
 ## Template
 

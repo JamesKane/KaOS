@@ -195,14 +195,14 @@ ticked.
 | [x] | P2.llds.drivers | LLDs Accepted: the HLD-05 set for P2 | L | P0.exit | Charter §6, HLD-05 |
 | [x] | P2.llds.messaging | LLDs Accepted: the HLD-04 set but the transport; the C++ ABI (11.1) | L | P0.exit | Charter §6, HLD-04, HLD-11 |
 | [x] | P2.llds.transport | LLD Accepted: the libbe transport, one connection per (team, looper), with the choice of ring behind one interface | M | P2.llds.messaging | HLD-04 §4.12 |
-| [ ] | P2.llds.storage | LLDs Accepted: the HLD-06 set, 12.5 | L | P0.exit | Charter §6, HLD-06 |
+| [x] | P2.llds.storage | LLDs Accepted: the HLD-06 set, 12.5 | L | P0.exit | Charter §6, HLD-06 |
 | [x] | P2.llds.libroot | LLDs Accepted: libroot (10.1 to 10.4) | L | P0.exit | Charter §6, HLD-10 |
 | [ ] | P2.m1 | Spike M-1 on the RV2: the built libbe transport measured against HLD-04 §4.12's pass rule | M | P2.k1, P2.messaging | HLD-04 |
 | [x] | P2.llvm | Clang and LLD for `riscv64-unknown-kaos`: the patch series but LLVM libc's part, `tools/llvm-kaos` and its cache | M | P2.llds.tools | HLD-10, LLD-10.5 §4.1, §4.2 |
 | [x] | P2.toolchain | The sysroot, stages 0–1: crt, LLVM libc's patch, the `sysroot` and `system` sub-builds, `lib/elf`, `runtime_loader` | L | P2.llvm, P2.llds.load, P2.llds.libroot | HLD-10, HLD-12, LLD-10.5 |
 | [x] | P2.hw | Hardware objects' P2 half: spec, division, `Part`, `DMA_DIRECT` with `K.49` and quarantine, `Supply`, `LINE_MASK`/`MODERATE` | L | P1.exit, P2.spikes | LLD-02.6, HLD-02 §4.1 |
 | [x] | P2.reach | `Contiguous` with reach, the contiguous pool, `WITHIN_REACH`, the attribute pool (`WC`, `Uncached`) | M | P1.exit | LLD-02.4 |
-| [ ] | P2.memops | `mem SCAN`, `DISCARD`, `SUPPLY` with `MOVE`, `sv::clear_ad` | M | P1.exit | HLD-02 §4.3, LLD-02.4 |
+| [ ] | P2.memops | `mem SCAN` with the object's references, `DISCARD`, `sv::clear_ad` | M | P1.exit | HLD-02 §4.3, LLD-02.4 §4.19, LLD-06.8 §4.7 |
 | [x] | P2.revoke | `badge_revoke` (call 40), with the endpoint's list of its badges; `cap_info` on a `Badge` (D-159) | S | P1.exit | LLD-02.1, HLD-04, LLD-04.3 §3.1 |
 | [x] | P2.boundcall | `BOUNDED` calls: the deadline covers the answer too (D-163), with its model | S | P1.exit | LLD-02.2 §4.14, LLD-04.2 §4.1 |
 | [ ] | P2.timelines | Timeline-mode `Signal`, `signal_ctl` `ADVANCE`/`POISON` | M | P1.exit | LLD-02.9 §4.3 |
@@ -218,7 +218,11 @@ ticked.
 | [ ] | P2.libroot | libroot's OS layer, signal emulation, spawn, pipes and ptys | XL | P2.llds.libroot, P1.exit, P2.libsys, P2.init, P2.toolchain, P2.storage | HLD-10 |
 | [x] | P2.devices | device_manager and libdriver | XL | P2.llds.drivers, P1.exit, P2.hw, P2.reach, P2.toolchain, P2.init | HLD-05, LLD-05.1 to 05.3 |
 | [x] | P2.drivers | Console, virtio block, net and rng drivers, `goldfish_rtc` | L | P2.devices, P2.toolchain | HLD-05, LLD-05.4 to 05.6 |
-| [ ] | P2.storage | VFS, KFS, the bootfs server, the Storage Kit | XL | P2.llds.storage, P2.drivers, P2.messaging, P2.memops, P2.toolchain | HLD-06 |
+| [ ] | P2.kfscore | `lib/kfs`, `lib/unicode`, `mkfs.kfs`, `kfs_check`, `blocksim` with the crash tests and the commit model: all on the host | XL | P2.llds.storage | LLD-06.3, LLD-06.4, LLD-12.5 |
+| [ ] | P2.fsproto | `libs/fs`, `libs/fsserver`, the vfs with partitions, `/dev`, the boot image's volume, restart of a server | L | P2.llds.storage, P2.drivers, P2.init, P2.toolchain | LLD-06.2, LLD-06.7 |
+| [ ] | P2.kfsserver | The KFS server: rings, the page cache, the pager; the root volume on QEMU | L | P2.kfscore, P2.fsproto, P2.memops | LLD-06.8, LLD-06.4 |
+| [ ] | P2.query | Indexes, queries, live queries, notices | M | P2.kfsserver | LLD-06.5, LLD-06.6 |
+| [ ] | P2.storage | The Storage Kit, and what the servers and the loader do with a volume. With it all of HLD-06 but the other file systems | L | P2.query, P2.messaging | HLD-06 §5.2 |
 | [ ] | P2.registrar | The registrar, its MIME database, launcher-built namespaces | L | P2.llds.start, P2.init, P2.storage, P2.messaging | HLD-03 |
 | [ ] | P2.defrag | KFS's online defragmenter, with the ageing test | M | P2.storage | LLD-06.4, HLD-06-D14 |
 | [ ] | P2.attrarchive | The lossy-copy check, the pax attribute archive, the warnings in `cp` and `mv` | M | P2.storage, P2.shell | LLD-06.9, HLD-06-D16 |
@@ -236,7 +240,7 @@ ticked.
 
 | Done | ID | Work item | Size | Needs | Design |
 |---|---|---|---|---|---|
-| [ ] | P3.llds | P3 LLDs Accepted: LLD-G1 to G6 and G8 (theme data); display and input protocols (LLD-05.7); the display drivers' LLDs (virtio-gpu, K1 DPU and HDMI); the PCIe bus manager (LLD-05.9); USB (LLD-05.10); LLD-11.3 (add-on ABI); LLD-11.5 (standard commands) | XL | P0.exit | HLD-07 §9, HLD-11 §9 |
+| [ ] | P3.llds | P3 LLDs Accepted: LLD-G1 to G6 and G8 (theme data); display and input protocols (LLD-05.7); the display drivers' LLDs (virtio-gpu, K1 DPU and HDMI); the PCIe bus manager (LLD-05.9); USB (LLD-05.10); the other file systems (LLD-06.10); LLD-11.3 (add-on ABI); LLD-11.5 (standard commands) | XL | P0.exit | HLD-07 §9, HLD-11 §9 |
 | [ ] | P3.sg1 | Spike SG-1: Blend2D against ThorVG on the RV2 (Q-4) | M | P2.k1 | HLD-07 |
 | [ ] | P3.display | Display drivers: virtio-gpu; K1 DPU and HDMI | L | P2.devices, P3.llds, P2.drivers, P2.k1, P2.hw | HLD-07, HLD-05 |
 | [ ] | P3.appserver | app_server: window protocol, composition, KRender | XL | P3.sg1, P3.display, P2.messaging, P2.timelines | HLD-07 |
@@ -251,7 +255,8 @@ ticked.
 | [ ] | P3.winmem | The usable area and strip reservation, window memory, tile presets and edge-drag tiling | M | P3.wm, P2.storage | LLD-G6, HLD-07-D16, D17 |
 | [ ] | P3.hung | Windows that do not respond: detection, the title state, force quit through the registrar | S | P3.wm, P2.registrar | LLD-G6, HLD-07-D23, HLD-03 §4.5.4 |
 | [ ] | P3.tracker | Tracker and Deskbar, with the `BDeskbar` shelf API and its strip reservation, and the question before a copy that loses attributes | XL | P3.kit, P2.storage, P2.attrarchive, P3.winmem | HLD-06, HLD-07, HLD-11-D12 |
-| [ ] | P3.exit | **P3 exit: the desktop on QEMU and the RV2's HDMI** | gate | P3.input, P3.winmem, P3.hung, P3.tracker, P2.exit | Charter §9 |
+| [ ] | P3.foreignfs | FAT32, exFAT and ISO 9660 servers over `libs/fsserver` | L | P2.storage, P3.llds | HLD-06 §4.12, LLD-06.10 |
+| [ ] | P3.exit | **P3 exit: the desktop on QEMU and the RV2's HDMI** | gate | P3.input, P3.winmem, P3.hung, P3.tracker, P3.foreignfs, P2.exit | Charter §9 |
 
 ## P4: Media and network
 
@@ -400,11 +405,11 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-100 | closed | M8.signals | A domain's `ENDED` posted to its registrations when it is reaped (LLD-02.9 §4.1); until then a watcher gets only `DEAD`, at the record's end | M11.death |
 | D-101 | open | M5.sched | Stealing: an idle core takes a thread from the longest queue (LLD-02.5 §4.7, Q-LLD-02.5.3) | P2.deadline |
 | D-102 | closed | P2.llds.tools | HLD-03 §4.4.2's namespace table has no `/apps` row: may a confined application see the other installed applications? (the owner's choice) | P2.llds.start |
-| D-103 | open | P2.llds.load | What the loader needs of LLD-06.2 (Q-LLD-03.3.2): `REDEEM` by a badge's koid, `data_version`, `UNSTABLE`, the `vfs` handing the loader its sessions, `EXECUTE` | P2.llds.storage |
+| D-103 | closed | P2.llds.load | What the loader needs of LLD-06.2 (Q-LLD-03.3.2): `REDEEM` by a badge's koid, `data_version`, `UNSTABLE`, the `vfs` handing the loader its sessions, `EXECUTE` Done: LLD-06.2 | P2.llds.storage |
 | D-104 | open | P2.llds.load | Measure the launch time and BLAKE3 on the RV2 (Q-LLD-03.1.2, Q-LLD-03.3.3, Q-LLD-03.3.5) | P2.serial |
 | D-105 | closed | P2.llvm | Patches 0006 and 0007 (compiler-rt, libc++) are compiled for KaOS and tested with the sysroot; 0007 has only been preprocessed, 0006 not run | P2.toolchain |
 | D-106 | open | P2.llvm | Patch 0005 (LLVM Support without `fork`) is compiled for KaOS; no build of it exists yet | P5.port |
-| D-107 | open | P2.llds.libroot | What libroot needs of LLD-06.2 (LLD-10.1 §5.3): `walk`'s four results, node info, `APPEND`'s offset, exports that may be redeemed many times | P2.llds.storage |
+| D-107 | closed | P2.llds.libroot | What libroot needs of LLD-06.2 (LLD-10.1 §5.3): `walk`'s four results, node info, `APPEND`'s offset, exports that may be redeemed many times Done: LLD-06.2 | P2.llds.storage |
 | D-108 | closed | P2.llds.libroot | The crash report's LLD: no fault forwarding, slot 12 `debug`, exit code `KAOS_EXIT_SIGNALED + n` (LLD-10.2) | P2.llds.start |
 | D-109 | closed | P2.llds.libroot | `doorbell CREATE`'s manager handle with `GRANT`: ABI, kernel, golden file, a test that passes a pipe's read end on (LLD-10.4 §3.3) | P2.libsys |
 | D-110 | open | P2.llds.libroot | Stop and continue, `SIGTTIN` and `SIGTTOU`; FreeBSD `sh` without `longjmp` from its handler and with `SETPGROUP` (LLD-10.2 §4.4, §4.8, LLD-10.3) | P2.shell |
@@ -429,7 +434,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-129 | closed | P2.llds.start | `RESET` and `POWER_OFF` on the `device_manager`'s control signal (LLD-03.2 §4.8). Done: `manager.power` (H3) | P2.devices |
 | D-130 | open | P2.llds.start | Reset by the watchdog and power-off by the PMIC on the RV2, for D-129 (LLD-03.2 §4.8) | P2.k1drivers |
 | D-131 | closed | P2.llds.start | What LLD-04.x must give the registrar: the badge a message came on, a messenger over a given endpoint (Q-LLD-03.4.2) | P2.llds.messaging |
-| D-132 | open | P2.llds.start | What LLD-06.2 must give: a `KAOS_BADGE_INIT` badge as a session, the system namespace, an export of one file, the directory of a ref (Q-LLD-03.4.2) | P2.llds.storage |
+| D-132 | closed | P2.llds.start | What LLD-06.2 must give: a `KAOS_BADGE_INIT` badge as a session, the system namespace, an export of one file, the directory of a ref (Q-LLD-03.4.2) Done: LLD-06.2 | P2.llds.storage |
 | D-133 | open | P2.llds.start | Live attach for a debugger, on the interposer (LLD-03.7 §4.6) | P2.stop |
 | D-134 | open | P2.llds.start | Measure frame pointers on the X60; above 2 %, only the system keeps them (Q-LLD-03.7.1) | P2.serial |
 | D-135 | open | P2.init | What the system's servers need a volume for: crash reports and `/var/log` as files, with rotation, and the tests `crash.vfs`, `log.block`, `log.rotate`, `log.restart`, `log.early` (LLD-03.7 §4.5, §4.9, §8); the loader's volumes, its two keys, shares and eviction, with their tests, and `launch.swap` (LLD-03.3 §4, §8, LLD-03.1 §8) | P2.storage |
@@ -466,3 +471,6 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-166 | open | P2.messaging | `hey` finds programs by signature: `programs_of()` in `system/tools/hey/main.cpp`, and the test `hey.app` (LLD-04.5 §4.6) | P2.registrar |
 | D-167 | open | P2.messaging | `hey`'s `file()`: `open_ref()` in `system/tools/hey/main.cpp` (LLD-04.5 §4.6) | P2.storage |
 | D-168 | open | P2.messaging | An image that is not from `/system` and needs `KAOS_PRIVATE` is refused, and the test `abi.private` (LLD-11.1 §4.7) | P2.storage |
+| D-169 | open | P2.llds.storage | The registrar's side: exports for namespaces, `BY_ID` for the directory of a ref, `DESCRIBE` before a launch (LLD-06.2 §4.6); its guess at a type for the copy check (LLD-06.9 §4.1) | P2.registrar |
+| D-170 | open | P2.llds.storage | libroot over `libs/fs`: `mmap` over several segments, a server's restart, writes that were lost (LLD-06.2 §4.12, LLD-06.8 §4.1) | P2.libroot |
+| D-171 | open | P2.llds.storage | `init` hands the pressure `Signal` to the vfs, and the vfs to its servers (LLD-06.8 §4.6): the kernel's side is P2.budgets | P2.budgets |

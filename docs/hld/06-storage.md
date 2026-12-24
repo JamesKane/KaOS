@@ -2,7 +2,8 @@
 # HLD-06 — Storage
 
 > **Status:** Accepted, version 2 (2026-12-21); paths follow HLD-10-D7, and
-> `EXECUTE` added, 2026-12-22; §4.2 follows LLD-05.5 since 2026-12-23. Version 2 adds fragmentation, case-blind
+> `EXECUTE` added, 2026-12-22; §4.2 follows LLD-05.5 since 2026-12-23,
+> §4.4 to §4.12 follow LLD-06.2 to 06.9 since 2026-12-24. Version 2 adds fragmentation, case-blind
 > queries and copies that would lose attributes (R-06.13 to R-06.15, HLD-06-D14 to D16).
 > **Implements:** G-1, G-5, G-7; KD-7, KD-8, KD-9,
 > KD-12, KD-14, KD-16. **Depends on:** [01-architecture](../01-architecture.md),
@@ -109,10 +110,10 @@ volumes as `BVolume`s with `B_FS_*` capability flags.
  application ── Storage Kit / POSIX (libroot) ─────────────────────────────┐
      │  namespace table: path prefix → directory capability (client side)  │
      │                                                                     │
-     │ call: walk, open, export          ring: read, write, readdir        │
+     │ call: walk, open, export   ring: read, write, readdir; notices      │
      ▼                                                                     │
  ┌──────────────┐  mount crossing   ┌──────┐   change feed for mounts      │
- │ fs server    │◄─────────────────►│ vfs  │◄── watch_node(B_WATCH_MOUNT) ─┘
+ │ fs server    │◄─────────────────►│ vfs  │◄── mounts (B_WATCH_MOUNT) ────┘
  │ (kfs, fat,   │                   └──────┘
  │  iso, bootfs)│── pager for its files' Paged Memory (Athanor 04 §7)
  └──────┬───────┘
@@ -170,7 +171,8 @@ not a separate server (§4.3). LLD-05.5 has the details.
 
 The device_manager announces each block device (HLD-05). The **vfs** opens a whole-device
 session, reads the **GPT** (or MBR), and for each partition asks the driver for a session
-restricted to the partition's range. It identifies the file system by probing with each
+restricted to the partition's range. (The table's reader is small and fuzzed, and the vfs needs its
+result to hand out ranges, so it is in the vfs: LLD-06.2 D-8.) It identifies the file system by probing with each
 fs server's **probe** function, which runs in a throw-away domain on a read-only session,
 so a hostile image cannot harm the vfs (R-06.9). It mounts according to policy: the boot
 volume always, fixed volumes by default, removable volumes when the user or the policy
@@ -198,11 +200,11 @@ read-only, and nothing else. A path is resolved by finding the longest prefix an
 walking the rest from that directory.
 
 **Sessions and fids.** A client team holds **one session per fs server it uses**: a
-`Badge` on the server's endpoint, minted when the team first receives a capability on
-that volume. Within a session the server keeps a **fid table**, as 9P does: a fid names
+`Badge` on the server's endpoint, which the vfs gets for it when the team first uses that
+volume. A session by itself grants nothing: it can only redeem exports. Within a session the server keeps a **fid table**, as 9P does: a fid names
 an open node and carries rights and a **floor** (below). Badges therefore scale with
 teams, not with files, which matters because an endpoint holds a bounded number of live
-badge values (256 in Athanor's build).
+badges. The client chooses the numbers of its fids, so an interrupted call leaks none.
 
 **Rights on a fid.** `READ`, `WRITE`, `APPEND_ONLY`, `CREATE`, `DELETE`, `RENAME`,
 `READ_ATTR`, `WRITE_ATTR`, `QUERY`, `WATCH`, `EXPORT`, `EXECUTE`. They only shrink, as capability
@@ -221,7 +223,8 @@ application) the holder asks its fs server to **export** the fid: the server min
 handle ([HLD-04](04-messaging.md) carries it in the message). The receiver **redeems** it
 in its own session for a fid. The server recognises the badge by its koid, among those it
 minted; a receiver never calls a badge it was sent. A badge's last close tells the server to forget the export
-(Athanor 03 §2).
+(Athanor 03 §2). An export names either a **node**, or an **entry**: a directory and a name, looked up when it
+is redeemed. `entry_ref` carries the second, so a file saved by rename-over is still what the ref opens.
 
 **`entry_ref` and `node_ref` become identifiers.** They keep their BeBook fields for
 comparison, hashing and display: `node_ref = (dev_t, ino_t)`, `entry_ref = (dev_t, ino_t
@@ -240,10 +243,15 @@ call**, as VectraOS's protocol did (Athanor 08 §2), and returns early with:
 | `Done(fid)` | Resolved | Uses the fid |
 | `Link(target, rest)` | A symbolic link | Substitutes and walks again, at most 32 links |
 | `Mount(mount_id, rest)` | A directory another volume covers | Calls the vfs `cross(mount_id, proof)`, gets a session and the root fid of that volume, walks `rest` there |
-| `Up(rest)` | `..` from the volume's root, and the floor allows it | Asks the vfs for the covering directory, walks `rest` there |
+| `Up(rest)` | `..` from the volume's root or the floor | Goes back to the directory it crossed from, which it remembers, or to its own namespace. The vfs tells the covering directory only to the system namespace |
 
 The **proof** in `cross` is an export of the covered directory's fid, so a client crosses
-only into mounts below directories it already holds.
+only into mounts below directories it already holds. Relative symbolic links are followed by the
+server; only absolute ones come back as `Link`.
+
+**A server's restart** (R-06.8). The vfs keeps the server's endpoint and a small `Memory` in which the server
+records sessions, fids and exports. The next server reads it, so all of them stay good. Writes since the last
+commit are lost, and each fid that made some is told so once, with `B_IO_ERROR` (LLD-06.2 §4.12).
 
 ### 4.6 The file data path
 
@@ -264,7 +272,7 @@ A transfer larger than the data area is split by the library. Requests carry 64-
 tags and complete out of order (Athanor 02 §4).
 
 **Mapped files.** For each open regular file the fs server holds a **`Paged`, resizable
-`Memory`** naming itself as pager (Athanor 04 §7, `K.57`). `mmap` gives the client a
+`Memory`** naming itself as pager (Athanor 04 §7, `K.57`); a large file has several, by size (LLD-06.8 §4.1). `mmap` gives the client a
 capability for that object (read-only, or read-write for a writable fid), which it maps.
 A fault on a hole becomes a page request to the fs server, which reads the blocks and
 fills the page with `mem` `SUPPLY`.
@@ -293,15 +301,16 @@ KFS groups all changes into **transactions**. A transaction commits when **5 sec
 have passed, when its dirty data passes a size threshold, or when a client asks for
 durability. A commit:
 
-1. stops admitting changes to the transaction (a new one opens at once, so writers do
-   not wait);
-2. writes every dirty data block and every changed tree node to **newly allocated
+1. writes most dirty data while changes still come in, then stops admitting them, copies the
+   last (at most 1 MiB) and opens a new transaction: writers wait for a millisecond or two;
+2. has every dirty data block and every changed tree node written to **newly allocated
    blocks**;
 3. issues `FLUSH`;
-4. writes the next **superblock** slot (§4.8.2) with the new tree roots, the transaction
+4. writes the next pair of **superblock** slots (§4.8.2) with the new tree roots, the transaction
    number and a checksum, with `FUA`;
-5. releases the blocks freed by this transaction for reuse **after** step 4 completes,
-   never before.
+5. releases blocks for reuse: those that the transaction **before** this one freed. That is one
+   commit more than a truthful disk needs. With one that lost a "flushed" commit, the volume before it
+   is still whole, and the mount goes one back (LLD-06.4 §4.5).
 
 A crash before step 4 completes leaves the previous superblock, whose trees were never
 overwritten. A crash after leaves the new one. So **every crash lands on a commit**, and
@@ -332,7 +341,7 @@ the commit. Trees:
 |---|---|---|
 | **Root** | tree id | The roots of the other trees |
 | **Node** | `(ino, item kind, sub-key)` | Inode items; small inline data; attribute items; directory entries by name hash and by sequence; back-references from a node to each directory entry naming it; extent items |
-| **Space** | `(offset)` and `(length, offset)` | Free extents (two orders: by place and by size) |
+| **Space** | `(offset)` | Free extents by place, and a summary for each allocation group. The order by size is in memory only (LLD-06.3 D-2) |
 | **Index** (one per index) | `(typed value, ino)` | One entry per node that has the attribute |
 | **Orphans** | `ino` | Nodes unlinked while still open, freed at last close or at mount |
 
@@ -344,12 +353,12 @@ checks itself.
 
 **Data** is in **extents** of whole blocks. Each extent item holds the checksums of its
 blocks. A block size of **4 KiB** is the default and the minimum; volumes may choose up
-to 64 KiB.
+to 64 KiB. Tree nodes are 16 KiB by default, so that trees are flat: a commit writes paths.
 
 #### 4.8.2 Superblocks
 
 A ring of **four superblock slots** at fixed places (the start of the volume, 1 MiB, and
-two near the end). Each commit writes the next slot. Mount reads all four and takes the
+two near the end). Each commit writes two of them, one at each end, and the next commit the other two. Mount reads all four and takes the
 one with a valid checksum and the highest transaction number. A torn superblock fails its
 checksum and the previous one is used. The superblock holds the format version, feature
 flags (required and optional, as Athanor 02's ring header does), the block size, the
@@ -428,8 +437,8 @@ An attribute is `(name, type code, value)`, as in BFS:
 #### 4.8.7 Free space
 
 - The space tree records free extents. **Blocks freed in a transaction are not reusable
-  until its commit is durable** (step 5 of §4.7), or the previous commit's trees could be
-  overwritten.
+  until its commit and the next are durable** (step 5 of §4.7), or the previous commit's trees could
+  be overwritten.
 - Allocation is by **allocation groups** (fixed regions of the volume) to keep a file's
   extents and a directory's nodes near each other; each fs server thread allocates from
   its own group to avoid sharing a lock.
@@ -453,10 +462,9 @@ An attribute is `(name, type code, value)`, as in BFS:
 
 #### 4.8.9 Snapshots, later
 
-Read-only snapshots (Rodeh's clones of copy-on-write trees) are not in the first version.
-The format **reserves** what they need: a tree-of-snapshots id in the root tree and a
-per-extent reference count in the space tree's extent items, maintained from the first
-version, so adding them is not a format change (Q-06.5).
+Read-only snapshots are not in the first version. They will use **birth times and dead lists**, as ZFS does
+(Q-06.5): every pointer and extent has the transaction that wrote it anyway, so the first version writes
+nothing extra for them. The format reserves two tree ids and a feature flag (LLD-06.3 §3.9).
 
 #### 4.8.10 Fragmentation
 
@@ -478,7 +486,7 @@ a disk image) breaks into many extents. KFS plans for it (R-06.13, HLD-06-D14).
   and a rewrite costs wear, the threshold is far higher. LLD-06.4 sets the numbers from
   measurement.
 - **Snapshots.** Rewriting an extent that a snapshot shares would store it twice, so the
-  defragmenter skips shared extents (their reference count tells it, §4.8.9).
+  defragmenter skips shared extents (those not younger than the newest snapshot, §4.8.9).
 - **Free space** is joined up by the same mechanism: emptying a nearly empty allocation
   group is a rewrite of the files in it.
 - The user can ask for it per file, folder or volume from the volume's preferences and
@@ -537,7 +545,9 @@ predicate and, after each **commit**, tests every node the commit changed agains
 live query on that volume, sending `B_QUERY_UPDATE` with `B_ENTRY_CREATED` (now matches)
 or `B_ENTRY_REMOVED` (no longer matches). Matching at commit, not at every write, bounds
 the work to one test per changed node per query per commit, and means a subscriber never
-sees a state that a crash could take back. Delivery is by §4.10's bounded queues.
+sees a state that a crash could take back. The state before the commit is still on the disk, so no list
+of matches is kept. Opening a live query commits first, and while one is open commits come every 2 s
+(LLD-06.5 §4.7). Delivery is by §4.10's bounded queues.
 
 ### 4.10 Node monitoring
 
@@ -549,17 +559,18 @@ sees a state that a crash could take back. Delivery is by §4.10's bounded queue
 - A watch is registered **with the fs server that owns the node**, through a fid with
   `WATCH`, so a team watches only what it can reach. Mount watches are registered with
   the vfs, which owns mounts.
-- The fs server delivers **directly** to the subscriber's messenger, over a message
-  connection ([HLD-04](04-messaging.md)), not through the vfs: one hop fewer, and the vfs
-  is not a bottleneck for every change on every volume (HLD-06-D9).
-- **Bounded.** Each subscriber has a queue of at most 1024 notices in the fs server.
+- The fs server puts notices into **a ring of the subscriber's session**, not through the vfs: one hop
+  fewer, and the vfs is not a bottleneck for every change on every volume (HLD-06-D9). The subscriber's
+  own kit makes the `BMessage` and posts it to the target. So the server never calls a program
+  (LLD-06.6 §1).
+- **Bounded.** The ring has room for about 1000 notices for each session.
   The fs server never waits for a subscriber. When the queue is full, the server drops
   further notices for that subscriber and, once it drains, sends one
-  **`B_WATCH_OVERFLOW`** (new; Q-06.7) so the subscriber rescans what it watches (R-06.7).
+  **`B_WATCH_OVERFLOW`** (new) so the subscriber rescans what it watches (R-06.7).
 - Notices are sent at **write time** for stat and attribute changes (Tracker shows a
   file growing) and carry the transaction number, so a subscriber that also runs live
   queries can relate the two.
-- A subscriber's death is learned from its messenger's badge closing; its watches go.
+- A subscriber's death is learned from its session's badge closing; its watches go.
 
 ### 4.11 MIME types
 
@@ -583,8 +594,9 @@ that other systems read, and BeOS did not do it. A write of an attribute there f
 `B_NOT_SUPPORTED`, and `BVolume::KnowsAttr()` says so in advance.
 
 **bootfs** is a flat image: a header, a directory table, attribute records and files
-each **aligned to a page**, so the boot server can hand out a file as a sub-range of the
-boot `Memory` without copying. It is built on the host by the image tool ([HLD-12](12-build-and-test.md)).
+each **aligned to a page**, so its server can hand out a file as a sub-range of the
+boot `Memory` without copying. It is built on the host by the image tool ([HLD-12](12-build-and-test.md)). The vfs serves it
+itself: `init` has checked the image, and it needs no disk (LLD-06.7).
 
 Each non-KFS file system is a separate fs server program sharing a **fs server library**
 (sessions, fids, rings, the pager loop, notices) with KFS.
@@ -603,7 +615,8 @@ the user must not lose them unawares (R-06.15, HLD-06-D16).
   this volume" is offered.
 - **The archive** is a **pax tar** file. Each attribute is an extended-header record under
   a KaOS vendor keyword, holding its name, type code and value. It has no 64 KiB limit, as
-  zip's extra field has (Haiku's zip leaves out attributes beyond it). Other systems' `tar`
+  zip's extra field has (Haiku's zip leaves out attributes beyond it); large values are members
+  of their own, because other readers limit the header (LLD-06.9 §4.4). Other systems' `tar`
   still unpacks the files and ignores the records.
 - **`cp` and `mv`** print one warning naming the count of files affected. `mv` to such a
   volume removes the source, so it **refuses** unless told to go on.
@@ -638,7 +651,7 @@ and watches per session each have a limit, and a client past a limit is refused
 | vfs protocol | Storage Kit, libroot, launcher, registrar, Tracker | Calls: `cross`, `up`, `mount`, `unmount`, `volumes`, `fs_info`, `watch_mounts` (LLD-06.2) |
 | fs session protocol | Storage Kit, libroot | Calls for control, rings for data (LLD-06.2) |
 | `Paged` file memory | Any client that maps | `Memory` capability from `open`/`mmap` |
-| Node monitor and live query messages | Subscribers | `BMessage`s over message connections ([HLD-04](04-messaging.md)) |
+| Node monitor and live query notices | Subscribers | A ring in the session; `BMessage`s made by the subscriber's kit (LLD-06.6) |
 
 ### 5.2 Storage Kit mapping
 
@@ -679,9 +692,9 @@ and watches per session each have a limit, and a client past a limit is refused
 | From | Needs |
 |---|---|
 | Kernel ([HLD-02](02-kernel.md)) | `Paged` resizable memory, `mem` `SUPPLY`, `mem_scan`, `mem_discard`, `mem_resize`, sealed memory, badges with last-close notice, `Doorbell`s. Athanor marks `mem_scan`, `mem_discard`, sealing and `Doorbell` as not yet built: KaOS must build them before KFS's write-back (§9) |
-| Kernel | A **`SUPPLY` that moves frames** instead of copying, so a page read by DMA into a buffer becomes the cache page with no copy (Q-06.1) |
+| Kernel | `mem_scan` that also tells how many references a memory has, so that the pager knows when nobody maps a file any more (LLD-06.8 §4.7) |
 | [HLD-03](03-system-services.md) | Namespaces built by the launcher; the registrar's MIME database; the `OPEN_BY_ID` policy |
-| [HLD-04](04-messaging.md) | Capabilities in `BMessage`s; message connections the fs server can send on without blocking |
+| [HLD-04](04-messaging.md) | Capabilities in `BMessage`s; delivery to a looper in the subscriber's own team |
 | [HLD-05](05-drivers.md) | Block drivers serving §4.2; device announcements; DMA reach and cache maintenance in the driver library |
 
 ## 6. Targets
@@ -749,12 +762,12 @@ measured there and set §9 of the architecture's budget.
 | **HLD-06-D1** | The vfs does naming above volumes only; data and per-node control go directly to the volume's fs server | Every call through the vfs (one more hop on every operation) | Two entries per call (Athanor 03 §1); the vfs is not a bottleneck or a single point of failure for I/O |
 | **HLD-06-D2** | One session (badge) per client team and fs server, with a server-side fid table; a fid is passed to another team only by **export** into a badge | A badge per open node | Athanor bounds badge values per endpoint; most nodes are never passed on. 9P's fids show the model |
 | **HLD-06-D3** | **XXH3-64** checksums by default, a 32-byte field allowing **BLAKE3-256** per volume | CRC-32C; BLAKE3 always | 64 bits for a volume's lifetime of reads at high speed; a cryptographic option without a format change |
-| **HLD-06-D4** | **Commit whole transactions; a commit is the only durability point**; superblock ring of four | Metadata journal (BFS); log-structured (Rosenblum and Ousterhout 1992); soft updates (McKusick and Ganger) | Data and metadata atomic together; recovered state is a commit prefix; no replay |
+| **HLD-06-D4** | **Commit whole transactions; a commit is the only durability point**; two pairs of superblocks | Metadata journal (BFS); log-structured (Rosenblum and Ousterhout 1992); soft updates (McKusick and Ganger) | Data and metadata atomic together; recovered state is a commit prefix; no replay |
 | **HLD-06-D5** | **`fsync` commits the transaction** in the first version; an intent log later if measured necessary | Intent log from the start | Correctness first; the log is an optimisation with its own crash cases |
 | **HLD-06-D6** | The page cache is the fs server's `Paged` memory objects; the server never touches a page it has not supplied | A private cache in the fs server plus separate paged objects (two caches, coherence problems) | One cache for `read` and `mmap` (R-06.6); Athanor's pager rule |
 | **HLD-06-D7** | Names are **case-sensitive, normalisation-insensitive (NFC compare), preserving**; tables fixed per volume by Unicode version | Byte-exact (BFS); case-insensitive (FAT, APFS default) | Archives from other systems carry NFD names; BFS was case-sensitive and the toolchain expects it |
 | **HLD-06-D8** | A query is opened on a directory capability and returns only nodes beneath it, redeemable by result tokens | Volume-wide queries for anyone (BFS) | R-06.5; a query is otherwise a way to list a whole disk |
-| **HLD-06-D9** | Node monitor notices go **directly from the fs server** to subscribers over bounded queues, with an overflow notice; the vfs handles only mount notices | A change feed from every fs server through the vfs | One hop fewer; the vfs carries no per-change load; bounding is per subscriber either way |
+| **HLD-06-D9** | Node monitor notices go **directly from the fs server** to subscribers over a bounded ring in the session, with an overflow notice; the vfs handles only mount notices | A change feed from every fs server through the vfs | One hop fewer; the vfs carries no per-change load; bounding is per subscriber either way |
 | **HLD-06-D10** | **No attribute emulation** on FAT and exFAT | Sidecar files; a hidden attribute directory | Cards are shared with other systems; BeOS did not emulate |
 | **HLD-06-D11** | Live queries are matched **at commit**, not at every write | At every write (BFS) | Bounded work; subscribers never see a state a crash can undo |
 | **HLD-06-D12** | Partitions are **range-restricted sessions** on the block driver, not a partition server in the I/O path | A partition server forwarding requests | No extra hop; the driver checks the range |
@@ -776,22 +789,23 @@ measured there and set §9 of the architecture's budget.
 | **LLD-06.7 bootfs server** | How the bootfs server serves the image to the vfs and Storage Kit. The **format** is [LLD-01.7](../lld/01.7-bootfs.md) |
 | **LLD-06.9 Attribute archive** | The pax keyword and its value encoding (names, type codes, binary values), what the lossy-copy check ignores, the Storage Kit call and its result |
 | **LLD-06.8 Page cache and pager** | Residency maps, the supply path (copy or move, Q-06.1), read-ahead, write-back with `mem_scan`, pressure response, resize |
+| **LLD-06.10 Other file systems** (P3) | FAT32, exFAT and ISO 9660: the order of writes without transactions, names, times, what is refused |
 
 ## 10. Open questions
 
 | # | Question | Leaning |
 |---|---|---|
-| Q-06.1 | `mem` `SUPPLY` copies pages from a source `Memory`. Should the kernel offer a variant that **moves** frames, so a DMA buffer becomes a cache page without a copy? | Yes; ask [HLD-02](02-kernel.md). Measure the copy first on the RV2 |
+| Q-06.1 | `mem` `SUPPLY` copies pages from a source `Memory`. Should the kernel offer a variant that **moves** frames, so a DMA buffer becomes a cache page without a copy? | **Settled** (LLD-06.8 §4.3): copy. The pages are the driver's, so they cannot be moved. Another way for NVMe is Q-LLD-06.8.1 |
 | Q-06.2 | When does `fsync` need an intent log? | When the toolchain's or a database's `fsync` latency on SD or NVMe misses a budget |
 | Q-06.3 | Are four fs server ring threads right, or one per core? | Measure on the K3 with NVMe |
-| Q-06.4 | Is duplicated metadata worth its write cost on NVMe and UFS, where the device already protects its media? | Default on for SD and USB; off for NVMe and UFS, if measurement agrees |
-| Q-06.5 | Snapshots: Rodeh's reference-counted clones, or ZFS's birth-time and dead lists? | Decide before LLD-06.3 freezes the reserved fields |
+| Q-06.4 | Is duplicated metadata worth its write cost on NVMe and UFS, where the device already protects its media? | `mkfs.kfs` writes two copies unless told otherwise. Off for NVMe and UFS if measurement agrees |
+| Q-06.5 | Snapshots: Rodeh's reference-counted clones, or ZFS's birth-time and dead lists? | **Settled** (LLD-06.3 §3.9): birth times and dead lists |
 | Q-06.6 | Should KFS support multiple devices (mirroring) to repair data, not only detect? | Not in the first version |
-| Q-06.7 | `B_WATCH_OVERFLOW` is new to the BeBook's API. Is a separate message right, or a flag on the next notice? | A separate message; HLD-11 to confirm |
+| Q-06.7 | `B_WATCH_OVERFLOW` is new to the BeBook's API. Is a separate message right, or a flag on the next notice? | **Settled** (LLD-06.6 §4.3): a separate message |
 | Q-06.8 | Which file locks do the toolchain's programs actually use? | Measure on the host with the port's test suite before building range locks |
 | Q-06.9 | Does Tracker need `OPEN_BY_ID` for the whole system volume, or can it work from the user's home capability plus the powerbox? | HLD-03 and HLD-07 to decide |
 | Q-06.10 | Is the defragmenter worth running unasked on flash at all, or only when the user asks? | Measure read speed by extent size on the RV2's SD card and NVMe and the K3's UFS |
-| Q-06.11 | Which pax library: libarchive (BSD) in the Storage Kit's helper domain, or a small writer and reader of our own? | LLD-06.9; the reader parses untrusted files, so it is confined either way |
+| Q-06.11 | Which pax library: libarchive (BSD) in the Storage Kit's helper domain, or a small writer and reader of our own? | **Settled** (LLD-06.9 §4.6): our own |
 
 ## 11. References
 
