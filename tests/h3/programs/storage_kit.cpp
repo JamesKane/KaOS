@@ -13,6 +13,8 @@
 #include <kaos/service/service.hpp>
 #endif
 
+#include "../../../system/kits/storage/private/copy_check.hpp"
+
 #include <AppDefs.h>
 #include <Directory.h>
 #include <Entry.h>
@@ -1104,7 +1106,82 @@ void volumes()
 	NEED(none.InitCheck() == B_NO_INIT && none.GetType(type) == B_NO_INIT, 0);
 }
 
-#if !defined(__KAOS__)
+#if !defined(__KAOS__) // libbe does not export it: cp and mv come with P2.attrarchive
+// `copy.check` (LLD-06.9 §8): what a copy to a volume without attributes would lose. The target
+// is the vfs's own volume of `/`, which has none.
+void copy_check()
+{
+	BDirectory kit("/work/kit"), from, inner;
+	OK(kit.CreateDirectory("from", &from));
+	OK(from.CreateDirectory("inner", &inner));
+	const auto put = [](BNode& node, const char* name, type_code type, const char* value) {
+		const size_t size = std::strlen(value) + 1;
+		NEED(node.WriteAttr(name, type, 0, value, size) == ssize_t(size), size);
+	};
+	BFile plain, typed, tracked, rich;
+	OK(from.CreateFile("plain", &plain, true));
+	OK(from.CreateFile("typed.txt", &typed, true));
+	put(typed, "BEOS:TYPE", B_MIME_STRING_TYPE, "text/plain");
+	OK(from.CreateFile("tracked", &tracked, true));
+	put(tracked, "_trk/pinfo", B_RAW_TYPE, "icon place");
+	OK(inner.CreateFile("rich", &rich, true));
+	put(rich, "META:title", B_STRING_TYPE, "a title");
+	put(rich, "BEOS:TYPE", B_MIME_STRING_TYPE, "text/x-other");
+	put(inner, "test:of-a-directory", B_STRING_TYPE, "x");
+	OK(from.CreateSymLink("loop", "/work/kit/from", nullptr)); // it is not followed
+
+	std::vector<entry_ref> sources(1);
+	OK(get_ref_for_path("/work/kit/from", sources.data()));
+	const BDirectory bare("/");
+	OK(bare.InitCheck());
+
+	// As the registrar will be: it knows a type by the name's end.
+	struct Guide final : BPrivate::CopyProgress {
+		int32 left = 1000;
+		bool go_on(const BPrivate::CopyReport&) override { return --left > 0; }
+		bool guessed(const char* name, BNode&, const char* type) override
+		{
+#if defined(KAOS_STORAGE_FLAW_TYPE_COUNTS)
+			(void)name, (void)type;
+			return false; // the control: a type that the registrar knows counts as lost
+#else
+			const size_t size = std::strlen(name);
+			return size > 4 && std::strcmp(name + size - 4, ".txt") == 0 &&
+			       std::strcmp(type, "text/plain") == 0;
+#endif
+		}
+	};
+	Guide guide;
+	BPrivate::CopyReport report;
+	OK(BPrivate::check_copy(sources, bare, &report, &guide));
+	NEED(!report.target_has_attributes && report.files == 7 && report.unread == 0, report.files);
+	NEED(report.lossy == 2 && report.first.size() == 2, report.lossy);
+	NEED(report.bytes == 8 + 13 + 2, report.bytes);
+	for (const BPrivate::LossyFile& file : report.first) {
+		if (std::strcmp(file.ref.name, "rich") == 0) {
+			NEED(file.lost.size() == 2, file.lost.size());
+			BNode again(&file.ref); // the ref opens it
+			OK(again.InitCheck());
+		} else {
+			NEED(std::strcmp(file.ref.name, "inner") == 0 && file.lost.size() == 1, 0);
+			NEED(file.lost[0].name == "test:of-a-directory" && file.lost[0].size == 2 &&
+			         file.lost[0].type == B_STRING_TYPE,
+			     0);
+		}
+	}
+	// Without a registrar to ask, each type counts.
+	OK(BPrivate::check_copy(sources, bare, &report));
+	NEED(report.lossy == 3, report.lossy);
+	// Stopped after three files.
+	guide.left = 3;
+	NEED(BPrivate::check_copy(sources, bare, &report, &guide) == B_CANCELED, 0);
+	NEED(report.files == 3, report.files);
+	// A target that has attributes: nothing is read.
+	OK(BPrivate::check_copy(sources, kit, &report));
+	NEED(report.target_has_attributes && report.files == 0, report.files);
+	NEED(BPrivate::check_copy(sources, BDirectory(), &report) != B_OK, 0);
+}
+
 // `notice.restart` in the kit: the server ends at a walk to `die!` (the tests' build of it). The
 // kit's thread makes the ring anew and the watches again, and says that something may be missing.
 void restart()
@@ -1175,6 +1252,9 @@ void storage_kit()
 	flood(catcher);
 	queries(catcher);
 	volumes();
+#if !defined(__KAOS__)
+	copy_check();
+#endif
 	OK(catcher.Lock() ? B_OK : B_ERROR);
 	catcher.Quit();
 	last();

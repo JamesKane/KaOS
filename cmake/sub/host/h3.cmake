@@ -257,7 +257,7 @@ set(storagekit SOURCES ${P}/storage_kit.cpp ${P}/kernel_kit.cpp ${KAOS_BE_MESSAG
 kaos_host_server(storagekit ${storagekit})
 set(storagekit_controls "")
 foreach(c IN ITEMS "one-page|ONE_PAGE" "all-rights|ALL_RIGHTS" "no-bound|NO_BOUND" "stop-late|STOP_LATE"
-    "no-rewatch|NO_REWATCH")
+    "no-rewatch|NO_REWATCH" "type-counts|TYPE_COUNTS")
   string(REPLACE "|" ";" c "${c}")
   list(GET c 0 name)
   list(GET c 1 define)
@@ -279,6 +279,7 @@ foreach(c IN ITEMS "one-page|storage_kit|FAIL |no end after|ended by itself"
     "all-rights|storage_kit|FAIL line [0-9]+: reader.IsReadable"
     "no-bound|storage_kit|FAIL line [0-9]+: slow.MessageQueue"
     "stop-late|storage_kit|FAIL line [0-9]+: catcher.quiet"
+    "type-counts|storage_kit|FAIL line [0-9]+: report.lossy == 2"
     "no-rewatch|storage_kit_restart|FAIL line [0-9]+: no message came")
   string(REPLACE "|" ";" c "${c}")
   list(GET c 0 name)

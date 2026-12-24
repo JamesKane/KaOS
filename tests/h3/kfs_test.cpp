@@ -190,7 +190,7 @@ KTEST_CASE(kfs, storage_kit)
 	const std::shared_ptr<VirtioDisk> disk = made();
 	REQUIRE(disk != nullptr);
 	std::string program = "storagekit";
-	for (const char* control : {"one-page", "all-rights", "no-bound", "stop-late"}) {
+	for (const char* control : {"one-page", "all-rights", "no-bound", "stop-late", "type-counts"}) {
 		if (flaw(control)) {
 			program += std::string("-") + control;
 		}
