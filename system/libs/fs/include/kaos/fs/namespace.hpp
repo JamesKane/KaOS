@@ -32,7 +32,7 @@ class Namespace
 	    : vfs_(vfs), whose_(whose)
 	{
 	}
-	~Namespace() = default;
+	~Namespace();
 	Namespace(const Namespace&) = delete;
 	Namespace& operator=(const Namespace&) = delete;
 	void set_vfs(kaos_handle_t vfs) { vfs_ = vfs; }
@@ -76,6 +76,9 @@ class Namespace
 	// For a session's own calls with a number of this namespace's.
 	status_t take_number(const Caller& me, uint32_t volume, uint32_t& number);
 	void give_number(uint32_t volume, uint32_t number);
+
+	// Each session's, and for the vfs: ns, or 0 for ever. Before the first use.
+	uint64_t patience = 0;
 
   private:
 	struct Volume {

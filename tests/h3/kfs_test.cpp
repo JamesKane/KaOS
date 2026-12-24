@@ -30,8 +30,8 @@ std::string pattern(size_t n, uint64_t seed)
 constexpr const char* kUuid = "10111213-1415-1617-1819-1a1b1c1d1e1f"; // of the volume
 
 // A disk with one partition, and in it a KFS volume `work` with a few files. `system`: its
-// superblock says that it is the one with the system.
-std::shared_ptr<VirtioDisk> made(bool system = false)
+// superblock says that it is the one with the system; `var`: it has that directory too.
+std::shared_ptr<VirtioDisk> made(bool system = false, bool var = false)
 {
 	auto disk = std::make_shared<VirtioDisk>(kDiskSectors);
 	partition_fixture::Disk image(512, kDiskSectors);
@@ -45,18 +45,20 @@ std::shared_ptr<VirtioDisk> made(bool system = false)
 		for (uint8_t i = 0; i < 16; i++) {
 			options.uuid[i] = uint8_t(0x10 + i);
 		}
-		const bool ok = fs.format(options).done() && fs.mount().done() &&
-		                fs.create(kfs::kRootIno, "system", kfs::kModeDir | 0755, dir).done() &&
-		                fs.create(dir, "marker", kfs::kModeFile | 0644, marker).done() &&
-		                fs.write(marker, 0, "the system of the volume").done() &&
-		                fs.create(kfs::kRootIno, "home", kfs::kModeDir | 0755, home).done() &&
-		                fs.create(home, "note", kfs::kModeFile | 0644, note).done() &&
-		                fs.write(note, 0, "a note").done() &&
-		                fs.create(kfs::kRootIno, "hello", kfs::kModeFile | 0644, hello).done() &&
-		                fs.write(hello, 0, "hello from the test").done() &&
-		                fs.create(kfs::kRootIno, "docs", kfs::kModeDir | 0755, docs).done() &&
-		                fs.create(docs, "deep", kfs::kModeFile | 0644, deep).done() &&
-		                fs.write(deep, 0, pattern(20000, 3)).done() && fs.unmount().done();
+		const bool ok =
+		    fs.format(options).done() && fs.mount().done() &&
+		    fs.create(kfs::kRootIno, "system", kfs::kModeDir | 0755, dir).done() &&
+		    fs.create(dir, "marker", kfs::kModeFile | 0644, marker).done() &&
+		    fs.write(marker, 0, "the system of the volume").done() &&
+		    fs.create(kfs::kRootIno, "home", kfs::kModeDir | 0755, home).done() &&
+		    fs.create(home, "note", kfs::kModeFile | 0644, note).done() &&
+		    fs.write(note, 0, "a note").done() &&
+		    (!var || fs.create(kfs::kRootIno, "var", kfs::kModeDir | 0755, dir).done()) &&
+		    fs.create(kfs::kRootIno, "hello", kfs::kModeFile | 0644, hello).done() &&
+		    fs.write(hello, 0, "hello from the test").done() &&
+		    fs.create(kfs::kRootIno, "docs", kfs::kModeDir | 0755, docs).done() &&
+		    fs.create(docs, "deep", kfs::kModeFile | 0644, deep).done() &&
+		    fs.write(deep, 0, pattern(20000, 3)).done() && fs.unmount().done();
 		if (!ok) {
 			return nullptr;
 		}
@@ -98,7 +100,7 @@ struct After {
 // the client, if it is not the tests' service.
 bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenario,
              const char* control = nullptr, bool off = false, const std::string& root = "",
-             std::string* log = nullptr, const std::string& program = "")
+             std::string* log = nullptr, const std::string& program = "", const Files& files = {})
 {
 	if (disk == nullptr) {
 		return false;
@@ -107,7 +109,9 @@ bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenari
 	const bool flawed = control != nullptr && flaw(control);
 	const bool of_vfs = flawed && std::string(control) == "any-root";
 	const std::string server = flawed && !of_vfs ? "kfs-real-" + std::string(control) : "kfs-real";
-	const std::string vfs = of_vfs ? "vfs-any-root" : "vfs"; // a variant has a path of its own
+	const std::string vfs = of_vfs                    ? "vfs-any-root"
+	                        : scenario == "crash-vfs" ? "vfs-orders"
+	                                                  : "vfs"; // a variant has a path of its own
 	o.bootfs = {"file system/servers/" + vfs + " " + vfs + " exec",
 	            "file system/servers/" + server + " " + server + " exec"};
 	std::string table = "service vfs\n\timage system/servers/" + vfs +
@@ -115,8 +119,9 @@ bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenari
 	                    "\tpolicy critical\n\tgrant bootfs\n\tfaults init\n\tstop 10\n"
 	                    "\tneeds syslog_daemon device_manager loader\n\targ kfs=system/servers/" +
 	                    server + "\n" + root;
-	std::string client =
-	    service("t", "run=" + scenario, once_long() + "\tneeds vfs device_manager loader\n");
+	std::string client = service("t", "run=" + scenario,
+	                             once_long() + "\tneeds vfs device_manager loader" +
+	                                 (files.on ? " syslog_daemon debug_server\n" : "\n"));
 	if (!program.empty()) {
 		const std::string image = "system/test/service\n";
 		client.replace(client.find(image), image.size() - 1, "system/test/" + program);
@@ -131,7 +136,7 @@ bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenari
 	               .line = true,
 	               .program = "virtio_block",
 	               .virtio = disk}},
-	             table, {}, o);
+	             table, {}, o, false, files);
 	if (!off) {
 		const bool passed = b.passes(scenario);
 		if (log != nullptr) {
@@ -290,4 +295,60 @@ KTEST_CASE(kfs, root_none)
 	std::string log;
 	CHECK(kfs_run(made(true), "kfs-noroot", nullptr, false, "\targ root=none\n", &log));
 	CHECK(count(log, "did not come") == 0);
+}
+
+// ---- The log and the crash reports (LLD-03.7 §8) ----
+
+namespace {
+
+bool files_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenario,
+               const std::string& log = "", const std::string& daemon = "",
+               const std::string& debug = "")
+{
+	Files files{.on = true, .log = log};
+	if (!daemon.empty()) {
+		files.other = {"syslog_daemon", daemon};
+	} else if (!debug.empty()) {
+		files.other = {"debug_server", debug};
+	}
+	return kfs_run(disk, scenario, nullptr, false, "\targ root=flag\n", nullptr, "", files);
+}
+
+} // namespace
+
+// `log.rotate`, `log.early`.
+KTEST_CASE(kfs, log_files)
+{
+	const auto disk = made(true, true);
+	CHECK(files_run(disk, "log-files", "\targ file-max=32768\n"));
+	CHECK(checked(*disk).ok());
+}
+// `log.restart`, of the daemon and of the volume's server.
+KTEST_CASE(kfs, log_restart)
+{
+	std::string daemon = "syslog_daemon-orders";
+	for (const char* c : {"trust", "no-stamp"}) {
+		daemon = flaw(c) ? std::string("syslog_daemon-") + c : daemon;
+	}
+	CHECK(files_run(made(true, true), "log-restart", "", daemon));
+}
+KTEST_CASE(kfs, log_block)
+{
+	CHECK(files_run(made(true, true), "log-block", "", flaw("waits") ? "syslog_daemon-waits" : ""));
+}
+KTEST_CASE(kfs, crash_files)
+{
+	const auto disk = made(true, true);
+	CHECK(files_run(disk, "crash-files"));
+	CHECK(checked(*disk).ok());
+}
+// `crash.vfs`: the vfs itself faults; and a volume hangs.
+KTEST_CASE(kfs, crash_vfs)
+{
+	CHECK(files_run(made(true, true), "crash-vfs"));
+}
+KTEST_CASE(kfs, crash_hang)
+{
+	CHECK(files_run(made(true, true), "crash-hang", "", "",
+	                flaw("report-first") ? "debug_server-report-first" : ""));
 }

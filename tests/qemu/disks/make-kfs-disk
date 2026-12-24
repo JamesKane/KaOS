@@ -4,9 +4,9 @@
 #
 # make-kfs-disk --mkfs <mkfs.kfs> --workdir <dir> --out <image> [--system]: the disk of
 # tests/qemu/kfs*.qtest. A GPT with one partition of KFS's type, and in it the volume `work` with
-# the files that the scenarios `kfs-files`, `kfs-root` and `kfs-noroot`
+# the files that the scenarios `kfs-files`, `kfs-root`, `kfs-noroot` and `log-early`
 # (tests/h3/programs/service_files.cpp) look for. With --system its superblock says that it is the
-# volume with the system. The same every time.
+# volume with the system, and it has a `var` for the log. The same every time.
 
 import argparse
 import os
@@ -67,6 +67,8 @@ def main():
     (root / "system" / "marker").write_bytes(b"the system of the volume")
     (root / "home").mkdir()
     (root / "home" / "note").write_bytes(b"a note")
+    if args.system:
+        (root / "var").mkdir()
     volume = work / "volume.img"
     env = dict(os.environ, SOURCE_DATE_EPOCH="1798761600")
     flags = ["--system"] if args.system else []

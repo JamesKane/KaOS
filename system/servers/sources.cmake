@@ -19,9 +19,13 @@ set(KAOS_SERVER_device_manager ${M}/main.cpp ${M}/jobs.cpp ${M}/nodes.cpp
 set(O ${KAOS_SRC}/system/servers/loader)
 set(KAOS_SERVER_loader ${O}/loader.cpp ${O}/cache.cpp ${O}/image.cpp ${O}/volumes.cpp
   ${L}/fs/src/session.cpp ${L}/imageload/src/boot.cpp ${L}/imageload/src/reply.cpp ${L}/imageload/src/error_text.cpp)
-set(KAOS_SERVER_syslog_daemon ${KAOS_SRC}/system/servers/syslog_daemon/syslog_daemon.cpp)
+# A server of `init`'s with files on the system's volume.
+set(KAOS_FOLDER ${L}/fs/src/folder.cpp ${L}/fs/src/namespace.cpp ${L}/fs/src/session.cpp)
+set(KAOS_SERVER_syslog_daemon ${KAOS_SRC}/system/servers/syslog_daemon/syslog_daemon.cpp
+  ${KAOS_SRC}/system/servers/syslog_daemon/logfile.cpp ${KAOS_FOLDER})
 set(KAOS_SERVER_debug_server ${KAOS_SRC}/system/servers/debug_server/debug_server.cpp
-  ${KAOS_SRC}/system/servers/debug_server/collect.cpp ${L}/crash/src/crash.cpp
+  ${KAOS_SRC}/system/servers/debug_server/collect.cpp ${KAOS_SRC}/system/servers/debug_server/files.cpp
+  ${KAOS_FOLDER} ${L}/crash/src/crash.cpp
   ${L}/logclient/src/logclient.cpp)
 # What every file system server has of the protocol (LLD-06.2), with the queries (LLD-06.5).
 set(KAOS_FSCORE ${L}/fsserver/src/core.cpp ${L}/fsserver/src/walk.cpp ${L}/fsserver/src/query.cpp

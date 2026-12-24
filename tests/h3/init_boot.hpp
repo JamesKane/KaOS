@@ -87,6 +87,13 @@ inline std::string once_long()
 	return once() + "\tready 3600\n";
 }
 
+// With the log and the crash reports as files (LLD-03.7): a debug_server, and more for the daemon.
+struct Files {
+	bool on = false;
+	std::string log{};
+	std::vector<std::string> other{}; // as Boot's
+};
+
 class Boot : public SysHost
 {
   public:

@@ -131,8 +131,9 @@ bool spawn(void (*body)(uint64_t), uint64_t argument, uint8_t priority, const ch
 namespace {
 void begin(uint64_t thread, uint64_t /*a1*/)
 {
-	const Thread* const t = reinterpret_cast<const Thread*>(thread);
+	auto* const t = reinterpret_cast<Thread*>(thread);
 	t->body(t->argument);
+	std::free(t); // a call by registers alone is all that is left
 	(void)kcall(KAOS_SYS_THREAD_EXIT);
 }
 } // namespace
@@ -140,7 +141,7 @@ void begin(uint64_t thread, uint64_t /*a1*/)
 bool spawn(void (*body)(uint64_t), uint64_t argument, uint8_t priority, const char* name)
 {
 	const kaos_handle_t domain = g_self.startup.slot(KAOS_SLOT_DOMAIN);
-	auto* const t = static_cast<Thread*>(std::calloc(1, sizeof(Thread))); // for good
+	auto* const t = static_cast<Thread*>(std::calloc(1, sizeof(Thread))); // its own to free
 	kaos_handle_t page = kcall(KAOS_SYS_MEM_CREATE, 1, KAOS_MEM_EAGER).r1;
 	kaos_handle_t c = context(priority);
 	const uint64_t words =
@@ -183,6 +184,32 @@ void ready()
 	// It never waits long: `init` calls nobody (LLD-03.2 §4.1).
 	(void)kaos_syscall_short(KAOS_SYS_IPC_CALL, g_self.init, KAOS_INIT_READY, kaos_meta(0, 0), 0,
 	                         0);
+}
+
+uint32_t lookup(const Caller& me, const char* signature, uint64_t until, kaos_handle_t& badge)
+{
+	const size_t size = __builtin_strlen(signature);
+	const auto words = static_cast<uint32_t>((size + 7) / 8);
+	badge = 0;
+	if (size == 0 || size > KAOS_INIT_STRING_MAX) {
+		return KAOS_INIT_BAD_REQUEST;
+	}
+	me.words[0] = size;
+	me.words[words] = 0;
+	__builtin_memcpy(&me.words[1], signature, size);
+	const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_CALL, g_self.init, KAOS_INIT_LOOKUP,
+	                                         kaos_meta(1 + words, 0), until, 0);
+	if (r.status != KAOS_OK) {
+		return KAOS_INIT_NOT_READY;
+	}
+	if (r.r1 != KAOS_INIT_DONE) {
+		return static_cast<uint32_t>(r.r1);
+	}
+	if (kaos_meta_recv_caps(r.r2) != 1) {
+		return KAOS_INIT_NOT_READY;
+	}
+	badge = me.words[kaos_meta_words(r.r2) - 1];
+	return KAOS_INIT_DONE;
 }
 
 void wait_for_stop(void (*services)())

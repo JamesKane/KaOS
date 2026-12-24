@@ -10,6 +10,7 @@
 #include <kaos/debugclient/protocol.h>
 #include <kaos/logclient/protocol.h>
 #include <kaos/service/service.hpp>
+#include <kaos/service/text.hpp>
 #include <kstd/str_view.hpp>
 
 namespace kaos::debug {
@@ -57,9 +58,13 @@ struct Report {
 	size_t size = 0;
 	uint32_t threads = 0, missed = 0, images = 0;
 	kaos_koid_t koid = 0;
-	bool whole = false; // the writer adds the last sections, for which there is room
+	Names names;
+	uint64_t utc = 0, uptime = 0; // s since 1970, or 0; ns since boot
+	bool whole = false;           // the writer adds the last sections, for which there is room
 };
 void hand_over(const Report& report);
 void write_reports(uint64_t argument); // the writer thread
+// Into the user's directory; `path` is where. False: there is no volume, or it did not work.
+bool to_file(const Report& report, service::Text& path);
 
 } // namespace kaos::debug

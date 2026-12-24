@@ -11,6 +11,8 @@ cmdline   kaos.test.only=init
 timeout   240
 expect    ^init: vfs is ready after
 expect    ^application/x-vnd.kaos-test-files: scenario kfs-root: ok$
+expect    ^application/x-vnd.kaos-test-files: scenario log-early: ok$
+expect    ^application/x-vnd.kaos-test-files: scenario crash-files: ok$
 expect    ^init: the system turns off$
 off
 forbid    ^PANIC

@@ -94,7 +94,7 @@ set(service SOURCES ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.c
 kaos_host_server(service ${service})
 kaos_host_server(service-undo ${service} KAOS_KCALL_HOOK)
 kaos_host_server(debug_server-dies SOURCES ${KAOS_SERVER_debug_server} ${KAOS_SERVICE_SOURCES}
-  INCLUDES ${KAOS_SERVICE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf
   DEFINES KAOS_DEBUG_TEST_DIES)
 add_dependencies(prog_init stub_runtime_loader)
 kaos_add_h3(h3_init SOURCES ${S}/tests/h3/init_test.cpp
@@ -291,7 +291,27 @@ endforeach()
 kaos_host_server(vfs-any-root SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
   DEFINES KAOS_VFS_FLAW_ANY_ROOT)
+kaos_host_server(vfs-orders SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
+  INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt
+  DEFINES KAOS_VFS_TEST_ORDERS)
+add_dependencies(h3_kfs prog_vfs-orders)
 kaos_h3_control(h3_kfs any-root kfs root_never "FAIL |no end after")
+# The log and the crash reports as files (LLD-03.7 §8). `orders`: a line `die!` ends the daemon.
+foreach(c IN ITEMS "syslog_daemon|orders|KAOS_LOG_TEST_ORDERS|" "syslog_daemon|trust|KAOS_LOG_TEST_ORDERS;KAOS_LOG_FLAW_TRUST|log_restart"
+    "syslog_daemon|no-stamp|KAOS_LOG_TEST_ORDERS;KAOS_LOG_FLAW_NO_STAMP|log_restart"
+    "syslog_daemon|waits|KAOS_LOG_FLAW_WAITS|log_block" "debug_server|report-first|KAOS_DEBUG_FLAW_REPORT_FIRST|crash_hang")
+  string(REGEX MATCH "^([^|]*)[|]([^|]*)[|]([^|]*)[|](.*)$" c "${c}")
+  set(name ${CMAKE_MATCH_1}-${CMAKE_MATCH_2})
+  set(what ${CMAKE_MATCH_2})
+  set(case ${CMAKE_MATCH_4})
+  kaos_host_server(${name} SOURCES ${KAOS_SERVER_${CMAKE_MATCH_1}} ${KAOS_SERVICE_SOURCES}
+    INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf
+    DEFINES ${CMAKE_MATCH_3})
+  add_dependencies(h3_kfs prog_${name})
+  if(case)
+    kaos_h3_control(h3_kfs ${what} kfs ${case} "FAIL |no end after")
+  endif()
+endforeach()
 kaos_add_h3(h3_files SOURCES ${S}/tests/h3/files_test.cpp ${L}/drivertable/src/table.cpp
     ${L}/drivertable/src/parse.cpp ${L}/partition/src/partition.cpp
   PROGRAMS init ${KAOS_SERVERS} service fake virtio_block kfs

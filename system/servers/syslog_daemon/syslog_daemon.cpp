@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// The system log (LLD-03.7 §3.4, §4.9). One thread takes the records and never waits; the other
-// reads the kernel's ring. The lines are in memory: the files come with P2.storage (D-135).
-#include "lines.hpp"
+// The system log (LLD-03.7 §3.4, §4.9). One thread takes the records and never waits; one reads the
+// kernel's ring; and one takes the lines from memory to the files, when there is a volume.
+#include "logfile.hpp"
 
 #include <kaos/abi/rights.h>
 #include <kaos/abi/version.h>
@@ -24,6 +24,9 @@ using service::kcall;
 
 constexpr uint8_t kReceiver = 100, kWriter = 17; // LLD-03.6 §4.3
 constexpr uint64_t kKernelEvery = 250'000'000;
+constexpr uint64_t kSecond = 1'000'000'000;
+constexpr uint64_t kAgain = kSecond, kAgainMost = 5 * kSecond; // for a volume that is not there
+constexpr uint64_t kStopWait = 2 * kSecond;
 constexpr uint32_t kBadgesMax = 4;     // of one team
 constexpr uint32_t kStartedMax = 1024; // by one caller that is not trusted
 constexpr uint32_t kSweep = 16;
@@ -49,25 +52,30 @@ constinit service::Table<Team> g_teams;
 constinit Ring g_ring;
 constinit uint32_t g_swept = 0;
 constinit KernelLog g_kernel;
+// The writer sleeps on the first, main on the second.
+constinit uint32_t g_puts = 0, g_written = 0;
+constinit bool g_stop = false;
+#ifdef KAOS_LOG_FLAW_WAITS
+constinit service::Lock g_file_lock;
+#endif
 
-Clock clock_now()
+void wake(uint32_t& word)
 {
-	const kaos_support_page* const s = service::self().support;
-	const kaos_utc u = kaos_support_utc(s);
-	return {.utc_seconds = u.seconds,
-	        .utc_ns = u.nanoseconds,
-	        .utc_at = kaos_ticks_to_ns(s, u.ticks_at)};
+	(void)__atomic_fetch_add(&word, 1, __ATOMIC_RELEASE);
+	(void)kcall(KAOS_SYS_ADDR_WAKE, reinterpret_cast<uint64_t>(&word), 1);
 }
 
-// The lock is held. An error goes to the console as well: the disk may be what is wrong.
-void keep(uint64_t when, uint32_t level, kstd::StrView sender, uint64_t team, kstd::StrView text)
+// The lock is held, for as long as senders have to wait: who has let go of it wakes the writer,
+// once for all of its lines. An error goes to the console as well: the disk may be what is wrong.
+void keep(uint64_t when, uint32_t level, kstd::StrView sender, uint64_t team, kstd::StrView text,
+          uint64_t kernel = 0)
 {
 	static constinit char memory[sizeof(kOwn) + size_t{4} * kTextMax + 1024]{};
 	Text line(memory, sizeof memory);
 	line << kOwn;
-	write_line(line, clock_now(), when, level, sender, team, text);
+	write_line(line, clock_of(*service::self().support), when, level, sender, team, text);
 	const kstd::StrView all = line.view();
-	g_ring.put(level, all.substr(kOwn.size()));
+	g_ring.put(level, all.substr(kOwn.size()), kernel);
 	if (level <= KAOS_LOG_LEVEL_ERROR && !(sender == "kernel")) {
 		(void)kcall(KAOS_SYS_LOG_WRITE, reinterpret_cast<uint64_t>(all.data()),
 		            all.size() < KAOS_LOG_WRITE_MAX ? all.size() : KAOS_LOG_WRITE_MAX);
@@ -184,6 +192,14 @@ void write(Ask& ask)
 	const uint64_t when = ask.words[1] < now ? ask.words[1] : now;
 	const auto level = static_cast<uint32_t>(head & 7);
 	const kstd::StrView text{reinterpret_cast<const char*>(&ask.words[2]), size};
+#ifdef KAOS_LOG_TEST_ORDERS // only in a test's build
+	if (text == "die!") {
+		(void)kcall(KAOS_SYS_DOMAIN_KILL, service::self().startup.slot(KAOS_SLOT_DOMAIN), 9);
+	}
+#endif
+#ifdef KAOS_LOG_FLAW_WAITS
+	const Hold with_the_disk(g_file_lock);
+#endif
 	const Hold hold(g_lock);
 	Team* t = g_teams.find(ask.badge);
 	if (t == nullptr) { // from before a restart
@@ -288,7 +304,8 @@ void take(Ask& ask)
 	case KAOS_LOG_SESSION:
 		return open(ask);
 	case KAOS_LOG_LOG:
-		return write(ask);
+		write(ask);
+		return wake(g_puts);
 	case KAOS_LOG_TAIL:
 		return tail(ask);
 	default:
@@ -312,15 +329,22 @@ void receive(uint64_t /*argument*/)
 
 // ---- The kernel's lines -------------------------------------------------------------------------
 
+uint64_t last_line()
+{
+	const Hold hold(g_lock);
+	return g_ring.last();
+}
+
 void read_kernel(uint64_t /*argument*/)
 {
+	uint64_t seen = 0;
 	for (uint64_t next = service::now(*service::self().support);; next += kKernelEvery) {
 		{
 			const Hold hold(g_lock);
 			g_kernel.read(
-			    [](uint64_t when, kstd::StrView text) {
+			    [](uint64_t when, kstd::StrView text, uint64_t seq) {
 				    if (!(text.substr(0, kOwn.size()) == kOwn)) {
-					    keep(when, 6, "kernel", 0, text);
+					    keep(when, 6, "kernel", 0, text, seq);
 				    }
 			    },
 			    [](uint64_t n) {
@@ -329,8 +353,68 @@ void read_kernel(uint64_t /*argument*/)
 				    keep(service::now(*service::self().support), 4, "kernel", 0, t.view());
 			    });
 		}
+		if (const uint64_t last = last_line(); last != seen) {
+			seen = last;
+			wake(g_puts);
+		}
 		service::sleep_until(next + kKernelEvery);
 	}
+}
+
+// ---- The files ----------------------------------------------------------------------------------
+
+void write_files(uint64_t most)
+{
+	const Caller me = service::me();
+	uint64_t boot[2]{};
+	const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_CALL, service::self().init,
+	                                         KAOS_INIT_PROBE, kaos_meta(0, 0), 0, 0);
+	if (r.status == KAOS_OK && r.r1 == KAOS_INIT_DONE && kaos_meta_words(r.r2) == 4) {
+		boot[0] = me.words[2];
+		boot[1] = me.words[3];
+	}
+	auto* const memory = malloc(sizeof(LogFile));
+	LogFile* const file =
+	    memory != nullptr ? new (memory) LogFile(g_ring, g_lock, most, boot) : nullptr;
+	uint64_t again = 0, pause = kAgain; // when to look for the volume once more
+	bool told = false;
+	for (bool last = file == nullptr; !last;) {
+		const uint32_t seen = __atomic_load_n(&g_puts, __ATOMIC_ACQUIRE);
+		last = __atomic_load_n(&g_stop, __ATOMIC_ACQUIRE);
+		if (last || service::now(*me.support) >= again) {
+#ifdef KAOS_LOG_FLAW_WAITS
+			g_file_lock.acquire();
+#endif
+			const LogFile::Way way = file->step(me, last);
+#ifdef KAOS_LOG_FLAW_WAITS
+			g_file_lock.release();
+#endif
+			if (way == LogFile::Way::Never) {
+				break;
+			}
+			if (way == LogFile::Way::Full && !told) {
+				const Hold hold(g_lock);
+				keep(service::now(*me.support), KAOS_LOG_LEVEL_ERROR, "syslog_daemon", 0,
+				     "the volume of /var/log is full: lines will be lost");
+				told = true;
+			}
+			const bool fine = way == LogFile::Way::Fine;
+			told = told && !fine;
+			pause = fine ? kAgain : pause;
+			again = fine ? 0 : service::now(*me.support) + pause;
+			pause = fine || 2 * pause > kAgainMost ? pause : 2 * pause;
+		}
+		if (!last) {
+			// While it waits for the volume the lines need not wake it, but the stop does.
+			(void)kcall(KAOS_SYS_ADDR_WAIT, reinterpret_cast<uint64_t>(&g_puts), seen,
+			            again != 0 ? again : file->due());
+		}
+	}
+	if (file != nullptr) { // without a vfs the daemon goes on, and needs it no more
+		file->~LogFile();
+		free(memory);
+	}
+	wake(g_written);
 }
 
 // The services' names, from `init`, which has the whole boot table before it starts anything. Only
@@ -387,9 +471,21 @@ int kaos::service::service_main()
 		return 2;
 	}
 	ready();
+	uint64_t most = log::kFileMax;
+	for (uint32_t i = 1; i < self().startup.header().argc; i++) { // a test has smaller files
+		const char* const a = self().startup.argument(i);
+		most = strncmp(a, "file-max=", 9) == 0 ? strtoull(a + 9, nullptr, 10) : most;
+	}
+	const bool writes = spawn(log::write_files, most, log::kWriter, "syslog.writer");
 	if (log::open_kernel_log()) {
 		(void)spawn(log::read_kernel, 0, log::kWriter, "syslog.kernel");
 	}
 	wait_for_stop();
+	if (writes) {
+		__atomic_store_n(&log::g_stop, true, __ATOMIC_RELEASE);
+		log::wake(log::g_puts);
+		(void)kcall(KAOS_SYS_ADDR_WAIT, reinterpret_cast<uint64_t>(&log::g_written), 0,
+		            now(*self().support) + log::kStopWait);
+	}
 	return 0;
 }

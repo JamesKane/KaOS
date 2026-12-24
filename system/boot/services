@@ -6,6 +6,7 @@ service syslog_daemon
 	image      system/servers/syslog_daemon
 	signature  application/x-vnd.kaos-syslog_daemon
 	policy     restart
+	uses       vfs
 	authority  log fixed_high
 	grant      log-ring
 	endpoint   keep
@@ -33,6 +34,7 @@ service debug_server
 	signature  application/x-vnd.kaos-debug_server
 	policy     restart
 	needs      syslog_daemon loader
+	uses       vfs
 	authority  fixed_high
 	endpoint   keep
 	faults     init

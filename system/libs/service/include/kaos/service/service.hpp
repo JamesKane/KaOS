@@ -41,6 +41,9 @@ bool spawn(void (*body)(uint64_t), uint64_t argument, uint8_t priority, const ch
 
 // This server takes calls now.
 void ready();
+// The badge of the service with this signature, from `init`: the caller's to close. KAOS_INIT_*;
+// NOT_READY also if `init` does not answer.
+uint32_t lookup(const Caller& me, const char* signature, uint64_t until, kaos_handle_t& badge);
 // Until `init` says STOP. `services`, if any, runs each time that a service got ready or ended.
 void wait_for_stop(void (*services)() = nullptr);
 

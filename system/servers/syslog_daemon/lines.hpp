@@ -11,6 +11,7 @@
 #include <kaos/logclient/protocol.h>
 #include <kaos/logclient/records.hpp>
 #include <kaos/service/time.hpp>
+#include <span>
 
 namespace kaos::log {
 
@@ -18,6 +19,7 @@ using service::Text;
 
 inline constexpr uint32_t kMemoryLines = 1000, kMemoryBytes = 256 * 1024;
 inline constexpr uint32_t kTextMax = 2048; // of a line, its pieces joined
+inline constexpr uint32_t kNoteMax = 256;  // of a line of the daemon's own in the file
 inline constexpr uint32_t kRate = 200, kRateBurst = 1000;
 
 inline const char* level_name(uint32_t level)
@@ -32,6 +34,13 @@ inline const char* level_name(uint32_t level)
 struct Clock {
 	uint64_t utc_seconds = 0, utc_ns = 0, utc_at = 0;
 };
+inline Clock clock_of(const kaos_support_page& support)
+{
+	const kaos_utc u = kaos_support_utc(&support);
+	return {.utc_seconds = u.seconds,
+	        .utc_ns = u.nanoseconds,
+	        .utc_at = kaos_ticks_to_ns(&support, u.ticks_at)};
+}
 inline void write_line(Text& out, const Clock& clock, uint64_t when, uint32_t level,
                        kstd::StrView sender, uint64_t team, kstd::StrView text)
 {
@@ -65,7 +74,8 @@ class Ring
   public:
 	uint64_t last() const { return next_; }
 
-	void put(uint32_t level, kstd::StrView line)
+	// `kernel`: the sequence number of the kernel's record that ends the line, or 0.
+	void put(uint32_t level, kstd::StrView line, uint64_t kernel = 0)
 	{
 		const auto size = static_cast<uint32_t>(line.size() < kMemoryBytes ? line.size() : 0);
 		if (size == 0) {
@@ -75,7 +85,7 @@ class Ring
 			used_ -= of(first_++).size;
 		}
 		Line& l = of(next_++);
-		l = {.at = end_, .size = size, .level = level};
+		l = {.at = end_, .size = size, .level = level, .kernel = kernel};
 		for (const char c : line) {
 			bytes_[end_] = c;
 			end_ = (end_ + 1) % kMemoryBytes;
@@ -101,9 +111,44 @@ class Ring
 		}
 	}
 
+	// Whole lines after `serial`, as many as `to` has room for, but not the kernel's up to
+	// `kernel`, which are where they belong. `serial` in the answer is the last one that needs
+	// not come again; `lost`, how many had left the ring before this.
+	struct Taken {
+		uint64_t serial = 0, kernel = 0, lost = 0;
+		uint32_t worst = 7;
+		size_t size = 0;
+	};
+	Taken take(uint64_t serial, uint64_t kernel, std::span<char> to) const
+	{
+		Taken t{.serial = begin(serial), .kernel = kernel};
+		t.lost = serial < first_ ? first_ - serial : 0;
+		uint64_t before = kernel; // the kernel's last record that is there with all its lines
+		for (; t.serial != next_; t.serial++) {
+			const Line& l = of(t.serial);
+			if (l.kernel != 0 && l.kernel <= kernel) {
+				continue;
+			}
+			if (l.size > to.size() - t.size) {
+				t.kernel = l.kernel != 0 && l.kernel == t.kernel ? before : t.kernel;
+				break;
+			}
+			for (uint32_t i = 0; i < l.size; i++) {
+				to[t.size++] = bytes_[(l.at + i) % kMemoryBytes];
+			}
+			t.worst = l.level < t.worst ? l.level : t.worst;
+			if (l.kernel > t.kernel) {
+				before = t.kernel;
+				t.kernel = l.kernel;
+			}
+		}
+		return t;
+	}
+
   private:
 	struct Line {
 		uint32_t at = 0, size = 0, level = 0;
+		uint64_t kernel = 0;
 	};
 	Line& of(uint64_t index) { return lines_[index % kMemoryLines]; }
 	const Line& of(uint64_t index) const { return lines_[index % kMemoryLines]; }
@@ -143,8 +188,8 @@ class KernelLog
 {
   public:
 	bool open(const void* pages) { return records_.open(pages); }
-	// What is new. line(when, text) for each line; lost(n) for records that went before they were
-	// read.
+	// What is new. line(when, text, sequence number) for each line; lost(n) for records that went
+	// before they were read.
 	template <class Line, class Lost> void read(Line line, Lost lost)
 	{
 		const uint64_t until = records_.end();
@@ -172,6 +217,7 @@ class KernelLog
 		if (size_ != 0 && s.core != core_) {
 			flush(line);
 		}
+		seq_ = s.seq;
 		if (size_ == 0) {
 			when_ = s.time_ns;
 			core_ = s.core;
@@ -189,13 +235,13 @@ class KernelLog
 	template <class Line> void flush(Line& line)
 	{
 		if (size_ != 0) {
-			line(when_, kstd::StrView{text_, size_});
+			line(when_, kstd::StrView{text_, size_}, seq_);
 			size_ = 0;
 		}
 	}
 
 	Records records_;
-	uint64_t when_ = 0;
+	uint64_t when_ = 0, seq_ = 0;
 	uint32_t size_ = 0;
 	uint16_t core_ = 0;
 	char text_[1024]{};

@@ -6,6 +6,7 @@ service syslog_daemon
 	image      system/servers/syslog_daemon
 	signature  application/x-vnd.kaos-syslog_daemon
 	policy     restart
+	uses       vfs
 	authority  log fixed_high
 	grant      log-ring
 	endpoint   keep
@@ -46,6 +47,7 @@ service debug_server
 	ready      3600
 	needs      vfs device_manager loader
 	faults     init
+	uses       vfs
 	authority  log
 	arg        run=handover
 service registrar

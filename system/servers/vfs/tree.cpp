@@ -3,6 +3,9 @@
 #include "tree.hpp"
 
 #include <cstring>
+#if defined(KAOS_VFS_TEST_ORDERS)
+#include <kaos/service/service.hpp>
+#endif
 
 namespace kaos::vfs {
 
@@ -129,6 +132,12 @@ Step TreeVolume::stat(Ino ino, kaos_node_info& out)
 
 Step TreeVolume::lookup(Ino dir, std::string_view name, Ino& out)
 {
+#if defined(KAOS_VFS_TEST_ORDERS)
+	if (name == "die!") { // only in a test's build (tests/h3): the vfs itself faults
+		*reinterpret_cast<volatile uint64_t*>(
+		    const_cast<kaos_startup_header*>(&service::self().startup.header())) = 1; // read-only
+	}
+#endif
 	const Node* d = directory(dir);
 	if (d == nullptr) {
 		return Step::fail(fsserver::kNotADirectory);

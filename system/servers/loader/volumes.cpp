@@ -274,17 +274,10 @@ uint32_t Volumes::connect(Worker& w, uint32_t volume, const Caller& me, ErrorDet
 	w.connected = 0;
 	for (uint32_t tries = 0; tries < 2; tries++) {
 		if (w.vfs == 0) {
-			me.words[0] = sizeof kVfs - 1;
-			me.words[1 + (sizeof kVfs - 2) / 8] = 0;
-			std::memcpy(&me.words[1], kVfs, sizeof kVfs - 1);
-			const kaos_sysret r =
-			    kaos_syscall_short(KAOS_SYS_IPC_CALL, self().init, KAOS_INIT_LOOKUP,
-				                   kaos_meta(1 + (sizeof kVfs - 1 + 7) / 8, 0), until(), 0);
-			if (r.status != KAOS_OK || r.r1 != KAOS_INIT_DONE || kaos_meta_recv_caps(r.r2) != 1) {
+			if (service::lookup(me, kVfs, until(), w.vfs) != KAOS_INIT_DONE) {
 				detail.word[0] = volume;
 				return KAOS_LOADER_NO_VOLUME;
 			}
-			w.vfs = me.words[kaos_meta_words(r.r2) - 1];
 		}
 		me.words[0] = volume;
 		const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_CALL, w.vfs, KAOS_VFS_CONNECT,

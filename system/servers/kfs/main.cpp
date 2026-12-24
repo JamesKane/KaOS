@@ -325,12 +325,16 @@ bool orders(void* /*self*/, service::Ask& ask)
 	g_stop_asked = g_stop_asked ||
 	               (ask.tag == KAOS_FS_STOP && !ask.kernel && ask.badge == KAOS_FS_BADGE_MASTER);
 #if defined(KAOS_KFS_TEST_ORDERS)
-	// Only in a test's build (tests/h3): a walk to `die!` ends the server as a fault would.
+	// Only in a test's build (tests/h3): a walk to `die!` ends the server as a fault would, and
+	// with `hang!` it answers nobody for 15 s, which is less than the vfs waits.
 	if (ask.tag == KAOS_FS_WALK && !ask.kernel) {
 		const uint32_t words = ask.count - ask.caps;
 		const uint64_t size = words > 5 ? ask.words[4] : 0;
 		if (size == 4 && std::memcmp(&ask.words[5], "die!", 4) == 0) {
 			(void)kcall(KAOS_SYS_DOMAIN_KILL, self().startup.slot(KAOS_SLOT_DOMAIN), 9);
+		}
+		if (size == 5 && std::memcmp(&ask.words[5], "hang!", 5) == 0) {
+			service::sleep_until(service::now(*self().support) + 15 * kSecond);
 		}
 	}
 #endif

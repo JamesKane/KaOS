@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// The collector's and the writer's work (LLD-03.7 §4.2 to §4.5). A report is not a file yet: that
-// comes with a volume (P2.storage, D-135). Until then the sections that §4.5 names go to the log.
+// The collector's and the writer's work (LLD-03.7 §4.2 to §4.5). Where a report cannot be a file,
+// the sections that §4.5 names go to the log.
 #include "server.hpp"
 
 #include <kaos/abi/rights.h>
 #include <kaos/abi/version.h>
 #include <kaos/crash/crash.hpp>
+#include <kaos/fs/protocol.h>
 #include <kaos/logclient/logclient.hpp>
 #include <kaos/service/ask.hpp>
 #include <kaos/service/lock.hpp>
@@ -302,12 +303,13 @@ void write_log(Text& out)
 	(void)kcall(KAOS_SYS_VM_UNMAP, domain, at, pages);
 }
 
-void to_log(const Report& report)
+// `path`: the file that has it; empty: none has.
+void to_log(const Report& report, kstd::StrView path)
 {
 	log::Writer writer(service::self().startup.slot(KAOS_SLOT_SYSLOG));
 	const Caller me = service::me();
 	const kstd::StrView text{report.text, report.size};
-	for (size_t at = 0; at < text.size();) {
+	for (size_t at = 0; path.empty() && at < text.size();) {
 		const size_t end =
 		    text.find('\n', at) == kstd::StrView::npos ? text.size() : text.find('\n', at);
 		const kstd::StrView line = text.substr(at, end - at);
@@ -317,10 +319,14 @@ void to_log(const Report& report)
 		(void)writer.write(me, kPriority, line);
 		at = end + 1;
 	}
-	service::TextOf<160> last;
+	service::TextOf<KAOS_FS_NAME_MAX + 256> last;
 	last << "report of team " << report.koid << ": " << report.size << " bytes, " << report.threads
-	     << " threads (" << report.missed << " not stopped), " << report.images
-	     << " images; there is no volume to keep it on";
+	     << " threads (" << report.missed << " not stopped), " << report.images << " images; ";
+	if (path.empty()) {
+		last << "there is no volume to keep it on";
+	} else {
+		last << path;
+	}
 	(void)writer.write(me, kPriority, last.view());
 }
 
@@ -339,6 +345,18 @@ void hand_over(const Report& report)
 	}
 	(void)kcall(KAOS_SYS_ADDR_WAKE, reinterpret_cast<uint64_t>(&g_in), 1);
 }
+
+#ifdef KAOS_DEBUG_FLAW_REPORT_FIRST
+namespace {
+constinit uint32_t g_done = 0;
+void wait_written()
+{
+	while (__atomic_load_n(&g_done, __ATOMIC_ACQUIRE) != __atomic_load_n(&g_in, __ATOMIC_ACQUIRE)) {
+		service::sleep_until(now() + 1'000'000);
+	}
+}
+} // namespace
+#endif
 
 void write_reports(uint64_t /*argument*/)
 {
@@ -362,8 +380,15 @@ void write_reports(uint64_t /*argument*/)
 			tail << "== end\n";
 			r.size += tail.size();
 		}
-		to_log(r);
+		service::TextOf<KAOS_FS_NAME_MAX + 128> path;
+		if (!to_file(r, path)) {
+			path.cut(0);
+		}
+		to_log(r, path.view());
 		free(r.text);
+#ifdef KAOS_DEBUG_FLAW_REPORT_FIRST
+		__atomic_store_n(&g_done, g_done + 1, __ATOMIC_RELEASE);
+#endif
 	}
 }
 
@@ -395,6 +420,9 @@ void collect(const Fault& f)
 	const bool brief = !found || storm(c.program, f.when);
 	Report report;
 	report.koid = team.koid;
+	report.names = team.names;
+	report.utc = c.utc;
+	report.uptime = f.when;
 	report.whole = !brief;
 	const uint32_t room = brief ? kShortMax : kReportMax;
 	report.text = static_cast<char*>(malloc(room));
@@ -438,12 +466,18 @@ void collect(const Fault& f)
 		report.threads = threads.all();
 		report.missed = threads.missed();
 	}
+#ifndef KAOS_DEBUG_FLAW_REPORT_FIRST
 	answer(f.token, signal);
+#endif
 	service::close(team.domain);
 	if (report.text != nullptr) {
 		report.size = out.size();
 		hand_over(report);
 	}
+#ifdef KAOS_DEBUG_FLAW_REPORT_FIRST
+	wait_written();
+	answer(f.token, signal);
+#endif
 }
 
 } // namespace kaos::debug

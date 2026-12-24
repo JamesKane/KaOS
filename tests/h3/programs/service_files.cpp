@@ -10,17 +10,21 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #if defined(__KAOS__)
 #include <dlfcn.h>
 #endif
 #include <kaos/abi/ipc.h>
 #include <kaos/bootfs/bootfs.hpp>
+#include <kaos/crash.h>
 #include <kaos/deviceclient/disk.hpp>
 #include <kaos/fs/namespace.hpp>
 #include <kaos/fs/session.hpp>
 #include <kaos/fsserver/service.hpp>
+#include <kaos/logclient/logclient.hpp>
 #include <kaos/service/protocol.h>
 #include <map>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -508,17 +512,35 @@ void restart()
 
 // ---- The vfs (LLD-06.2 §4.10, LLD-06.7) ----
 
+std::optional<fs::Namespace> g_namespace;
+
 // A team has one namespace: its session with a volume is one, and so are its fid numbers.
 fs::Namespace& the_namespace()
 {
-	static fs::Namespace ns(self().startup.slot(KAOS_SLOT_VFS));
-	static bool loaded;
-	if (!loaded) {
-		const fs::status_t r = ns.load(service::me());
+	if (!g_namespace) {
+		g_namespace.emplace(self().startup.slot(KAOS_SLOT_VFS));
+		const fs::status_t r = g_namespace->load(service::me());
 		NEED(r == 0, uint64_t(uint32_t(r)));
-		loaded = true;
 	}
-	return ns;
+	return *g_namespace;
+}
+// After the vfs's own end: with a badge of the new one. No Space may be left of before.
+void renew_namespace()
+{
+	static kaos_handle_t vfs;
+	const Caller me = service::me();
+	for (const uint64_t until = now() + 60 * kSecond;; pause_ms(20)) {
+		NEED(now() < until, 0);
+		g_namespace.reset();
+		service::close(vfs);
+		if (service::lookup(me, "application/x-vnd.kaos-vfs", now() + kSecond, vfs) ==
+		    KAOS_INIT_DONE) {
+			g_namespace.emplace(vfs);
+			if (g_namespace->load(me) == 0) {
+				return;
+			}
+		}
+	}
 }
 
 struct Space {
@@ -1870,6 +1892,360 @@ void kfs_libraries()
 }
 #endif
 
+// ---- The log and the crash reports as files (LLD-03.7 §8) ----
+
+constexpr char kReports[] = "/home/config/settings/debug/crash_reports";
+
+// Each line in turn, whatever the daemon does meanwhile.
+void log_lines(uint32_t from, uint32_t to, size_t size, uint32_t priority = 6)
+{
+	log::Writer log(self().startup.slot(KAOS_SLOT_SYSLOG));
+	const Caller me = service::me();
+	for (uint32_t i = from; i < to; i++) {
+		std::string text = "line " + std::to_string(i) + ".";
+		text.resize(std::max(size, text.size()), '-');
+		until_done([&] { return log.write(me, priority, {text.data(), text.size()}); });
+	}
+}
+// All that the files have, the oldest first; and how many files there are.
+std::string log_text(Space& s, uint32_t* files = nullptr, size_t* most = nullptr)
+{
+	std::string all;
+	for (uint32_t n = 6; n-- != 0;) {
+		const fs::Fid f =
+		    s.open(std::string("/var/log/syslog") + (n != 0 ? "." + std::to_string(n) : ""));
+		if (!f) {
+			continue;
+		}
+		const std::string text = s.read(f);
+		s.close(f);
+		NEED(!text.empty() && text.back() == '\n', n);
+		if (files != nullptr) {
+			++*files;
+			*most = std::max(*most, text.size());
+		}
+		all += text;
+	}
+	return all;
+}
+uint32_t count_of(const std::string& in, const std::string& what)
+{
+	uint32_t n = 0;
+	for (size_t at = in.find(what); at != std::string::npos; at = in.find(what, at + 1)) {
+		n++;
+	}
+	return n;
+}
+void wait_logged(Space& s, const std::string& what)
+{
+	until_done([&] {
+		const fs::Fid f = s.open("/var/log/syslog");
+		if (!f) {
+			return false;
+		}
+		// The server may be away, and then the log is not to be read.
+		kaos_node_info info{};
+		Session& session = *s.ns.session(s.me, f.volume);
+		bool found = false;
+		if (session.stat(s.me, f.number, info) == 0) {
+			std::string text(info.size, 0);
+			for (size_t at = 0, done = 0; at < text.size(); at += done) {
+				const auto rest = std::as_writable_bytes(std::span(text).subspan(at));
+				if (session.read(s.me, f.number, at, rest, done) != 0 || done == 0) {
+					text.resize(at);
+				}
+			}
+			found = text.find(what) != std::string::npos;
+		}
+		(void)s.ns.close(s.me, f);
+		return found;
+	});
+}
+// Each of the lines once and in order, from the first that is still there.
+void in_order(const std::string& text, uint32_t first, uint32_t to)
+{
+	uint32_t want = first;
+	for (size_t at = text.find(" t: line "); at != std::string::npos;
+	     at = text.find(" t: line ", at + 1)) {
+		const auto n = uint32_t(std::strtoul(&text[at + 9], nullptr, 10));
+		NEED(n == want, uint64_t{want} << 32 | n);
+		want++;
+	}
+	NEED(want == to, want);
+	NEED(count_of(text, " lines are lost") == 0, 0);
+	NEED(text.find('\0') == std::string::npos, text.find('\0'));
+}
+
+// `log.rotate` and `log.early`: the test's files have 32 KiB.
+void log_files()
+{
+	Space s;
+	wait_top(s, {"work", "home", "var"});
+	log_lines(0, 1, 40);
+	wait_logged(s, "line 0.");
+	std::string text = log_text(s);
+	NEED(count_of(text, "init: syslog_daemon is ready after ") == 1, 0); // before any volume
+	NEED(text.find(" kernel: ") != std::string::npos, 0);
+	constexpr uint32_t kLines = 900;
+	log_lines(1, kLines, 200);
+	wait_logged(s, "line " + std::to_string(kLines - 1) + ".");
+	uint32_t files = 0;
+	size_t most = 0;
+	text = log_text(s, &files, &most);
+	NEED(files == 5 && most <= 32768, most);
+	const size_t at = text.find(" t: line ");
+	NEED(at != std::string::npos, 0);
+	const auto first = uint32_t(std::strtoul(&text[at + 9], nullptr, 10));
+	NEED(first > 100 && first < 600, first); // the oldest went
+	in_order(text, first, kLines);
+}
+
+// `log.early` with the real kernel: the file begins with what was before any volume.
+void log_early()
+{
+	Space s;
+	wait_top(s, {"work", "home", "var"});
+	log_lines(0, 1, 40);
+	wait_logged(s, "line 0.");
+	const std::string text = log_text(s);
+	NEED(count_of(text, "init: syslog_daemon is ready after ") == 1, 0);
+	NEED(count_of(text, "init: loader is ready after ") == 1, 0);
+	NEED(text.find("init: syslog_daemon is ready") < text.find("line 0."), 0);
+}
+
+// `log.restart`: the daemon ends, and then the volume's server, with lines that no sync has seen.
+void log_restart()
+{
+	Space s;
+	wait_top(s, {"work", "home", "var"});
+	log_lines(0, 200, 60);
+	wait_logged(s, "line 199.");
+	const Caller me = service::me();
+	(void)log::Writer(self().startup.slot(KAOS_SLOT_SYSLOG)).write(me, 6, "die!");
+	log_lines(200, 300, 60);
+	wait_logged(s, "line 299.");
+	in_order(log_text(s), 0, 300);
+	for (uint32_t round = 0; round < 2; round++) {
+		const uint32_t from = 300 + 200 * round;
+		// Synced, with an error; then some that are not.
+		log_lines(from, from + 1, 60, KAOS_LOG_LEVEL_ERROR);
+		wait_logged(s, "line " + std::to_string(from) + ".");
+		pause_ms(500);
+		log_lines(from + 1, from + 100, 60);
+		wait_logged(s, "line " + std::to_string(from + 99) + ".");
+		NEED(!s.open("/work/die!"), round);
+		log_lines(from + 100, from + 200, 60);
+		wait_logged(s, "line " + std::to_string(from + 199) + ".");
+		in_order(log_text(s), 0, from + 200);
+	}
+	// The kernel's records were read twice, and written once.
+	NEED(count_of(log_text(s), "init: loader is ready after ") == 1, 0);
+}
+
+// `log.block`: 8 teams of these write while the volume hangs.
+constexpr uint32_t kManyLines = 1250;
+void log_many()
+{
+	log::Writer log(self().startup.slot(KAOS_SLOT_SYSLOG));
+	const Caller me = service::me();
+	uint32_t late = 0;
+	for (uint32_t i = 0; i < kManyLines; i++) {
+		const uint64_t from = now();
+		(void)log.write(me, 6, "many");
+		// The call has a deadline of 10 ms; the rest is this host's.
+		late += now() - from > 50'000'000 ? 1 : 0;
+	}
+	NEED(late < kManyLines / 100, late);
+	pause_ms(1000); // so that the rate lets one through, which says how many were not
+	NEED(log.write(me, 6, "end of many"), 0);
+}
+void hang_beside(uint64_t /*argument*/)
+{
+	Space of_mine;
+	(void)of_mine.open("/work/hang!");
+	for (;;) {
+		pause_ms(100'000);
+	}
+}
+void log_block()
+{
+	Space s;
+	wait_top(s, {"work", "home", "var"});
+	log_lines(0, 1, 40);
+	wait_logged(s, "line 0.");
+	NEED(service::spawn(hang_beside, 0, 20, "hang"), 0);
+	pause_ms(200);
+	const uint64_t from = now();
+	Launches l;
+	l.request.syslog = {self().startup.slot(KAOS_SLOT_SYSLOG)};
+	launch::Team teams[8];
+	for (launch::Team& t : teams) {
+		t = l.start("run=log-many");
+	}
+	for (launch::Team& t : teams) {
+		NEED(l.end_of(t) == 0, 0);
+	}
+	NEED(now() - from < 12 * kSecond, now() - from); // the volume hangs still
+	until_done([&] { return s.open("/work/hello"); });
+	log_lines(1, 2, 40);
+	wait_logged(s, "line 1.");
+	// Each record is there, or somebody counted it.
+	uint64_t there = 0, lost = 0;
+	const std::string text = log_text(s);
+	for (size_t at = 0; at < text.size();) {
+		const size_t end = text.find('\n', at);
+		const std::string line = text.substr(at, end - at);
+		at = end + 1;
+		there += line.ends_with(": many") || line.ends_with("end of many") ? 1 : 0;
+		const size_t n = line.find("]: ");
+		if (line.ends_with(" records of this program are lost")) {
+			lost += std::strtoull(&line[n + 3], nullptr, 10);
+		} else if (line.find(" lines are lost: ") != std::string::npos) {
+			lost += std::strtoull(&line[line.find(": ") + 2], nullptr, 10);
+		}
+	}
+	const uint64_t sent = uint64_t{8} * (kManyLines + 1);
+	// The daemon's own lines may be among the lost, and what a team lost, if that line was.
+	Line() << "there " << there << " lost " << lost;
+	NEED(there >= 900 && lost > 6000 && there + lost < sent + 100, there + lost);
+}
+
+struct Reports {
+	Launches l;
+	Reports()
+	{
+		l.request.syslog = {self().startup.slot(KAOS_SLOT_SYSLOG)};
+		l.request.debug = {self().named("service:debug_server")};
+	}
+	uint64_t crash()
+	{
+		const uint64_t from = now();
+		launch::Team t = l.start("crash");
+		NEED(!t.no_debug && !t.no_log, t.no_debug);
+		NEED(l.end_of(t) == int64_t{KAOS_EXIT_SIGNALED} + 11, 0);
+		return now() - from;
+	}
+};
+
+// The report of a crash is a file, and the oldest files go.
+void crash_files()
+{
+	Space s;
+	wait_top(s, {"work", "home", "var"});
+	std::string path;
+	for (const char* part : {"/home", "/config", "/settings", "/debug", "/crash_reports"}) {
+		path += part;
+		if (path == "/home") {
+			continue;
+		}
+		const fs::Fid f = s.open(path, KAOS_FS_READ | KAOS_FS_WRITE | KAOS_FS_CREATE,
+		                         KAOS_FS_WALK_CREATE | KAOS_FS_WALK_MAKE_DIR);
+		NEED(f, uint64_t(uint32_t(s.last)));
+		s.close(f);
+	}
+	NEED(path == kReports, 0);
+	for (uint32_t i = 0; i < 55; i++) {
+		const fs::Fid f = s.open(path + "/old-" + std::to_string(i) + ".report",
+		                         kReadWrite | KAOS_FS_WRITE_ATTR, KAOS_FS_WALK_CREATE);
+		NEED(f, uint64_t(uint32_t(s.last)));
+		kaos_node_info with{};
+		with.modified = int64_t(1000 + i) * 1'000'000'000;
+		NEED(s.ns.session(s.me, f.volume)->set_stat(s.me, f.number, KAOS_FS_SET_MODIFIED, with) ==
+		         0,
+		     i);
+		s.close(f);
+	}
+	const fs::Fid other = s.open(path + "/letter", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(other, 0);
+	s.close(other);
+	Reports r;
+	(void)r.crash();
+	std::set<std::string> names;
+	std::string report;
+	until_done([&] {
+		names.clear();
+		report.clear();
+		const fs::Fid d = s.open(path);
+		for (const auto& [name, type] : s.list(d)) {
+			names.insert(name);
+			report = !name.starts_with("old-") && name.ends_with(".report") ? name : report;
+		}
+		s.close(d);
+		return !report.empty() && names.size() == 51;
+	});
+	NEED(names.contains("letter") && names.contains("old-54.report") &&
+	         names.contains("old-6.report") && !names.contains("old-5.report"),
+	     names.size());
+	kaos_node_info info{};
+	const fs::Fid f = s.open(path + "/" + report, KAOS_FS_READ, 0, &info);
+	NEED(f && (info.mode & 0777) == 0600, info.mode);
+	const std::string text = s.read(f);
+	NEED(text.starts_with("KaOS crash report 1\n== crash\n") && text.ends_with("\n== end\n"),
+	     text.size());
+	NEED(text.find("signal: SEGV 11") != std::string::npos, 0);
+	NEED(text.find("\n== images\n") != std::string::npos, 0);
+	NEED(count_of(text, "\n== log\n") == 1, 0);
+	wait_logged(s, path + "/" + report);
+}
+
+// `crash.vfs`: while the volume hangs a program's end does not wait for its report.
+void crash_hang()
+{
+	Space s;
+	wait_top(s, {"work", "home", "var"});
+	Reports r;
+	(void)r.crash(); // so that the first one's start is not in the time
+	until_done([&] {
+		const fs::Fid d = s.open(kReports);
+		const bool there = d && !s.list(d).empty();
+		if (d) {
+			s.close(d);
+		}
+		return there;
+	});
+	NEED(service::spawn(hang_beside, 0, 20, "hang"), 0);
+	pause_ms(200);
+	for (uint32_t i = 0; i < 3; i++) {
+		const uint64_t took = r.crash();
+		NEED(took < 3 * kSecond, took);
+	}
+}
+
+// `crash.vfs`, its first half: the vfs itself faults. `init` ends it and starts it again; a crash
+// in between is not held up, and the log and the reports go on in the files of before.
+void crash_vfs()
+{
+	const auto reports = [](Space& s) {
+		const fs::Fid d = s.open(kReports);
+		const size_t n = d ? s.list(d).size() : 0;
+		if (d) {
+			s.close(d);
+		}
+		return n;
+	};
+	Reports r;
+	{
+		Space s;
+		wait_top(s, {"work", "home", "var"});
+		log_lines(0, 50, 60);
+		wait_logged(s, "line 49.");
+		(void)r.crash();
+		until_done([&] { return reports(s) == 1; });
+		NEED(!s.open("/die!"), 0);
+	}
+	const uint64_t took = r.crash();
+	NEED(took < 3 * kSecond, took);
+	log_lines(50, 100, 60);
+	renew_namespace();
+	Space s;
+	wait_top(s, {"work", "home", "var"});
+	wait_logged(s, "line 99.");
+	in_order(log_text(s), 0, 100);
+	(void)r.crash();
+	// The one of between has a file only if the vfs was back in time; else the log has it.
+	until_done([&] { return reports(s) >= 2; });
+}
+
 void kfs_files()
 {
 	Space s;
@@ -2105,7 +2481,12 @@ void kfs_power()
 void kfs_root()
 {
 	Space s;
-	wait_top(s, {"work", "home"});
+	std::set<std::string> want{"work", "home"};
+	until_done([&] { return top(s).contains("home"); });
+	if (top(s).contains("var")) { // QEMU's disk has it, for the log
+		want.insert("var");
+	}
+	wait_top(s, want);
 	NEED(text_of(s, "/system/marker") == "the system of the volume", 0);
 	NEED(text_of(s, "/home/note") == "a note", 0);
 	NEED(volume_of(s, "/system/marker") == volume_of(s, "/work/hello"), 0);
@@ -2152,6 +2533,14 @@ const Scenario kFileScenarios[] = {
     {"vfs-hang", vfs_hang},
     {"loader-hang", loader_hang},
     {"kfs-loader", kfs_loader},
+    {"log-files", log_files},
+    {"log-early", log_early},
+    {"log-restart", log_restart},
+    {"log-block", log_block},
+    {"log-many", log_many},
+    {"crash-files", crash_files},
+    {"crash-hang", crash_hang},
+    {"crash-vfs", crash_vfs},
 #if defined(__KAOS__)
     {"kfs-libraries", kfs_libraries},
     {"child-libraries", child_libraries},

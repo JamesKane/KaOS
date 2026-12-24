@@ -18,11 +18,19 @@ constexpr uint32_t kCrossRights = uint32_t{KAOS_FS_READ} | KAOS_FS_EXPORT;
 
 } // namespace
 
+Namespace::~Namespace()
+{
+	for (uint32_t i = 0; i < mount_count_; i++) {
+		service::close(mounts_[i].exported);
+	}
+}
+
 status_t Namespace::vfs_call(const Caller& me, uint64_t tag, uint32_t words, uint32_t caps,
                              uint32_t& count, uint32_t& got) const
 {
+	const uint64_t until = patience != 0 ? service::now(*me.support) + patience : 0;
 	const kaos_sysret r =
-	    kaos_syscall_short(KAOS_SYS_IPC_CALL, vfs_, tag, kaos_meta(words, caps), 0, 0);
+	    kaos_syscall_short(KAOS_SYS_IPC_CALL, vfs_, tag, kaos_meta(words, caps), until, 0);
 	count = got = 0;
 	if (r.status != KAOS_OK) {
 		return r.status == KAOS_CANCELED ? kBusy : kIoError;
@@ -79,6 +87,7 @@ Namespace::Volume* Namespace::volume(const Caller& me, uint32_t id)
 		return nullptr;
 	}
 	free->session.adopt(me.words[count]);
+	free->session.patience = patience;
 	free->id = id;
 	for (uint64_t& w : free->used) {
 		w = 0;

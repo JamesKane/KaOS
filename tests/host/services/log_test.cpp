@@ -88,6 +88,32 @@ KTEST_CASE(log_lines, ring)
 		}
 	}
 }
+// What the file's writer takes: whole lines, and none of the kernel's that the file has.
+KTEST_CASE(log_lines, take)
+{
+	auto ring = std::make_unique<Ring>();
+	char room[16];
+	const auto text = [&](const Ring::Taken& t) { return std::string(room, t.size); };
+	ring->put(6, "a\n");
+	ring->put(6, "k1\n", 1);
+	ring->put(6, "k2\n", 2);
+	ring->put(3, "b\n");
+	Ring::Taken t = ring->take(0, 1, room);
+	CHECK(text(t) == "a\nk2\nb\n" && t.serial == 4 && t.kernel == 2 && t.worst == 3 && t.lost == 0);
+	t = ring->take(4, 2, room);
+	CHECK(t.size == 0 && t.serial == 4 && t.kernel == 2 && t.worst == 7);
+	// No room for the second line of record 3: that one counts as not there.
+	ring->put(6, "0123456789\n", 3);
+	ring->put(6, "0123456789\n", 3);
+	t = ring->take(4, 2, room);
+	CHECK(text(t) == "0123456789\n" && t.serial == 5 && t.kernel == 2);
+	// More than the ring holds.
+	for (std::uint32_t i = 0; i < kMemoryLines + 5; i++) {
+		ring->put(6, "x\n");
+	}
+	t = ring->take(5, 3, room);
+	CHECK(t.lost == 6 && t.serial == 6 + 5 + 8 && t.size == 16);
+}
 KTEST_CASE(log_lines, rate)
 {
 	Rate r;
@@ -135,9 +161,12 @@ KTEST_CASE(log_lines, kernel)
 	std::uint64_t lost = 0;
 	const auto read = [&] {
 		got.clear();
-		log.read([&](std::uint64_t when,
-		             kstd::StrView t) { got.emplace_back(when, std::string(t.data(), t.size())); },
-		         [&](std::uint64_t n) { lost += n; });
+		log.read(
+		    [&](std::uint64_t when, kstd::StrView t, std::uint64_t seq) {
+			    got.emplace_back(when, std::string(t.data(), t.size()));
+			    CHECK(seq >= when / 100 && seq < head.next_seq);
+		    },
+		    [&](std::uint64_t n) { lost += n; });
 	};
 	using Lines = std::vector<std::pair<std::uint64_t, std::string>>;
 	put(0, "first\n");

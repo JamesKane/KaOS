@@ -210,7 +210,7 @@ class DeviceBoot
 	// `flaws`: the controls of this test, as program and name; `client`: what else the table has.
 	DeviceBoot(const std::vector<FakeDevice>& devices, const std::string& client,
 	           const std::vector<std::pair<std::string, std::string>>& flaws = {},
-	           kaos::hosttest::Options more = {}, bool no_reset = false)
+	           kaos::hosttest::Options more = {}, bool no_reset = false, const Files& files = {})
 	{
 		const auto name = [&](const std::string& program) {
 			for (const auto& [p, f] : flaws) {
@@ -259,8 +259,10 @@ class DeviceBoot
 		for (const char* const c : {"one-thread", "calls-client", "exe-unused"}) { // the loader's
 			other = flaw(c) ? program("loader", c) : other;
 		}
+		other = files.other.empty() ? other : files.other;
 		boot_.emplace(
-		    Servers::syslog() +
+		    Servers::syslog(files.on ? "\tuses vfs\n" + files.log : "") +
+		        (files.on ? Servers::debug("\tneeds syslog_daemon loader\n\tuses vfs\n") : "") +
 		        Servers::loader(
 		            std::string("\tneeds syslog_daemon\n") +
 		            (client.find("service vfs\n") != std::string::npos ? "\tuses vfs\n" : "")) +
