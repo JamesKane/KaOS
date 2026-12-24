@@ -1,0 +1,268 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026, The KaOS Authors */
+/*
+ * The file protocol (LLD-06.2 section 3): the calls on a session with a file system server, the
+ * ring's requests, and the calls to the vfs.
+ */
+#ifndef KAOS_FS_PROTOCOL_H
+#define KAOS_FS_PROTOCOL_H
+
+#include <kaos/abi/types.h>
+#include <kaos/fs/node.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+KAOS_FS_ENUM{
+    KAOS_FS_VERSION = 1,
+    KAOS_FS_FIDS_PER_SESSION = 4096,
+    KAOS_FS_FIDS = 65536,
+    KAOS_FS_SESSIONS = 4096,
+    KAOS_FS_EXPORTS = 32768,
+    KAOS_FS_EXPORTS_PER_SESSION = 4096,
+    KAOS_FS_PAIRS = 4,
+    KAOS_FS_RING_DEPTH = 64,
+    KAOS_FS_AREA = 64 * 1024,
+    KAOS_FS_AREA_MAX = 4 * 1024 * 1024,
+    KAOS_FS_OPEN_CALLS = 256,
+    KAOS_FS_NAME_MAX = 255,
+    KAOS_FS_PATH_MAX = 4095,
+    KAOS_FS_LINKS_MAX = 32,
+    KAOS_FS_INLINE = 216,
+    KAOS_FS_DEVICES_PER_SESSION = 64,
+    KAOS_FS_CLOSE_MAX = 62,
+
+    /* Reply tags: 0 to 12 are those of every device (kaos/devices/device.h). */
+    KAOS_FS_DONE = 0,
+    KAOS_FS_BAD_REQUEST = 1,
+    KAOS_FS_NOT_ALLOWED = 2,
+    KAOS_FS_NOT_FOUND = 3,
+    KAOS_FS_BUSY = 4,
+    KAOS_FS_NO_MEMORY = 5,
+    KAOS_FS_LIMIT = 6,
+    KAOS_FS_NOT_READY = 7,
+    KAOS_FS_EXISTS = 8,
+    KAOS_FS_UNSUPPORTED = 9,
+    KAOS_FS_WOULD_BLOCK = 10,
+    KAOS_FS_IO_ERROR = 11,
+    KAOS_FS_GONE = 12,
+    KAOS_FS_ERROR = 13, /* of the file: word 0 is a status_t */
+
+	/* Rights on a fid. */
+    KAOS_FS_READ = 1 << 0,
+    KAOS_FS_WRITE = 1 << 1,
+    KAOS_FS_APPEND_ONLY = 1 << 2, /* takes away: with it WRITE can only append */
+    KAOS_FS_CREATE = 1 << 3,
+    KAOS_FS_DELETE = 1 << 4,
+    KAOS_FS_RENAME = 1 << 5,
+    KAOS_FS_READ_ATTR = 1 << 6,
+    KAOS_FS_WRITE_ATTR = 1 << 7,
+    KAOS_FS_QUERY = 1 << 8,
+    KAOS_FS_WATCH = 1 << 9,
+    KAOS_FS_EXPORT = 1 << 10,
+    KAOS_FS_EXECUTE = 1 << 11,
+    KAOS_FS_MANAGE = 1 << 12,
+    KAOS_FS_RIGHTS = (1 << 13) - 1,
+
+    /* Calls on a session. */
+    KAOS_FS_PROBE = 1,
+    KAOS_FS_SESSION = 2, /* the vfs's, on the master badge */
+    KAOS_FS_RINGS = 3,
+    KAOS_FS_WALK = 16,
+    KAOS_FS_DUP = 17,
+    KAOS_FS_CLOSE = 18,
+    KAOS_FS_STAT = 19,
+    KAOS_FS_SET_STAT = 20,
+    KAOS_FS_SYMLINK = 21,
+    KAOS_FS_LINK = 22,
+    KAOS_FS_RENAME_CALL = 23,
+    KAOS_FS_REMOVE = 24,
+    KAOS_FS_READ_LINK = 25,
+    KAOS_FS_MAP = 26,
+    KAOS_FS_EXPORT_CALL = 27,
+    KAOS_FS_REDEEM = 28,
+    KAOS_FS_DESCRIBE = 29,
+    KAOS_FS_PATH = 30,
+    KAOS_FS_LOCK = 31,
+    KAOS_FS_ATTR_INFO = 32,
+    KAOS_FS_ATTR_READ = 33,
+    KAOS_FS_ATTR_WRITE = 34,
+    KAOS_FS_ATTR_REMOVE = 35,
+    KAOS_FS_ATTR_RENAME = 36,
+    KAOS_FS_ATTR_LIST = 37,
+    KAOS_FS_PREALLOCATE = 38,
+    KAOS_FS_INFO = 39,
+    KAOS_FS_BY_ID = 40,
+    KAOS_FS_INDEX_CREATE = 41,
+    KAOS_FS_INDEX_REMOVE = 42,
+    KAOS_FS_INDEX_LIST = 43,
+    KAOS_FS_QUERY_CALL = 44,
+    KAOS_FS_QUERY_NEXT = 45,
+    KAOS_FS_NOTICES = 46,
+    KAOS_FS_WATCH_CALL = 47,
+    KAOS_FS_UNWATCH = 48,
+    KAOS_FS_TEND = 49,
+    /* From the vfs only, on the master badge. */
+    KAOS_FS_ROOT = 64,
+    KAOS_FS_COVER = 65,
+    KAOS_FS_IDENTIFY = 66,
+    KAOS_FS_STOP = 67,
+    KAOS_FS_RESIZED = 68,
+
+    /* Badges on a server's endpoint. */
+    KAOS_FS_BADGE_MASTER = 1,
+
+    /* WALK's flags and results. */
+    KAOS_FS_WALK_NO_FOLLOW = 1 << 0,
+    KAOS_FS_WALK_DIRECTORY = 1 << 1,
+    KAOS_FS_WALK_CREATE = 1 << 2,
+    KAOS_FS_WALK_EXCL = 1 << 3,
+    KAOS_FS_WALK_TRUNCATE = 1 << 4,
+    KAOS_FS_WALK_MAKE_DIR = 1 << 5,
+    KAOS_FS_WALK_PARENT = 1 << 6,
+    KAOS_FS_WALKED_DONE = 0,
+    KAOS_FS_WALKED_LINK = 1,
+    KAOS_FS_WALKED_MOUNT = 2,
+    KAOS_FS_WALKED_UP = 3,
+    KAOS_FS_WALKED_NO_ENTRY = 4,
+
+    /* SET_STAT's mask. */
+    KAOS_FS_SET_MODE = 1 << 0,
+    KAOS_FS_SET_UID = 1 << 1,
+    KAOS_FS_SET_GID = 1 << 2,
+    KAOS_FS_SET_SIZE = 1 << 3,
+    KAOS_FS_SET_CREATED = 1 << 4,
+    KAOS_FS_SET_MODIFIED = 1 << 5,
+    KAOS_FS_SET_ACCESSED = 1 << 6,
+
+    KAOS_FS_RENAME_NO_REPLACE = 1 << 0,
+    KAOS_FS_REMOVE_ONLY_DIR = 1 << 0,
+    KAOS_FS_REMOVE_NO_DIR = 1 << 1,
+    KAOS_FS_EXPORT_ENTRY = 1 << 0,
+    KAOS_FS_LOCK_UNLOCK = 0,
+    KAOS_FS_LOCK_SHARED = 1,
+    KAOS_FS_LOCK_EXCLUSIVE = 2,
+    KAOS_FS_LOCK_NODE = 3,
+    KAOS_FS_LOCK_NO_WAIT = 1 << 0,
+    KAOS_FS_ATTR_TRUNCATE = 1 << 0,
+    KAOS_FS_SESSION_BY_ID = 1 << 0, /* to a server */
+    KAOS_FS_ROOT_NO_FLOOR = 1 << 0,
+    KAOS_FS_STOP_EVEN_IF = 1 << 0,
+
+    /* Ring operations. */
+    KAOS_FS_OP_READ = 1,
+    KAOS_FS_OP_WRITE = 2,
+    KAOS_FS_OP_APPEND = 3,
+    KAOS_FS_OP_READDIR = 4,
+    KAOS_FS_OP_SYNC = 5,
+    KAOS_FS_OP_READ_ATTR = 6,
+    KAOS_FS_OP_WRITE_ATTR = 7,
+    KAOS_FS_SYNC_DATA_ONLY = 1 << 0,
+
+    /* Calls to the vfs, on slot 4, and the flags of its sessions. */
+    KAOS_VFS_PROBE = 1,
+    KAOS_VFS_SESSION = 2,
+    KAOS_VFS_CONNECT = 16,
+    KAOS_VFS_NAMESPACE = 17,
+    KAOS_VFS_CROSS = 18,
+    KAOS_VFS_UP = 19,
+    KAOS_VFS_MOUNT = 20,
+    KAOS_VFS_UNMOUNT = 21,
+    KAOS_VFS_VOLUMES = 22,
+    KAOS_VFS_NOTICES = 23,
+    KAOS_VFS_WATCH_MOUNTS = 24,
+    KAOS_VFS_DISKS = 25,
+    KAOS_VFS_PROBED = 26,
+    KAOS_VFS_DEVICE = 27,
+    KAOS_VFS_SYSTEM = 1 << 0,
+    KAOS_VFS_MAY_MOUNT = 1 << 1,
+    KAOS_VFS_BY_ID = 1 << 2,
+    KAOS_VFS_DEVICES = 1 << 3,
+
+    /* The vfs's own volumes (section 4.10). */
+    KAOS_VOLUME_ROOT = 1,
+    KAOS_VOLUME_DEV = 2,
+    KAOS_VOLUME_BOOTFS = 3,
+    KAOS_VOLUME_FIRST_DISK = 4,
+};
+
+/* A place (word 4 of a call with text): bits 0-31 the length, 32-62 an offset, bit 63: in the
+ * client's area of ring pair 0; else it follows from word 5 on. */
+#define KAOS_FS_PLACE_IN_AREA (UINT64_C(1) << 63)
+#define KAOS_FS_RING_REQUESTS UINT32_C(0x4B465231)    /* "KFR1" */
+#define KAOS_FS_RING_COMPLETIONS UINT32_C(0x4B464331) /* "KFC1" */
+
+struct kaos_fs_request {
+	uint64_t tag; /* the client's; comes back */
+	uint16_t op, flags;
+	uint32_t fid;
+	uint64_t offset; /* in the file; READDIR: the cookie */
+	uint32_t length;
+	uint32_t area; /* WRITE, APPEND, WRITE_ATTR: in the client's area; others in the server's */
+	uint32_t name, name_length; /* attributes: in the client's area */
+	uint64_t reserved[3];
+};
+struct kaos_fs_completion {
+	uint64_t tag;
+	int32_t status; /* status_t */
+	uint32_t count; /* bytes */
+	uint64_t value; /* APPEND: the offset after it. READDIR: the next cookie, 0 at the end */
+	uint64_t reserved;
+};
+struct kaos_fs_dirent {   /* and the name, padded to 8 with 0 */
+	uint64_t ino, cookie; /* cookie: of the entry after this one */
+	uint16_t size;        /* of the record */
+	uint8_t type;         /* DT_* */
+	uint8_t name_length;
+	uint32_t reserved;
+	uint64_t reserved1;
+};
+
+/* The state memory (section 3.5): what outlives a server. */
+#define KAOS_FS_STATE_MAGIC UINT64_C(0x4B414F5346535431) /* "KAOSFST1" */
+struct kaos_fs_state_header {                            /* 64 */
+	uint64_t magic;
+	uint32_t version, reserved;
+	uint64_t mounts, durable_txn;
+	uint64_t reserved1[4];
+};
+struct kaos_fs_state_session { /* 16 */
+	uint64_t koid;
+	uint32_t flags;
+	uint32_t state; /* bits 0-15: 0 free, 1 used; bits 16-31 the times it was used */
+};
+struct kaos_fs_state_fid { /* 32 */
+	uint64_t ino;          /* 0: free */
+	uint64_t floor;
+	uint64_t txn; /* the last transaction written through it; all ones: LOST */
+	uint32_t rights;
+	uint16_t session, number;
+};
+struct kaos_fs_state_export { /* 32 */
+	uint64_t ino;             /* or the directory; 0: free */
+	uint64_t floor;
+	uint32_t rights;
+	uint8_t kind; /* 0 node, 1 entry */
+	uint8_t name_length;
+	uint16_t session;
+	uint32_t name;   /* its slot */
+	uint32_t serial; /* of this use of the record: in the badge */
+};
+enum {
+	KAOS_FS_STATE_NAMES = 256, /* slots of 256 bytes, then more as needed */
+	KAOS_FS_STATE_NAME_SIZE = 256,
+};
+
+#ifdef __cplusplus
+}
+#endif
+KAOS_ABI_ASSERT(sizeof(struct kaos_fs_request) == 64, "LLD-06.2 section 3.4");
+KAOS_ABI_ASSERT(sizeof(struct kaos_fs_completion) == 32, "LLD-06.2 section 3.4");
+KAOS_ABI_ASSERT(sizeof(struct kaos_fs_dirent) == 32, "LLD-06.2 section 3.4");
+KAOS_ABI_ASSERT(sizeof(struct kaos_fs_state_header) == 64, "LLD-06.2 section 3.5");
+KAOS_ABI_ASSERT(sizeof(struct kaos_fs_state_session) == 16, "LLD-06.2 section 3.5");
+KAOS_ABI_ASSERT(sizeof(struct kaos_fs_state_fid) == 32, "LLD-06.2 section 3.5");
+KAOS_ABI_ASSERT(sizeof(struct kaos_fs_state_export) == 32, "LLD-06.2 section 3.5");
+
+#endif

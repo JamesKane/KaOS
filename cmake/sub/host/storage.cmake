@@ -97,3 +97,27 @@ if(NOT KAOS_HOST_SANITIZE)
   add_test(NAME kfs_crash_test.full COMMAND ${CMAKE_COMMAND} -E env KAOS_CRASH_FULL=1 $<TARGET_FILE:kfs_crash_test>)
   set_tests_properties(kfs_crash_test.full PROPERTIES LABELS "ktest;fuzz-full" TIMEOUT 3600)
 endif()
+
+# ---- The file protocol's server library (LLD-06.2) ----
+set(FSS ${S}/system/libs/fsserver)
+set(fs_includes ${S}/system/libs/fs/include ${FSS}/include ${S}/kernel/include)
+set(KAOS_FSSERVER ${FSS}/src/core.cpp ${FSS}/src/walk.cpp)
+add_library(kaos_fsserver STATIC ${KAOS_FSSERVER})
+target_include_directories(kaos_fsserver PUBLIC ${fs_includes})
+add_library(kaos_fstest INTERFACE)
+target_include_directories(kaos_fstest INTERFACE ${S}/tests/libs/fstest ${S}/system/kits/support/headers)
+target_link_libraries(kaos_fstest INTERFACE kaos_fsserver)
+target_compile_options(kaos_fstest INTERFACE -Wno-missing-designated-field-initializers -Wno-four-char-constants)
+kaos_add_ktest(fs_core_test SOURCES ${storage_tests}/fs_core_test.cpp LIBS kaos_fstest LABELS h1)
+function(kaos_fs_control name define suite case says)
+  kaos_h1_control(fs_core_test ${name} ${define} ${suite} ${case} "${says}"
+    SOURCES ${storage_tests}/fs_core_test.cpp ${KAOS_FSSERVER}
+    INCLUDES ${fs_includes} ${S}/tests/libs/fstest ${S}/system/kits/support/headers)
+  target_compile_options(fs_core_test_flaw_${name} PRIVATE -Wno-missing-designated-field-initializers
+    -Wno-four-char-constants)
+endfunction()
+kaos_fs_control(dotdot KAOS_FS_FLAW_DOTDOT fs_floor random "FAIL .*inside")
+kaos_fs_control(rights KAOS_FS_FLAW_RIGHTS fs_rights each "FAIL .*refused == should")
+kaos_fs_control(grow KAOS_FS_FLAW_GROW fs_grow pairs "FAIL .*gave the file more rights")
+kaos_fs_control(foreign KAOS_FS_FLAW_FOREIGN fs_export kinds "FAIL .*false. == B_BAD_VALUE")
+kaos_fs_control(lost KAOS_FS_FLAW_NO_LOST fs_restart adopt "FAIL .*lost writes are told")

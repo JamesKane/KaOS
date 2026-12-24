@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// The part of a file system server that is the same for all of them (LLD-06.2 §4, §5.2): sessions,
+// fids, rights, floors, exports and locks, over a Volume. It makes no system call: the transport
+// reads a call or a ring's slot, copies what a place names, asks here, and sends the answer. So a
+// test asks here directly.
+//
+// Every call reads first and changes last: if the volume says Miss, nothing has happened, and the
+// same call is asked again. One caller at a time.
+#pragma once
+
+#include <kaos/fsserver/volume.hpp>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace kaos::fsserver {
+
+// Badges on the server's endpoint: the vfs's master, a session, an export.
+inline constexpr uint64_t kSessionBadge = uint64_t{1} << 61, kExportBadge = uint64_t{1} << 62;
+inline constexpr uint64_t kLost = ~uint64_t{0};
+// SESSION's flags to a server: more than BY_ID, because an export's floor hangs on SYSTEM.
+inline constexpr uint32_t kSessionById = 1 << 0, kSessionSystem = 1 << 1;
+inline constexpr size_t kStateBytes =
+    sizeof(kaos_fs_state_header) + KAOS_FS_SESSIONS * sizeof(kaos_fs_state_session) +
+    KAOS_FS_FIDS * sizeof(kaos_fs_state_fid) + KAOS_FS_EXPORTS * sizeof(kaos_fs_state_export) +
+    size_t{KAOS_FS_STATE_NAMES} * KAOS_FS_STATE_NAME_SIZE;
+
+struct Request {
+	uint64_t badge = 0, tag = 0;
+	std::span<const uint64_t> words; // words 0 to 3; one that did not come is 0
+	std::span<const uint8_t> text;   // what word 4, the place, names
+	// The capability that came along, if it is a badge of this server's endpoint.
+	bool own_badge = false;
+	uint64_t given = 0;
+	uint64_t word(size_t i) const { return i < words.size() ? words[i] : 0; }
+};
+
+struct Answer {
+	uint64_t tag = KAOS_FS_DONE;
+	uint64_t words[4]{};
+	uint32_t count = 0;
+	std::vector<uint8_t> bytes; // behind the words: node info, text
+	uint64_t mint = 0;          // a badge of the endpoint with this value goes along
+	bool miss = false;          // ask again when the volume's blocks have come
+	bool wait = false;          // ask again when a lock was let go (unlocks() changed)
+};
+
+struct Done { // of a ring's request
+	kaos_fs_completion completion{};
+	bool miss = false;
+};
+
+class Core
+{
+  public:
+	// `state`: kStateBytes that outlive this server; all 0 the first time.
+	Core(Volume& volume, std::span<uint8_t> state, uint32_t volume_id);
+	Core(const Core&) = delete;
+	Core& operator=(const Core&) = delete;
+
+	// After the volume is mounted, before the first call: what the state memory says is kept if it
+	// can be, and a fid that wrote in a transaction which is not there is LOST (§4.12).
+	void adopt();
+
+	Answer call(const Request& r);
+	// A slot that the transport has copied out. `from`: the client's area; `to`: the server's.
+	Done ring(uint64_t badge, const kaos_fs_request& q, std::span<const uint8_t> from,
+	          std::span<uint8_t> to);
+	// The last handle of a badge has closed.
+	void badge_gone(uint64_t value);
+
+	uint64_t unlocks() const { return unlocks_; }
+	uint32_t fids_of_others(uint64_t koid) const;
+	uint32_t sessions() const { return sessions_used_; }
+	uint32_t exports() const { return exports_used_; }
+	kaos_fs_state_header& header() { return *header_; }
+
+  private:
+	struct Session {
+		std::vector<uint32_t> fids; // by number: the record's place + 1
+		uint32_t used = 0, exports = 0;
+	};
+	struct Locks {
+		std::vector<uint32_t> shared;     // fid records
+		uint32_t exclusive = 0, node = 0; // a record's place + 1
+	};
+	using Fid = kaos_fs_state_fid;
+	using Export = kaos_fs_state_export;
+	struct Walked;
+
+	// Tables.
+	kaos_fs_state_session* session_of(uint64_t badge, uint32_t& index);
+	Fid* fid(uint32_t session, uint64_t number);
+	Fid* new_fid(uint32_t session, uint64_t number, Ino node, Ino floor, uint32_t rights,
+	             int32_t& status);
+	void close_fid(uint32_t session, uint32_t number);
+	Export* export_of(uint64_t value);
+	Export* new_export(uint32_t session, int32_t& status);
+	void drop_export(Export& e);
+	std::string_view name_of(const Export& e) const;
+	void keep(Ino node);
+	void let_go(Ino node);
+	uint32_t place(const Fid& f) const { return uint32_t(&f - fids_); }
+
+	// Checks.
+	static int32_t name_status(std::string_view name);
+	Step beneath(Ino node, Ino floor, bool& yes);
+	bool node_locked(Ino node, const Fid& by) const;
+	static bool grows(uint32_t source, uint32_t target);
+
+	// Calls.
+	Step walk(uint32_t session, const Request& r, Answer& a);
+	Step walk_path(const Fid& start, std::string path, uint32_t flags, uint32_t links, Walked& w);
+	Step stat(Ino node, uint32_t rights, kaos_node_info& out);
+	Step call_fid(uint32_t session, const kaos_fs_state_session& s, const Request& r, Answer& a);
+	Step call_master(const Request& r, Answer& a);
+	Step rename(uint32_t session, const Request& r);
+	Step remove(uint32_t session, const Request& r);
+	Step link(uint32_t session, const Request& r);
+	Step export_fid(uint32_t session, const kaos_fs_state_session& s, const Request& r, Answer& a);
+	Step redeem(uint32_t session, const Request& r, Answer& a);
+	Step describe(const Request& r, Answer& a, bool floor_too);
+	Step path(const Fid& f, Answer& a);
+	Step lock(uint32_t session, const Request& r, Answer& a);
+	void unlock(const Fid& f);
+	int32_t lost(Fid& f);
+	void wrote(Fid& f);
+
+	Volume& volume_;
+	uint32_t volume_id_;
+	kaos_fs_state_header* header_;
+	kaos_fs_state_session* sessions_;
+	Fid* fids_;
+	Export* exports_;
+	uint8_t* names_;
+	std::vector<Session> live_;
+	std::vector<uint32_t> free_fids_, free_exports_, free_names_;
+	std::unordered_map<Ino, uint32_t> kept_;    // fids and node exports of a node
+	std::unordered_map<Ino, uint64_t> covered_; // the mount's id
+	std::unordered_map<Ino, Locks> locks_;
+	uint32_t sessions_used_ = 0, exports_used_ = 0;
+	uint64_t unlocks_ = 0;
+};
+
+} // namespace kaos::fsserver
