@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# the Kernel Kit's calls, alone.
+service kernelkit
+	image      system/test/kernelkit
+	signature  application/x-vnd.kaos-test-kernelkit
+	policy     once
+	endpoint   none
+	faults     init
+	authority  log
+	ready      3600

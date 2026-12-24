@@ -10,15 +10,18 @@ function(root_layer name)
   add_library(${name} OBJECT ${layer} ${KAOS_SRC}/system/runtime/startup/src/startup.cpp)
   target_compile_definitions(${name} PRIVATE _KAOS_SOURCE ${ARGN})
   target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/os ${KAOS_SRC}/kernel/include
-    ${KAOS_SRC}/lib/bootfs/include ${KAOS_SRC}/system/runtime/startup/include)
+    ${KAOS_SRC}/lib/bootfs/include ${KAOS_SRC}/system/runtime/startup/include ${KAOS_SRC}/lib/sync/include
+    ${KAOS_SRC}/system/kits/kernel/private)
   target_compile_options(${name} PRIVATE ${KAOS_SYSTEM_FLAGS} ${KAOS_SYSTEM_CXX_FLAGS}
     -ftls-model=initial-exec -fstack-protector-strong -nostdinc
     "SHELL:-isystem ${KERNEL_CXX_HEADERS}/include/c++/v1" "SHELL:-isystem ${headers}"
+    "SHELL:-isystem ${KAOS_SYSROOT}/headers/kernel" "SHELL:-isystem ${KAOS_SYSROOT}/headers/support"
     "SHELL:-isystem ${KAOS_CLANG_RESOURCE_DIR}/include")
   add_dependencies(${name} sysroot-headers)
 endfunction()
 root_layer(root_layer)
-root_layer(root_layer_forgetful KAOS_ROOT_FLAW_FORGETFUL) # the control of `libroot`'s mmap
+# The controls of `libroot`'s mmap and of `kernelkit`'s kills.
+root_layer(root_layer_forgetful KAOS_ROOT_FLAW_FORGETFUL "KAOS_ROOT_SYNC_FLAWS=.not_undone = true")
 
 # FreeBSD's files keep their own style and warnings; compat/ stands for what is around them there.
 set(B ${CMAKE_CURRENT_SOURCE_DIR}/freebsd)

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "../root.hpp"
+#include "../sync/sys.hpp"
 
 #include <kaos/rld.h>
 #include <pthread.h>
@@ -16,6 +17,7 @@ struct __kaos_thread {
 	uint32_t state;     // kJoining and the others, as bits
 	void* (*start)(void*);
 	int (*start_c11)(void*); // or this one
+	int32_t (*start_native)(void*);
 	void* argument;
 	void* result;
 	char* stack_base;  // of the guard, if there is one
@@ -31,8 +33,11 @@ struct __kaos_thread {
 	kaos_handle_t poll_set; // LLD-10.4 §4.6
 	struct KeyValue* keys;  // PTHREAD_KEYS_MAX of them, from the first pthread_setspecific on
 	struct ThreadDestructor* destructors;
-	void* mailbox; // send_data's
-	void* locale;  // uselocale's; null: the global one
+	int32_t mailbox;  // send_data's: a port, 0 none yet, -1 none any more
+	int32_t priority; // set_thread_priority's: a number until there is a context for each
+	struct ExitCallback* callbacks; // on_exit_thread's, newest first
+	kaos::root::ThreadNote note;
+	void* locale; // uselocale's; null: the global one
 	KaosTlsArea tls_area;
 	__kaos_thread* next; // among the detached
 	char name[32];
@@ -47,6 +52,10 @@ static_assert(sizeof(Thread) <= KAOS_TCB_PRIVATE_SIZE);
 inline constexpr uint32_t kJoining = 1 << 0;
 inline constexpr uint32_t kDetached = 1 << 1;
 inline constexpr uint32_t kFinished = 1 << 2; // it ended by itself, and `result` is right
+inline constexpr uint32_t kNative = 1 << 3;   // spawn_thread's: freed when nobody waited for it
+inline constexpr uint32_t kNotStarted = 1 << 4;
+inline constexpr uint32_t kEndAtStart = 1 << 5; // killed before it ran
+inline constexpr uint32_t kKilling = 1 << 6;    // kill_thread() is at its record
 
 inline Thread* thread_of(void* tp)
 {
@@ -65,6 +74,16 @@ inline Thread* self()
 // Without a lock: the caller may be serving a thread that holds any of them. The record can go as
 // soon as this returns, unless its thread cannot end meanwhile.
 Thread* find_thread(kaos_koid_t koid);
+
+// For the Kernel Kit; status_t's values for an answer.
+int64_t spawn(int32_t (*start)(void*), const char* name, int32_t priority, void* argument);
+int32_t resume(kaos_koid_t koid);
+int32_t kill(kaos_koid_t koid);
+int32_t wait_for(kaos_koid_t koid, uint64_t deadline, int32_t* status);
+bool on_exit(void (*callback)(void*), void* data);
+int64_t find_named_thread(const char* name);
+// Under the lock that keeps the records, with null for a thread that is not there or has ended.
+void with_thread(kaos_koid_t koid, void (*use)(Thread*, void*), void* context);
 
 // keys.cpp
 void run_key_destructors(Thread* t);

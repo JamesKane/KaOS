@@ -228,6 +228,22 @@ pthread_equal pthread_exit pthread_getattr_np pthread_getname_np pthread_getspec
 pthread_key_create pthread_key_delete pthread_self pthread_setname_np pthread_setspecific
 pthread_getthreadid_np
 
+[kaos semaphore]
+sem_clockwait sem_destroy sem_getvalue sem_init sem_post sem_timedwait sem_trywait sem_wait
+
+# The Kernel Kit (LLD-04.4, HLD-11 §4.1).
+[kaos kernelkit]
+benaphore_init benaphore_lock benaphore_lock_etc benaphore_unlock
+_get_next_sem_info _get_sem_info acquire_sem acquire_sem_etc create_sem create_shared_sem delete_sem
+get_sem_count open_shared_sem release_sem release_sem_etc set_sem_owner switch_sem switch_sem_etc
+_get_next_port_info _get_port_info close_port create_port delete_port find_port get_port_handle
+port_buffer_size port_buffer_size_etc port_count port_for_handle read_port read_port_etc
+set_port_owner write_port write_port_etc writev_port_etc __kaos_port_arrive __kaos_set_port_ops
+_get_thread_info exit_thread find_thread get_pthread_thread_id has_data kill_thread on_exit_thread
+receive_data rename_thread resume_thread send_data set_thread_priority spawn_thread wait_for_thread
+wait_for_thread_etc real_time_clock real_time_clock_usecs snooze snooze_etc snooze_until system_time
+system_time_nsecs
+
 [kaos threads]
 thrd_create thrd_current thrd_detach thrd_equal thrd_exit thrd_join tss_create tss_delete tss_get
 tss_set thrd_sleep thrd_yield

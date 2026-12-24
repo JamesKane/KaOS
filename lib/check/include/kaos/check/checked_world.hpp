@@ -22,6 +22,7 @@ void world_store(void* p, std::uint64_t v, Order o);
 std::uint64_t world_rmw(void* p, int kind, std::uint64_t v, Order o);
 bool world_cas(void* p, std::uint64_t expect, std::uint64_t want, Order o);
 void world_fence(Order o); // acquire, release, acq_rel or seq_cst
+bool world_cas32(std::uint32_t* p, std::uint32_t expect, std::uint32_t want, Order o);
 std::uint32_t world_load32(const std::uint32_t* p, Order o);
 // 0 add, 1 store or exchange, 2 or
 std::uint32_t world_rmw32(std::uint32_t* p, int kind, std::uint32_t v, Order o);
@@ -79,6 +80,10 @@ struct CheckedWorld {
 	static bool cas(void* p, std::uint64_t expect, std::uint64_t want, Order o)
 	{
 		return detail::world_cas(p, expect, want, o);
+	}
+	static bool cas32(std::uint32_t* p, std::uint32_t expect, std::uint32_t want, Order o)
+	{
+		return detail::world_cas32(p, expect, want, o);
 	}
 	static std::uint32_t fetch_or32(std::uint32_t* p, std::uint32_t v, Order o)
 	{

@@ -4,6 +4,7 @@
 // Making, ending and joining threads (LLD-10.1 §4.7).
 #include "thread.hpp"
 
+#include "../kernel/kit.hpp"
 #include "table.hpp"
 
 #include <limits.h>
@@ -25,6 +26,12 @@ struct ThreadDestructor {
 	void* image; // holds it in memory until then
 };
 
+struct ExitCallback {
+	ExitCallback* before;
+	void (*callback)(void*);
+	void* data;
+};
+
 namespace {
 
 constexpr size_t kStackDefault = size_t{1024} * 1024;
@@ -36,6 +43,15 @@ constinit uint32_t g_count = 1; // user threads that have not ended
 constinit Lock g_lock; // over the rest, and the freeing of any record
 constinit Thread* g_detached = nullptr;
 constinit uint64_t g_ended_cpu_ns = 0;
+
+// What native threads ended with that nobody has waited for: the last of them.
+struct Ended {
+	kaos_koid_t koid = 0;
+	int32_t status = 0;
+};
+constexpr uint32_t kEndedKept = 64;
+constinit Ended g_ended[kEndedKept];
+constinit uint32_t g_ended_next = 0;
 
 // Message pages: eager memory, which the kernel can read at any moment.
 struct MessageChunk {
@@ -106,6 +122,10 @@ bool ended(const Thread* t)
 // What a thread had, that has ended or never ran.
 void release(Thread* t)
 {
+	uint32_t state = 0;
+	while (((state = __atomic_load_n(&t->state, __ATOMIC_ACQUIRE)) & kKilling) != 0) {
+		(void)call(KAOS_SYS_ADDR_WAIT, to_word(&t->state), state, kForever);
+	}
 	if (t->handle != 0) {
 		const Hold l(g_lock); // team_cpu_ns() goes through the records
 		g_ended_cpu_ns += cpu_ns(t->handle);
@@ -117,6 +137,10 @@ void release(Thread* t)
 		(void)munmap(t->stack_base, t->guard_size + t->stack_size);
 	}
 	free(t->keys);
+	while (ExitCallback* const c = t->callbacks) { // a killed one's
+		t->callbacks = c->before;
+		free(c);
+	}
 	give_message_page(t->message_page);
 	KaosTlsArea area = t->tls_area; // `t` lies in it
 	__kaos_rld_tls_destroy(&area);
@@ -130,7 +154,14 @@ void count_out_if_killed(const Thread* t)
 	}
 }
 
-// Frees the detached threads that have ended.
+int32_t native_result(const Thread* t)
+{
+	return (__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) & kFinished) != 0
+	           ? static_cast<int32_t>(reinterpret_cast<intptr_t>(t->result))
+			   : B_INTERRUPTED;
+}
+
+// Frees the detached threads that have ended, and the native ones that nobody waits for.
 void sweep()
 {
 	Thread* gone = nullptr;
@@ -138,7 +169,10 @@ void sweep()
 		const Hold l(g_lock);
 		for (Thread** at = &g_detached; *at != nullptr;) {
 			Thread* const t = *at;
-			if (ended(t)) {
+			if (ended(t) && (__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) & kJoining) == 0) {
+				if ((t->state & kNative) != 0) {
+					g_ended[g_ended_next++ % kEndedKept] = {t->koid, native_result(t)};
+				}
 				*at = t->next;
 				t->next = gone;
 				gone = t;
@@ -162,9 +196,41 @@ void add_detached(Thread* t)
 	g_detached = t;
 }
 
+// One that is joined after all.
+void remove_detached(Thread* t)
+{
+	const Hold l(g_lock);
+	for (Thread** at = &g_detached; *at != nullptr; at = &(*at)->next) {
+		if (*at == t) {
+			*at = t->next;
+			return;
+		}
+	}
+}
+
+// Nobody is sent to any more, and those that wait to send are told.
+void close_mailbox(Thread* t)
+{
+	int32_t mailbox = 0;
+	{
+		const Hold l(g_lock);
+		mailbox = t->mailbox;
+		t->mailbox = -1;
+	}
+	if (mailbox > 0) {
+		(void)delete_port(mailbox);
+	}
+}
+
 [[noreturn]] void end_thread()
 {
 	Thread* const t = self();
+	while (ExitCallback* const c = t->callbacks) {
+		t->callbacks = c->before;
+		c->callback(c->data);
+		free(c);
+	}
+	close_mailbox(t);
 	run_thread_destructors();
 	run_key_destructors(t);
 	sweep();
@@ -181,8 +247,13 @@ void add_detached(Thread* t)
 // A new thread's first function.
 [[noreturn]] void thread_main(Thread* t)
 {
+	if ((__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) & kEndAtStart) != 0) {
+		end_killed_thread();
+	}
 	t->result = t->start_c11 != nullptr
 	                ? reinterpret_cast<void*>(static_cast<intptr_t>(t->start_c11(t->argument)))
+	            : t->start_native != nullptr
+	                ? reinterpret_cast<void*>(static_cast<intptr_t>(t->start_native(t->argument)))
 	                : t->start(t->argument);
 	end_thread();
 }
@@ -248,6 +319,7 @@ int create(Thread* t, const pthread_attr_t* attr)
 	}
 	(void)call(KAOS_SYS_CAP_INFO, made.r1, to_word(&info));
 	t->koid = tcb->koid = info.koid;
+	t->note.koid = static_cast<int64_t>(info.koid);
 	if (!g_threads.add(t->koid, t, more_table)) {
 		(void)call(KAOS_SYS_CAP_CLOSE, made.r1, KAOS_CAP_CLOSE_DESTROY);
 		return EAGAIN;
@@ -256,42 +328,57 @@ int create(Thread* t, const pthread_attr_t* attr)
 	return 0;
 }
 
-int create(Thread** out, const pthread_attr_t* attr, void* (*start)(void*), int (*start_c11)(void*),
-           void* argument)
+// A record with nothing but its thread-local storage; null: no memory.
+Thread* make_record(void* argument)
 {
 	sweep();
 	KaosTlsArea area{};
 	if (__kaos_rld_tls_create(&area) != KAOS_OK) {
-		return EAGAIN;
+		return nullptr;
 	}
 	Thread* const t = thread_of(area.tp);
 	t->tls_area = area;
-	t->start = start;
-	t->start_c11 = start_c11;
 	t->argument = argument;
 	t->message_page = kNoPage;
 	t->signal_mask = self()->signal_mask;
+	t->priority = self()->priority;
+	return t;
+}
+
+// 0, or EAGAIN: the team is ending. Nobody will join this thread, and the end frees it.
+int start(Thread* t)
+{
+	__atomic_fetch_add(&g_count, 1, __ATOMIC_RELAXED);
+	if (call(KAOS_SYS_THREAD_START, t->handle).status == KAOS_OK) {
+		return 0;
+	}
+	__atomic_fetch_sub(&g_count, 1, __ATOMIC_RELAXED);
+	return EAGAIN;
+}
+
+int create(Thread** out, const pthread_attr_t* attr, void* (*start_posix)(void*),
+           int (*start_c11)(void*), void* argument)
+{
+	Thread* const t = make_record(argument);
+	if (t == nullptr) {
+		return EAGAIN;
+	}
+	t->start = start_posix;
+	t->start_c11 = start_c11;
 	int detached = PTHREAD_CREATE_JOINABLE;
 	if (attr != nullptr) {
 		(void)pthread_attr_getdetachstate(attr, &detached);
 	}
-	int r = create(t, attr);
-	if (r == 0) {
-		*out = t; // before it can run, and before a detached one can be gone
-		__atomic_fetch_add(&g_count, 1, __ATOMIC_RELAXED);
-		if (detached == PTHREAD_CREATE_DETACHED) {
-			t->state = kDetached;
-			add_detached(t);
-		}
-		if (call(KAOS_SYS_THREAD_START, t->handle).status == KAOS_OK) {
-			return 0;
-		}
-		// The team is ending. Nobody will join this thread, and the end frees it.
-		__atomic_fetch_sub(&g_count, 1, __ATOMIC_RELAXED);
-		return EAGAIN;
+	if (const int r = create(t, attr); r != 0) {
+		release(t);
+		return r;
 	}
-	release(t);
-	return r;
+	*out = t; // before it can run, and before a detached one can be gone
+	if (detached == PTHREAD_CREATE_DETACHED) {
+		t->state = kDetached;
+		add_detached(t);
+	}
+	return start(t);
 }
 
 int join(Thread* t, void** out)
@@ -313,6 +400,9 @@ int join(Thread* t, void** out)
 		*out = finished ? t->result : PTHREAD_CANCELED;
 	}
 	count_out_if_killed(t);
+	if ((t->state & kNative) != 0) {
+		remove_detached(t);
+	}
 	release(t);
 	return 0;
 }
@@ -325,7 +415,9 @@ int detach(Thread* t)
 	if ((__atomic_fetch_or(&t->state, kDetached, __ATOMIC_ACQ_REL) & (kJoining | kDetached)) != 0) {
 		return EINVAL;
 	}
-	add_detached(t);
+	if ((t->state & kNative) == 0) { // those are in the list from the start
+		add_detached(t);
+	}
 	return 0;
 }
 
@@ -348,6 +440,8 @@ void threads_start()
 	t->message_page = kNoPage;
 	t->handle = tcb->thread;
 	t->koid = tcb->koid;
+	t->note.koid = static_cast<int64_t>(tcb->koid);
+	t->priority = B_NORMAL_PRIORITY;
 	t->signal_mask = h.signal_mask;
 	t->tls_area.tp = tcb->self;
 	kaos_thread_info info{};
@@ -378,6 +472,191 @@ void run_thread_destructors()
 		__kaos_rld_hold(d->image, -1);
 		free(d);
 	}
+}
+
+ThreadNote& this_note()
+{
+	return self()->note;
+}
+void enter_critical()
+{
+	sync::Sys::enter();
+}
+void leave_critical()
+{
+	sync::Sys::leave();
+}
+// Killed: no destructor runs, and nothing says that it finished.
+[[noreturn]] void end_killed_thread()
+{
+	for (;;) {
+		(void)call(KAOS_SYS_THREAD_EXIT, 0);
+	}
+}
+void undo_waits(ThreadNote& note)
+{
+	if (sync::Blocked* const b = __atomic_exchange_n(&note.blocked, nullptr, __ATOMIC_ACQUIRE)) {
+		b->undo(b);
+	}
+	const uint32_t use = note.use;
+	note.use = kUsesNothing;
+	if (use == kUsesSem) {
+		leave_sem(note.used);
+	} else if (use == kUsesPort) {
+		leave_port(note.used);
+	}
+}
+
+int64_t spawn(int32_t (*function)(void*), const char* name, int32_t priority, void* argument)
+{
+	Thread* const t = make_record(argument);
+	if (t == nullptr) {
+		return B_NO_MEMORY;
+	}
+	t->start_native = function;
+	if (create(t, nullptr) != 0) {
+		release(t);
+		return B_NO_MORE_THREADS;
+	}
+	t->priority = priority;
+	(void)pthread_setname_np(t, name);
+	t->state = kNative | kNotStarted;
+	const auto id = static_cast<int64_t>(t->koid);
+	add_detached(t);
+	return id;
+}
+
+int32_t resume(kaos_koid_t koid)
+{
+	const Hold l(g_lock);
+	Thread* const t = find_thread(koid);
+	if (t == nullptr || ended(t)) {
+		return B_BAD_THREAD_ID;
+	}
+	if ((__atomic_fetch_and(&t->state, ~kNotStarted, __ATOMIC_ACQ_REL) & kNotStarted) == 0) {
+		return B_BAD_THREAD_STATE;
+	}
+	return start(t) == 0 ? B_OK : B_NO_MORE_THREADS;
+}
+
+// The thread is never ended while it holds an inner lock: it is told to end itself then. What it
+// waited in is undone here, before anybody can free its stack.
+int32_t kill(kaos_koid_t koid)
+{
+	if (koid == self()->koid) {
+		close_mailbox(self());
+		end_killed_thread();
+	}
+	Thread* t = nullptr;
+	{
+		const Hold l(g_lock);
+		t = find_thread(koid);
+		if (t == nullptr || ended(t)) {
+			return B_BAD_THREAD_ID;
+		}
+		if ((__atomic_fetch_or(&t->state, kKilling, __ATOMIC_ACQ_REL) & kKilling) != 0) {
+			return B_OK; // another is at it
+		}
+		if ((__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) & kNotStarted) != 0) {
+			__atomic_fetch_or(&t->state, kEndAtStart, __ATOMIC_ACQ_REL);
+			__atomic_fetch_and(&t->state, ~kNotStarted, __ATOMIC_ACQ_REL);
+			(void)start(t);
+		}
+	}
+	uint32_t c = __atomic_load_n(&t->note.critical, __ATOMIC_ACQUIRE);
+	while (!__atomic_compare_exchange_n(&t->note.critical, &c, c == 0 ? kDying : c | kToldTo, false,
+	                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+	}
+	if (c == 0) {
+		(void)call(KAOS_SYS_THREAD_CTL, KAOS_THREAD_OP_KILL, t->handle, 0);
+	}
+	while (!ended(t)) {
+		(void)call(KAOS_SYS_ADDR_WAIT, to_word(&t->exit_word), 0, kForever);
+	}
+	undo_waits(t->note);
+	close_mailbox(t);
+	uint32_t* const state = &t->state;
+	__atomic_fetch_and(state, ~kKilling, __ATOMIC_ACQ_REL);
+	(void)call(KAOS_SYS_ADDR_WAKE, to_word(state), 0); // the record may be gone
+	return B_OK;
+}
+
+int32_t wait_for(kaos_koid_t koid, uint64_t deadline, int32_t* status)
+{
+	Thread* t = nullptr;
+	bool to_start = false;
+	{
+		const Hold l(g_lock);
+		t = find_thread(koid);
+		if (t == nullptr) {
+			for (const Ended& e : g_ended) {
+				if (e.koid == koid) {
+					if (status != nullptr) {
+						*status = e.status;
+					}
+					return B_OK;
+				}
+			}
+			return B_BAD_THREAD_ID;
+		}
+		if (t == self()) {
+			return B_WOULD_DEADLOCK;
+		}
+		if ((__atomic_fetch_or(&t->state, kJoining, __ATOMIC_ACQ_REL) & (kJoining | kDetached)) !=
+		    0) {
+			return B_BAD_THREAD_ID; // another gets it
+		}
+		to_start = (__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) & kNotStarted) != 0;
+	}
+	if (to_start) {
+		(void)resume(koid); // as BeOS does
+	}
+	while (!ended(t)) {
+		if (call(KAOS_SYS_ADDR_WAIT, to_word(&t->exit_word), 0, deadline).status ==
+		    KAOS_TIMED_OUT) {
+			__atomic_fetch_and(&t->state, ~kJoining, __ATOMIC_ACQ_REL);
+			return deadline == sync::kPoll ? B_WOULD_BLOCK : B_TIMED_OUT;
+		}
+	}
+	if (status != nullptr) {
+		*status = native_result(t);
+	}
+	count_out_if_killed(t);
+	remove_detached(t);
+	release(t);
+	return B_OK;
+}
+
+bool on_exit(void (*callback)(void*), void* data)
+{
+	auto* const c = static_cast<ExitCallback*>(malloc(sizeof(ExitCallback)));
+	if (c == nullptr) {
+		return false;
+	}
+	Thread* const t = self();
+	*c = {.before = t->callbacks, .callback = callback, .data = data};
+	t->callbacks = c;
+	return true;
+}
+
+int64_t find_named_thread(const char* name)
+{
+	const Hold l(g_lock);
+	int64_t found = B_NAME_NOT_FOUND;
+	g_threads.each([&](void* p) {
+		const auto* const t = static_cast<const Thread*>(p);
+		if (found < 0 && !ended(t) && strncmp(t->name, name, sizeof t->name - 1) == 0) {
+			found = static_cast<int64_t>(t->koid);
+		}
+	});
+	return found;
+}
+
+void with_thread(kaos_koid_t koid, void (*use)(Thread*, void*), void* context)
+{
+	const Hold l(g_lock);
+	Thread* const t = find_thread(koid);
+	use(t != nullptr && !ended(t) ? t : nullptr, context);
 }
 
 } // namespace kaos::root

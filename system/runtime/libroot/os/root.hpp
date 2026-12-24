@@ -23,6 +23,12 @@
 struct __kaos_thread;
 
 namespace kaos::root {
+// thread/thread.cpp: no kill between them (LLD-04.4 §6).
+void enter_critical();
+void leave_critical();
+} // namespace kaos::root
+
+namespace kaos::root {
 
 inline constexpr uint64_t kPage = 4096;
 inline constexpr uint64_t kForever = 0; // a deadline of the kernel's
@@ -92,8 +98,16 @@ class Lock
 class Hold
 {
   public:
-	explicit Hold(Lock& lock) : lock_(lock) { lock_.lock(); }
-	~Hold() { lock_.unlock(); }
+	explicit Hold(Lock& lock) : lock_(lock)
+	{
+		enter_critical();
+		lock_.lock();
+	}
+	~Hold()
+	{
+		lock_.unlock();
+		leave_critical();
+	}
 	Hold(const Hold&) = delete;
 	Hold& operator=(const Hold&) = delete;
 

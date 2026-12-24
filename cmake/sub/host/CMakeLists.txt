@@ -113,6 +113,12 @@ kaos_add_model(model_bells SOURCES ${S}/tests/model/driver/bells.cpp LIBS kaos_s
   FLAWS device.block.flaw.no-lock TIMEOUT 10)
 target_include_directories(model_bells PRIVATE ${S}/system/libs/driver/include)
 
+# LLD-04.4 §8's models on libroot's sync objects.
+kaos_add_model(model_sync SOURCES ${S}/tests/model/sync/sync.cpp LIBS kaos_sync
+  FLAWS sync.benaphore.flaw.wake-forgotten sync.sem.flaw.part-lost sync.sem.flaw.jumps-queue
+        sync.sem_t.flaw.no-fence sync.table.flaw.freed-twice TIMEOUT 300)
+target_include_directories(model_sync PRIVATE ${S}/system/runtime/libroot/os)
+
 # LLD-01.5 §8's tlb.order and asid.fastpath on core::mm::Tlb.
 kaos_add_model(model_tlb SOURCES ${S}/tests/model/mm/tlb.cpp LIBS kaos_core_host_checked
   FLAWS tlb.order.flaw.clear-mark-first tlb.order.flaw.mask-without-fence
@@ -874,6 +880,24 @@ if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
   set_tests_properties(elf_fuzz.control PROPERTIES LABELS "fuzz;h1"
     PASS_REGULAR_EXPRESSION "ERROR: AddressSanitizer")
 endif()
+
+# ---- libroot's locks, semaphores and ports (LLD-04.4 §8) on the host's futex ----
+add_library(kaos_root_sync INTERFACE)
+target_include_directories(kaos_root_sync INTERFACE ${S}/system/runtime/libroot/os)
+target_link_libraries(kaos_root_sync INTERFACE kaos_sync Threads::Threads)
+kaos_add_ktest(sync_test SOURCES ${S}/tests/host/sync/sync_test.cpp LIBS kaos_root_sync LABELS h1)
+foreach(c IN ITEMS
+    "always-releases|.always_releases = true|beos|a release for waiters alone was kept"
+    "room-untold|.room_untold = true|port|a writer slept past the room that a read made"
+    "stays-slow|.stays_slow = true|benaphore|a lock that nobody wants makes system calls")
+  string(REPLACE "|" ";" c "${c}")
+  list(POP_FRONT c name def case regex)
+  add_executable(sync_test_flaw_${name} ${S}/tests/host/sync/sync_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(sync_test_flaw_${name} PRIVATE kaos_ktest kaos_root_sync)
+  target_compile_definitions(sync_test_flaw_${name} PRIVATE "KAOS_SYNC_FLAW=${def}")
+  add_test(NAME sync_test.control-${name} COMMAND $<TARGET_FILE:sync_test_flaw_${name}> --suite sync --case ${case})
+  set_tests_properties(sync_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
 
 # The startup block (LLD-03.1 §8).
 add_library(kaos_startup STATIC ${S}/system/runtime/startup/src/startup.cpp)

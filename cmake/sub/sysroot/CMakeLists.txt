@@ -111,11 +111,18 @@ ExternalProject_Add(llvm-libc
   BUILD_BYPRODUCTS ${CMAKE_BINARY_DIR}/llvm-libc/libc/lib/libc.a
   BUILD_ALWAYS ON)
 
-# The kernel's ABI and libroot's own headers, beside LLVM libc's.
-file(GLOB_RECURSE plain_headers CONFIGURE_DEPENDS ${KAOS_LIBROOT}/include/*.h ${KAOS_SRC}/kernel/include/kaos/abi/*.h)
+# The kernel's ABI, libroot's own headers and the kits', beside LLVM libc's.
+set(kit_headers "")
+foreach(kit IN ITEMS kernel support)
+  list(APPEND kit_headers COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${KAOS_SRC}/system/kits/${kit}/headers ${KAOS_SYSROOT}/headers/${kit})
+endforeach()
+file(GLOB_RECURSE plain_headers CONFIGURE_DEPENDS ${KAOS_LIBROOT}/include/*.h ${KAOS_SRC}/kernel/include/kaos/abi/*.h
+  ${KAOS_SRC}/system/kits/*/headers/*.h)
 add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/headers.stamp
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${KAOS_LIBROOT}/include ${KAOS_SYSROOT}/headers/posix
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${KAOS_SRC}/kernel/include/kaos/abi ${KAOS_SYSROOT}/headers/kaos/abi
+  ${kit_headers}
   COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/headers.stamp
   DEPENDS ${plain_headers} VERBATIM)
 add_custom_target(sysroot-headers DEPENDS ${CMAKE_BINARY_DIR}/headers.stamp)

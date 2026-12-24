@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The Kernel Kit's calls (LLD-04.4 §8): semaphores and ports by number, a semaphore in a page that
+# is mapped twice, threads and their mailboxes, and threads killed in every kind of wait. The
+# control: a libroot that leaves a killed thread in the line it stood in, on a stack that is freed.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/kernelkit.manifest
+cmdline   kaos.test.only=init
+timeout   90
+expect    ^kernelkit: selftest=ok$
+expect    ^init: kernelkit ended with code 0$
+forbid    ^PANIC
+forbid    selftest=FAIL
+forbid    ^init: \S+ ended (by signal|with code [1-9])
+control   not-undone bootfs tests/qemu/manifests/kernelkit-flaws.manifest because ^init: kernelkit ended by signal 11

@@ -39,6 +39,7 @@ foreach(t libroot libroot-status)
   target_include_directories(${t} PRIVATE ${KAOS_SRC}/system/runtime/libroot/os)
 endforeach()
 target_compile_definitions(libroot-status PRIVATE KAOS_ROOT_FLAW_STATUS=1)
+add_executable(kernelkit kernelkit.cpp)
 
 # Ends in the way that its argument names. Its frames are those that the report shows.
 add_executable(crash crash.cpp)

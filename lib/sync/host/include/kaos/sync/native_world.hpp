@@ -132,6 +132,11 @@ struct NativeWorld {
 		return detail::ref(p).compare_exchange_strong(expect, want, detail::rmw_order(o),
 		                                              std::memory_order_relaxed);
 	}
+	static bool cas32(std::uint32_t* p, std::uint32_t expect, std::uint32_t want, Order o)
+	{
+		return detail::ref32(p).compare_exchange_strong(expect, want, detail::rmw_order(o),
+		                                                std::memory_order_relaxed);
+	}
 	static std::uint32_t fetch_or32(std::uint32_t* p, std::uint32_t v, Order o)
 	{
 		return detail::ref32(p).fetch_or(v, detail::rmw_order(o));

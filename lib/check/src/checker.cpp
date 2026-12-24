@@ -795,7 +795,9 @@ std::uint64_t Checker::read_modify_write(ThreadState& t, int i, int loc, Order o
 	} else if (last.view >= 0) {
 		join_into(t.read_views, last.view);
 	}
-	if (kind == 11 && last.value != expect) { // no write: a load of the newest one
+	const unsigned cas_shift = kind == 13 ? 32 : 0;
+	if ((kind == 11 && last.value != expect) || // no write: a load of the newest one
+	    ((kind == 12 || kind == 13) && (last.value >> cas_shift & 0xFFFF'FFFF) != expect)) {
 		t.view[static_cast<std::size_t>(loc)] = static_cast<std::int32_t>(h.size()) - 1;
 		return last.value;
 	}
@@ -808,6 +810,8 @@ std::uint64_t Checker::read_modify_write(ThreadState& t, int i, int loc, Order o
 		updated = last.value | value << (kind == 10 ? 32U : 0U);
 	} else if (kind == 11) {
 		updated = value;
+	} else if (kind >= 12) {
+		updated = (last.value & ~(std::uint64_t{0xFFFF'FFFF} << cas_shift)) | value << cas_shift;
 	} else if (kind >= 3) {
 		const unsigned shift = (kind == 4 || kind == 6) ? 32 : 0;
 		const std::uint64_t mask = std::uint64_t{0xFFFF'FFFF} << shift;
@@ -907,9 +911,9 @@ std::string Checker::describe_address(std::uintptr_t address) const
 
 std::string Checker::describe(const Op& op) const
 {
-	static const char* rmw_names[] = {"fetch_add",   "exchange",   "fetch_max",  "fetch_add32",
-	                                  "fetch_add32", "store32",    "store32",    "fetch_or",
-	                                  "fetch_and",   "fetch_or32", "fetch_or32", "cas"};
+	static const char* rmw_names[] = {
+	    "fetch_add", "exchange",  "fetch_max",  "fetch_add32", "fetch_add32", "store32", "store32",
+	    "fetch_or",  "fetch_and", "fetch_or32", "fetch_or32",  "cas",         "cas32",   "cas32"};
 	switch (op.kind) {
 	case OpKind::load:
 		return "load " + describe_address(op.address) + " " + sync::order_name(op.order);
@@ -1127,6 +1131,24 @@ bool world_cas(void* p, std::uint64_t expect, std::uint64_t want, Order o)
 	op.expect = expect;
 	op.order = o;
 	return c->submit(op) == expect;
+}
+
+bool world_cas32(std::uint32_t* p, std::uint32_t expect, std::uint32_t want, Order o)
+{
+	const auto a = reinterpret_cast<std::uintptr_t>(p);
+	Checker* c = active_in_thread();
+	if (c == nullptr || c->region_of(a) == nullptr) {
+		return sync::NativeWorld::cas32(p, expect, want, o);
+	}
+	const bool high = (a & 4) != 0;
+	Op op;
+	op.kind = OpKind::rmw;
+	op.address = a & ~std::uintptr_t{7};
+	op.rmw = high ? 13 : 12;
+	op.value = want;
+	op.expect = expect;
+	op.order = o;
+	return static_cast<std::uint32_t>(c->submit(op) >> (high ? 32U : 0U)) == expect;
 }
 
 // 32-bit accesses (sync::World32): a load of the word, a lane taken; writes as above.
