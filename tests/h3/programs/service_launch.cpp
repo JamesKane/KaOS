@@ -275,6 +275,7 @@ void random()
 	const kaos_handle_t e = kcall(KAOS_SYS_ENDPOINT_CREATE, 0).r1;
 	l.grant("report", kcall(KAOS_SYS_BADGE_MINT, e, 1).r1, KAOS_RIGHT_CALL, KAOS_KIND_BADGE);
 	uint64_t either = 0, both = ~uint64_t{0};
+	uint32_t twice = 0;
 	for (uint32_t i = 0; i < kTeams; i++) {
 		launch::Team t = l.start("run=random");
 		const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_RECV, e, 0, 0, 0, 0);
@@ -284,7 +285,11 @@ void random()
 		NEED(l.end_of(t) == 0, i);
 		for (uint32_t w = 0; w < kWords; w++) {
 			for (uint32_t n = 0; n < i; n++) {
-				NEED(seen[n][w] != seen[i][w], w);
+				// The seed's words never. An address has 2^24 places, so one of the 8,064 pairs
+				// is equal in one run of 2,000; two are in one of some millions.
+				const bool same = seen[n][w] == seen[i][w];
+				twice += same ? 1 : 0;
+				NEED(!same || (w >= 4 && twice < 2), w);
 			}
 		}
 		either |= seen[i][4]; // the stack
