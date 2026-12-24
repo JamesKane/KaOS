@@ -121,3 +121,18 @@ kaos_fs_control(rights KAOS_FS_FLAW_RIGHTS fs_rights each "FAIL .*refused == sho
 kaos_fs_control(grow KAOS_FS_FLAW_GROW fs_grow pairs "FAIL .*gave the file more rights")
 kaos_fs_control(foreign KAOS_FS_FLAW_FOREIGN fs_export kinds "FAIL .*false. == B_BAD_VALUE")
 kaos_fs_control(lost KAOS_FS_FLAW_NO_LOST fs_restart adopt "FAIL .*lost writes are told")
+
+# ---- Partition tables (LLD-06.2 §4.11) ----
+set(PART ${S}/system/libs/partition)
+add_library(kaos_partition STATIC ${PART}/src/partition.cpp)
+target_include_directories(kaos_partition PUBLIC ${PART}/include)
+kaos_add_ktest(partition_test SOURCES ${storage_tests}/partition_test.cpp LIBS kaos_partition LABELS h1)
+target_compile_options(partition_test PRIVATE -Wno-missing-designated-field-initializers)
+kaos_h1_control(partition_test overlap KAOS_PARTITION_FLAW_OVERLAP partition bad_entries
+  "an entry on another's blocks is told"
+  SOURCES ${storage_tests}/partition_test.cpp ${PART}/src/partition.cpp INCLUDES ${PART}/include)
+target_compile_options(partition_test_flaw_overlap PRIVATE -Wno-missing-designated-field-initializers)
+if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
+  kaos_fuzz(partition KAOS_PARTITION_FLAW_NO_BOUND "ERROR: AddressSanitizer|ERROR: libFuzzer: deadly signal|ERROR: libFuzzer: out-of-memory"
+    SOURCES ${storage_tests}/partition_fuzz.cpp ${PART}/src/partition.cpp INCLUDES ${PART}/include)
+endif()

@@ -17,3 +17,8 @@ tests/data/fuzz/drivertable/no-end           BSD-2-Clause
 tests/data/fuzz/drivertable/table            BSD-2-Clause
 tests/data/fuzz/graph/family.dtb              BSD-2-Clause
 tests/data/fuzz/kfs_format/super             BSD-2-Clause
+tests/data/fuzz/partition/gpt                BSD-2-Clause
+tests/data/fuzz/partition/gpt-raw            BSD-2-Clause
+tests/data/fuzz/partition/mbr                BSD-2-Clause
+tests/data/fuzz/partition/protective         BSD-2-Clause
+tests/data/fuzz/partition/small-entries      BSD-2-Clause
