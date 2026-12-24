@@ -80,7 +80,7 @@ launch::Team Launches::start(const char* argument)
 	NEED(status == KAOS_OK, status);
 	return team;
 }
-int64_t Launches::end_of(launch::Team& team)
+int64_t Launches::wait_dead(const launch::Team& team)
 {
 	kaos_domain_info d{};
 	while (kcall(KAOS_SYS_DOMAIN_INFO, team.domain, reinterpret_cast<uint64_t>(&d)).status ==
@@ -88,10 +88,24 @@ int64_t Launches::end_of(launch::Team& team)
 	       d.state != KAOS_DOMAIN_DEAD) {
 		pause_ms(1);
 	}
+	return d.exit_code;
+}
+int64_t Launches::end_of(launch::Team& team)
+{
+	const int64_t code = wait_dead(team);
 	launch::Failure why;
 	NEED(!launcher_.read_failure(team, why), why.error);
 	launch::Launcher::close(team);
-	return d.exit_code;
+	return code;
+}
+launch::Failure Launches::failure_of(launch::Team& team)
+{
+	const int64_t code = wait_dead(team);
+	launch::Failure why;
+	NEED(launcher_.read_failure(team, why), uint64_t(code));
+	NEED(code == KAOS_EXIT_NOT_STARTED, uint64_t(code));
+	launch::Launcher::close(team);
+	return why;
 }
 
 namespace {

@@ -21,10 +21,17 @@ struct Fid {
 	explicit operator bool() const { return volume != 0; }
 };
 
+// A team has one session with each volume, whoever in it asks: so its fid numbers are divided.
+enum class Numbers : uint8_t { Program, RuntimeLoader };
+
 class Namespace
 {
   public:
-	explicit Namespace(kaos_handle_t vfs = 0) : vfs_(vfs) {} // slot 4: it stays the caller's
+	// `vfs` is slot 4: it stays the caller's.
+	explicit Namespace(kaos_handle_t vfs = 0, Numbers whose = Numbers::Program)
+	    : vfs_(vfs), whose_(whose)
+	{
+	}
 	~Namespace() = default;
 	Namespace(const Namespace&) = delete;
 	Namespace& operator=(const Namespace&) = delete;
@@ -88,7 +95,7 @@ class Namespace
 	};
 
 	Volume* volume(const Caller& me, uint32_t id);
-	bool take(Volume& v, uint32_t& number);
+	bool take(Volume& v, uint32_t& number) const;
 	status_t vfs_call(const Caller& me, uint64_t tag, uint32_t words, uint32_t caps,
 	                  uint32_t& count, uint32_t& got) const;
 	status_t redeem(const Caller& me, kaos_handle_t exported, uint32_t to_volume, Fid& out);
@@ -98,6 +105,7 @@ class Namespace
 	const Crossed* crossed(uint32_t from, uint32_t mount) const;
 
 	kaos_handle_t vfs_;
+	Numbers whose_;
 	NoticePort mount_notes_;
 	service::Lock lock_;
 	Volume volumes_[kVolumesMax];

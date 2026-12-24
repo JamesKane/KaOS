@@ -1118,6 +1118,7 @@ endfunction()
 kaos_add_ktest(rld_test SOURCES ${rld_sources} LIBS kaos_elf kaos_startup LABELS h1)
 kaos_rld_target(rld_test)
 foreach(c "scope;KAOS_RLD_FLAW_DEPTH_FIRST;rld_scope;order;the program sees c's symbol, not b's"
+          "private;KAOS_RLD_FLAW_PRIVATE;rld_scope;private_version;the program outside /system was loaded"
           "tls;KAOS_RLD_FLAW_TLS_PLAIN_ALIGN;rld_tls;static_offsets;the program's block is not where the linker assumed"
           "dtv;KAOS_RLD_FLAW_STALE_BLOCK;rld_dtv;reused_number;an image has the variables of the one")
   list(POP_FRONT c name define suite case says)

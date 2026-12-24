@@ -193,7 +193,7 @@ Module* Linker::load(const char* name, const Module* needed_by, Message& why)
 		return nullptr;
 	};
 	loader::Image image;
-	uint32_t error = KAOS_LOADER_NO_FILE;
+	uint32_t error = KAOS_LOADER_NO_FILE, denied = 0;
 	char path[1024];
 	const uint64_t n = length(name);
 	const bool direct = has_slash(name);
@@ -208,7 +208,13 @@ Module* Linker::load(const char* name, const Module* needed_by, Message& why)
 		}
 		__builtin_memcpy(path + (direct ? 0 : d + 1), name, n + 1);
 		error = sys::find_image(path, image);
+		// A directory without EXECUTE has no libraries: the next one may.
+		if (error == KAOS_LOADER_NO_RIGHTS) {
+			denied = error;
+			error = KAOS_LOADER_NO_FILE;
+		}
 	}
+	error = error == KAOS_LOADER_NO_FILE && denied != 0 ? denied : error;
 	if (error != 0) {
 		return fail(error == KAOS_LOADER_NO_FILE     ? kMissingLibrary
 		            : error == KAOS_LOADER_NO_MEMORY ? kNoMemory
@@ -241,6 +247,9 @@ Module* Linker::load(const char* name, const Module* needed_by, Message& why)
 bool Linker::load_needs(Module* from, Message& why)
 {
 	for (Module* m = from; m != nullptr; m = m->next) {
+		if (!check_private(*m, why)) {
+			return false;
+		}
 		uint32_t count = 0;
 		while (m->tables.needed(count) != nullptr) {
 			count++;
@@ -259,6 +268,35 @@ bool Linker::load_needs(Module* from, Message& why)
 			}
 		}
 		if (!check_versions(*m, why) || !number_tls(*m, why)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// The kits' private symbols are for what comes with the system (LLD-11.1 §3.1). It is no guard: who
+// makes a team's namespace says what is `/system` in it.
+bool Linker::check_private(const Module& m, Message& why)
+{
+#ifdef KAOS_RLD_FLAW_PRIVATE
+	return true;
+#endif
+	constexpr char kSystem[] = "/system/";
+	uint32_t same = 0;
+	while (same < sizeof kSystem - 1 && m.name[same] == kSystem[same]) {
+		same++;
+	}
+	bool inside = same == sizeof kSystem - 1;
+	for (const char* p = m.name; inside && *p != 0; p++) {
+		inside = !(p[0] == '/' && p[1] == '.' && p[2] == '.' && (p[3] == '/' || p[3] == 0));
+	}
+	for (uint32_t i = 2; i < m.version_count && !inside; i++) {
+		const elf::Version& want = m.versions[i];
+		if (want.name != nullptr && want.file != nullptr &&
+		    elf::same_name(want.name, "KAOS_PRIVATE")) {
+			why.begin(kMissingSymbol);
+			why << want.file << ": KAOS_PRIVATE is for the system's own programs, needed by "
+			    << m.name;
 			return false;
 		}
 	}

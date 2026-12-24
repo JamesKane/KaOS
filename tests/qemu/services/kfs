@@ -50,6 +50,7 @@ service files
 	arg        run=kfs-query
 	arg        run=kfs-notices
 	arg        run=kfs-loader
+	arg        run=kfs-libraries
 	arg        run=kfs-mounted
 service registrar
 	image      system/test/service

@@ -8,7 +8,9 @@
 #include <kaos/abi/status.h>
 #include <kaos/abi/structs.h>
 #include <kaos/abi/syscall.h>
+#include <kaos/fs/namespace.hpp>
 #include <kaos/startup/chacha20.hpp>
+#include <new>
 
 namespace kaos::rld {
 
@@ -25,6 +27,9 @@ constinit kaos_handle_t g_hole = 0; // pages that fault: they keep an image's ra
 constinit ChaCha20 g_addresses;
 constinit uint64_t g_stack_guard = 0;
 constinit uint32_t g_stage = 1;
+// The mounts of the block. Used at the start and under the lock Table.
+alignas(fs::Namespace) constinit char g_namespace_room[sizeof(fs::Namespace)]{};
+constinit fs::Namespace* g_namespace = nullptr; // made at the start, and never destroyed
 
 kaos_sysret kcall(uint64_t number, uint64_t a0 = 0, uint64_t a1 = 0, uint64_t a2 = 0,
                   uint64_t a3 = 0, uint64_t a4 = 0, uint64_t a5 = 0)
@@ -182,6 +187,52 @@ void add_directories()
 	g_linker.add_directory("/system/lib");
 }
 
+// The exports stay in their slots, for the program's own namespace.
+void add_mounts()
+{
+	const kaos_startup_header& h = g_startup.header();
+	g_namespace = new (g_namespace_room)
+	    fs::Namespace(g_startup.slot(KAOS_SLOT_VFS), fs::Numbers::RuntimeLoader);
+	for (uint32_t i = 0; i < h.mount_count; i++) {
+		const kaos_startup_mount& m = g_startup.mounts()[i];
+		const char* const path = g_startup.string(m.path);
+		if (path != nullptr) {
+			(void)g_namespace->add_mount(path, static_cast<uint32_t>(m.volume),
+			                             g_startup.slot(m.slot));
+		}
+	}
+}
+
+// A file of the team's namespace, as an export for the loader. A KAOS_LOADER_* error.
+uint32_t export_file(const char* path, uint32_t& volume, kaos_handle_t& file)
+{
+	constexpr uint32_t kRights = uint32_t{KAOS_FS_READ} | KAOS_FS_EXECUTE;
+	constexpr fs::status_t kDenied = INT32_MIN + 2, kNotAllowed = INT32_MIN + 15,
+	                       kNoEntry = INT32_MIN + 0x6003, kNoDirectory = INT32_MIN + 0x6005;
+	const Caller caller = me();
+	fs::Fid f;
+	fs::status_t s = g_namespace->open(caller, path, 0, kRights | KAOS_FS_EXPORT, 0, f);
+	if (s == 0) {
+		volume = f.volume;
+		s = g_namespace->session(caller, f.volume)->export_node(caller, f.number, kRights, file);
+		(void)g_namespace->close(caller, f);
+	}
+	switch (s) {
+	case 0:
+		return 0;
+	case kNoEntry:
+	case kNoDirectory:
+		return KAOS_LOADER_NO_FILE;
+	case kDenied:
+	case kNotAllowed:
+		return KAOS_LOADER_NO_RIGHTS;
+	case INT32_MIN:
+		return KAOS_LOADER_NO_MEMORY;
+	default:
+		return KAOS_LOADER_IO;
+	}
+}
+
 uint64_t start(const void* block, char* own_base)
 {
 	Message why;
@@ -196,6 +247,7 @@ uint64_t start(const void* block, char* own_base)
 	why << "not enough memory";
 	must(g_hole != 0);
 	add_directories();
+	add_mounts();
 	must(g_linker.add_self(own_base, "/system/lib/runtime_loader.so.1", why) != nullptr);
 
 	g_stage = 2;
@@ -279,7 +331,18 @@ uint32_t sys::find_image(const char* path, loader::Image& out)
 		// The names of the boot image are the paths without their first slash.
 		return loader::load_boot(g_loader, me(), path + (*path == '/' ? 1 : 0), 0, out, detail);
 	}
-	return KAOS_LOADER_NO_FILE; // the mounts: with the vfs (LLD-06.2)
+	// Where the program is now (chdir) only libroot knows: it gives whole paths.
+	if (*path != '/') {
+		return KAOS_LOADER_NO_FILE;
+	}
+	uint32_t volume = 0;
+	kaos_handle_t file = 0;
+	uint32_t error = export_file(path, volume, file);
+	if (error == 0) {
+		error = loader::load(g_loader, me(), volume, file, 0, out, detail);
+		close(file);
+	}
+	return error;
 }
 
 char* sys::map_image(loader::Image& image, uint64_t pages)
@@ -403,6 +466,12 @@ void sys::unlock(Lock l)
 }
 
 } // namespace kaos::rld
+
+// The one thing that system/libs/fs wants of a service: its rings are mapped there.
+kaos_handle_t kaos::service::own_domain()
+{
+	return kaos::rld::g_domain;
+}
 
 using namespace kaos::rld;
 

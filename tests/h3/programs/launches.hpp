@@ -21,10 +21,14 @@ class Launches
 	kaos::launch::Team start(const char* argument);
 	// Its exit code, when it is dead; then the team is closed.
 	int64_t end_of(kaos::launch::Team& team);
+	// Of a team that does not get as far as its program: why, when it is dead.
+	kaos::launch::Failure failure_of(kaos::launch::Team& team);
 
 	kaos::launch::Request request;
 
   private:
+	static int64_t wait_dead(const kaos::launch::Team& team);
+
 	kaos::Caller me_;
 	kaos::launch::Launcher launcher_;
 	kaos::launch::Grant grants_[8];

@@ -18,6 +18,7 @@ extern "C" {
 KAOS_FS_ENUM{
     KAOS_FS_VERSION = 1,
     KAOS_FS_FIDS_PER_SESSION = 4096,
+    KAOS_FS_FIDS_RUNTIME_LOADER = 64, /* the last ones of a team's session are runtime_loader's */
     KAOS_FS_FIDS = 65536,
     KAOS_FS_SESSIONS = 4096,
     KAOS_FS_EXPORTS = 32768,

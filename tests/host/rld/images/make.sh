@@ -35,6 +35,8 @@ lib c liba.so
 lib a libc.so -z undefs
 image prog prog -T "$src/prog.lds" -pie --no-undefined --export-dynamic liba.so libb.so libc.so libv.so
 lib helper
+lib kit --version-script="$src/private.map"
+lib user libkit.so
 lib addon libhelper.so -z undefs
 lib fixed
 lib large

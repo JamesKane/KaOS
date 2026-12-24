@@ -18,6 +18,7 @@ expect    ^application/x-vnd.kaos-test-files: scenario kfs-files: ok$
 expect    ^application/x-vnd.kaos-test-files: scenario kfs-query: ok$
 expect    ^application/x-vnd.kaos-test-files: scenario kfs-notices: ok$
 expect    ^application/x-vnd.kaos-test-files: scenario kfs-loader: ok$
+expect    ^application/x-vnd.kaos-test-files: scenario kfs-libraries: ok$
 expect    ^application/x-vnd.kaos-test-files: scenario kfs-mounted: ok$
 expect    ^init: the system turns off$
 off

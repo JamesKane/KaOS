@@ -106,6 +106,13 @@ int* addon_tls(void)
 }
 INIT(addon)
 
+#elif defined(IMAGE_kit) /* a symbol for the system's own programs */
+int in_kit = 1;
+
+#elif defined(IMAGE_user)
+extern int in_kit;
+int* user_kit = &in_kit;
+
 #elif defined(IMAGE_helper)
 int in_helper = 4;
 __thread int t_helper[1000] = {9};

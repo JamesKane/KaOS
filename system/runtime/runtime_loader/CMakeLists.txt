@@ -7,10 +7,13 @@ function(add_loader name)
   add_executable(${name} start.S exports.cpp heap.cpp kaos.cpp linker.cpp self.cpp
     ${KAOS_SRC}/system/libs/imageload/src/client.cpp
     ${KAOS_SRC}/system/libs/imageload/src/error_text.cpp
+    ${KAOS_SRC}/system/libs/fs/src/namespace.cpp ${KAOS_SRC}/system/libs/fs/src/session.cpp
     ${KAOS_SRC}/system/runtime/startup/src/startup.cpp
     ${KAOS_SRC}/lib/elf/src/elf.cpp
     ${KAOS_SRC}/kernel/core/libc/string.cpp)
   target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/freestanding ${KAOS_SRC}/system/libs/fs/include
+    ${KAOS_SRC}/system/libs/service/include ${KAOS_SRC}/lib/ring/include
     ${KAOS_SRC}/kernel/include ${KAOS_SRC}/lib/elf/include ${KAOS_SRC}/lib/bootfs/include
     ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/system/libs/imageload/include
     ${KAOS_SRC}/system/runtime/startup/include ${KAOS_LIBROOT}/include)

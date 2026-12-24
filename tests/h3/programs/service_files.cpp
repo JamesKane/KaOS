@@ -10,6 +10,9 @@
 
 #include <atomic>
 #include <cstdio>
+#if defined(__KAOS__)
+#include <dlfcn.h>
+#endif
 #include <kaos/abi/ipc.h>
 #include <kaos/bootfs/bootfs.hpp>
 #include <kaos/deviceclient/disk.hpp>
@@ -1720,6 +1723,153 @@ void kfs_loader()
 	service::close(copy);
 }
 
+#if defined(__KAOS__)
+// Only the target has a runtime_loader. A program of a volume that is started with mounts, as a
+// launcher starts it: its libraries are files (LLD-10.5 §4.6).
+constexpr char kApp[] = "/work/app/program";
+
+// The program: it has files open in the session that runtime_loader uses too.
+void child_libraries()
+{
+	const Startup& startup = self().startup;
+	const kaos_startup_header& h = startup.header();
+	fs::Namespace ns(startup.slot(KAOS_SLOT_VFS));
+	for (uint32_t i = 0; i < h.mount_count; i++) {
+		const kaos_startup_mount& m = startup.mounts()[i];
+		NEED(ns.add_mount(startup.string(m.path), uint32_t(m.volume), startup.slot(m.slot)) == 0,
+		     i);
+	}
+	Space s{.ns = ns};
+	std::vector<fs::Fid> held;
+	for (uint32_t i = 0; i < 100; i++) {
+		held.push_back(s.open("/work/hello"));
+		NEED(held.back(), uint64_t(uint32_t(s.last)));
+	}
+	// struct link_map's beginning.
+	struct Link {
+		uint64_t address;
+		const char* name;
+	};
+	const auto* const cxx = static_cast<const Link*>(dlopen("libc++.so.1", RTLD_NOW | RTLD_NOLOAD));
+	NEED(cxx != nullptr, 0);
+	const std::string want = startup.environment("WANT") + std::string("/libc++.so.1");
+	if (cxx->name != want) {
+		Line() << "libc++ is " << cxx->name;
+	}
+	NEED(cxx->name == want, 0);
+
+	for (uint32_t round = 0; round < 3; round++) {
+		void* const extra = dlopen("/work/app/extra.so", RTLD_NOW);
+		NEED(extra != nullptr, round);
+		const auto answer = reinterpret_cast<int (*)()>(dlsym(extra, "private_answer"));
+		NEED(answer != nullptr && answer() == 0, round);
+		NEED(dlclose(extra) == 0, round);
+		NEED(dlopen("/work/app/none.so", RTLD_NOW) == nullptr, round);
+		NEED(dlopen("/work/hello", RTLD_NOW) == nullptr, round);
+	}
+	for (const fs::Fid f : held) {
+		NEED(s.read(f) == "hello from the test", f.number);
+	}
+}
+
+void kfs_libraries()
+{
+	constexpr uint32_t kMountRights = uint32_t{KAOS_FS_READ} | KAOS_FS_EXECUTE | KAOS_FS_EXPORT;
+	constexpr int32_t kNotAnExecutable = INT32_MIN + 0x1302, kMissingSymbol = INT32_MIN + 0x1304;
+	Space s;
+	wait_top(s, {"work"});
+	Loads l{.s = s};
+	const auto copy = [&](const std::string& from, const std::string& to) {
+		const fs::Fid f = s.open(from);
+		NEED(f, uint64_t(uint32_t(s.last)));
+		const std::string data = s.read(f);
+		s.close(f);
+		l.write(to, data);
+	};
+	for (const char* d : {"/work/app", "/work/app/lib", "/work/more"}) {
+		const fs::Fid f = s.open(d, KAOS_FS_READ | KAOS_FS_WRITE | KAOS_FS_CREATE,
+		                         KAOS_FS_WALK_CREATE | KAOS_FS_WALK_MAKE_DIR);
+		NEED(f, uint64_t(uint32_t(s.last)));
+		s.close(f);
+	}
+	copy(self().startup.exe_path(), kApp);
+	copy("/system/lib/libprivate_kit.so", "/work/app/extra.so");
+	copy("/system/test/needs-private", "/work/app/needs-private");
+
+	uint32_t root = 0, other = 0, volume = 0;
+	kaos_handle_t all = l.exported("/", root, kMountRights);
+	kaos_handle_t no_code = l.exported("/", other, uint32_t{KAOS_FS_READ} | KAOS_FS_EXPORT);
+	launch::MountSpec mount{
+	    .path = "/", .directory = all, .rights = kMountRights, .flags = 0, .volume = root};
+	Launches launches;
+	launch::Request& q = launches.request;
+	q.boot_name = nullptr;
+	q.flags = 0;
+	q.mounts = &mount;
+	q.mount_count = 1;
+	kaos_handle_t file = 0, vfs = 0;
+	const auto start = [&](const char* path, const char* want, uint32_t flags = 0) {
+		service::close(file);
+		file = l.exported(path, volume);
+		// Each team has a session of its own with the vfs, and so its own fid numbers.
+		service::close(vfs);
+		words()[0] = 0;
+		words()[1] = 79;
+		const kaos_sysret r =
+		    kaos_syscall_short(KAOS_SYS_IPC_CALL, self().startup.slot(KAOS_SLOT_VFS),
+			                   KAOS_VFS_SESSION, kaos_meta(2, 0), 0, 0);
+		NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_DONE && kaos_meta_recv_caps(r.r2) == 1, r.r1);
+		vfs = words()[0];
+		q.vfs = {.badge = vfs, .ready = true};
+		const std::string expected = std::string("WANT=") + want;
+		const char* const env[] = {expected.c_str(), "KAOS_LIBRARY_PATH=/work/none:/work/more"};
+		q.exe_file = file;
+		q.exe_volume = volume;
+		q.path = path;
+		q.flags = flags;
+		q.envp = env;
+		q.envc = 2;
+		return launches.start("run=child-libraries");
+	};
+	const auto says = [](const launch::Failure& why, int32_t error, const char* text) {
+		if (int32_t(why.error) != error || std::strstr(why.text, text) == nullptr) {
+			Line() << "why: " << why.text;
+		}
+		NEED(int32_t(why.error) == error && std::strstr(why.text, text) != nullptr, why.error);
+	};
+
+	launch::Team t = start(kApp, "/system/lib");
+	NEED(launches.end_of(t) == 0, 0);
+	// The program's own directory comes first, whatever is in it.
+	l.write("/work/app/lib/libc++.so.1", "no library");
+	t = start(kApp, "");
+	says(launches.failure_of(t), kNotAnExecutable, "libc++.so.1: ");
+	copy("/system/lib/libc++.so.1", "/work/app/lib/libc++.so.1");
+	t = start(kApp, "/work/app/lib");
+	NEED(launches.end_of(t) == 0, 0);
+	// KAOS_LIBRARY_PATH before that, and only for a trusted tool.
+	copy("/system/lib/libc++.so.1", "/work/more/libc++.so.1");
+	t = start(kApp, "/work/more", KAOS_STARTUP_TRUSTED_TOOL);
+	NEED(launches.end_of(t) == 0, 0);
+	// A namespace without EXECUTE has files and no libraries.
+	mount.directory = no_code;
+	mount.rights = uint32_t{KAOS_FS_READ} | KAOS_FS_EXPORT;
+	t = start(kApp, "");
+	says(launches.failure_of(t), kNotAnExecutable, loader::error_text(KAOS_LOADER_NO_RIGHTS));
+	mount.directory = all;
+	mount.rights = kMountRights;
+
+	// `abi.private` (LLD-11.1 §8).
+	t = start("/system/test/needs-private", "");
+	NEED(launches.end_of(t) == 0, 0);
+	t = start("/work/app/needs-private", "");
+	says(launches.failure_of(t), kMissingSymbol, "KAOS_PRIVATE");
+	for (kaos_handle_t* h : {&file, &all, &no_code, &vfs}) {
+		service::close(*h);
+	}
+}
+#endif
+
 void kfs_files()
 {
 	Space s;
@@ -2002,6 +2152,10 @@ const Scenario kFileScenarios[] = {
     {"vfs-hang", vfs_hang},
     {"loader-hang", loader_hang},
     {"kfs-loader", kfs_loader},
+#if defined(__KAOS__)
+    {"kfs-libraries", kfs_libraries},
+    {"child-libraries", child_libraries},
+#endif
     {"fine", [] {}},
     {"kfs-files", kfs_files},
     {"kfs-pressure", kfs_pressure},

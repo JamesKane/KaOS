@@ -124,6 +124,7 @@ class Linker
 	bool add_tree(Module* root, Module* first_new, Message& why);
 	bool make_global(Module* root, Message& why);
 	bool check_versions(const Module& m, Message& why);
+	static bool check_private(const Module& m, Message& why);
 	bool read_versions(Module& m);
 	void link(Module* m);
 	void unlink(Module* m);

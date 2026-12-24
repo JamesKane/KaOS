@@ -170,6 +170,29 @@ KTEST_CASE(rld_scope, versions)
 	CHECK(old.why.code() == kMissingSymbol);
 }
 
+// LLD-11.1 §3.1: the same library, from where the system is and from elsewhere.
+KTEST_CASE(rld_scope, private_version)
+{
+	Team t;
+	const std::string user = KAOS_RLD_IMAGES "/libuser.so";
+	t.add("/system/lib/libkit.so", KAOS_RLD_IMAGES "/libkit.so");
+	t.add("/system/add-ons/libuser.so", user);
+	t.add("/home/libuser.so", user);
+	t.add("/system/../home/libuser.so", user);
+	t.add("/systems/libuser.so", user);
+	REQUIRE(t.must_start());
+	for (const char* p :
+	     {"/home/libuser.so", "/system/../home/libuser.so", "/systems/libuser.so"}) {
+		CHECK_MSG(t.open(p) == nullptr, "the program outside /system was loaded");
+		CHECK(t.why.code() == kMissingSymbol);
+		CHECK(std::string(t.why.text()) ==
+		      std::string("libkit.so: KAOS_PRIVATE is for the system's own programs, needed by ") +
+		          p);
+	}
+	CHECK(module("libkit.so") == nullptr);
+	CHECK(t.must_open("/system/add-ons/libuser.so") != nullptr);
+}
+
 KTEST_CASE(rld_scope, own_directory_first)
 {
 	Team t;

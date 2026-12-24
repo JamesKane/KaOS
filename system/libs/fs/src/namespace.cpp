@@ -93,9 +93,12 @@ Session* Namespace::session(const Caller& me, uint32_t id)
 	return v != nullptr ? &v->session : nullptr;
 }
 
-bool Namespace::take(Volume& v, uint32_t& number)
+bool Namespace::take(Volume& v, uint32_t& number) const
 {
-	for (uint32_t w = 0; w < KAOS_FS_FIDS_PER_SESSION / 64; w++) {
+	constexpr uint32_t kProgram = (KAOS_FS_FIDS_PER_SESSION - KAOS_FS_FIDS_RUNTIME_LOADER) / 64;
+	const bool program = whose_ == Numbers::Program;
+	const uint32_t end = program ? kProgram : KAOS_FS_FIDS_PER_SESSION / 64;
+	for (uint32_t w = program ? 0 : kProgram; w < end; w++) {
 		if (v.used[w] != ~uint64_t{0}) {
 			const auto bit = uint32_t(__builtin_ctzll(~v.used[w]));
 			v.used[w] |= uint64_t{1} << bit;

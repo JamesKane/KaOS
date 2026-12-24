@@ -76,6 +76,13 @@ add_library(nothing SHARED hello1.cpp)
 add_executable(missing hello-c.c)
 target_link_libraries(missing PRIVATE -Wl,--no-as-needed nothing)
 
+# `abi.private`: it needs a version that only the system's own programs may.
+add_library(private_kit SHARED private_kit.c)
+target_link_options(private_kit PRIVATE -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/private_kit.map)
+set_target_properties(private_kit PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/private_kit.map)
+add_executable(needs-private needs_private.c)
+target_link_libraries(needs-private PRIVATE private_kit)
+
 # The program of the host tests' service tables (LLD-12.2), which does what its arguments say.
 include(${KAOS_SRC}/system/servers/sources.cmake)
 set(P ${KAOS_SRC}/tests/h3/programs)
