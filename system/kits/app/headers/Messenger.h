@@ -26,6 +26,9 @@ class B_PUBLIC B_ABI_PLAIN BMessenger
 	/* Without a looper the handler's own; without a handler the looper's preferred one. */
 	BMessenger(const BHandler* handler, const BLooper* looper = nullptr,
 	           status_t* result = nullptr);
+	/* A program that runs, by its signature, its team, or both. B_PERMISSION_DENIED: it is one that
+	   this program may not script. */
+	explicit BMessenger(const char* signature, team_id team = -1, status_t* result = nullptr);
 	BMessenger(const BMessenger& other) noexcept;
 	BMessenger(BMessenger&& other) noexcept;
 	~BMessenger();

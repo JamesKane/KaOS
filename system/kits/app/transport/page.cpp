@@ -28,6 +28,10 @@ kaos_handle_t own_domain()
 	}();
 	return domain;
 }
+kaos_handle_t own_thread()
+{
+	return kaos_this_tcb()->thread;
+}
 kaos::fs::Namespace* storage_names()
 {
 	// libroot's, which has the working directory's and every descriptor's numbers from it.

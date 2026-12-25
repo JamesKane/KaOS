@@ -130,7 +130,7 @@ target_link_libraries(teams PRIVATE be)
 add_executable(messages team_kit.cpp ${KAOS_SRC}/tests/h3/programs/messages.cpp ${KAOS_BE_SOURCES})
 target_compile_definitions(messages PRIVATE KAOS_BE_COUNTS=1)
 target_include_directories(messages PRIVATE ${BE_PRIVATE} ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/lib/ring/include
-  ${KAOS_BE_STORAGE_INCLUDES} ${KAOS_SRC}/kernel/include)
+  ${KAOS_BE_STORAGE_INCLUDES} ${KAOS_BE_ROSTER_INCLUDES} ${KAOS_SRC}/kernel/include)
 
 # Ends in the way that its argument names. Its frames are those that the report shows.
 add_executable(crash crash.cpp)

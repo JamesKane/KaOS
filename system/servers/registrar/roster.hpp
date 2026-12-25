@@ -55,6 +55,7 @@ struct Entry {
 	int32 rt_share = 0;
 	int64 launched = 0; // µs
 	BMessenger messenger;
+	BMessenger leash; // only kept: that it is let go tells the program that the registrar died
 
 	std::vector<BMessage> queue; // for it, in order
 	std::vector<Launched> waiting;
@@ -105,7 +106,7 @@ class Roster
 	struct Registering {
 		std::string signature;
 		uint32 flags = 0;
-		BMessenger messenger;
+		BMessenger messenger, leash;
 		kaos_koid_t team = 0, thread = 0; // the kernel's word, by the thread's handle
 		kaos_koid_t badge = 0;            // whose badge the message came on
 	};

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// BApplication (LLD-04.3 §4.12), as far as it needs nobody else.
+// BApplication (LLD-04.3 §4.12). applink.hpp is its way to the registrar.
+#include "../private/kaos/messenger.h"
+#include "applink.hpp"
 #include "kit_data.hpp"
 
 #include <AppDefs.h>
@@ -10,6 +12,13 @@
 #include <algorithm>
 
 namespace BPrivate {
+
+AppLink::~AppLink() = default;
+// Where the kit's own is left out (roster/link.cpp): tests of the loopers, and the servers.
+[[gnu::weak]] AppLink* app_link()
+{
+	return nullptr;
+}
 
 struct AppData {
 	BString signature;
@@ -38,6 +47,13 @@ status_t check_signature(const char* signature)
 			   : B_BAD_VALUE;
 }
 
+void withdraw()
+{
+	if (AppLink* const link = app_link(); link != nullptr) {
+		link->withdraw();
+	}
+}
+
 } // namespace
 
 BApplication::BApplication(const char* signature) : BLooper("application"), fApp(new AppData)
@@ -50,6 +66,13 @@ BApplication::BApplication(const char* signature) : BLooper("application"), fApp
 	be_app = this;
 	be_app_messenger = BMessenger(this);
 	(void)rename_thread(find_thread(nullptr), "application");
+	if (AppLink* const link = app_link(); link != nullptr && fApp->status == B_OK) {
+		// Before what the registrar has kept for it, and that before B_READY_TO_RUN.
+		if (BMessage argv; link->arguments(argv)) {
+			(void)PostMessage(&argv);
+		}
+		fApp->status = link->enroll(signature, this);
+	}
 }
 BApplication::BApplication(const char* signature, status_t* error) : BApplication(signature)
 {
@@ -63,6 +86,7 @@ BApplication::BApplication(BMessage* archive)
 }
 BApplication::~BApplication()
 {
+	withdraw();
 	be_app_messenger = BMessenger();
 	be_app = nullptr;
 	delete fApp;
@@ -90,8 +114,10 @@ thread_id BApplication::Run()
 	if (fApp->status != B_OK) {
 		return fApp->status;
 	}
+	LooperAccess::drain(LooperAccess::data(*this)); // what came on a ring so far is first too
 	(void)PostMessage(B_READY_TO_RUN);
 	Loop();
+	withdraw();
 	return find_thread(nullptr);
 }
 void BApplication::Quit()
@@ -187,6 +213,11 @@ void BApplication::DispatchMessage(BMessage* message, BHandler* handler)
 		}
 		break;
 	}
+	case kGrantGone:
+		if (AppLink* const link = app_link(); link != nullptr) {
+			link->lost(*message);
+		}
+		break;
 	default:
 		BLooper::DispatchMessage(message, handler);
 	}

@@ -32,7 +32,11 @@ set(KAOS_BE_STORAGE_SOURCES ${K}/storage/CopyCheck.cpp ${K}/storage/Directory.cp
   ${K}/../libs/fs/src/namespace.cpp ${K}/../libs/fs/src/session.cpp)
 set(KAOS_BE_STORAGE_INCLUDES ${K}/../libs/fs/include ${K}/../libs/service/include ${K}/../../lib/sync/include
   ${K}/../../lib/ring/include)
+# The way to the registrar (LLD-03.4), on what roster/link.hpp asks for.
+set(KAOS_BE_ROSTER_SOURCES ${K}/app/roster/Clipboard.cpp ${K}/app/roster/Roster.cpp ${K}/app/roster/link.cpp
+  ${K}/../libs/lookup/src/lookup.cpp)
+set(KAOS_BE_ROSTER_INCLUDES ${K}/../libs/lookup/include)
 # libbe, for KaOS.
 set(KAOS_BE_SOURCES ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT_SOURCES} ${KAOS_BE_LOOPER_SOURCES}
-  ${KAOS_BE_TRANSPORT_SOURCES} ${KAOS_BE_STORAGE_SOURCES} ${K}/app/transport/page.cpp ${K}/app/transport/ports.cpp
+  ${KAOS_BE_TRANSPORT_SOURCES} ${KAOS_BE_STORAGE_SOURCES} ${KAOS_BE_ROSTER_SOURCES} ${K}/app/roster/startup.cpp ${K}/app/transport/page.cpp ${K}/app/transport/ports.cpp
   ${K}/app/looper/system.cpp ${K}/app/message/handles.cpp)

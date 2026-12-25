@@ -209,6 +209,7 @@ Roster::Registered Roster::enroll(Registering&& who, int64 now)
 		out.spawned = e->spawned;
 		e->state = State::Running;
 		e->messenger = who.messenger;
+		e->leash = who.leash;
 		e->thread = who.thread;
 		out.queue.swap(e->queue);
 		return out;
@@ -249,6 +250,7 @@ Roster::Registered Roster::enroll(Registering&& who, int64 now)
 	e.grants = parent->grants;
 	e.launched = now;
 	e.messenger = who.messenger;
+	e.leash = who.leash;
 	out.id = e.id;
 	out.fresh = out.spawned = true;
 	entries_.push_back(std::move(e));

@@ -20,6 +20,8 @@ struct Team {
 	uint32 state = kNotStarted; // slept on
 	kaos_handle_t endpoint = 0;
 	kaos_koid_t koid = 0;
+	kaos_handle_t thread = 0;
+	uint32 up = 0; // slept on, until `thread` is there
 	std::atomic<bool> has_connections = false;
 	std::atomic<SessionHandler> session = nullptr;
 };
@@ -335,6 +337,9 @@ void gone(uint64 value)
 
 status_t dispatcher(void*)
 {
+	g_team.thread = own_thread();
+	__atomic_store_n(&g_team.up, 1, __ATOMIC_RELEASE);
+	word_wake_all(&g_team.up);
 	Letter in;
 	uint64 owed = 0; // the token of a call whose answer has no capabilities
 	uint64 owed_tag = 0;
@@ -455,6 +460,16 @@ status_t transport_start()
 kaos_koid_t own_endpoint()
 {
 	return __atomic_load_n(&g_team.state, __ATOMIC_ACQUIRE) == kStarted ? g_team.koid : 0;
+}
+kaos_handle_t dispatcher_thread()
+{
+	if (transport_start() != B_OK) {
+		return 0;
+	}
+	while (__atomic_load_n(&g_team.up, __ATOMIC_ACQUIRE) == 0) {
+		(void)word_wait(&g_team.up, 0, kForEver);
+	}
+	return g_team.thread;
 }
 status_t mint_badge(uint64 value, Handle& badge)
 {

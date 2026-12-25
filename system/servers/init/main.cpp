@@ -590,8 +590,7 @@ bool Init::start(uint32_t i)
 			} else if (n == vfs_) {
 				r.vfs = {badge(n), true};
 			} else if (n == registrar_) {
-				r.registrar = badge(n);
-				r.lookup = r.registrar;
+				r.lookup = badge(n); // slot 1 is for a messenger: the service asks there for one
 			} else {
 				l.grant(l.string("service:", table_[n].name), badge(n), kPass, KAOS_KIND_BADGE);
 			}

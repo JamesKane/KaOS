@@ -12,7 +12,8 @@ namespace BPrivate {
 
 // The endpoint and its thread, with the first messenger that leaves the team.
 status_t transport_start();
-kaos_koid_t own_endpoint(); // 0: not started
+kaos_koid_t own_endpoint();        // 0: not started
+kaos_handle_t dispatcher_thread(); // the team's to keep, with GRANT; starts it. 0: no memory
 status_t mint_badge(uint64 value, Handle& badge);
 void revoke_badges(uint64 value);
 // The dispatcher looks at the team's own connections from now on.

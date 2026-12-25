@@ -12,8 +12,11 @@
 #include "kernel_kit.hpp"
 
 #include <AppDefs.h>
+#include <Clipboard.h>
 #include <Entry.h>
+#include <List.h>
 #include <Looper.h>
+#include <Roster.h>
 #include <kaos/abi/ipc.h>
 #include <kaos/abi/structs.h>
 #include <kaos/fs/namespace.hpp>
@@ -144,6 +147,11 @@ std::vector<std::string> strings(const BMessage& m, const char* name)
 		all.emplace_back(text);
 	}
 	return all;
+}
+int32 ready_after(const BMessenger& to) // how much had come before its ReadyToRun()
+{
+	BMessage m(kAppGot), reply;
+	return to.SendMessage(&m, &reply) == B_OK ? reply.GetInt32("ready", -2) : -3;
 }
 std::vector<std::string> got(const BMessenger& to, const char* what = "got")
 {
@@ -299,14 +307,15 @@ void queue()
 	NEED(team != other, team);
 	const BMessenger to = app(team), second = app(other);
 	std::vector<std::string> all;
-	for (uint32 i = 0; i < 500 && all.size() < 20; i++) {
+	for (uint32 i = 0; i < 500 && all.size() < 21; i++) {
 		(void)snooze(10'000);
 		all = got(to);
 	}
-	NEED(all.size() == 20, all.size());
-	for (size_t i = 0; i < all.size(); i++) {
-		NEED(all[i] == "note " + std::to_string(i), i);
+	NEED(all.size() == 21 && all[0] == "argv first", all.size());
+	for (size_t i = 1; i < all.size(); i++) {
+		NEED(all[i] == "note " + std::to_string(i - 1), i);
 	}
+	NEED(ready_after(to) == 21, ready_after(to));
 	NEED(got(to, "argv").size() == 2, 0);
 	NEED(got(second).empty() && got(second, "argv").size() == 1, 0);
 	end(team, to);
@@ -689,6 +698,122 @@ BMessage policy_of(int32 op, const char* need = nullptr, int32 answer = 0)
 	}
 	return m;
 }
+// The same by the classes that programs have for it (LLD-04.3 §4.12), over a restart too.
+class Clips : public BLooper
+{
+  public:
+	Clips() : BLooper("clips") {}
+	void MessageReceived(BMessage* m) override
+	{
+		if (m->what == B_CLIPBOARD_CHANGED) {
+			(void)__atomic_fetch_add(&changes, 1, __ATOMIC_RELEASE);
+		} else if (m->what == B_SOME_APP_QUIT) {
+			__atomic_store_n(&quit, m->GetInt64("team", -1), __ATOMIC_RELEASE);
+		}
+	}
+	uint32 changes = 0;
+	int64 quit = 0;
+};
+std::string clip()
+{
+	NEED(be_clipboard->Lock(), 0);
+	std::string text = be_clipboard->Data()->GetString("text", "");
+	be_clipboard->Unlock();
+	return text;
+}
+void to_clip(const char* text)
+{
+	NEED(be_clipboard->Lock(), 0);
+	(void)be_clipboard->Clear();
+	(void)be_clipboard->Data()->AddString("text", text);
+	const status_t s = be_clipboard->Commit();
+	be_clipboard->Unlock();
+	NEED(s == B_OK, s);
+}
+template <class F> void soon(int line, F&& f)
+{
+	for (uint32 i = 0; !f(); i++) {
+		if (i == 1500) {
+			wrong("it does not come", line, 0);
+		}
+		(void)snooze(10'000);
+	}
+}
+void kit()
+{
+	auto* const clips = new Clips;
+	NEED(clips->Run() >= 0, 0);
+	const BMessenger here(clips);
+	NEED(be_roster->StartWatching(here) == B_OK, be_roster->StartWatching(here));
+	NEED(be_clipboard->StartWatching(here) == B_OK, 0);
+
+	const char* const args[] = {"-x", "file"};
+	team_id team = 0, same = 0;
+	status_t s = be_roster->Launch(kSingleApp, 2, args, &team);
+	NEED(s == B_OK && team > 0, s);
+	soon(__LINE__, [&] { return BMessenger(kSingleApp).IsValid(); });
+	const BMessenger to(kSingleApp);
+	NEED(got(to) == std::vector<std::string>{"argv -x file"}, 0);
+	BMessage note(kAppNote);
+	(void)note.AddInt32("n", 3);
+	s = be_roster->Launch(kSingleApp, &note, &same);
+	NEED(s == B_ALREADY_RUNNING && same == team, s);
+	soon(__LINE__, [&] { return got(to).size() == 2; });
+
+	app_info info;
+	NEED(be_roster->IsRunning(kSingleApp) && be_roster->TeamFor(kSingleApp) == team, 0);
+	s = be_roster->GetRunningAppInfo(team, &info);
+	NEED(s == B_OK && info.team == team && std::string(info.signature) == kSingleApp &&
+	         std::string(info.ref.name) == "app",
+	     s);
+	NEED(be_roster->TeamFor(&info.ref) == team, 0);
+	BList teams;
+	be_roster->GetAppList(kSingleApp, &teams);
+	NEED(teams.CountItems() == 1 && int64(teams.ItemAt(0)) == team, teams.CountItems());
+	NEED(BMessenger("application/x-vnd.test-nobody", -1, &s).IsValid() == false &&
+	         s == B_NAME_NOT_FOUND,
+	     s);
+	NEED(!BMessenger(kManyApp, team, &s).IsValid() && s == B_MISMATCHED_VALUES, s);
+	NEED(!be_roster->IsRunning(kManyApp), 0);
+
+	// A program that is not active sees nothing of the clipboard, but may write to it.
+	to_clip("one");
+	NEED(be_clipboard->LocalCount() == be_clipboard->SystemCount(), be_clipboard->LocalCount());
+	soon(__LINE__, [&] { return __atomic_load_n(&clips->changes, __ATOMIC_ACQUIRE) == 1; });
+	BMessage put(kAppClip), back;
+	(void)put.AddString("text", "two");
+	s = tell(to, put, &back);
+	NEED(s == B_OK && std::string(back.GetString("text", "?")).empty(), s);
+	NEED(be_clipboard->LocalCount() != be_clipboard->SystemCount(), 0);
+	soon(__LINE__, [&] { return __atomic_load_n(&clips->changes, __ATOMIC_ACQUIRE) == 2; });
+	NEED(clip() == "two", 0);
+	// What another one wrote since is not lost.
+	NEED(be_clipboard->Lock(), 0);
+	s = tell(to, put, &back);
+	NEED(s == B_OK, s);
+	NEED(be_clipboard->Commit(true) == B_ERROR, 0);
+	NEED(be_clipboard->Revert() == B_OK, 0);
+	NEED(be_clipboard->Commit(true) == B_OK, 0);
+	be_clipboard->Unlock();
+
+	// The registrar ends. The program registers with the next one by itself, and who watched
+	// watches.
+	(void)kaos_syscall_short(KAOS_SYS_IPC_CALL, service::self().startup.slot(KAOS_SLOT_LOOKUP),
+	                         0x600D'B1E5, kaos_meta(0, 0), 0, 0);
+	NEED(clip().empty(), 0); // it went with it, whatever the count is
+	soon(__LINE__, [&] { return BMessenger(kSingleApp).IsValid(); });
+	NEED(BMessenger(kSingleApp).Team() == to.Team(), 0);
+	const uint32 before = __atomic_load_n(&clips->changes, __ATOMIC_ACQUIRE);
+	to_clip("three");
+	soon(__LINE__, [&] { return __atomic_load_n(&clips->changes, __ATOMIC_ACQUIRE) > before; });
+	BMessage over(kAppEnd);
+	(void)to.SendMessage(&over, &back);
+	soon(__LINE__, [&] { return __atomic_load_n(&clips->quit, __ATOMIC_ACQUIRE) == team; });
+	NEED(!be_roster->IsRunning(kSingleApp), 0);
+	NEED(be_roster->StopWatching(here) == B_OK, 0);
+	NEED(be_clipboard->StopWatching(here) == B_OK, 0);
+}
+
 void papers()
 {
 	int64 team = started(launch_of(kSingleApp));
@@ -986,7 +1111,7 @@ constexpr struct {
 } kScenarios[] = {{"one", one},           {"queue", queue},     {"single", single},
                   {"names", name_space},  {"own-exe", own_exe}, {"restart", restart},
                   {"services", services}, {"mime", types},      {"papers", papers},
-                  {"shutdown", ending}};
+                  {"kit", kit},           {"shutdown", ending}};
 
 } // namespace
 

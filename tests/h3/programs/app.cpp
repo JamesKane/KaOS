@@ -11,8 +11,9 @@
 #include "kernel_kit.hpp"
 
 #include <AppDefs.h>
+#include <Application.h>
+#include <Clipboard.h>
 #include <Entry.h>
-#include <Looper.h>
 #include <cstdlib>
 #include <cstring>
 #include <kaos/abi/ipc.h>
@@ -41,22 +42,10 @@ BMessenger registrar_desk()
 	return BPrivate::messenger_over(copy);
 }
 
-class App : public BLooper
+class App : public BApplication
 {
   public:
-	explicit App(std::string signature) : BLooper("app"), signature_(std::move(signature)) {}
-
-	status_t enroll(uint32 flags)
-	{
-		BMessage m(registrar::kRegister), reply;
-		(void)m.AddString("signature", signature_.c_str());
-		(void)m.AddUInt32("flags", flags);
-		(void)m.AddMessenger("messenger", BMessenger(this).ForScripting()); // LLD-03.4 §3.2
-		// Its first thread's: the handle has no GRANT, so a copy cannot be sent. A new one has it.
-		(void)m.AddHandle("thread", thread_);
-		const status_t s = registrar_desk().SendMessage(&m, &reply);
-		return s != B_OK ? s : reply.GetInt32("error", B_ERROR);
-	}
+	explicit App(const char* signature) : BApplication(signature) {}
 
 	void MessageReceived(BMessage* m) override
 	{
@@ -67,6 +56,7 @@ class App : public BLooper
 			for (const std::string& s : got_) {
 				(void)reply.AddString("got", s.c_str());
 			}
+			(void)reply.AddInt32("ready", ready_);
 			for (uint32_t i = 0; i < self().startup.header().argc; i++) {
 				(void)reply.AddString("argv", self().startup.argument(i));
 			}
@@ -128,6 +118,20 @@ class App : public BLooper
 			}
 			break;
 		}
+		case kAppClip: {
+			if (!be_clipboard->Lock()) {
+				status = B_ERROR;
+				break;
+			}
+			(void)reply.AddString("text", be_clipboard->Data()->GetString("text", ""));
+			if (const char* const text = m->GetString("text", nullptr); text != nullptr) {
+				(void)be_clipboard->Clear();
+				(void)be_clipboard->Data()->AddString("text", text);
+				status = be_clipboard->Commit();
+			}
+			be_clipboard->Unlock();
+			break;
+		}
 		case kAppSlot: {
 			bool there = false;
 			for (uint32_t i = KAOS_STARTUP_SLOTS_FIXED; i < self().startup.header().slot_count;
@@ -143,22 +147,6 @@ class App : public BLooper
 			(void)m->SendReply(&reply);
 			(void)snooze(20'000); // the reply goes out
 			end_team(m->GetInt32("code", 0));
-		case B_ARGV_RECEIVED: {
-			std::string all = "argv";
-			const char* text = nullptr;
-			for (int32 i = 1; m->FindString("argv", i, &text) == B_OK; i++) {
-				all += std::string(" ") + text;
-			}
-			got_.push_back(all);
-			return;
-		}
-		case B_REFS_RECEIVED: {
-			entry_ref ref;
-			status = m->FindRef("refs", &ref);
-			got_.push_back(std::string("refs ") + (ref.name == nullptr ? "" : ref.name) +
-			               (status == B_OK && read(ref) == B_OK ? " open" : " shut"));
-			return;
-		}
 		case B_REPLY:
 			got_.push_back("later " + std::to_string(m->GetInt32("error", 1)));
 			return;
@@ -169,7 +157,7 @@ class App : public BLooper
 			got_.push_back("note " + std::to_string(m->GetInt32("n", -1)));
 			return;
 		default:
-			BLooper::MessageReceived(m);
+			BApplication::MessageReceived(m);
 			return;
 		}
 		(void)reply.AddInt32("status", status);
@@ -190,7 +178,22 @@ class App : public BLooper
 		}
 		return true; // the looper goes, and the team stays
 	}
-	kaos_handle_t thread_ = 0;
+	void ArgvReceived(int32 argc, char** argv) override
+	{
+		std::string all = "argv";
+		for (int32 i = 1; i < argc; i++) {
+			all += std::string(" ") + argv[i];
+		}
+		got_.push_back(all);
+	}
+	void RefsReceived(BMessage* m) override
+	{
+		entry_ref ref;
+		const status_t status = m->FindRef("refs", &ref);
+		got_.push_back(std::string("refs ") + (ref.name == nullptr ? "" : ref.name) +
+		               (status == B_OK && read(ref) == B_OK ? " open" : " shut"));
+	}
+	void ReadyToRun() override { ready_ = int32(got_.size()); }
 
   private:
 	static status_t open(const char* path, uint32 rights)
@@ -244,23 +247,10 @@ class App : public BLooper
 		}
 		return s;
 	}
-	std::string signature_;
 	std::vector<std::string> got_;
 	int32 how_ = kQuitsSoon;
+	int32 ready_ = -1; // how much had come before ReadyToRun()
 };
-
-int32 first(void* app)
-{
-	auto* const a = static_cast<App*>(app);
-	const status_t s = a->enroll(0);
-	if (s != B_OK) {
-		const std::string text = "app: REGISTER answers " + std::to_string(s);
-		log::Writer(self().startup.slot(KAOS_SLOT_SYSLOG))
-		    .write(me(), 5, {text.data(), text.size()});
-		end_team(s == B_ALREADY_RUNNING ? 4 : 5);
-	}
-	return 0;
-}
 
 } // namespace
 
@@ -304,11 +294,14 @@ extern "C" void kaos_host_main(uint64_t block, uint64_t support)
 		                         self().startup.slots()[m.slot].handle, m.rights);
 	}
 	auto* const app = new App(self().startup.string(self().startup.header().signature));
+	if (const status_t s = app->InitCheck(); s != B_OK) {
+		const std::string text = "app: REGISTER answers " + std::to_string(s);
+		log::Writer(self().startup.slot(KAOS_SLOT_SYSLOG))
+		    .write(::me(), 5, {text.data(), text.size()});
+		end_team(s == B_ALREADY_RUNNING ? 4 : 5);
+	}
 	(void)app->Run();
-	const thread_id t = spawn_thread(first, "first", B_NORMAL_PRIORITY, app);
-	app->thread_ = thread_proof(t);
-	(void)resume_thread(t);
-	for (;;) {
+	for (;;) { // it has quit, and the team stays
 		(void)snooze(1'000'000'000);
 	}
 }

@@ -141,6 +141,10 @@ void write_log(const char* text)
 	const std::string line = std::string(text) + "\n";
 	(void)sys(KAOS_SYS_LOG_WRITE, address(line.data()), line.size());
 }
+kaos_handle_t BPrivate::own_thread()
+{
+	return me().handle;
+}
 kaos_handle_t thread_proof(thread_id thread)
 {
 	const kaos_handle_t handle = handle_of(thread);

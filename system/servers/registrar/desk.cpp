@@ -236,6 +236,7 @@ status_t RosterDesk::enroll(const BMessage& message, const Asking& who, BMessage
 	    kcall(KAOS_SYS_THREAD_INFO, thread, reinterpret_cast<uint64_t>(&info)).status != KAOS_OK) {
 		return B_BAD_VALUE;
 	}
+	(void)message.FindMessenger("leash", &r.leash);
 	r.team = info.domain_koid;
 	r.thread = info.koid;
 	const kaos_koid_t team = r.team;

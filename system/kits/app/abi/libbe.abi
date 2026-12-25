@@ -41,6 +41,10 @@ vtable BArchivable 0 3 status_t Perform(perform_code, void *)
 class BAutolock size=16 align=8 plain
 field BAutolock 0 8 fLocker BLocker *
 field BAutolock 8 1 fLocked bool
+class BClipboard size=16 align=8
+field BClipboard 8 8 fData BPrivate::ClipboardData *
+vtable BClipboard 0 0 ~() [complete]
+vtable BClipboard 0 1 ~() [deleting]
 class BDataIO size=8 align=8
 vtable BDataIO 0 0 ~() [complete]
 vtable BDataIO 0 1 ~() [deleting]
@@ -282,6 +286,7 @@ field BRect 0 4 left float
 field BRect 4 4 top float
 field BRect 8 4 right float
 field BRect 12 4 bottom float
+class BRoster size=1 align=1 plain
 class BSize size=8 align=4 plain
 field BSize 0 4 width float
 field BSize 4 4 height float
@@ -316,6 +321,13 @@ class BVolume size=4 align=4
 field BVolume 0 4 fDevice int32
 class BVolumeRoster size=8 align=8
 field BVolumeRoster 0 8 fData BPrivate::VolumeRosterData *
+class app_info size=296 align=8 plain
+field app_info 0 8 thread thread_id
+field app_info 8 8 team team_id
+field app_info 16 4 port port_id
+field app_info 20 4 flags uint32
+field app_info 24 32 ref entry_ref
+field app_info 56 240 signature char[240]
 class attr_info size=16 align=8 plain
 field attr_info 0 4 type uint32
 field attr_info 8 8 size off_t
@@ -379,7 +391,9 @@ const B_ABI_PLAIN [ [ clang : : annotate ( "kaos::abi_plain" ) ] ]
 const B_ALREADY_RUNNING ( B_APP_ERROR_BASE + 4 )
 const B_AMBIGUOUS_APP_LAUNCH ( B_APP_ERROR_BASE + 6 )
 const B_APP_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x2000 )
+const B_ARGV_ONLY 0x8
 const B_ATTR_NAME_LENGTH ( B_FILE_NAME_LENGTH - 1 )
+const B_BACKGROUND_APP 0x4
 const B_BAD_ADDRESS ( B_OS_ERROR_BASE + 0x301 )
 const B_BAD_DATA ( B_GENERAL_ERROR_BASE + 16 )
 const B_BAD_HANDLER ( B_APP_ERROR_BASE + 3 )
@@ -412,6 +426,7 @@ const B_DUPLICATE_REPLY ( B_APP_ERROR_BASE + 1 )
 const B_ENTRY_NOT_FOUND ( B_STORAGE_ERROR_BASE + 3 )
 const B_ERROR ( - 1 )
 const B_ERRORS_END ( B_GENERAL_ERROR_BASE + 0xffff )
+const B_EXCLUSIVE_LAUNCH 0x2
 const B_FIELD_NAME_LENGTH 255
 const B_FILE_ERROR ( B_STORAGE_ERROR_BASE + 0 )
 const B_FILE_EXISTS ( B_STORAGE_ERROR_BASE + 2 )
@@ -429,6 +444,7 @@ const B_LAUNCH_FAILED_EXECUTABLE ( B_APP_ERROR_BASE + 10 )
 const B_LAUNCH_FAILED_FILES_APP_NOT_FOUND ( B_APP_ERROR_BASE + 14 )
 const B_LAUNCH_FAILED_NO_PREFERRED_APP ( B_APP_ERROR_BASE + 13 )
 const B_LAUNCH_FAILED_NO_RESOLVE_LINK ( B_APP_ERROR_BASE + 9 )
+const B_LAUNCH_MASK 0x3
 const B_LINK_LIMIT ( B_STORAGE_ERROR_BASE + 12 )
 const B_LOOPER_PORT_DEFAULT_CAPACITY 200
 const B_MAIL_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x8000 )
@@ -439,6 +455,7 @@ const B_MIME_TYPE_LENGTH ( B_ATTR_NAME_LENGTH - 15 )
 const B_MISMATCHED_VALUES ( B_GENERAL_ERROR_BASE + 6 )
 const B_MISSING_LIBRARY ( B_OS_ERROR_BASE + 0x303 )
 const B_MISSING_SYMBOL ( B_OS_ERROR_BASE + 0x304 )
+const B_MULTIPLE_LAUNCH 0x1
 const B_NAME_IN_USE ( B_GENERAL_ERROR_BASE + 8 )
 const B_NAME_NOT_FOUND ( B_GENERAL_ERROR_BASE + 7 )
 const B_NAME_TOO_LONG ( B_STORAGE_ERROR_BASE + 4 )
@@ -484,6 +501,7 @@ const B_READ_ONLY_DEVICE ( B_STORAGE_ERROR_BASE + 8 )
 const B_RESULT_NOT_REPRESENTABLE ( B_POSIX_ERROR_BASE + 17 )
 const B_SHUTDOWN_CANCELLED ( B_APP_ERROR_BASE + 17 )
 const B_SHUTTING_DOWN ( B_APP_ERROR_BASE + 18 )
+const B_SINGLE_LAUNCH 0x0
 const B_SIZE_UNLIMITED inline constexpr float B_SIZE_UNLIMITED = 1024 . 0f * 1024 * 1024
 const B_SIZE_UNSET inline constexpr float B_SIZE_UNSET = - 2
 const B_STORAGE_ERROR_BASE ( B_GENERAL_ERROR_BASE + 0x6000 )
@@ -518,6 +536,7 @@ enum - u32 B_ATOM_TYPE 1096044365
 enum - u32 B_BEGINS_WITH 8
 enum - u32 B_BOOL_TYPE 1112493900
 enum - u32 B_CHAR_TYPE 1128808786
+enum - u32 B_CLIPBOARD_CHANGED 1129071432
 enum - u32 B_COLOR_8_BIT_TYPE 1129075266
 enum - u32 B_CONTAINS 7
 enum - u32 B_CREATE_FILE 512
@@ -586,6 +605,9 @@ enum - u32 B_RGB_32_BIT_TYPE 1380401730
 enum - u32 B_RGB_COLOR_TYPE 1380401731
 enum - u32 B_SIZE_TYPE 1397316165
 enum - u32 B_SIZE_T_TYPE 1397316180
+enum - u32 B_SOME_APP_ACTIVATED 1112686935
+enum - u32 B_SOME_APP_LAUNCHED 1112686931
+enum - u32 B_SOME_APP_QUIT 1112686929
 enum - u32 B_SPECIFIERS_END 128
 enum - u32 B_SSIZE_T_TYPE 1397971540
 enum - u32 B_STAT_ACCESS_TIME 16
@@ -744,6 +766,9 @@ enum vertical_alignment i32 B_ALIGN_TOP 16
 enum vertical_alignment i32 B_ALIGN_USE_FULL_HEIGHT -2
 enum vertical_alignment i32 B_ALIGN_VERTICAL_CENTER 32
 enum vertical_alignment i32 B_ALIGN_VERTICAL_UNSET -1
+enum watching_request_flags u32 B_REQUEST_ACTIVATED 4
+enum watching_request_flags u32 B_REQUEST_LAUNCHED 1
+enum watching_request_flags u32 B_REQUEST_QUIT 2
 func _Z10watch_nodePK8node_refj10BMessenger status_t (const node_ref *, uint32, BMessenger)
 func _Z10watch_nodePK8node_refjPK8BHandlerPK7BLooper status_t (const node_ref *, uint32, const BHandler *, const BLooper *)
 func _Z11fs_stat_deviP7fs_info status_t (dev_t, fs_info *)
@@ -763,6 +788,15 @@ func _Z22validate_instantiationPK8BMessagePKc bool (const BMessage *, const char
 func _Z23find_instantiation_funcP8BMessage instantiation_func (BMessage *)
 func _Z23find_instantiation_funcPKc instantiation_func (const char *)
 func _Z8next_devPi dev_t (int32 *)
+func _ZN10BClipboard12StopWatchingERK10BMessenger status_t (const BMessenger &)
+func _ZN10BClipboard13StartWatchingERK10BMessenger status_t (const BMessenger &)
+func _ZN10BClipboard4LockEv bool ()
+func _ZN10BClipboard5ClearEv status_t ()
+func _ZN10BClipboard6CommitEb status_t (bool)
+func _ZN10BClipboard6RevertEv status_t ()
+func _ZN10BClipboard6UnlockEv void ()
+func _ZN10BClipboardC1EPKcb void (const char *, bool)
+func _ZN10BClipboardD1Ev void () noexcept
 func _ZN10BDirectory10CreateFileEPKcP5BFileb status_t (const char *, BFile *, bool)
 func _ZN10BDirectory10GetNextRefEP9entry_ref status_t (entry_ref *)
 func _ZN10BDirectory12CountEntriesEv int32 ()
@@ -790,6 +824,7 @@ func _ZN10BEntryListD1Ev void () noexcept
 func _ZN10BMessenger5SetToEPK8BHandlerPK7BLooper status_t (const BHandler *, const BLooper *)
 func _ZN10BMessengerC1EOS_ void (BMessenger &&) noexcept
 func _ZN10BMessengerC1EPK8BHandlerPK7BLooperPi void (const BHandler *, const BLooper *, status_t *)
+func _ZN10BMessengerC1EPKclPi void (const char *, team_id, status_t *)
 func _ZN10BMessengerC1ERKS_ void (const BMessenger &) noexcept
 func _ZN10BMessengerD1Ev void () noexcept
 func _ZN10BMessengeraSEOS_ BMessenger &(BMessenger &&) noexcept
@@ -1360,6 +1395,12 @@ func _ZN9entry_refC1EimPKc void (dev_t, ino_t, const char *)
 func _ZN9entry_refD1Ev void () noexcept
 func _ZN9entry_refaSEOS_ entry_ref &(entry_ref &&) noexcept
 func _ZN9entry_refaSERKS_ entry_ref &(const entry_ref &)
+func _ZNK10BClipboard10DataSourceEv BMessenger () const
+func _ZNK10BClipboard10LocalCountEv uint32 () const
+func _ZNK10BClipboard11SystemCountEv uint32 () const
+func _ZNK10BClipboard4DataEv BMessage *() const
+func _ZNK10BClipboard4NameEv const char *() const
+func _ZNK10BClipboard8IsLockedEv bool () const
 func _ZNK10BDirectory10walk_flagsEv uint32 () const
 func _ZNK10BDirectory13rights_wantedEv uint32 () const
 func _ZNK10BDirectory15IsRootDirectoryEv bool () const
@@ -1498,6 +1539,35 @@ func _ZNK7BLooper7ArchiveEP8BMessageb status_t (BMessage *, bool) const
 func _ZNK7BLooper7IndexOfEP8BHandler int32 (BHandler *) const
 func _ZNK7BLooper8IsLockedEv bool () const
 func _ZNK7BLooper9HandlerAtEi BHandler *(int32) const
+func _ZNK7BRoster10GetAppInfoEPK9entry_refP8app_info status_t (const entry_ref *, app_info *) const
+func _ZNK7BRoster10GetAppInfoEPKcP8app_info status_t (const char *, app_info *) const
+func _ZNK7BRoster10GetAppListEP5BList void (BList *) const
+func _ZNK7BRoster10GetAppListEPKcP5BList void (const char *, BList *) const
+func _ZNK7BRoster11ActivateAppEl status_t (team_id) const
+func _ZNK7BRoster12StopWatchingERK10BMessenger status_t (const BMessenger &) const
+func _ZNK7BRoster13GetRecentAppsEP8BMessagei void (BMessage *, int32) const
+func _ZNK7BRoster13StartWatchingERK10BMessengerj status_t (const BMessenger &, uint32) const
+func _ZNK7BRoster16GetActiveAppInfoEP8app_info status_t (app_info *) const
+func _ZNK7BRoster16GetRecentFoldersEP8BMessageiPKc void (BMessage *, int32, const char *) const
+func _ZNK7BRoster17GetRunningAppInfoElP8app_info status_t (team_id, app_info *) const
+func _ZNK7BRoster18AddToRecentFoldersEPK9entry_refPKc void (const entry_ref *, const char *) const
+func _ZNK7BRoster18GetRecentDocumentsEP8BMessageiPKcS3_ void (BMessage *, int32, const char *, const char *) const
+func _ZNK7BRoster18GetRecentDocumentsEP8BMessageiPPKciS3_ void (BMessage *, int32, const char **, int32, const char *) const
+func _ZNK7BRoster20AddToRecentDocumentsEPK9entry_refPKc void (const entry_ref *, const char *) const
+func _ZNK7BRoster6LaunchEPK9entry_refPK5BListPl status_t (const entry_ref *, const BList *, team_id *) const
+func _ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePl status_t (const entry_ref *, const BMessage *, team_id *) const
+func _ZNK7BRoster6LaunchEPK9entry_refiPKPKcPl status_t (const entry_ref *, int, const char *const *, team_id *) const
+func _ZNK7BRoster6LaunchEPKcP8BMessagePl status_t (const char *, BMessage *, team_id *) const
+func _ZNK7BRoster6LaunchEPKcPK5BListPl status_t (const char *, const BList *, team_id *) const
+func _ZNK7BRoster6LaunchEPKciPKS1_Pl status_t (const char *, int, const char *const *, team_id *) const
+func _ZNK7BRoster7FindAppEPK9entry_refPS0_ status_t (const entry_ref *, entry_ref *) const
+func _ZNK7BRoster7FindAppEPKcP9entry_ref status_t (const char *, entry_ref *) const
+func _ZNK7BRoster7TeamForEPK9entry_ref team_id (const entry_ref *) const
+func _ZNK7BRoster7TeamForEPKc team_id (const char *) const
+func _ZNK7BRoster9BroadcastEP8BMessage status_t (BMessage *) const
+func _ZNK7BRoster9BroadcastEP8BMessageRK10BMessenger status_t (BMessage *, const BMessenger &) const
+func _ZNK7BRoster9IsRunningEPK9entry_ref bool (const entry_ref *) const
+func _ZNK7BRoster9IsRunningEPKc bool (const char *) const
 func _ZNK7BString10CountCharsEv int32 () const
 func _ZNK7BString10IFindFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi int32 (std::string_view, int32) const
 func _ZNK7BString10StartsWithENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE bool (std::string_view) const
@@ -1872,3 +1942,5 @@ typedef uint64 uint64_t
 typedef uint8 uint8_t
 var be_app BApplication *
 var be_app_messenger BMessenger
+var be_clipboard BClipboard *
+var be_roster const BRoster *const

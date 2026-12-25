@@ -14,6 +14,7 @@ constexpr type_code kText = B_STRING_TYPE, kTo = B_MESSENGER_TYPE;
 constexpr Field kRegisterFields[] = {{"signature", kText, One},
                                      {"flags", B_UINT32_TYPE, One},
                                      {"messenger", kTo, One},
+                                     {"leash", kTo, Maybe},
                                      {"thread", B_HANDLE_TYPE, One}};
 constexpr Field kInfoFields[] = {{"team", B_INT64_TYPE, Either},
                                  {"signature", kText, Either},

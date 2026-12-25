@@ -7,14 +7,16 @@
 #include <SupportDefs.h>
 
 enum : uint32 {
-	kAppGot = 'aGot',    // -> `got`, repeated: what came, in its order; `argv`: its startup block's
-	kAppOpen = 'aOpn',   // `path`, `rights`
-	kAppMake = 'aMak',   // `path`: a new file
+	kAppGot = 'aGot',  // -> `got`, repeated: what came, in its order; `argv`: its startup block's;
+	                   // `ready`: how many of them before ReadyToRun()
+	kAppOpen = 'aOpn', // `path`, `rights`
+	kAppMake = 'aMak', // `path`: a new file
 	kAppLaunch = 'aLau', // `type`, or `path` of a file; `argv` -> `answer`, the registrar's; `team`
 	kAppSlot = 'aSlt',   // `name`: whether it has this startup capability
 	// `later`: its `answer` comes with kAppGot, as `later 0`.
 	kAppAsk = 'aAsk',   // `ask`: a message for the registrar; `path` of its `ref` -> `answer`,
 	                    // `whole`; for each `ref`: `name`, `opens`
+	kAppClip = 'aClp',  // -> `text`: what the clipboard has for it; `text`: what it then puts there
 	kAppQuits = 'aQui', // `how`: what it does when it is asked to end (kQuits...)
 	kAppNote = 'aNot',  // `n`: no reply
 	kAppEnd = 'aEnd',   // `code`

@@ -196,6 +196,10 @@ KTEST_CASE(launch, mime)
 {
 	CHECK(launch_run("mime"));
 }
+KTEST_CASE(launch, kit)
+{
+	CHECK(launch_run("kit"));
+}
 KTEST_CASE(launch, papers)
 {
 	CHECK(launch_run("papers"));

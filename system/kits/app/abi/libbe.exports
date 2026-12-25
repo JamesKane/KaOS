@@ -23,6 +23,18 @@ _Z22validate_instantiationPK8BMessagePKc                      validate_instantia
 _Z23find_instantiation_funcP8BMessage                         find_instantiation_func(BMessage*)
 _Z23find_instantiation_funcPKc                                find_instantiation_func(char const*)
 _Z8next_devPi                                                 next_dev(int*)
+_ZN10BClipboard12StopWatchingERK10BMessenger                  BClipboard::StopWatching(BMessenger const&)
+_ZN10BClipboard13StartWatchingERK10BMessenger                 BClipboard::StartWatching(BMessenger const&)
+_ZN10BClipboard4LockEv                                        BClipboard::Lock()
+_ZN10BClipboard5ClearEv                                       BClipboard::Clear()
+_ZN10BClipboard6CommitEb                                      BClipboard::Commit(bool)
+_ZN10BClipboard6RevertEv                                      BClipboard::Revert()
+_ZN10BClipboard6UnlockEv                                      BClipboard::Unlock()
+_ZN10BClipboardC1EPKcb                                        BClipboard::BClipboard(char const*, bool)
+_ZN10BClipboardC2EPKcb                                        BClipboard::BClipboard(char const*, bool)
+_ZN10BClipboardD0Ev                                           BClipboard::~BClipboard()
+_ZN10BClipboardD1Ev                                           BClipboard::~BClipboard()
+_ZN10BClipboardD2Ev                                           BClipboard::~BClipboard()
 _ZN10BDirectory10CreateFileEPKcP5BFileb                       BDirectory::CreateFile(char const*, BFile*, bool)
 _ZN10BDirectory10GetNextRefEP9entry_ref                       BDirectory::GetNextRef(entry_ref*)
 _ZN10BDirectory12CountEntriesEv                               BDirectory::CountEntries()
@@ -57,9 +69,11 @@ _ZN10BEntryListD2Ev                                           BEntryList::~BEntr
 _ZN10BMessenger5SetToEPK8BHandlerPK7BLooper                   BMessenger::SetTo(BHandler const*, BLooper const*)
 _ZN10BMessengerC1EOS_                                         BMessenger::BMessenger(BMessenger&&)
 _ZN10BMessengerC1EPK8BHandlerPK7BLooperPi                     BMessenger::BMessenger(BHandler const*, BLooper const*, int*)
+_ZN10BMessengerC1EPKclPi                                      BMessenger::BMessenger(char const*, long, int*)
 _ZN10BMessengerC1ERKS_                                        BMessenger::BMessenger(BMessenger const&)
 _ZN10BMessengerC2EOS_                                         BMessenger::BMessenger(BMessenger&&)
 _ZN10BMessengerC2EPK8BHandlerPK7BLooperPi                     BMessenger::BMessenger(BHandler const*, BLooper const*, int*)
+_ZN10BMessengerC2EPKclPi                                      BMessenger::BMessenger(char const*, long, int*)
 _ZN10BMessengerC2ERKS_                                        BMessenger::BMessenger(BMessenger const&)
 _ZN10BMessengerD1Ev                                           BMessenger::~BMessenger()
 _ZN10BMessengerD2Ev                                           BMessenger::~BMessenger()
@@ -770,6 +784,12 @@ _ZN9entry_refD1Ev                                             entry_ref::~entry_
 _ZN9entry_refD2Ev                                             entry_ref::~entry_ref()
 _ZN9entry_refaSEOS_                                           entry_ref::operator=(entry_ref&&)
 _ZN9entry_refaSERKS_                                          entry_ref::operator=(entry_ref const&)
+_ZNK10BClipboard10DataSourceEv                                BClipboard::DataSource() const
+_ZNK10BClipboard10LocalCountEv                                BClipboard::LocalCount() const
+_ZNK10BClipboard11SystemCountEv                               BClipboard::SystemCount() const
+_ZNK10BClipboard4DataEv                                       BClipboard::Data() const
+_ZNK10BClipboard4NameEv                                       BClipboard::Name() const
+_ZNK10BClipboard8IsLockedEv                                   BClipboard::IsLocked() const
 _ZNK10BDirectory10walk_flagsEv                                BDirectory::walk_flags() const
 _ZNK10BDirectory13rights_wantedEv                             BDirectory::rights_wanted() const
 _ZNK10BDirectory15IsRootDirectoryEv                           BDirectory::IsRootDirectory() const
@@ -903,6 +923,35 @@ _ZNK7BLooper7ArchiveEP8BMessageb                              BLooper::Archive(B
 _ZNK7BLooper7IndexOfEP8BHandler                               BLooper::IndexOf(BHandler*) const
 _ZNK7BLooper8IsLockedEv                                       BLooper::IsLocked() const
 _ZNK7BLooper9HandlerAtEi                                      BLooper::HandlerAt(int) const
+_ZNK7BRoster10GetAppInfoEPK9entry_refP8app_info               BRoster::GetAppInfo(entry_ref const*, app_info*) const
+_ZNK7BRoster10GetAppInfoEPKcP8app_info                        BRoster::GetAppInfo(char const*, app_info*) const
+_ZNK7BRoster10GetAppListEP5BList                              BRoster::GetAppList(BList*) const
+_ZNK7BRoster10GetAppListEPKcP5BList                           BRoster::GetAppList(char const*, BList*) const
+_ZNK7BRoster11ActivateAppEl                                   BRoster::ActivateApp(long) const
+_ZNK7BRoster12StopWatchingERK10BMessenger                     BRoster::StopWatching(BMessenger const&) const
+_ZNK7BRoster13GetRecentAppsEP8BMessagei                       BRoster::GetRecentApps(BMessage*, int) const
+_ZNK7BRoster13StartWatchingERK10BMessengerj                   BRoster::StartWatching(BMessenger const&, unsigned int) const
+_ZNK7BRoster16GetActiveAppInfoEP8app_info                     BRoster::GetActiveAppInfo(app_info*) const
+_ZNK7BRoster16GetRecentFoldersEP8BMessageiPKc                 BRoster::GetRecentFolders(BMessage*, int, char const*) const
+_ZNK7BRoster17GetRunningAppInfoElP8app_info                   BRoster::GetRunningAppInfo(long, app_info*) const
+_ZNK7BRoster18AddToRecentFoldersEPK9entry_refPKc              BRoster::AddToRecentFolders(entry_ref const*, char const*) const
+_ZNK7BRoster18GetRecentDocumentsEP8BMessageiPKcS3_            BRoster::GetRecentDocuments(BMessage*, int, char const*, char const*) const
+_ZNK7BRoster18GetRecentDocumentsEP8BMessageiPPKciS3_          BRoster::GetRecentDocuments(BMessage*, int, char const**, int, char const*) const
+_ZNK7BRoster20AddToRecentDocumentsEPK9entry_refPKc            BRoster::AddToRecentDocuments(entry_ref const*, char const*) const
+_ZNK7BRoster6LaunchEPK9entry_refPK5BListPl                    BRoster::Launch(entry_ref const*, BList const*, long*) const
+_ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePl                 BRoster::Launch(entry_ref const*, BMessage const*, long*) const
+_ZNK7BRoster6LaunchEPK9entry_refiPKPKcPl                      BRoster::Launch(entry_ref const*, int, char const* const*, long*) const
+_ZNK7BRoster6LaunchEPKcP8BMessagePl                           BRoster::Launch(char const*, BMessage*, long*) const
+_ZNK7BRoster6LaunchEPKcPK5BListPl                             BRoster::Launch(char const*, BList const*, long*) const
+_ZNK7BRoster6LaunchEPKciPKS1_Pl                               BRoster::Launch(char const*, int, char const* const*, long*) const
+_ZNK7BRoster7FindAppEPK9entry_refPS0_                         BRoster::FindApp(entry_ref const*, entry_ref*) const
+_ZNK7BRoster7FindAppEPKcP9entry_ref                           BRoster::FindApp(char const*, entry_ref*) const
+_ZNK7BRoster7TeamForEPK9entry_ref                             BRoster::TeamFor(entry_ref const*) const
+_ZNK7BRoster7TeamForEPKc                                      BRoster::TeamFor(char const*) const
+_ZNK7BRoster9BroadcastEP8BMessage                             BRoster::Broadcast(BMessage*) const
+_ZNK7BRoster9BroadcastEP8BMessageRK10BMessenger               BRoster::Broadcast(BMessage*, BMessenger const&) const
+_ZNK7BRoster9IsRunningEPK9entry_ref                           BRoster::IsRunning(entry_ref const*) const
+_ZNK7BRoster9IsRunningEPKc                                    BRoster::IsRunning(char const*) const
 _ZNK7BString10CountCharsEv                                    BString::CountChars() const
 _ZNK7BString10IFindFirstENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEEi  BString::IFindFirst(std::__1::basic_string_view<char, std::__1::char_traits<char>>, int) const
 _ZNK7BString10StartsWithENSt3__117basic_string_viewIcNS0_11char_traitsIcEEEE  BString::StartsWith(std::__1::basic_string_view<char, std::__1::char_traits<char>>) const
@@ -1126,6 +1175,7 @@ _ZNK9BStatable8GetOwnerEPj                                    BStatable::GetOwne
 _ZNK9BStatable9GetVolumeEP7BVolume                            BStatable::GetVolume(BVolume*) const
 _ZNK9BStatable9IsSymLinkEv                                    BStatable::IsSymLink() const
 _ZNK9entry_refeqERKS_                                         entry_ref::operator==(entry_ref const&) const
+_ZTI10BClipboard                                              typeinfo for BClipboard
 _ZTI10BDirectory                                              typeinfo for BDirectory
 _ZTI10BEntryList                                              typeinfo for BEntryList
 _ZTI11BArchivable                                             typeinfo for BArchivable
@@ -1152,6 +1202,7 @@ _ZTI8BSymLink                                                 typeinfo for BSymL
 _ZTI9BMallocIO                                                typeinfo for BMallocIO
 _ZTI9BMemoryIO                                                typeinfo for BMemoryIO
 _ZTI9BStatable                                                typeinfo for BStatable
+_ZTS10BClipboard                                              typeinfo name for BClipboard
 _ZTS10BDirectory                                              typeinfo name for BDirectory
 _ZTS10BEntryList                                              typeinfo name for BEntryList
 _ZTS11BArchivable                                             typeinfo name for BArchivable
@@ -1178,6 +1229,7 @@ _ZTS8BSymLink                                                 typeinfo name for 
 _ZTS9BMallocIO                                                typeinfo name for BMallocIO
 _ZTS9BMemoryIO                                                typeinfo name for BMemoryIO
 _ZTS9BStatable                                                typeinfo name for BStatable
+_ZTV10BClipboard                                              vtable for BClipboard
 _ZTV10BDirectory                                              vtable for BDirectory
 _ZTV10BEntryList                                              vtable for BEntryList
 _ZTV11BArchivable                                             vtable for BArchivable
@@ -1222,6 +1274,8 @@ _ZThn16_NK5BFile7GetSizeEPl                                   non-virtual thunk 
 _ZThn16_NK5BFile8PositionEv                                   non-virtual thunk to BFile::Position() const
 be_app                                                        be_app
 be_app_messenger                                              be_app_messenger
+be_clipboard                                                  be_clipboard
+be_roster                                                     be_roster
 
 [private]
 _ZN8BPrivate13messenger_forEP8BHandlermb  BPrivate::messenger_for(BHandler*, unsigned long, bool)

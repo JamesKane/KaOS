@@ -40,6 +40,7 @@ inline constexpr TransportFlaws kTransportFlaws{};
 // The calling thread's message page, and the team's Domain. The host's tests have their own.
 uint64* message_words();
 kaos_handle_t own_domain();
+kaos_handle_t own_thread(); // the calling one
 
 inline uint64 now_ns()
 {
