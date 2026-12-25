@@ -35,6 +35,11 @@ class RingDisk final : public BlockDevice
 	bool next(BlockCompletion& out) override;
 	// Until a completion may be there. False: the disk is gone, or it is another one.
 	bool wait(const Caller& me);
+	// The loop's wait set hears of completions (`cookie`) and of the driver's end (`cookie + 1`).
+	void watch(kaos_handle_t set, uint64_t cookie);
+	// True: the loop may sleep. False: there may be a completion already. If the driver has ended,
+	// this finds another one; `dead`: there is none.
+	bool sleep(const Caller& me, bool& dead);
 
   private:
 	static constexpr u32 kSlots = KAOS_BLOCK_DEPTH;
@@ -70,6 +75,8 @@ class RingDisk final : public BlockDevice
 	devices::Disk disk_;
 	kaos_handle_t vfs_;
 	kaos_block_info info_{};
+	kaos_handle_t set_ = 0; // the loop's
+	uint64_t cookie_ = 0;
 	std::vector<bool> used_; // the pool's units
 	std::deque<kaos_block_request> queue_;
 	Open open_[kSlots];

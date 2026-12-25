@@ -8,6 +8,7 @@
 #include "client.hpp"
 #include "fake_pages.hpp"
 #include "harness.hpp"
+#include "model.hpp"
 
 #include <algorithm>
 #include <kaos/ktest/ktest.hpp>
@@ -232,13 +233,14 @@ KTEST_CASE(kfs_volume, map)
 	FakePages::Memory& high = w.kernel.at(second.give);
 	uint8_t byte = 0;
 	CHECK(!FakePages::load(high, 7, 1, byte)); // a fault
-	REQUIRE(s.volume.fault(high.value, 7));
+	using Fault = Served::Fault;
+	REQUIRE(s.volume.fault(high.value, 7) == Fault::Done);
 	REQUIRE(FakePages::load(high, 7, 1, byte));
 	CHECK(byte == uint8_t(data[2 * kMiB + 7 * kBlock + 1]));
 	CHECK(FakePages::load(high, 15, 0, byte) && !FakePages::load(high, 16, 0, byte)); // 16 around
-	CHECK(!s.volume.fault(high.value, 256));   // behind the file's end
-	CHECK(!s.volume.fault(high.value + 4, 0)); // no such file
-	CHECK(s.volume.fault(high.value, 7));      // two threads faulted
+	CHECK(s.volume.fault(high.value, 256) == Fault::Refused);   // behind the file's end
+	CHECK(s.volume.fault(high.value + 4, 0) == Fault::Refused); // no such file
+	CHECK(s.volume.fault(high.value, 7) == Fault::Done);        // two threads faulted
 
 	kaos_node_info n{};
 	REQUIRE(c.stat(1, n) == 0);
@@ -413,4 +415,438 @@ KTEST_CASE(kfs_volume, scrub)
 	w.clock.time += kScrubEvery / 2 + 2'000'000'000;
 	(void)again.volume.tend();
 	CHECK(again.volume.engine().scrub_stat().running);
+}
+
+// ---- Nothing waits (LLD-06.4 §7) ----
+
+namespace {
+
+bool whole(const std::vector<u8>& image)
+{
+	const CheckReport r = check_disk(
+	    [&](u64 unit, u32 units, u8* to) {
+		    std::memcpy(to, image.data() + unit * 512, std::size_t{units} * 512);
+	    },
+	    image.size());
+	for (const std::string& p : r.problems) {
+		std::fprintf(stderr, "kfs_check: %s\n", p.c_str());
+	}
+	return r.ok();
+}
+
+// The disk answers when the test says so.
+class Gate final : public BlockDevice
+{
+  public:
+	explicit Gate(BlockDevice& device) : device_(device) {}
+	BlockInfo info() const override { return device_.info(); }
+	bool submit(const BlockRequest& r) override
+	{
+		(r.op == BlockRequest::Read ? reads : others)++;
+		return device_.submit(r);
+	}
+	bool next(BlockCompletion& out) override
+	{
+		if (open == 0 || !device_.next(out)) {
+			return false;
+		}
+		open--;
+		return true;
+	}
+	u64 open = ~u64{0}; // so many answers may come
+	u64 reads = 0, others = 0;
+
+  private:
+	BlockDevice& device_;
+};
+
+// One caller of the volume: what it asks now, until that is answered.
+struct Asked {
+	u64 call = 0;
+	std::function<fss::Step()> step;
+	bool open = false;
+	fss::Step answer{};
+};
+
+struct Turns {
+	World& w;
+	Gate gate;
+	Served volume;
+	u64 calls = 0;
+
+	Turns(World& world, const fss::CacheOptions& cache)
+	    : w(world), gate(w.disk), volume(host(), cache)
+	{
+	}
+	Served::Host host()
+	{
+		Served::Host h = w.host();
+		h.device = &gate;
+		return h;
+	}
+	// False: it missed.
+	bool ask(Asked& a)
+	{
+		if (!a.open) {
+			a.open = true;
+			a.call = ++calls;
+		}
+		(void)volume.begin(a.call);
+		a.answer = a.step();
+		volume.end(a.call, !a.answer.miss());
+		a.open = a.answer.miss();
+		return !a.open;
+	}
+};
+
+} // namespace
+
+// Ten callers at once, each in a directory of its own, whose answers from the disk come in any
+// order and at any time, with a small cache: each of them sees what it would see alone, and so
+// does who mounts the volume afterwards.
+KTEST_CASE(kfs_volume, turns)
+{
+	World w(kt_.seed + 11);
+	std::mt19937_64 rng(kt_.seed * 77 + 5);
+	struct Caller {
+		Asked asked;
+		u64 dir = 0;
+		std::map<std::string, std::pair<u64, std::string>> files; // name: number, contents
+		std::string name, buffer;
+		u64 made = 0;
+		u32 count = 0;
+		std::function<bool()> then; // after the answer; false: it is wrong
+		std::string what;
+		bool busy = false; // it has chosen, and has no answer yet
+	};
+	std::vector<Caller> callers(10);
+	u64 answers = 0, waited = 0;
+	{
+		Turns t(w, {.budget = 200});
+		REQUIRE(t.volume.mount(false));
+		for (std::size_t i = 0; i < callers.size(); i++) {
+			fss::Ino dir = 0;
+			REQUIRE(t.volume.create(1, "dir" + std::to_string(i), kModeDir | 0755, {}, dir).done());
+			callers[i].dir = dir;
+		}
+		const auto choose = [&](Caller& c) {
+			fss::Volume& v = t.volume;
+			c.then = [] { return true; };
+			const u64 what = rng() % 100;
+			if (c.files.empty() || (what < 12 && c.files.size() < 12)) {
+				c.name = "file" + std::to_string(rng() % 1000);
+				c.what = "create";
+				const bool there = c.files.contains(c.name);
+				c.asked.step = [&] {
+					return v.create(c.dir, c.name, kModeFile | 0644, {}, c.made);
+				};
+				c.then = [&c, there] {
+					if (there) {
+						return c.asked.answer.status == fss::kFileExists;
+					}
+					c.files[c.name] = {c.made, ""};
+					return c.asked.answer.done();
+				};
+				return;
+			}
+			auto it = c.files.begin();
+			std::advance(it, ptrdiff_t(rng() % c.files.size()));
+			c.name = it->first;
+			const u64 ino = it->second.first;
+			std::string& data = it->second.second;
+			if (what < 45) {
+				const u64 at = rng() % (data.size() + 5000);
+				const u64 size = rng() % 4 == 0 ? 1 + rng() % 90'000 : 1 + rng() % 9000;
+				c.buffer = pattern(size, rng());
+				c.what = "write";
+				c.asked.step = [&v, &c, ino, at] {
+					return v.write(ino, at,
+					               {reinterpret_cast<const u8*>(c.buffer.data()), c.buffer.size()},
+					               c.count);
+				};
+				c.then = [&c, &data, at] {
+					data.resize(std::max<u64>(data.size(), at + c.buffer.size()), '\0');
+					data.replace(at, c.buffer.size(), c.buffer);
+					return c.asked.answer.done() && c.count == c.buffer.size();
+				};
+			} else if (what < 78) {
+				const u64 at = data.empty() ? 0 : rng() % data.size();
+				c.buffer.assign(1 + rng() % 60'000, '\0');
+				c.what = "read";
+				c.asked.step = [&v, &c, ino, at] {
+					return v.read(ino, at,
+					              {reinterpret_cast<u8*>(c.buffer.data()), c.buffer.size()},
+					              c.count);
+				};
+				c.then = [&c, &data, at] {
+					return c.asked.answer.done() &&
+					       data.substr(at, c.buffer.size()) == c.buffer.substr(0, c.count) &&
+					       c.count == std::min<u64>(c.buffer.size(), data.size() - at);
+				};
+			} else if (what < 84) {
+				const u64 size = rng() % (data.size() + 2000);
+				c.what = "size";
+				c.asked.step = [&v, ino, size] {
+					return v.set_stat(ino, {.mask = KAOS_FS_SET_SIZE, .size = size});
+				};
+				c.then = [&c, &data, size] {
+					data.resize(size, '\0');
+					return c.asked.answer.done();
+				};
+			} else if (what < 90) {
+				c.what = "remove";
+				c.asked.step = [&v, &c] { return v.remove(c.dir, c.name); };
+				c.then = [&c] {
+					c.files.erase(c.name);
+					return c.asked.answer.done();
+				};
+			} else if (what < 95) {
+				c.what = "sync";
+				c.asked.step = [&v, ino] { return v.sync(ino, false); };
+				c.then = [&c] { return c.asked.answer.done(); };
+			} else {
+				c.what = "rename";
+				c.buffer = "new" + std::to_string(rng() % 1000);
+				c.asked.step = [&v, &c] { return v.rename(c.dir, c.name, c.dir, c.buffer); };
+				c.then = [&c] {
+					const auto moved = c.files[c.name];
+					c.files.erase(c.name);
+					c.files[c.buffer] = moved;
+					return c.asked.answer.done();
+				};
+			}
+		};
+		t.gate.open = 0;
+		u64 quiet = 0;
+		static std::string wrong;
+		for (u64 round = 0; answers < 6000 || quiet == 0; round++) {
+			REQUIRE(round < 4'000'000);
+			quiet = 0;
+			for (Caller& c : callers) {
+				if (!c.busy && answers >= 6000) {
+					continue;
+				}
+				if (!c.busy) {
+					choose(c);
+					c.busy = true;
+				}
+				quiet++;
+				if (rng() % 3 == 0) {
+					continue; // it is not its turn
+				}
+				if (!t.ask(c.asked)) {
+					waited++;
+					continue;
+				}
+				answers++;
+				c.busy = false;
+				wrong = c.what + " of " + c.name + ": " + std::to_string(c.asked.answer.status);
+				CHECK_MSG(c.then(), wrong.c_str());
+			}
+			quiet = quiet == 0 ? 1 : 0;
+			t.gate.open = rng() % 4;
+			(void)t.volume.arrived();
+			(void)t.volume.turn(false);
+			t.gate.open = 0;
+			w.clock.time += 3'000'000;
+			if (rng() % 64 == 0) {
+				t.volume.engine().trim(0);
+			}
+			REQUIRE(!t.volume.failed());
+		}
+		t.gate.open = ~u64{0};
+		REQUIRE(t.volume.unmount());
+	}
+	CHECK(waited > 1000);
+	for (const std::string& line : w.lines) {
+		static std::string said;
+		said = line;
+		CHECK_MSG(false, said.c_str()); // not a checksum was wrong
+	}
+	KfsServer again(w.host(), fss::CacheOptions{});
+	REQUIRE(again.volume.mount(false));
+	for (const Caller& c : callers) {
+		std::size_t there = 0;
+		for (u64 cookie = 0;; there++) {
+			fss::DirEntry e;
+			REQUIRE(again.volume.read_dir(c.dir, cookie, e).done());
+			if (e.ino == 0) {
+				break;
+			}
+			cookie = e.next;
+			const auto it = c.files.find(e.name);
+			REQUIRE(it != c.files.end());
+			const std::string& want = it->second.second;
+			std::string got(want.size() + 1, '\0');
+			u32 count = 0;
+			REQUIRE(
+			    again.volume.read(e.ino, 0, {reinterpret_cast<u8*>(got.data()), got.size()}, count)
+			        .done());
+			got.resize(count);
+			CHECK(got == want);
+		}
+		CHECK(there == c.files.size());
+	}
+	REQUIRE(again.volume.unmount());
+	CHECK(whole(w.disk.image()));
+}
+
+// `kfs.stall`: a commit of 24 MiB is under way, and the disk answers nothing at all. Whoever
+// needs nothing from the disk is served, after no more than kCloseBlocks were copied; a program
+// that writes on and on waits, so that the commit closes; and SYNC is not answered early.
+KTEST_CASE(kfs_volume, stall)
+{
+	World w(kt_.seed + 12);
+	Turns t(w, fss::CacheOptions{});
+	REQUIRE(t.volume.mount(false));
+	fss::Ino big = 0, small = 0;
+	REQUIRE(t.volume.create(1, "big", kModeFile | 0644, {}, big).done());
+	REQUIRE(t.volume.create(1, "small", kModeFile | 0644, {}, small).done());
+	const std::string data = pattern(24 * kMiB, 2), piece = pattern(20'000, 4);
+	const auto bytes = [](const std::string& s) {
+		return std::span(reinterpret_cast<const u8*>(s.data()), s.size());
+	};
+	u32 count = 0;
+	REQUIRE(t.volume.write(big, 0, bytes(data), count).done());
+	REQUIRE(t.volume.write(small, 0, bytes(piece), count).done());
+
+	t.gate.open = 0;
+	Asked sync{.step = [&] { return t.volume.sync(big, false); }};
+	CHECK(!t.ask(sync));
+	u64 copied = 0, most = 0, turns = 0, writes = 0, held_up = 0;
+	// Faster than the commit copies: 1.5 MiB a turn.
+	const std::string fast = pattern(3 * kMiB / 2, 4);
+	Asked writer{.step = [&] { return t.volume.write(small, 0, bytes(fast), count); }};
+	bool more = true;
+	while (more) {
+		REQUIRE(++turns < 1000);
+		(void)t.volume.arrived();
+		const u64 before = t.volume.cache().counters().copies;
+		more = t.volume.turn(false);
+		const u64 step = t.volume.cache().counters().copies - before;
+		most = std::max(most, step);
+		copied += step;
+		// Between two turns, with not one answer from the disk:
+		Asked reader{.step = [&] {
+			std::string got(100, '\0');
+			const fss::Step s =
+			    t.volume.read(small, 0, {reinterpret_cast<u8*>(got.data()), got.size()}, count);
+			return s.done() && got != piece.substr(0, 100) ? fss::Step::fail(-1) : s;
+		}};
+		kaos_node_info n{};
+		Asked stat{.step = [&] { return t.volume.stat(big, n); }};
+		CHECK(t.ask(reader) && reader.answer.done());
+		CHECK(t.ask(stat) && n.size == data.size());
+		if (t.ask(writer)) {
+			writes++;
+		} else {
+			held_up++;
+		}
+		CHECK(!t.ask(sync));
+	}
+	CHECK_MSG(most <= 256, "a commit copies more than 1 MiB while others wait");
+	CHECK(copied >= 24 * kMiB / kBlock);
+	CHECK(turns >= 24 && writes > 0 && held_up > 0);
+	// The disk answers, one thing at a time; SYNC when all of it is durable.
+	while (!t.ask(sync)) {
+		REQUIRE(++turns < 100'000);
+		t.gate.open = 1;
+		(void)t.volume.arrived();
+		(void)t.volume.turn(false);
+	}
+	CHECK(sync.answer.done() && t.volume.durable_txn() + 1 >= t.volume.open_txn());
+	t.gate.open = ~u64{0};
+	REQUIRE(t.volume.unmount());
+	CHECK(whole(w.disk.image()));
+}
+
+// A cache that is full of what is not on the disk yet makes a writer wait and fails no write.
+KTEST_CASE(kfs_volume, full_cache)
+{
+	World w(kt_.seed + 13);
+	Turns t(w, {.budget = 256});
+	REQUIRE(t.volume.mount(false));
+	fss::Ino ino = 0;
+	REQUIRE(t.volume.create(1, "log", kModeFile | 0644, {}, ino).done());
+	const std::string piece = pattern(std::size_t{64} * 1024, 3);
+	t.gate.open = 0;
+	u64 waited = 0, most = 0, turns = 0;
+	for (u64 n = 0; n < 200; n++) {
+		u32 count = 0;
+		Asked writer{.step = [&] {
+			return t.volume.write(ino, n * piece.size(),
+			                      {reinterpret_cast<const u8*>(piece.data()), piece.size()}, count);
+		}};
+		while (!t.ask(writer)) {
+			REQUIRE(++turns < 100'000);
+			waited++;
+			t.gate.open = 1;
+			(void)t.volume.arrived();
+			(void)t.volume.turn(false);
+			t.gate.open = 0;
+		}
+		REQUIRE(writer.answer.done() && count == piece.size());
+		most = std::max(most, t.volume.cache().dirty());
+	}
+	CHECK(waited > 0 && most <= 256);
+	t.gate.open = ~u64{0};
+	REQUIRE(t.volume.unmount());
+	CHECK(whole(w.disk.image()));
+}
+
+// `cache.fault-storm`: 500 threads fault on one page that is not in the cache. The disk is
+// asked once for each block, and every thread gets the page.
+KTEST_CASE(kfs_volume, fault_storm)
+{
+	World w(kt_.seed + 14);
+	fss::Ino ino = 0;
+	const std::string data = pattern(64 * kBlock, 5);
+	{
+		KfsServer s(w.host(), fss::CacheOptions{});
+		REQUIRE(s.volume.mount(false));
+		u32 count = 0;
+		REQUIRE(s.volume.create(1, "storm", kModeFile | 0644, {}, ino).done());
+		REQUIRE(
+		    s.volume.write(ino, 0, {reinterpret_cast<const u8*>(data.data()), data.size()}, count)
+		        .done());
+		REQUIRE(s.volume.unmount());
+	}
+	Turns t(w, {.generation = 3});
+	REQUIRE(t.volume.mount(false));
+	kaos_node_info n{};
+	REQUIRE(t.volume.stat(ino, n).done()); // the trees' nodes are in memory
+	uint64_t first = 0, size = 0, memory = 0;
+	REQUIRE(t.volume.map(ino, 0, false, first, size, memory).done());
+	const FakePages::Memory& m = w.kernel.at(memory);
+	t.gate.open = 0;
+	t.gate.reads = 0;
+	std::vector<u64> waiting;
+	const auto fault = [&](u64 call) {
+		(void)t.volume.begin(call);
+		const Served::Fault f = t.volume.fault(m.value, 21);
+		t.volume.end(call, f != Served::Fault::Later);
+		return f;
+	};
+	for (u64 call = 1; call <= 500; call++) {
+		CHECK(fault(call) == Served::Fault::Later);
+		waiting.push_back(call);
+	}
+	CHECK_MSG(t.gate.reads == 16, "the disk is asked again for what is on its way");
+	u64 rounds = 0, served = 0;
+	while (!waiting.empty()) {
+		REQUIRE(++rounds < 100);
+		t.gate.open = 1;
+		if (t.volume.arrived()) {
+			std::erase_if(waiting, [&](u64 call) {
+				const Served::Fault f = fault(call);
+				served += f == Served::Fault::Done ? 1 : 0;
+				return f != Served::Fault::Later;
+			});
+		}
+		(void)t.volume.turn(false);
+	}
+	CHECK(served == 500);
+	CHECK_MSG(t.gate.reads == 16, "the disk is asked again for what is on its way");
+	t.gate.open = ~u64{0};
+	REQUIRE(t.volume.unmount());
 }

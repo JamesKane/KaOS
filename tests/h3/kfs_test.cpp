@@ -115,7 +115,8 @@ bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenari
 	// A disk's quiet time is this host's, so the machine's clock has to be too.
 	for (const auto& each : {disk, second}) {
 		if (each != nullptr &&
-		    (each->quiet_from_start.count() != 0 || each->quiet_from_read.count() != 0)) {
+		    (each->quiet_from_start.count() != 0 || each->quiet_from_read.count() != 0 ||
+		     each->quiet_from_flush.count() != 0)) {
 			o.clock = kaos::syshost::ClockMode::Real;
 		}
 	}
@@ -287,6 +288,18 @@ KTEST_CASE(kfs, notices_restart)
 	const std::shared_ptr<VirtioDisk> disk = made();
 	REQUIRE(disk != nullptr);
 	CHECK(kfs_run(disk, "kfs-notices-restart"));
+}
+
+// `kfs.stall` with the real server: while a sync waits for a disk that takes its time, others are
+// served.
+KTEST_CASE(kfs, stall)
+{
+	const std::shared_ptr<VirtioDisk> disk = made();
+	REQUIRE(disk != nullptr);
+	disk->quiet_from_flush = std::chrono::milliseconds(300);
+	CHECK(kfs_run(disk, "kfs-stall", "wait-here", false,
+	              service("u", "run=kfs-stall-sync", once_long() + "\tneeds vfs\n")));
+	CHECK(checked(*disk).ok());
 }
 
 // `cache.fault-storm`.

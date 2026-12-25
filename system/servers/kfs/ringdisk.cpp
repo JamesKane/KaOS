@@ -227,6 +227,9 @@ uint32_t RingDisk::connect(const Caller& me, kaos_block_info& info)
 	}
 	if (tag == KAOS_DEV_DONE) {
 		used_.assign(disk_.pool().size() / kUnit, false);
+		if (set_ != 0) {
+			(void)disk_.watch_end(set_, cookie_ + 1);
+		}
 	}
 	return tag;
 }
@@ -260,6 +263,26 @@ bool RingDisk::again(const Caller& me)
 			return false;
 		}
 		service::sleep_until(service::now(*me.support) + kAskAgain);
+	}
+	return false;
+}
+
+void RingDisk::watch(kaos_handle_t set, uint64_t cookie)
+{
+	set_ = set;
+	cookie_ = cookie;
+	(void)disk_.watch_end(set, cookie + 1);
+}
+
+bool RingDisk::sleep(const Caller& me, bool& dead)
+{
+	dead = false;
+	send();
+	if (disk_.sleep(set_, cookie_)) {
+		return true;
+	}
+	if (disk_.ended()) {
+		dead = !wait(me);
 	}
 	return false;
 }

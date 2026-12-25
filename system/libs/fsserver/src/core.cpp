@@ -882,7 +882,10 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 		if (const Step before = live_before(live, f->ino); !before.done()) {
 			return before;
 		}
-		const bool there = attr_there(f->ino, text.substr(0, n));
+		bool there = false;
+		if (const Step before = attr_there(f->ino, text.substr(0, n), there); !before.done()) {
+			return before;
+		}
 		const Step s = volume_.attr_write(f->ino, text.substr(0, n), high(r.word(0)), r.word(1),
 		                                  r.text.subspan(n),
 		                                  (high(r.word(2)) & KAOS_FS_ATTR_TRUNCATE) != 0, count);
@@ -1105,7 +1108,10 @@ Done Core::ring(uint64_t badge, const kaos_fs_request& q, std::span<const uint8_
 		if (const Step before = live_before(live, f->ino); !before.done()) {
 			return end(before);
 		}
-		const bool there = attr_there(f->ino, name);
+		bool there = false;
+		if (const Step before = attr_there(f->ino, name, there); !before.done()) {
+			return end(before);
+		}
 		s = volume_.attr_write(f->ino, name, uint32_t(q.reserved[0]), q.offset,
 		                       from.subspan(q.area, q.length),
 		                       (q.flags & KAOS_FS_ATTR_TRUNCATE) != 0, count);

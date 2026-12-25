@@ -37,6 +37,10 @@ class Service
 	// The core's time and the notices' bells (LLD-06.6): after the events of a wait, and when
 	// the time that it returns has come (0: nothing waits).
 	uint64_t tend();
+	// For a volume that takes part (Volume::begin()): the disk has answered, or a commit has
+	// ended, and every call and request that waits for that is asked again.
+	void resume();
+	size_t parked() const { return parked_.size(); }
 
 	// A badge of the endpoint, for the program's own use (the vfs's master).
 	kaos_handle_t mint(uint64_t value) const;
@@ -57,6 +61,8 @@ class Service
 		uint32_t depth = 0, filled = 0;
 		uint64_t client_area = 0, client_bytes = 0, server_area = 0, server_bytes = 0;
 		bool must_ring = false;
+		uint32_t parked = 0; // requests that were taken and wait for the disk
+		uint64_t serial = 0; // of this pair: another one may be in its place later
 		std::span<const uint8_t> from() const
 		{
 			return {reinterpret_cast<const uint8_t*>(theirs.at) + client_area, client_bytes};
@@ -80,6 +86,21 @@ class Service
 		uint64_t words[2]{};
 	};
 
+	// A call or a ring's request that missed: all that is needed to ask it again.
+	struct Parked {
+		uint64_t call = 0; // its number for the volume
+		uint64_t token = 0, tag = 0, badge = 0;
+		uint64_t words[8]{};
+		uint32_t count = 0;
+		std::vector<uint8_t> text;
+		bool own_badge = false;
+		uint64_t given = 0;
+		// Of a ring: which, and the slot as it was copied out.
+		uint64_t pair = 0; // its serial; 0: a call
+		uint32_t at = 0;
+		kaos_fs_request request{};
+	};
+
 	void receive();
 	void serve(service::Ask& ask);
 	void rings(service::Ask& ask);
@@ -88,10 +109,16 @@ class Service
 	void send(service::Ask& ask, Answer& a, const Pair* zero, uint64_t place);
 	void end(Pair& p);
 	void drop(uint64_t badge);
-	bool drain(uint64_t badge, Pair& p);
+	bool drain(uint64_t badge, uint32_t at, Pair& p);
 	void bells();
 	void retry_locks();
-	Answer ask_core(const Request& r);
+	Answer ask_core(uint64_t call, const Request& r);
+	Done ask_core(uint64_t call, uint64_t badge, Pair& p, const kaos_fs_request& q);
+	void answer(service::Ask& ask, Answer& a, const uint64_t* words);
+	bool again(Parked& p); // false: it missed once more
+	Pair* pair_of(uint64_t badge, uint32_t at, uint64_t serial);
+	const Pair* zero_of(uint64_t badge) const;
+	void publish(Pair& p);
 
 	Core& core_;
 	Volume& volume_;
@@ -102,6 +129,8 @@ class Service
 	std::unordered_map<uint64_t, std::unique_ptr<Rings>> rings_; // by a session's place
 	std::unordered_map<uint64_t, std::unique_ptr<Notes>> notes_; // the same
 	std::vector<Waiting> waiting_;
+	std::vector<Parked> parked_;
+	uint64_t calls_ = 0, serials_ = 0;
 	std::vector<uint8_t> text_;
 };
 

@@ -188,6 +188,17 @@ endif()
 # The KFS server's volume: the protocol's library over the engine and the cache.
 kaos_add_ktest(kfs_volume_test SOURCES ${storage_tests}/kfs_volume_test.cpp ${S}/system/servers/kfs/volume.cpp
   LIBS kaos_blocksim kaos_pagecache kaos_fstest LABELS h1)
+function(kaos_volume_control name define case says)
+  kaos_h1_control(kfs_volume_test ${name} ${define} kfs_volume ${case} "${says}"
+    SOURCES ${storage_tests}/kfs_volume_test.cpp ${S}/system/servers/kfs/volume.cpp ${kfs_whole}
+      ${FSS}/src/pages.cpp ${KAOS_FSSERVER} ${KAOS_QUERY}
+    INCLUDES ${kfs_whole_includes} ${fs_includes} ${S}/system/libs/query/include
+      ${S}/tests/libs/fstest ${S}/system/kits/support/headers LIBS kaos_bootfs kaos_ring)
+  target_compile_options(kfs_volume_test_flaw_${name} PRIVATE -Wno-missing-designated-field-initializers
+    -Wno-four-char-constants)
+endfunction()
+kaos_volume_control(one-go KAOS_KFS_FLAW_ONE_GO stall "FAIL .*copies more than 1 MiB")
+kaos_volume_control(ask-again KAOS_KFS_FLAW_ASK_AGAIN fault_storm "FAIL .*asked again")
 # Queries on it (LLD-06.5 §8).
 set(kfs_query_sources ${storage_tests}/kfs_query_test.cpp ${S}/system/servers/kfs/volume.cpp)
 kaos_add_ktest(kfs_query_test SOURCES ${kfs_query_sources}

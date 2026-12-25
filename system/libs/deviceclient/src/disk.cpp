@@ -234,4 +234,38 @@ uint32_t Disk::wait(uint64_t until)
 	}
 }
 
+bool Disk::sleep(kaos_handle_t set, uint64_t cookie)
+{
+	if (!in_) {
+		return false;
+	}
+	ring();
+	// The end is told once to each set. This session's own is asked here, so that it does not
+	// matter what the caller did with the event in its set.
+	kaos_wait_event e[2]{};
+	const kaos_sysret r = kcall(KAOS_SYS_WAITSET_WAIT, set_, reinterpret_cast<uint64_t>(e), 2, 1);
+	for (uint64_t i = 0; r.status == KAOS_OK && i < r.r1; i++) {
+		gone_ = gone_ || e[i].cookie == kBellCookie;
+	}
+	for (;;) {
+		if (broken_ || gone_ || ring::there(in_).broken() || ring::there(out_).broken() ||
+		    ring::there(in_).prepare_wait(1) == ring::Wait::go) {
+			return false;
+		}
+		if (ring::there(in_).ready() != 0) {
+			ring::there(in_).end_wait();
+			return false;
+		}
+		if (kcall(KAOS_SYS_SIGNAL_WAIT, signal_, 1, 1 /* no wait */).status != KAOS_OK) {
+			break; // as in wait(): an old bell is taken, and the ring looked at after it
+		}
+	}
+	return kcall(KAOS_SYS_WAITSET_WATCH, set, signal_, 1, cookie).status == KAOS_OK;
+}
+
+bool Disk::watch_end(kaos_handle_t set, uint64_t cookie) const
+{
+	return kcall(KAOS_SYS_WAITSET_WATCH, set, bell_, KAOS_WS_PEER_GONE, cookie).status == KAOS_OK;
+}
+
 } // namespace kaos::devices

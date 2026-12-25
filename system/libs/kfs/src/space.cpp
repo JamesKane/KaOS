@@ -208,6 +208,10 @@ bool Engine::allocate(u64 goal, u64 want, Run& out, u64 hope)
 	// What was read there, or could not be, is of somebody else.
 	std::erase_if(data_, [&](const auto& d) { return d.first - out.at < out.blocks; });
 	bad_.erase(bad_.lower_bound(out.at), bad_.lower_bound(out.at + out.blocks));
+	for (auto it = reading_.lower_bound(out.at); it != reading_.end() && *it < out.at + out.blocks;
+	     ++it) {
+		passed_.insert(*it); // it is on its way still
+	}
 	return true;
 }
 

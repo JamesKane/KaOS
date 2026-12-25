@@ -3,9 +3,9 @@
 //
 // The KFS server (LLD-06.4, LLD-06.8): one volume on the range of a disk that the vfs gave it.
 // With `--probe` it says whether the range has a KFS volume and ends; with `volume=<number>` it
-// mounts it and serves the file protocol until it is told to stop. One thread: the endpoint's
-// calls, the sessions' rings, the page faults of mappings and the commits take turns, and a
-// request that needs the disk waits for it here.
+// mounts it and serves the file protocol until it is told to stop. One thread, and nothing in it
+// waits for the disk (LLD-06.4 §7): the endpoint's calls, the sessions' rings, the page faults of
+// mappings and the commit take turns, and what misses is asked again when the disk has answered.
 #include "ringdisk.hpp"
 #include "volume.hpp"
 
@@ -23,6 +23,7 @@
 #include <kaos/service/service.hpp>
 #include <kaos/service/shared.hpp>
 #include <unordered_map>
+#include <vector>
 
 using namespace kaos;
 using service::kcall;
@@ -31,7 +32,9 @@ using service::self;
 namespace {
 
 constexpr uint64_t kSecond = 1'000'000'000;
-constexpr uint64_t kFilesCookie = 1, kPagerCookie = 3;
+constexpr uint64_t kFilesCookie = 1, kPagerCookie = 3, kDiskCookie = 4, kDriverCookie = 5;
+// Numbers of faults for the volume, apart from those of the files' calls.
+constexpr uint64_t kFaultCalls = uint64_t{1} << 63;
 // Pages of the cache. The vfs will divide half of the machine's memory among its servers
 // (LLD-06.8 §2); until it does, each has this much. A test's build has little, so that pages go.
 #if defined(KAOS_KFS_TEST_ORDERS)
@@ -176,14 +179,9 @@ uint64_t report(const Caller& me, uint64_t tag, const kfs::Superblock* sb)
 	return r.status == KAOS_OK ? r.r1 : uint64_t{KAOS_FS_NOT_READY};
 }
 
-bool g_stop_asked;
-
-// The library answers STOP itself, with a sync; this only sees it go by, so that the loop
-// knows to mark the volume clean when the answer was not a refusal.
 bool orders(void* /*self*/, service::Ask& ask)
 {
-	g_stop_asked = g_stop_asked ||
-	               (ask.tag == KAOS_FS_STOP && !ask.kernel && ask.badge == KAOS_FS_BADGE_MASTER);
+	(void)ask;
 #if defined(KAOS_KFS_TEST_ORDERS)
 	// Only in a test's build (tests/h3): a walk to `die!` ends the server as a fault would, and
 	// with `hang!` it answers nobody for 15 s, which is less than the vfs waits.
@@ -201,20 +199,53 @@ bool orders(void* /*self*/, service::Ask& ask)
 	return false;
 }
 
-// §4.7: the faults of mappings. Each is answered before the next is read.
-void page_faults(const Caller& me, kaos_handle_t pager, kfs::Served& volume)
-{
-	for (;;) {
-		const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_RECV, pager, 1, 0, 0, 0);
-		if (r.status != KAOS_OK) {
-			return;
+// §4.7: the faults of mappings. One whose page has to be read waits in a list, without a limit of
+// this server's: how many threads there are is the kernel's to limit.
+struct Faults {
+	struct Open {
+		uint64_t call, token, badge, page;
+	};
+	std::vector<Open> open;
+	uint64_t calls = kFaultCalls;
+
+	// False: it misses still.
+	bool serve(kfs::Served& volume, const Open& f)
+	{
+		(void)volume.begin(f.call);
+		const kfs::Served::Fault r = volume.fault(f.badge, f.page);
+		volume.end(f.call, r != kfs::Served::Fault::Later);
+		if (r == kfs::Served::Fault::Later) {
+			return false;
 		}
-		service::Ask ask(me.words, r, 1); // any tag but RESUME: a bus error
-		if (ask.kernel && ask.tag == KAOS_KMSG_PAGE && volume.fault(ask.badge, ask.words[1])) {
-			ask.answer(KAOS_PAGE_RESUME);
+		// Any tag but RESUME: a bus error.
+		(void)kcall(KAOS_SYS_IPC_REPLY, f.token,
+		            r == kfs::Served::Fault::Done ? uint64_t{KAOS_PAGE_RESUME} : 1, 0);
+		return true;
+	}
+	void receive(const Caller& me, kaos_handle_t pager, kfs::Served& volume)
+	{
+		for (;;) {
+			const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_RECV, pager, 1, 0, 0, 0);
+			if (r.status != KAOS_OK) {
+				return;
+			}
+			service::Ask ask(me.words, r, 1);
+			if (!ask.kernel || ask.tag != KAOS_KMSG_PAGE) {
+				continue;
+			}
+			const uint64_t page = ask.words[1];
+			const Open f{
+			    .call = ++calls, .token = ask.take_token(), .badge = ask.badge, .page = page};
+			if (!serve(volume, f)) {
+				open.push_back(f);
+			}
 		}
 	}
-}
+	void resume(kfs::Served& volume)
+	{
+		std::erase_if(open, [&](const Open& f) { return serve(volume, f); });
+	}
+};
 
 } // namespace
 
@@ -288,36 +319,50 @@ int kaos::service::service_main()
 	        KAOS_OK) {
 		return 25;
 	}
+	device.watch(set, kDiskCookie);
+	static Faults faults;
 	if (report(me, KAOS_VFS_SERVING, &sb) != KAOS_FS_DONE) {
 		return 3;
 	}
-	bool more = true;
+	bool idle = false;
 	for (;;) {
+		if (volume.arrived()) {
+			faults.resume(volume);
+			files.resume();
+		}
+		const bool nobody = files.parked() == 0 && faults.open.empty();
+		bool more = volume.turn(idle && nobody);
+		if (volume.failed()) {
+			return 30; // the vfs starts another, which finds what was committed
+		}
+		if (core.stopped()) {
+			return volume.unmount() ? 0 : 26;
+		}
 		// Until the next commit or the scrub's next step is due; at once if something waits in
 		// the background.
-		const kfs::i64 wall = clock.now(), due = volume.next_tend();
+		const kfs::i64 wall = clock.now(), due = volume.next_tend(nobody);
 		// And until a notice that waits for its time is due (LLD-06.6 §4.1).
 		const uint64_t notice = files.tend();
+		bool dead = false;
+		more = !device.sleep(me, dead) || more;
+		if (dead) {
+			return 30;
+		}
 		uint64_t until =
 		    more ? 1 : service::now(*me.support) + uint64_t(due > wall ? due - wall : 0) + 1;
 		until = notice != 0 && notice < until ? notice : until;
 		kaos_wait_event e[4]{};
 		const kaos_sysret r =
 		    kcall(KAOS_SYS_WAITSET_WAIT, set, reinterpret_cast<uint64_t>(e), 4, until);
+		idle = true;
 		for (uint64_t i = 0; r.status == KAOS_OK && i < r.r1; i++) {
 			if (e[i].cookie == kPagerCookie) {
-				page_faults(me, pager, volume);
-			} else {
-				g_stop_asked = false;
+				faults.receive(me, pager, volume);
+				idle = false;
+			} else if (e[i].cookie != kDiskCookie && e[i].cookie != kDriverCookie) {
 				files.fired(e[i].cookie);
-				if (g_stop_asked && core.stopped()) {
-					return volume.unmount() ? 0 : 26;
-				}
+				idle = false;
 			}
-		}
-		more = volume.tend(false, r.status != KAOS_OK || r.r1 == 0);
-		if (volume.failed()) {
-			return 30; // the vfs starts another, which finds what was committed
 		}
 	}
 }

@@ -275,14 +275,17 @@ void Core::note_attr(Ino node, std::string_view attribute, uint32_t cause, uint3
 }
 
 // Is there an attribute of that name? For the cause that a write's notice tells.
-bool Core::attr_there(Ino node, std::string_view name)
+Step Core::attr_there(Ino node, std::string_view name, bool& there)
 {
+	there = false;
 	if (notices_->watches.empty()) {
-		return false;
+		return {};
 	}
 	uint32_t type = 0;
 	uint64_t size = 0;
-	return volume_.attr_info(node, name, type, size).done();
+	const Step s = volume_.attr_info(node, name, type, size);
+	there = s.done();
+	return s.miss() ? s : Step{};
 }
 
 void Core::send_stats(Ino only, uint64_t until)

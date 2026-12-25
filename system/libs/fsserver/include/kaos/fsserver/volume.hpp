@@ -201,6 +201,11 @@ class Volume
 
 	// After a Miss: until something that was asked for may have come.
 	virtual void pump() {}
+	// A server that has other work while a call waits says which call it is about to ask, for the
+	// first time or again. True: the volume takes part: what misses is to be asked again when the
+	// server has seen the disk answer. False: pump() until it is there.
+	virtual bool begin(uint64_t /*call*/) { return false; }
+	virtual void end(uint64_t /*call*/, bool /*answered*/) {}
 	// A node that a fid or an export has stays, also without a name.
 	virtual void hold(Ino) {}
 	virtual void release(Ino) {}

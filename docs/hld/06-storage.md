@@ -627,6 +627,9 @@ The same check serves any target without attributes, including a network file sy
 
 ### 4.13 Threads and state in an fs server
 
+KFS's server does all of this in one thread that never waits for the disk (LLD-06.4 §7): each row below is a kind of
+work there, and what misses is parked. More threads come if the board's measurements ask for them.
+
 | Thread | Does |
 |---|---|
 | Endpoint thread | Receives calls: walk, open, attributes, export, queries; `ipc_reply_recv` loop |

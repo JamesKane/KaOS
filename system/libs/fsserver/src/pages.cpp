@@ -389,6 +389,7 @@ void PageCache::dirty_runs(uint64_t ino, std::vector<PageRun>& runs)
 
 void PageCache::copy(uint64_t ino, uint64_t page, std::span<uint8_t> to, uint64_t txn)
 {
+	counters_.copies++;
 	File& f = files_.at(ino);
 	Chunk& c = f.chunks.at(page / kChunkPages);
 	const uint64_t i = page % kChunkPages;

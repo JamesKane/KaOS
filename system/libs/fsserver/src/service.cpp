@@ -142,15 +142,118 @@ void Service::receive()
 	retry_locks();
 }
 
-Answer Service::ask_core(const Request& r)
+// The volume's answer. A miss comes back only from a volume that takes part; for another it is
+// waited for here.
+Answer Service::ask_core(uint64_t call, const Request& r)
 {
 	for (;;) {
+		const bool parks = volume_.begin(call);
 		Answer a = core_.call(r);
-		if (!a.miss) {
+		volume_.end(call, !a.miss);
+		if (!a.miss || parks) {
 			return a;
 		}
 		volume_.pump();
 	}
+}
+
+Done Service::ask_core(uint64_t call, uint64_t badge, Pair& p, const kaos_fs_request& q)
+{
+	for (;;) {
+		const bool parks = volume_.begin(call);
+		const Done d = core_.ring(badge, q, p.from(), p.to());
+		volume_.end(call, !d.miss);
+		if (!d.miss || parks) {
+			return d;
+		}
+		volume_.pump();
+	}
+}
+
+const Service::Pair* Service::zero_of(uint64_t badge) const
+{
+	const auto it = rings_.find(badge & 0xFFFF);
+	return it != rings_.end() && it->second->badge == badge && it->second->pairs[0].in
+	           ? &it->second->pairs[0]
+			   : nullptr;
+}
+
+Service::Pair* Service::pair_of(uint64_t badge, uint32_t at, uint64_t serial)
+{
+	const auto it = rings_.find(badge & 0xFFFF);
+	if (it == rings_.end() || it->second->badge != badge) {
+		return nullptr;
+	}
+	Pair& p = it->second->pairs[at];
+	return p.in && p.serial == serial ? &p : nullptr;
+}
+
+void Service::answer(Ask& ask, Answer& a, const uint64_t* words)
+{
+	// Where what is too long for the reply may go: WALK's text, QUERY_NEXT's records.
+	send(ask, a, zero_of(ask.badge),
+	     ask.tag == KAOS_FS_WALK         ? words[3]
+	     : ask.tag == KAOS_FS_QUERY_NEXT ? words[1]
+	                                     : 0);
+}
+
+bool Service::again(Parked& p)
+{
+	if (p.pair != 0) {
+		Pair* const pair = pair_of(p.badge, p.at, p.pair);
+		if (pair == nullptr) {
+			volume_.end(p.call, true); // the client has closed it, or is gone
+			return true;
+		}
+		const Done d = ask_core(p.call, p.badge, *pair, p.request);
+		if (d.miss) {
+			return false;
+		}
+		pair->parked--;
+		ring::there(pair->out).put(pair->filled++, &d.completion);
+		publish(*pair);
+		return true;
+	}
+	Answer a = ask_core(p.call, {.badge = p.badge,
+	                             .tag = p.tag,
+	                             .words = {p.words, p.count},
+	                             .text = p.text,
+	                             .own_badge = p.own_badge,
+	                             .given = p.given});
+	if (a.miss) {
+		return false;
+	}
+	if (a.wait) {
+		waiting_.push_back({.token = p.token, .badge = p.badge, .words = {p.words[0], p.words[1]}});
+		return true;
+	}
+	Ask ask(me_.words, p.token, p.tag, p.badge, KAOS_FS_BAD_REQUEST);
+	answer(ask, a, p.words);
+	return true;
+}
+
+void Service::resume()
+{
+	if (parked_.empty()) {
+		return;
+	}
+	core_.tick(service::now(*me_.support));
+	// In the order in which they came, and what comes meanwhile goes behind them.
+	std::vector<Parked> now = std::move(parked_);
+	parked_.clear();
+	bool rings = false;
+	std::erase_if(now, [&](Parked& p) {
+		const bool over = again(p);
+		rings = rings || (over && p.pair != 0);
+		return over;
+	});
+	now.insert(now.end(), std::make_move_iterator(parked_.begin()),
+	           std::make_move_iterator(parked_.end()));
+	parked_ = std::move(now);
+	if (rings) {
+		bells(); // there may have been no room for more
+	}
+	retry_locks();
 }
 
 void Service::serve(Ask& ask)
@@ -172,11 +275,7 @@ void Service::serve(Ask& ask)
 	}
 	Request r{
 	    .badge = ask.badge, .tag = ask.tag, .words = {copy, words < 8 ? words : 8}, .text = {}};
-	const Pair* zero = nullptr;
-	if (const auto it = rings_.find(ask.badge & 0xFFFF);
-	    it != rings_.end() && it->second->badge == ask.badge && it->second->pairs[0].in) {
-		zero = &it->second->pairs[0];
-	}
+	const Pair* const zero = zero_of(ask.badge);
 	if (has_text(ask.tag) && words > 4) {
 		// The text is copied once, and the copy is what is checked (§3.2).
 		const uint64_t place = copy[4], length = place & 0xFFFFFFFF,
@@ -207,17 +306,27 @@ void Service::serve(Ask& ask)
 			r.given = i.aux1;
 		}
 	}
-	Answer a = ask_core(r);
+	const uint64_t call = ++calls_;
+	Answer a = ask_core(call, r);
+	if (a.miss) {
+		Parked& p = parked_.emplace_back();
+		p.call = call;
+		p.token = ask.take_token();
+		p.tag = ask.tag;
+		p.badge = ask.badge;
+		std::copy(std::begin(copy), std::end(copy), p.words);
+		p.count = uint32_t(r.words.size());
+		p.text.assign(r.text.begin(), r.text.end());
+		p.own_badge = r.own_badge;
+		p.given = r.given;
+		return;
+	}
 	if (a.wait) {
 		waiting_.push_back(
 		    {.token = ask.take_token(), .badge = ask.badge, .words = {copy[0], copy[1]}});
 		return;
 	}
-	// Where what is too long for the reply may go: WALK's text, QUERY_NEXT's records.
-	send(ask, a, zero,
-	     ask.tag == KAOS_FS_WALK         ? copy[3]
-	     : ask.tag == KAOS_FS_QUERY_NEXT ? copy[1]
-	                                     : 0);
+	answer(ask, a, copy);
 }
 
 // The answer into the receiving thread's words. What does not fit beside them goes to the place
@@ -362,6 +471,7 @@ void Service::rings(Ask& ask)
 	p.ringer = ask.got[1];
 	ask.got[1] = 0;
 	p.depth = uint32_t(depth);
+	p.serial = ++serials_;
 	p.client_area = requests + kPage;
 	p.client_bytes = client;
 	p.server_area = completions + kPage;
@@ -371,7 +481,7 @@ void Service::rings(Ask& ask)
 	ask.words[2] = server;
 	ask.give(KAOS_FS_DONE, view, 3);
 	ask.also(ringer);
-	(void)drain(ask.badge, p); // sets the threshold
+	(void)drain(ask.badge, uint32_t(pair), p); // sets the threshold
 }
 
 // NOTICES: 0: version; 1: slots. The client's page and a ringer. The answer: the server's region
@@ -477,15 +587,28 @@ void Service::drop(uint64_t badge)
 	core_.badge_gone(badge);
 }
 
-// Takes what is there and answers it. False: there is more already, and nothing will ring.
-bool Service::drain(uint64_t badge, Pair& p)
+void Service::publish(Pair& p)
+{
+	if (p.filled != 0) {
+		p.must_ring = ring::there(p.out).publish(p.filled) || p.must_ring;
+		p.filled = 0;
+	}
+	if (p.must_ring) {
+		(void)kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_RING, p.ringer);
+		p.must_ring = false;
+	}
+}
+
+// Takes what is there and answers it, or parks it. False: there is more already, and nothing will
+// ring.
+bool Service::drain(uint64_t badge, uint32_t at, Pair& p)
 {
 	In& in = ring::there(p.in);
 	Out& out = ring::there(p.out);
 	const uint64_t ready = in.ready(), room = out.space();
 	uint64_t took = 0;
 	// A request is taken only if its completion has a place.
-	while (took < ready && p.filled < room) {
+	while (took < ready && p.filled + p.parked < room) {
 		kaos_fs_request q{};
 #if defined(KAOS_FS_FLAW_SLOT_TWICE)
 		in.get(took, &q); // the control: looked at, and then read again for the work
@@ -500,25 +623,26 @@ bool Service::drain(uint64_t badge, Pair& p)
 #else
 		in.get(took++, &q); // once
 #endif
-		Done d;
-		do {
-			d = core_.ring(badge, q, p.from(), p.to());
-			if (d.miss) {
-				volume_.pump();
-			}
-		} while (d.miss);
+		const uint64_t call = ++calls_;
+		const Done d = ask_core(call, badge, p, q);
+		if (d.miss) {
+			Parked& later = parked_.emplace_back();
+			later.call = call;
+			later.badge = badge;
+			later.pair = p.serial;
+			later.at = at;
+			later.request = q;
+			p.parked++;
+			continue;
+		}
 		out.put(p.filled++, &d.completion);
 	}
 	if (took != 0) {
 		p.must_ring = in.release(took) || p.must_ring;
 	}
-	if (p.filled != 0) {
-		p.must_ring = out.publish(p.filled) || p.must_ring;
-		p.filled = 0;
-	}
-	if (p.must_ring) {
-		(void)kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_RING, p.ringer);
-		p.must_ring = false;
+	publish(p);
+	if (took < ready && p.parked != 0) {
+		return true; // no room until one of those that wait has ended: resume() looks again
 	}
 	return (out.space() != 0 ? in.prepare_wait(1) : out.prepare_wait(1)) == ring::Wait::sleep;
 }
@@ -531,11 +655,12 @@ void Service::bells()
 	for (uint32_t round = 0; more && round < kRounds; round++) {
 		more = false;
 		for (auto& [at, r] : rings_) {
-			for (Pair& p : r->pairs) {
+			for (uint32_t i = 0; i < KAOS_FS_PAIRS; i++) {
+				Pair& p = r->pairs[i];
 				if (!p.in) {
 					continue;
 				}
-				more = !drain(r->badge, p) || more;
+				more = !drain(r->badge, i, p) || more;
 				if (ring::there(p.in).broken() || ring::there(p.out).broken()) {
 					end(p); // for good; its other pairs and its fids live on (§4.8)
 				}

@@ -1487,10 +1487,17 @@ void kfs_query()
 	NEED(st == fsserver::kBadValue && q.fault == 9, q.fault);
 	st = session.tend(s.me, KAOS_FS_TEND_SCRUB, dir.number + 1000, 0, bad, bads, scrub);
 	NEED(st != 0, 0); // no such fid
-	until_done([&] {
-		return session.tend(s.me, KAOS_FS_TEND_STATE, top.number, 0, bad, bads, scrub) == 0 &&
-		       scrub.running == 0;
-	});
+	// A whole pass while somebody asks all the time: there is time between two questions.
+	st = session.tend(s.me, KAOS_FS_TEND_SCRUB, top.number, 0, bad, bads, scrub);
+	NEED(st == 0, uint64_t(uint32_t(st)));
+	for (const uint64_t until = now() + 60 * kSecond;; pause_ms(1)) {
+		st = session.tend(s.me, KAOS_FS_TEND_STATE, top.number, 0, bad, bads, scrub);
+		NEED(st == 0, uint64_t(uint32_t(st)));
+		if (scrub.running == 0) {
+			break;
+		}
+		NEED(now() < until, scrub.nodes);
+	}
 	NEED(scrub.nodes != 0 && scrub.healed == 0 && scrub.lost == 0 && scrub.bad == 0 && bads == 0,
 	     scrub.nodes);
 	s.close(dir);
@@ -2352,6 +2359,7 @@ void crash_vfs()
 		wait_logged(s, "line 49.");
 		(void)r.crash();
 		until_done([&] { return reports(s) == 1; });
+		wait_logged(s, "crash_reports/"); // it can be read before it is safe; this is said after
 		NEED(!s.open("/die!"), 0);
 	}
 	const uint64_t took = r.crash();
@@ -2486,7 +2494,7 @@ void storm_thread(uint64_t)
 }
 void kfs_storm()
 {
-	constexpr uint32_t kThreads = 48;
+	constexpr uint32_t kThreads = 200;
 	Space s;
 	wait_top(s, {"work"});
 	const fs::Fid f = s.open("/work/storm", kReadWrite, KAOS_FS_WALK_CREATE);
@@ -2511,6 +2519,50 @@ void kfs_storm()
 		NEED(now() < until, storm.right);
 	}
 	NEED(storm.right == kThreads && storm.wrong == 0, storm.wrong);
+}
+
+// `kfs.stall` (LLD-06.4 §8): one program syncs, on a disk that is slow; another reads, asks and
+// writes meanwhile, and does not wait behind it.
+void kfs_stall_sync()
+{
+	Space s;
+	wait_top(s, {"work"});
+	const fs::Fid f = s.open("/work/synced", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(f, uint64_t(uint32_t(s.last)));
+	Session& session = *s.ns.session(s.me, f.volume);
+	until_done([&] { return bool(s.open("/work/begin")); });
+	for (uint32_t n = 0; n < 15; n++) {
+		write_all(session, f.number, kfs_pattern(50'000, n));
+		NEED(session.sync(s.me, f.number, false) == 0, n);
+	}
+	NEED(s.open("/work/end", kReadWrite, KAOS_FS_WALK_CREATE), 0);
+}
+void kfs_stall()
+{
+	Space s;
+	wait_top(s, {"work"});
+	const fs::Fid f = s.open("/work/busy", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(f, uint64_t(uint32_t(s.last)));
+	Session& session = *s.ns.session(s.me, f.volume);
+	write_all(session, f.number, kfs_pattern(20'000, 9));
+	NEED(session.sync(s.me, f.number, false) == 0, 0);
+	NEED(s.open("/work/begin", kReadWrite, KAOS_FS_WALK_CREATE), 0);
+	uint32_t slow = 0, rounds = 0;
+	const uint64_t from = now();
+	for (; !s.open("/work/end"); rounds++) {
+		NEED(now() < from + 100 * kSecond, rounds);
+		const uint64_t start = now();
+		std::vector<std::byte> piece(500);
+		size_t done = 0;
+		kaos_node_info info{};
+		NEED(session.read(s.me, f.number, 1000, piece, done) == 0 && done == 500, done);
+		NEED(session.stat(s.me, f.number, info) == 0 && info.size == 20'000, info.size);
+		NEED(session.write(s.me, f.number, 1000, piece, done) == 0, done);
+		slow += now() - start > kSecond / 5 ? 1 : 0; // a commit takes 300 ms here
+		pause_ms(1);
+	}
+	NEED(now() - from > kSecond, now() - from); // there was something to wait for
+	NEED(slow <= 1, slow);
 }
 
 // `fs.restart` and `fs.version` with the real server (LLD-06.2 §8): it ends as by a fault. What
@@ -2742,6 +2794,8 @@ const Scenario kFileScenarios[] = {
     {"kfs-storm", kfs_storm},
     {"kfs-restart", kfs_restart},
     {"kfs-driver-death", kfs_driver_death},
+    {"kfs-stall", kfs_stall},
+    {"kfs-stall-sync", kfs_stall_sync},
     {"kfs-mounted", kfs_mounted},
     {"kfs-root", kfs_root},
     {"kfs-noroot", kfs_noroot},

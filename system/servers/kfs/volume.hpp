@@ -48,16 +48,31 @@ class Served final : public fsserver::Volume, public Events
 	// background, a step at a time. True: there is more to do at once.
 	// `idle`: no client has asked for anything, so a step of the scrub may be in order.
 	bool tend(bool now = false, bool idle = true);
-	// When tend() has something to do next, on the host's clock.
-	i64 next_tend() const
+	// When tend() or turn() has something to do next, on the host's clock. `nobody`: nobody
+	// waits for an answer. Not "nobody has just asked": a client that asks often would keep the
+	// scrub from its turns.
+	i64 next_tend(bool nobody = true) const
 	{
 		const i64 commit = last_commit_ + kCommitEvery;
-		return engine_.scrub_stat().running && (automatic_ || asked_) && next_scrub_ < commit
+		return nobody && commit_ == Commit::None && scrub_began_ == 0 &&
+		               engine_.scrub_stat().running && (automatic_ || asked_) &&
+		               next_scrub_ < commit
 		           ? next_scrub_
 				   : commit;
 	}
-	// A page fault of a mapping (§4.7). False: a bus error.
-	bool fault(u64 value, u64 page);
+	// A page fault of a mapping (§4.7). Refused: a bus error. Later: only between begin() and
+	// end(), as for a call that misses.
+	enum class Fault : u8 { Done, Refused, Later };
+	Fault fault(u64 value, u64 page);
+
+	// A server in which nothing waits for the disk (LLD-06.4 §7). Each turn of its loop:
+	// arrived(), and if that is true everybody who missed asks again; then turn(), which goes on
+	// with the commit, the background and the scrub as far as they come, and says whether there
+	// is more to do at once.
+	bool begin(uint64_t call) override;
+	void end(uint64_t call, bool answered) override;
+	bool arrived();
+	bool turn(bool idle);
 	// §4.6.
 	void pressure(bool critical);
 	bool failed() const { return dead_ || cache_.broken(); }
@@ -128,16 +143,33 @@ class Served final : public fsserver::Volume, public Events
   private:
 	template <class F> fsserver::Step drive(F&& step);
 	bool commit();
+	void commit_wanted() { wanted_ = true; }
+	void commit_turn();
+	bool commit_due() const;
 
 	Host host_;
 	fsserver::PageCache cache_;
 	CachePages pages_;
 	Engine engine_;
 	bool dead_ = false, more_ = false;
-	void scrub_piece();
+	void scrub_piece(bool wait);
+	i64 scrub_began_ = 0; // the step that waits for the disk; 0: none
 	i64 last_commit_ = 0, next_scrub_ = 0;
 	bool automatic_ = true, asked_ = false; // the scrub that is under way was asked for
-	std::map<u64, u64> reserved_;           // ino: blocks kept for a mapping's stores
+	// The commit that is under way: what it does now, and the files that mappings stored into.
+	enum class Commit : u8 { None, Stored, Engine } commit_ = Commit::None;
+	std::vector<u64> stored_;
+	u64 begun_ = 0, finished_ = 0, failed_ = 0; // numbers of commits
+	bool wanted_ = false, news_ = false;
+	// The calls that wait: how often each has missed, and the commit that a SYNC waits for.
+	struct Waits {
+		u32 misses = 0;
+		u64 commit = 0;
+	};
+	std::unordered_map<u64, Waits> waits_;
+	u64 call_ = 0; // the one that is asked now; 0: whoever misses waits here
+	u64 ops_before_ = 0;
+	std::map<u64, u64> reserved_; // ino: blocks kept for a mapping's stores
 	std::unordered_map<u64, fsserver::ReadAhead> readers_;
 };
 

@@ -24,15 +24,18 @@ u32 Engine::send(BlockRequest::Op op, u64 block, u64 blocks, Io&& io, bool fua)
 	return id;
 }
 
-void Engine::pump()
+bool Engine::pump()
 {
 	BlockCompletion c;
+	bool any = false;
 	while (dev_.next(c)) {
 		completed(c);
+		any = true;
 	}
 	while (!outgoing_.empty() && dev_.submit(outgoing_.front())) {
 		outgoing_.pop_front();
 	}
+	return any;
 }
 
 void Engine::completed(const BlockCompletion& c)
@@ -43,6 +46,13 @@ void Engine::completed(const BlockCompletion& c)
 	}
 	Io io = std::move(it->second);
 	io_.erase(it);
+	if ((io.kind == Io::NodeRead || io.kind == Io::DataRead) && !passed_.empty()) {
+		const u64 at = io.kind == Io::NodeRead ? io.ptr.at[0] : io.at;
+		if (passed_.erase(at) != 0) {
+			reading_.erase(at); // the block is somebody else's by now: who wants it asks again
+			return;
+		}
+	}
 	switch (io.kind) {
 	case Io::NodeRead: {
 		bool good = false;
@@ -148,6 +158,9 @@ const std::vector<u8>* Engine::fetch(u64 at, bool /*take*/)
 			return data;
 		}
 	}
+#if defined(KAOS_KFS_FLAW_ASK_AGAIN)
+	reading_.erase(at); // the control: whoever misses asks the disk, also for what is on its way
+#endif
 	if (reading_.insert(at).second) {
 		Io io{.kind = Io::DataRead,
 		      .buffer = std::vector<u8>(kBlock),
@@ -189,6 +202,7 @@ void Engine::give_up(const std::string& why)
 	events_.log("kfs: " + why + ": the volume is read-only now");
 	read_only_ = true;
 	want_commit_ = false;
+	copying_ = false;
 	phase_ = Phase::Idle;
 }
 
@@ -208,13 +222,32 @@ Step Engine::flush_pages()
 {
 	const u64 most = extent_blocks();
 	const std::size_t sum_size = vol_.sb.sum_size();
+#if defined(KAOS_KFS_FLAW_ONE_GO)
+	const u64 share = ~u64{0}; // the control: all of it at once, and nobody else's turn
+#else
+	const u64 share = kCloseBlocks;
+#endif
+	u64 step = 0;
 	for (;;) {
 		std::vector<u64> inos;
 		pages_.dirty_nodes(inos);
 		if (inos.empty()) {
 			unplaced_ = 0;
+			copying_ = false;
 			hint_ = {{0, hint_[0]}}; // the extents say where a file ends
 			return {};
+		}
+		if (!copying_) {
+			copying_ = true;
+			copied_ = found_ = 0;
+			std::vector<PageRun> all;
+			for (const u64 ino : inos) {
+				all.clear();
+				pages_.dirty_runs(ino, all);
+				for (const PageRun& run : all) {
+					found_ += run.blocks;
+				}
+			}
 		}
 		for (const u64 ino : inos) {
 			std::vector<PageRun> runs;
@@ -223,6 +256,9 @@ Step Engine::flush_pages()
 			for (const PageRun& run : runs) {
 				u64 first = run.first, left = run.blocks;
 				while (left != 0 && !gone) {
+					if (step >= share) {
+						return {Step::Miss, Error::None}; // others have their turn
+					}
 					u64 n = std::min(left, most);
 					miss_ = failed_ = false;
 					// Blocks with a place that was kept for them go there: nothing on the disk
@@ -281,6 +317,8 @@ Step Engine::flush_pages()
 					hint_[ino] = r.at + n;
 					first += n;
 					left -= n;
+					step += n;
+					copied_ += n;
 				}
 			}
 			if (gone) {

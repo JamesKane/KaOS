@@ -23,6 +23,12 @@ class Ask
 			got[i] = words[count - caps + i];
 		}
 	}
+	// One whose token was taken: it is answered now, and its words are not here any more.
+	Ask(uint64_t* page, uint64_t token, uint64_t asked, uint64_t by, uint64_t refusal)
+	    : words(page), tag(asked), badge(by), count(0), caps(0), kernel(false), token_(token),
+	      reply_(refusal)
+	{
+	}
 	~Ask()
 	{
 		if (token_ != 0) {

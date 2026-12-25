@@ -65,7 +65,8 @@ inline Tree make_tree(u64 id, u32 type = 0, std::string name = {}, u64 cursor = 
 std::size_t child_index(const Node& n, Key key);
 
 inline constexpr u64 kBlock = 4096;
-inline constexpr u64 kFreeStep = 1024; // extents that one step of a truncation or a burying frees
+inline constexpr u64 kFreeStep = 1024;   // extents that one step of a truncation or a burying frees
+inline constexpr u64 kCloseBlocks = 256; // that one step of a commit copies: 1 to 2 ms
 inline constexpr unsigned kWriteTries = 8; // times that a commit is written, if the medium fails
 inline constexpr u64 kWornStep = 256;      // blocks: near a bad place there are more
 inline constexpr u64 kScrubBatch = 64;     // blocks of data in one step of the scrub

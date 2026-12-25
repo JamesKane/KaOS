@@ -15,6 +15,9 @@ namespace {
 using FsStep = fsserver::Step;
 
 constexpr u64 kPage = fsserver::kPageBytes;
+// A call that has missed so often waits where it is: others may take away again and again what
+// was read for it.
+constexpr u32 kMissesMax = 1000;
 
 int32_t status_of(Error e)
 {
@@ -72,7 +75,8 @@ void Served::log(const std::string& text)
 	}
 }
 
-// The engine's step until it no longer misses.
+// The engine's step until it no longer misses; of a call that may be asked again, once. But one
+// that has changed something already goes on to its end, or it would do that twice.
 template <class F> FsStep Served::drive(F&& step)
 {
 	for (;;) {
@@ -80,12 +84,44 @@ template <class F> FsStep Served::drive(F&& step)
 		if (!s.miss()) {
 			return s.done() ? FsStep{} : FsStep::fail(status_of(s.error));
 		}
-		if (dead_ || !engine_.waiting() || !host_.wait()) {
+		if (dead_ || !engine_.waiting()) {
 			dead_ = true; // it would never end
 			return FsStep::fail(fsserver::kIoError);
 		}
-		engine_.pump();
+		if (call_ != 0 && engine_.ops() == ops_before_ && waits_[call_].misses++ < kMissesMax) {
+			return FsStep::missed();
+		}
+		if (!host_.wait()) {
+			dead_ = true;
+			return FsStep::fail(fsserver::kIoError);
+		}
+		news_ = engine_.pump() || news_;
 	}
+}
+
+bool Served::begin(uint64_t call)
+{
+#if defined(KAOS_KFS_FLAW_WAIT_HERE)
+	call = 0; // the control: whoever misses waits here, and everybody else behind it
+#endif
+	call_ = call;
+	ops_before_ = engine_.ops();
+	return true;
+}
+
+void Served::end(uint64_t call, bool answered)
+{
+	call_ = 0;
+	if (answered) {
+		waits_.erase(call);
+	}
+}
+
+bool Served::arrived()
+{
+	const bool any = engine_.pump() || news_;
+	news_ = false;
+	return any;
 }
 
 bool Served::probe(Superblock& out)
@@ -142,40 +178,86 @@ bool Served::unmount()
 }
 
 // What mappings have stored gets a time and a new data_version; mappings that are gone give
-// their room back; then the engine's commit, to its end.
+// their room back; then the engine's commit. As far as it comes without waiting.
+void Served::commit_turn()
+{
+	if (commit_ == Commit::None) {
+		if (!wanted_ || dead_) {
+			return;
+		}
+		wanted_ = false;
+		begun_++;
+		last_commit_ = host_.clock->now();
+		std::vector<u64> ended;
+		stored_.clear();
+		cache_.collect(stored_, ended);
+		for (const u64 ino : ended) {
+			if (const auto it = reserved_.find(ino); it != reserved_.end()) {
+				engine_.release_mapped(it->second);
+				reserved_.erase(it);
+			}
+			if (std::find(stored_.begin(), stored_.end(), ino) == stored_.end()) {
+				stored_.push_back(ino);
+			}
+		}
+		commit_ = Commit::Stored;
+	}
+	if (commit_ == Commit::Stored) {
+		while (!stored_.empty() && !engine_.read_only()) {
+			if (engine_.stored(stored_.back()).miss()) {
+				dead_ = dead_ || !engine_.waiting();
+				return;
+			}
+			stored_.pop_back();
+		}
+		stored_.clear();
+		engine_.request_commit();
+		commit_ = Commit::Engine;
+	}
+	kfs::Step s;
+	if (!engine_.read_only()) {
+		s = engine_.commit_step();
+		if (s.miss()) {
+			dead_ = dead_ || !engine_.waiting();
+			return;
+		}
+	}
+	commit_ = Commit::None;
+	finished_ = begun_;
+	news_ = true;
+	if (!s.done()) {
+		failed_ = begun_;
+		log("kfs: a commit failed, status " + std::to_string(status_of(s.error)));
+	}
+}
+
+// A commit that begins now, to its end.
 bool Served::commit()
 {
-	std::vector<u64> stored, ended;
-	cache_.collect(stored, ended);
-	for (const u64 ino : ended) {
-		if (const auto it = reserved_.find(ino); it != reserved_.end()) {
-			engine_.release_mapped(it->second);
-			reserved_.erase(it);
+	const u64 mine = begun_ + 1;
+	while (finished_ < mine && !dead_) {
+		wanted_ = wanted_ || begun_ < mine;
+		commit_turn();
+		if (finished_ >= mine || commit_ == Commit::None || dead_) {
+			continue;
 		}
-		if (std::find(stored.begin(), stored.end(), ino) == stored.end()) {
-			stored.push_back(ino);
+		if (!host_.wait()) {
+			dead_ = true;
+			break;
 		}
+		news_ = engine_.pump() || news_;
 	}
-	for (const u64 ino : stored) {
-		if (!engine_.read_only()) {
-			(void)drive([&] { return engine_.stored(ino); });
-		}
-	}
-	last_commit_ = host_.clock->now();
-	if (engine_.read_only()) {
-		return true;
-	}
-	engine_.request_commit();
-	const FsStep s = drive([&] { return engine_.commit_step(); });
-	if (!s.done()) {
-		log("kfs: a commit failed, status " + std::to_string(s.status));
-	}
-	return s.done();
+	return !dead_ && failed_ < mine;
+}
+
+bool Served::commit_due() const
+{
+	return cache_.dirty() > kDirtyMax || host_.clock->now() >= last_commit_ + kCommitEvery;
 }
 
 // LLD-06.4 §4.11: every 30 days, and when asked. One step, and then a pause of seven times as
 // long as it took: at most 1/8 of the disk's time.
-void Served::scrub_piece()
+void Served::scrub_piece(bool wait)
 {
 	const i64 start = host_.clock->now();
 	if (!automatic_ && !asked_) {
@@ -197,12 +279,22 @@ void Served::scrub_piece()
 		return;
 	}
 	bool more = false;
-	const FsStep s = drive([&] { return engine_.scrub_step(more); });
-	if (s.status == fsserver::kDeviceFull) {
-		(void)commit(); // what is freed has to be on the disk before it can be used
+	kfs::Step s = engine_.scrub_step(more);
+	scrub_began_ = scrub_began_ != 0 ? scrub_began_ : start;
+	if (s.miss() && !wait) {
+		dead_ = dead_ || !engine_.waiting();
+		return; // a turn after the disk has answered goes on with it
 	}
-	const i64 took = std::clamp<i64>(host_.clock->now() - start, 0, kScrubStepMax);
-	next_scrub_ = start + took + std::max(took * (kScrubShare - 1), kScrubPause);
+	if (s.miss()) {
+		(void)drive([&] { return s = engine_.scrub_step(more); });
+	}
+	if (s.error == Error::Full) {
+		wanted_ = true; // what is freed has to be on the disk before it can be used
+	}
+	const i64 now = host_.clock->now(),
+	          took = std::clamp<i64>(now - scrub_began_, 0, kScrubStepMax);
+	scrub_began_ = 0;
+	next_scrub_ = now + std::max(took * (kScrubShare - 1), kScrubPause);
 }
 
 FsStep Served::scrub(bool start)
@@ -247,7 +339,7 @@ bool Served::tend(bool now, bool idle)
 	if (!engine_.mounted() || dead_) {
 		return false;
 	}
-	if (now || cache_.dirty() > kDirtyMax || host_.clock->now() >= last_commit_ + kCommitEvery) {
+	if (now || commit_due()) {
 		(void)commit();
 	}
 	bool more = false;
@@ -255,7 +347,7 @@ bool Served::tend(bool now, bool idle)
 		(void)drive([&] { return engine_.background_step(more); });
 	}
 	if (idle && !more) {
-		scrub_piece();
+		scrub_piece(true);
 	}
 	cache_.balance();
 	engine_.trim(4096);
@@ -263,6 +355,30 @@ bool Served::tend(bool now, bool idle)
 		readers_.clear();
 	}
 	return more;
+}
+
+bool Served::turn(bool idle)
+{
+	if (!engine_.mounted() || dead_) {
+		return false;
+	}
+	wanted_ = wanted_ || commit_due();
+	commit_turn();
+	bool more = commit_ == Commit::Engine ? engine_.copying() : wanted_ && !dead_;
+	if (!engine_.read_only()) {
+		bool behind = false;
+		const kfs::Step s = engine_.background_step(behind);
+		more = more || (behind && !s.miss());
+	}
+	if (scrub_began_ != 0 || (idle && !more && commit_ == Commit::None)) {
+		scrub_piece(false);
+	}
+	cache_.balance();
+	engine_.trim(4096);
+	if (readers_.size() > 1024) {
+		readers_.clear();
+	}
+	return more || news_;
 }
 
 void Served::pressure(bool critical)
@@ -275,28 +391,32 @@ void Served::pressure(bool critical)
 	}
 }
 
-bool Served::fault(u64 value, u64 page)
+Served::Fault Served::fault(u64 value, u64 page)
 {
 	u64 ino = 0, first = 0;
 	if (!cache_.find(value, ino, first)) {
-		return false;
+		return Fault::Refused;
 	}
 	page += first;
 	Inode n{};
-	if (!drive([&] { return engine_.stat(ino, n); }).done() ||
-	    page >= (n.size + kPage - 1) / kPage) {
-		return false;
+	if (const FsStep s = drive([&] { return engine_.stat(ino, n); }); !s.done()) {
+		return s.miss() ? Fault::Later : Fault::Refused;
+	}
+	if (page >= (n.size + kPage - 1) / kPage) {
+		return Fault::Refused;
 	}
 	if (cache_.has(ino, page)) {
-		return true; // two threads faulted
+		return Fault::Done; // two threads faulted
 	}
 	cache_.balance(); // before the page comes, not after: it is clean, and would go again
 	// The 16 around it; if one of them cannot be read, only a fault on that one fails.
-	if (!drive([&] { return engine_.page_in(ino, page & ~u64{15}, 16); }).done() &&
-	    !drive([&] { return engine_.page_in(ino, page, 1); }).done()) {
-		return false;
+	FsStep s = drive([&] { return engine_.page_in(ino, page & ~u64{15}, 16); });
+	if (!s.done() && !s.miss()) {
+		s = drive([&] { return engine_.page_in(ino, page, 1); });
 	}
-	return cache_.has(ino, page);
+	return s.miss()                            ? Fault::Later
+	       : s.done() && cache_.has(ino, page) ? Fault::Done
+	                                           : Fault::Refused;
 }
 
 uint32_t Served::capabilities() const
@@ -543,6 +663,17 @@ FsStep Served::write(fsserver::Ino node, uint64_t offset, std::span<const uint8_
                      uint32_t& count)
 {
 	cache_.balance();
+	// §4.6: a cache that is full of what cannot go makes writers wait for the commit, and so does
+	// a commit that has copied what it came for (LLD-06.4 §4.4). It never fails a write.
+	const bool full = cache_.dirty() > cache_.budget() - cache_.budget() / 4;
+	if (!engine_.read_only() && (full || (call_ != 0 && engine_.crowded()))) {
+		if (call_ != 0) {
+			wanted_ = wanted_ || commit_ == Commit::None;
+			news_ = news_ || commit_ == Commit::None; // so that the loop does not sleep on it
+			return FsStep::missed();
+		}
+		(void)commit();
+	}
 	const FsStep s = drive([&] { return engine_.write(node, offset, from); });
 	count = s.done() ? uint32_t(from.size()) : 0;
 	return s;
@@ -579,8 +710,23 @@ FsStep Served::set_stat(fsserver::Ino node, const fsserver::Change& c)
 
 FsStep Served::sync(fsserver::Ino /*node*/, bool /*data_only*/)
 {
-	// LLD-06.4 §4.6: one node's sync is the whole transaction's commit.
-	return commit() ? FsStep{} : FsStep::fail(fsserver::kIoError);
+	// LLD-06.4 §4.6: one node's sync is the whole transaction's commit: the next one that begins,
+	// for the one that is under way may have passed what this caller has written.
+	if (call_ == 0) {
+		return commit() ? FsStep{} : FsStep::fail(fsserver::kIoError);
+	}
+	u64& mine = waits_[call_].commit;
+	if (mine == 0) {
+		mine = begun_ + 1;
+	}
+	if (finished_ >= mine) {
+		return failed_ >= mine ? FsStep::fail(fsserver::kIoError) : FsStep{};
+	}
+	if (dead_) {
+		return FsStep::fail(fsserver::kIoError);
+	}
+	wanted_ = wanted_ || begun_ < mine;
+	return FsStep::missed();
 }
 
 FsStep Served::preallocate(fsserver::Ino node, uint64_t offset, uint64_t length)

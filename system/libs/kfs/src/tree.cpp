@@ -118,7 +118,9 @@ Ref Engine::load(const Pointer& p, u64 tree, Key low, Key high)
 	if (const auto it = arrived_.find(p.at[0]); it != arrived_.end()) {
 		Ref n = it->second;
 		arrived_.erase(it);
-		return n;
+		if (std::memcmp(n->disk.sum, p.sum, kSumSize) == 0) {
+			return n;
+		} // else it is of the node that was at this place before
 	}
 	if (bad_.contains(p.at[0])) {
 		failed_ = true;

@@ -304,8 +304,13 @@ class Engine
 	void request_commit() { want_commit_ = true; }
 	Step commit_step();
 	bool committing() const { return phase_ != Phase::Idle; }
-	// Completions from the device, to whoever waits for them.
-	void pump();
+	// commit_step() missed, and not only because of the disk: it has more to copy at once.
+	bool copying() const { return copying_; }
+	// LLD-06.4 §4.4: the commit has copied what was dirty when it began. Whoever writes contents
+	// now waits until it has closed, or a program that is faster than the disk keeps it open.
+	bool crowded() const { return copying_ && copied_ >= found_; }
+	// Completions from the device, to whoever waits for them. False: there was none.
+	bool pump();
 	bool waiting() const { return !io_.empty(); }
 
 	u64 open_txn() const { return open_; }
@@ -492,6 +497,9 @@ class Engine
 	bool told_early_ = false; // only the control `sync-early` sets it
 	unsigned supers_open_ = 0, supers_ok_ = 0;
 
+	bool copying_ = false;
+	u64 copied_ = 0, found_ = 0; // blocks: of this commit, and that were dirty at its start
+	std::set<u64> passed_;       // places whose reads are of an owner that is no more
 	Phase phase_ = Phase::Idle;
 	bool want_commit_ = false;
 	Closing closing_;

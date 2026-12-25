@@ -119,13 +119,14 @@ class PageCache
 	// Between operations: back to the budget, and 1 MiB more.
 	void balance();
 	void set_budget(uint64_t pages) { options_.budget = pages; }
+	uint64_t budget() const { return options_.budget; }
 	uint64_t pages() const { return there_; }
 	uint64_t dirty() const { return dirty_; } // dirty or held: they cannot go
 	uint64_t files() const { return files_.size(); }
 	bool broken() const { return broken_; } // the kernel refused what the cache cannot do without
 
 	struct Counters {
-		uint64_t supplies = 0, discards = 0, scans = 0, windows = 0;
+		uint64_t supplies = 0, discards = 0, scans = 0, windows = 0, copies = 0;
 	};
 	const Counters& counters() const { return counters_; }
 	// A test's hook, called between a copy's reading of the page and its end.

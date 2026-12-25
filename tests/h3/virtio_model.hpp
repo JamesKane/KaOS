@@ -246,6 +246,8 @@ class VirtioDisk final : public VirtioModel
 	uint32_t refused = 0;              // writes that met them
 	// It answers nothing for so long: from its first request on, or from the first read on.
 	std::chrono::milliseconds quiet_from_start{0}, quiet_from_read{0};
+	// And after each flush, which is still answered: the superblock's write has to wait.
+	std::chrono::milliseconds quiet_from_flush{0};
 
 	explicit VirtioDisk(uint32_t sectors = kSectors)
 	    : VirtioModel(2, 1U << 2 | 1U << 6 | 1U << 9 | 1U << 13 | 1U << 14, 1), sectors_(sectors)
@@ -319,6 +321,9 @@ class VirtioDisk final : public VirtioModel
 		uint8_t status = 0;
 		if (type == 4) {
 			flushes++;
+			if (quiet_from_flush.count() != 0) {
+				quiet_until_ = Clock::now() + quiet_from_flush;
+			}
 		} else if (type == 8) {
 			deaf_ = std::exchange(deaf_from_open, 0);
 			host->dma_write(c[1].address, "model-0001\0\0\0\0\0\0\0\0\0", 20);

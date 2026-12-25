@@ -266,10 +266,11 @@ foreach(c IN ITEMS "one-page|ONE_PAGE" "all-rights|ALL_RIGHTS" "no-bound|NO_BOUN
   list(APPEND storagekit_controls storagekit-${name})
 endforeach()
 kaos_host_server(kfs-real-forget ${kfs_real} DEFINES KAOS_KFS_TEST_ORDERS KAOS_KFS_FLAW_FORGET)
+kaos_host_server(kfs-real-wait-here ${kfs_real} DEFINES KAOS_KFS_TEST_ORDERS KAOS_KFS_FLAW_WAIT_HERE)
 kaos_host_server(kfs-real-trust-kernel ${kfs_real} DEFINES KAOS_KFS_TEST_ORDERS KAOS_CACHE_FLAW_TRUST_KERNEL)
 kaos_add_h3(h3_kfs SOURCES ${S}/tests/h3/kfs_test.cpp ${L}/drivertable/src/table.cpp
     ${L}/drivertable/src/parse.cpp ${L}/partition/src/partition.cpp
-  PROGRAMS init ${KAOS_SERVERS} service fake fake_block virtio_block kfs-real kfs-real-forget kfs-real-trust-kernel vfs-any-root storagekit
+  PROGRAMS init ${KAOS_SERVERS} service fake fake_block virtio_block kfs-real kfs-real-forget kfs-real-wait-here kfs-real-trust-kernel vfs-any-root storagekit
     ${storagekit_controls}
   LIBS kaos_blocksim
   DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
@@ -298,6 +299,7 @@ kaos_host_server(vfs-any-order SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES
   DEFINES KAOS_VFS_FLAW_ROOT_ORDER)
 add_dependencies(h3_kfs prog_vfs-any-order)
 kaos_h3_control(h3_kfs forget kfs driver_death "FAIL ")
+kaos_h3_control(h3_kfs wait-here kfs stall "FAIL line [0-9]+: slow <= 1")
 kaos_h3_control(h3_kfs any-order kfs root_order "FAIL line [0-9]+: text_of")
 kaos_host_server(vfs-orders SOURCES ${KAOS_SERVER_vfs} ${KAOS_SERVICE_SOURCES}
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${S}/lib/sync/include LIBS kaos_bootfs kaos_elf kaos_fdt

@@ -52,6 +52,8 @@ void Engine::reset()
 	data_.clear();
 	data_writes_.clear();
 	lost_.clear();
+	passed_.clear();
+	copying_ = false;
 	bad_places_.clear();
 	tries_ = 0;
 	heal_.clear();

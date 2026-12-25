@@ -670,8 +670,11 @@ Step Core::redeem(uint32_t session, const Request& r, Answer& a)
 			made_entry(directory, name, node);
 		}
 		floor = node;
-	} else if (!volume_.exists(node)) {
-		return Step::fail(kEntryNotFound);
+	} else {
+		kaos_node_info is{};
+		if (const Step s = volume_.stat(node, is); !s.done()) {
+			return s.miss() ? s : Step::fail(kEntryNotFound);
+		}
 	}
 	kaos_node_info info{};
 	const Step s = stat(node, rights, info);

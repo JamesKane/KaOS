@@ -47,6 +47,14 @@ class Disk
 	// driver has ended, or does not hold to the protocol. What is open then is to be submitted to
 	// the next one (§4.7).
 	uint32_t wait(uint64_t until = 0);
+	// For a thread that waits for other things too, in a wait set of its own. True: it may sleep;
+	// a completion raises the event `cookie` there. False: there may be one already, or the
+	// driver has ended: next(), and then wait() says which.
+	bool sleep(kaos_handle_t set, uint64_t cookie);
+	// The session is over, and what the driver had completed is read: wait() will not wait.
+	bool ended() { return !in_ || ((broken_ || gone_) && in_->ready() == 0); }
+	// The driver's end raises `cookie` there, once. For this session.
+	bool watch_end(kaos_handle_t set, uint64_t cookie) const;
 	bool broken() const { return broken_; }
 
   private:

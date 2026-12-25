@@ -197,7 +197,7 @@ class Core
 	void note_stat(Ino node, uint32_t fields, bool writing);
 	void note_attr(Ino node, std::string_view attribute, uint32_t cause, uint32_t type);
 	void note_closed(Ino node);
-	bool attr_there(Ino node, std::string_view name);
+	Step attr_there(Ino node, std::string_view name, bool& there);
 	void send_stats(Ino only, uint64_t until);
 	bool notices_ready(uint32_t session) const;
 	void live_count(int by);

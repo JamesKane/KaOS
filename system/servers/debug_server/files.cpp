@@ -127,8 +127,10 @@ status_t put(Folder& folder, const Caller& me, const Report& r, std::string_view
 	                          {reinterpret_cast<const std::byte*>(r.text), r.size})
 	           : s;
 	s = s == 0 ? folder.session().sync(me, f.number, false) : s;
-	(void)folder.close_file(me, f);
 	s = s == 0 ? folder.rename(me, kNew, name) : s;
+	// The name too: what crashed next may be the vfs.
+	s = s == 0 ? folder.session().sync(me, f.number, false) : s;
+	(void)folder.close_file(me, f);
 	if (s != 0) {
 		(void)folder.remove(me, kNew);
 	}
