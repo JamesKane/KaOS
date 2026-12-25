@@ -409,6 +409,9 @@ status_t Roster::to(BMessage& file, const uint8 (&boot)[16]) const
 		for (const std::string& g : e.grants) {
 			good = good && m.AddString("grant", g.c_str()) == B_OK;
 		}
+		for (const std::string& t : e.file_types) {
+			good = good && m.AddString("opens", t.c_str()) == B_OK;
+		}
 		if (!good || file.AddMessage("team", &m) != B_OK) {
 			return B_NO_MEMORY;
 		}
@@ -455,6 +458,10 @@ bool Roster::from(const BMessage& file, const uint8 (&boot)[16])
 		const char* grant = nullptr;
 		for (int32 g = 0; m.FindString("grant", g, &grant) == B_OK; g++) {
 			e.grants.emplace_back(grant);
+		}
+		const char* type = nullptr;
+		for (int32 t = 0; m.FindString("opens", t, &type) == B_OK; t++) {
+			e.file_types.emplace_back(type);
 		}
 		if (e.team == 0 || by_team(e.team) != nullptr) {
 			entries_.clear();

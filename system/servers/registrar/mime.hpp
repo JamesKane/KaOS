@@ -8,6 +8,8 @@
 #include <Message.h>
 #include <functional>
 #include <kaos/policy/policy.hpp>
+#include <kaos/sniff/sniff.hpp>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -58,6 +60,20 @@ struct Claimant {
 	std::vector<std::string> file_types; // of its executable
 };
 
+// What says that a file is of `type`.
+struct Kind {
+	std::string type;
+	sniff::Rule rule;                    // without groups: none
+	std::vector<std::string> extensions; // lower case, without the dot
+	// A confined program says it, and neither the system nor the user.
+	bool rule_claimed = false, extensions_claimed = false;
+};
+// The type of a file by its first bytes and its name. What a confined program claims never takes a
+// file that the system or the user has a type for, and its rule only decides about what else would
+// be a row of bytes: it could write one that matches everything.
+std::string guess(std::span<const Kind> kinds, std::string_view name,
+                  std::span<const std::byte> start);
+
 class Database
 {
   public:
@@ -78,6 +94,9 @@ class Database
 	status_t withdraw(const Claimant& who, const std::string& type, const char* which);
 	// The claims of programs that are gone go too.
 	void sweep(const std::function<bool(const std::string& path)>& there);
+
+	// Everything that guess() needs of one type.
+	Kind kind(const std::string& type) const;
 
 	// The signature of the program that opens `type`; empty: none.
 	std::string preferred(const std::string& type) const;

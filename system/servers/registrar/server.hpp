@@ -42,6 +42,8 @@ struct Asking { // whose badge a message came on
 };
 
 class Launches;
+class MimeDesk;
+policy::Place place_of(const std::string& path);
 
 class Server
 {
@@ -92,6 +94,7 @@ class Server
 	BLooper* desk = nullptr; // whom the messengers mean
 	Files files;
 	Launches* launches = nullptr; // null: nothing can be started
+	MimeDesk* mime = nullptr;     // null: there are no files
 
   private:
 	// ---- lookup.cpp ----

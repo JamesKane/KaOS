@@ -146,7 +146,8 @@ status_t Files::path_of(const OpenFile& file, std::string& out)
 	return r;
 }
 
-status_t Files::attribute(const OpenFile& file, const char* name, size_t most, std::string& out)
+status_t Files::attribute(const OpenFile& file, const char* name, size_t most, std::string& out,
+                          uint32_t* is)
 {
 	const Caller c = me();
 	fs::Session* const s = names_.session(c, file.fid.volume);
@@ -167,7 +168,54 @@ status_t Files::attribute(const OpenFile& file, const char* name, size_t most, s
 	                       : s->attr_read(c, file.fid.number, name, 0,
 	                                      std::as_writable_bytes(std::span(out)), done, type, size);
 	out.resize(r == B_OK ? done : 0);
+	if (is != nullptr) {
+		*is = type;
+	}
 	return r;
+}
+
+status_t Files::set_attribute(const OpenFile& file, const char* name, uint32_t type,
+                              std::string_view value)
+{
+	const Caller c = me();
+	fs::Session* const s = names_.session(c, file.fid.volume);
+	return s != nullptr ? s->attr_write(c, file.fid.number, name, type, 0,
+	                                    std::as_bytes(std::span(value)), true)
+	                    : status_t{B_ENTRY_NOT_FOUND};
+}
+
+status_t Files::remove_attribute(const OpenFile& file, const char* name)
+{
+	const Caller c = me();
+	fs::Session* const s = names_.session(c, file.fid.volume);
+	return s != nullptr ? s->attr_remove(c, file.fid.number, name) : status_t{B_ENTRY_NOT_FOUND};
+}
+
+status_t Files::open_in(const OpenFile& directory, std::string_view name, uint32_t rights,
+                        OpenFile& out)
+{
+	out.close();
+	out.names_ = &names_;
+	if (name.empty() || name == ".." || name.find('/') != std::string_view::npos) {
+		return B_BAD_VALUE;
+	}
+	return names_.open_at(me(), directory.fid, name, KAOS_FS_WALK_NO_FOLLOW, rights, 0, out.fid,
+	                      &out.info);
+}
+
+status_t Files::remove(std::string_view path)
+{
+	const Caller c = me();
+	const size_t slash = path.rfind('/');
+	OpenFile above;
+	if (const status_t r =
+	        open(path.substr(0, slash), kOwn, above, uint32_t{KAOS_FS_WALK_DIRECTORY});
+	    r != B_OK) {
+		return r;
+	}
+	fs::Session* const s = names_.session(c, above.fid.volume);
+	return s != nullptr ? s->remove(c, above.fid.number, path.substr(slash + 1), 0, 0)
+	                    : status_t{B_ENTRY_NOT_FOUND};
 }
 
 bool Files::has_name(std::string_view path)
@@ -267,21 +315,29 @@ status_t Files::make_directory(std::string_view path)
 
 std::vector<std::string> Files::directories(std::string_view path)
 {
-	return names(path, 4); // DT_DIR
+	OpenFile f;
+	return open(path, KAOS_FS_READ, f, KAOS_FS_WALK_DIRECTORY) == B_OK ? directories(f)
+	                                                                   : std::vector<std::string>();
 }
 std::vector<std::string> Files::files(std::string_view path)
 {
-	return names(path, 8); // DT_REG
+	OpenFile f;
+	return open(path, KAOS_FS_READ, f, KAOS_FS_WALK_DIRECTORY) == B_OK ? files(f)
+	                                                                   : std::vector<std::string>();
+}
+std::vector<std::string> Files::directories(const OpenFile& directory)
+{
+	return names(directory, 4); // DT_DIR
+}
+std::vector<std::string> Files::files(const OpenFile& directory)
+{
+	return names(directory, 8); // DT_REG
 }
 
-std::vector<std::string> Files::names(std::string_view path, uint8_t type)
+std::vector<std::string> Files::names(const OpenFile& f, uint8_t type)
 {
 	std::vector<std::string> out;
 	const Caller c = me();
-	OpenFile f;
-	if (open(path, KAOS_FS_READ, f, uint32_t{KAOS_FS_WALK_DIRECTORY}) != B_OK) {
-		return out;
-	}
 	fs::Session* const s = names_.session(c, f.fid.volume);
 	std::vector<std::byte> piece(kPiece);
 	uint64_t cookie = 0;

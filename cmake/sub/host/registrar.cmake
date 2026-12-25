@@ -50,15 +50,16 @@ endif()
 # ---- The registrar without its threads and messages ----
 set(R ${S}/system/servers/registrar)
 set(registrar_includes ${policy_includes} ${S}/system/libs/lookup/include
-  ${S}/system/libs/debugclient/include ${S}/system/libs/fs/include)
+  ${S}/system/libs/debugclient/include ${S}/system/libs/fs/include ${S}/system/libs/sniff/include)
 set(registrar_parts ${S}/tests/host/registrar/registrar_test.cpp ${R}/lookups.cpp ${R}/mime.cpp ${R}/mounts.cpp ${R}/programs.cpp
-  ${R}/requests.cpp ${R}/roster.cpp ${policy_sources} ${KAOS_BE_SUPPORT_SOURCES})
+  ${R}/requests.cpp ${R}/roster.cpp ${policy_sources} ${sniff_sources} ${KAOS_BE_SUPPORT_SOURCES})
 kaos_add_ktest(registrar_test SOURCES ${registrar_parts} LIBS looper_kit LABELS h1)
 target_include_directories(registrar_test PRIVATE ${registrar_includes})
 foreach(c IN ITEMS
     "any-thread|ANY_THREAD|reg|fields|a field of the wrong type is taken"
     "dots|DOTS|reg_mime|names|a name that is no type is a path"
     "place|PLACE|reg_mime|claims|a program outside /apps has the documents of one inside"
+    "claimed-rules|CLAIMED_RULES|reg_mime|guess|a claimed rule takes the system.s files"
     "version|VERSION|reg|resolve|a copy in /home takes a program's place"
     "believed|BELIEVED|reg_roster|identity|a confined program's child is Mail"
     "any-net|ANY_NET|reg_lookup|allowed|a program without a net need has the network"

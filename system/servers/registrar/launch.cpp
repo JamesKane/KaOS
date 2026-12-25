@@ -4,7 +4,7 @@
 
 #include "../../kits/app/message/caps.hpp"
 #include "desk.hpp"
-#include "mime.hpp"
+#include "mimedesk.hpp"
 #include "plan.hpp"
 #include "programs.hpp"
 
@@ -40,6 +40,7 @@ constexpr uint32_t kTeamPriority = 10; // B_NORMAL_PRIORITY
 constexpr const char* kPolicyFile = "/home/config/settings/kaos_policy";
 constexpr const char* kRosterFile = "/var/lib/registrar/roster";
 constexpr size_t kTypeMax = 255;
+constexpr int32 kFileTypesMax = 256;
 constexpr size_t kFileMax = size_t{16} * 1024 * 1024;
 constexpr const char* kPlaces[] = {"/system", "/apps", "/home"};
 
@@ -289,7 +290,7 @@ status_t Launches::choose_file(Order& order, std::vector<Choice>& out)
 	std::string text;
 	if (s_.files.attribute(c.file, "BEOS:PREF_APP", kTypeMax, text) != B_OK &&
 	    s_.files.attribute(c.file, "BEOS:TYPE", kTypeMax, text) != B_OK) {
-		text = "application/octet-stream";
+		text = s_.mime->guess(c.file, ref.name == nullptr ? "" : ref.name);
 	}
 	BMessage refs(B_REFS_RECEIVED);
 	(void)refs.AddRef("refs", &ref);
@@ -298,28 +299,34 @@ status_t Launches::choose_file(Order& order, std::vector<Choice>& out)
 	return choose_type(trimmed(std::move(text)), order.who, out);
 }
 
-// The first of the three directories that says it (§3.4).
-std::string Launches::preferred(const std::string& type)
+// FIND_APP. The ref shows the file and opens nothing.
+status_t Launches::find(const BMessage& message, const Asking& who, entry_ref& ref,
+                        std::string& signature)
 {
-	constexpr const char* kDirectories[] = {"/home/config/settings/mime_db/",
-	                                        "/system/data/mime_db/",
-	                                        "/var/lib/registrar/mime_claims/"};
-	for (std::string t = type; !t.empty(); t = mime::supertype(t)) {
-		for (const char* const d : kDirectories) {
-			OpenFile f;
-			std::string said;
-			if (s_.files.open(d + t, KAOS_FS_READ_ATTR, f) != B_OK ||
-			    s_.files.attribute(f, "META:PREF_APP", kTypeMax, said) != B_OK) {
-				continue;
-			}
-			said = policy::checked_signature(trimmed(std::move(said)));
-			if (!said.empty()) {
-				return said;
-			}
-			break; // the user has removed what the system says
+	Order order;
+	order.who = who;
+	order.request = std::make_shared<BMessage>(message);
+	std::vector<Choice> choices;
+	const status_t r = message.HasRef("ref")
+	                       ? choose_file(order, choices)
+	                       : choose_type(message.GetString("type", ""), who, choices);
+	if (r != B_OK) {
+		return r;
+	}
+	for (Choice& c : choices) {
+		std::string text;
+		OpenFile above;
+		const size_t slash = c.path.rfind('/');
+		if (s_.files.open(c.path, KAOS_FS_READ_ATTR, c.file) == B_OK &&
+		    s_.files.attribute(c.file, "BEOS:APP_SIG", kTypeMax, text) == B_OK &&
+		    s_.files.open(slash == 0 ? "/" : c.path.substr(0, slash), 0, above) == B_OK) {
+			signature = policy::checked_signature(trimmed(std::move(text)));
+			ref = entry_ref(dev_t(above.fid.volume), ino_t(above.info.ino),
+			                c.path.substr(slash + 1).c_str());
+			return B_OK;
 		}
 	}
-	return {};
+	return B_LAUNCH_FAILED_APP_NOT_FOUND;
 }
 
 status_t Launches::choose_type(const std::string& type, const Asking& /*who*/,
@@ -362,7 +369,8 @@ status_t Launches::choose_type(const std::string& type, const Asking& /*who*/,
 		status = find(itself);
 	}
 	if (status != B_OK) {
-		if (const std::string app = preferred(checked); !app.empty() && app != itself) {
+		if (const std::string app = policy::checked_signature(s_.mime->preferred(checked));
+		    !app.empty() && app != itself) {
 			status = find(app);
 		}
 	}
@@ -502,6 +510,18 @@ uint32_t Launches::prepare(const Caller& c, const Choice& choice, launch::Reques
 		}
 		k.manifest.signature = signature;
 		k.manifest.flags = flags;
+		BMessage opens;
+		if (section.find('MSGG', 1, item) &&
+		    opens.Unflatten(static_cast<const char*>(item.data), ssize_t(item.size)) == B_OK) {
+			const char* text = nullptr;
+			std::string type;
+			for (int32 i = 0; i < kFileTypesMax && opens.FindString("types", i, &text) == B_OK;
+			     i++) {
+				if (mime::check_type(text, type)) {
+					k.file_types.push_back(type);
+				}
+			}
+		}
 	}
 	return 0;
 }
@@ -658,6 +678,7 @@ status_t Launches::start(Order& order, Choice& choice)
 				std::memcpy(entry->digest, known.digest.data(), sizeof entry->digest);
 				entry->grants = known.grants.texts();
 				entry->rt_share = known.grants.rt_share;
+				entry->file_types = known.file_types;
 			}
 		}
 		if (!merged.empty()) { // another one that runs stands for it

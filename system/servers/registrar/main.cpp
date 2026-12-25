@@ -2,6 +2,7 @@
 // Copyright (c) 2026, The KaOS Authors
 #include "desk.hpp"
 #include "launch.hpp"
+#include "mimedesk.hpp"
 
 #include <OS.h>
 #include <cstdlib>
@@ -75,7 +76,9 @@ bool Server::open()
 	std::memcpy(boot, &c.words[2], sizeof boot);
 	desk = new RosterDesk(*this);
 	if (files.open(service::self().startup.slot(KAOS_SLOT_VFS))) {
-		auto* const l = new Launches(*this); // for good, as its threads are
+		mime = new MimeDesk(*this); // for good, as its threads are
+		mime->open();
+		auto* const l = new Launches(*this); // so is this
 		if (l->open()) {
 			launches = l;
 			l->take_over();
@@ -98,6 +101,9 @@ int kaos::service::service_main()
 		return 1;
 	}
 	g_server->run();
+	if (g_server->mime != nullptr) {
+		g_server->mime->run();
+	}
 	if (g_server->launches != nullptr) {
 		g_server->launches->run();
 		g_server->launches->start_services();

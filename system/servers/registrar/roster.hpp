@@ -51,6 +51,7 @@ struct Entry {
 	bool found = false;   // it is what its signature means to others
 	bool spawned = false; // not by the registrar: it holds no Domain of it
 	std::vector<std::string> grants;
+	std::vector<std::string> file_types; // that its executable says it opens, checked
 	int32 rt_share = 0;
 	int64 launched = 0; // µs
 	BMessenger messenger;

@@ -259,6 +259,60 @@ KTEST_CASE(reg_mime, layers)
 	CHECK(db.uninstall("a/new") == B_OK && !files.has(mime::Layer::User, "a/new"));
 }
 
+KTEST_CASE(reg_mime, guess)
+{
+	Memory files;
+	mime::Database db(files);
+	const auto rule = [](const char* text) { return mime::Value{B_STRING_TYPE, text}; };
+	const auto names = [](const char* one) {
+		BMessage m;
+		(void)m.AddString("extensions", one);
+		std::string flat(size_t(m.FlattenedSize()), '\0');
+		(void)m.Flatten(flat.data(), ssize_t(flat.size()));
+		return mime::Value{B_MESSAGE_TYPE, flat};
+	};
+	files.files[{mime::Layer::System, "image/gif"}] = {{"META:SNIFF_RULE", rule("0.8 ('GIF8')")}};
+	files.files[{mime::Layer::System, "text/html"}] = {
+	    {"META:SNIFF_RULE", rule("0.4 [0:64] (-i '<html')")}, {"META:EXTENS", names("html")}};
+	files.files[{mime::Layer::System, "text/x-page"}] = {
+	    {"META:SNIFF_RULE", rule("0.6 ('<html page')")}};
+	// One that wants every file, and a name of a type that is the system's.
+	const mime::Claimant greedy{"application/x-vnd.greedy",
+	                            "application/x-vnd.greedy",
+	                            Place::Elsewhere,
+	                            "/home/greedy",
+	                            {"text/html", "application/x-own"}};
+	const auto claim = [&](const char* type, const char* which, const mime::Value& v) {
+		CHECK(db.claim(greedy, type, which, v) == B_OK);
+	};
+	claim("application/x-own", "META:SNIFF_RULE", rule("1.0 [0:4000] (0x00 & 0x00)"));
+	claim("application/x-own", "META:EXTENS", names(".OWN"));
+	claim("text/html", "META:SNIFF_RULE", rule("1.0 [0:4000] (0x00 & 0x00)"));
+	CHECK(db.claim(greedy, "image/gif", "META:EXTENS", names("txt")) == B_NOT_ALLOWED);
+	std::vector<mime::Kind> kinds;
+	for (const char* const type : {"image/gif", "text/html", "text/x-page", "application/x-own"}) {
+		kinds.push_back(db.kind(type));
+	}
+	const auto is = [&](std::string_view name, std::string_view start) {
+		return mime::guess(kinds, name, std::as_bytes(std::span(start.data(), start.size())));
+	};
+	CHECK_MSG(is("a", "GIF89a") == "image/gif", "a claimed rule takes the system's files");
+	CHECK(is("a.own", "GIF89a") == "image/gif");
+	CHECK(is("a", "<HTML>") == "text/html");
+	CHECK(is("a", "<html page>") == "text/x-page"); // the higher priority
+	CHECK(is("a.HTML", "nothing") == "text/html");
+	CHECK(is("a.own", "words") == "application/x-own");
+	CHECK_MSG(is("a", "words") == "text/plain", "a claimed rule takes every text");
+	CHECK(is("a", "\x01\x02") == "application/x-own"); // what would be nothing else
+	CHECK(is("a", "") == "application/octet-stream");
+	CHECK(is("a.gif", "\x7f"
+	                  "ELF\x02") == "application/x-vnd.be-elfexecutable");
+	// The program's word about a type of the system's does not make that one weaker.
+	claim("text/html", "META:EXTENS", names("page"));
+	CHECK(db.kind("text/html").extensions == std::vector<std::string>{"html"});
+	CHECK(!db.kind("text/html").rule_claimed);
+}
+
 KTEST_CASE(reg_mime, claims)
 {
 	const mime::Claimant viewer{"application/x-vnd.view",

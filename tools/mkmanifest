@@ -13,6 +13,7 @@
 #   flags     multiple argv-only          (single, multiple, exclusive; background, argv-only)
 #   need      files:home  why it is asked for, in the program's own words
 #   class     background
+#   opens     text/x-letter             (a type of files; as often as there are types)
 #   rt_share  50000
 import shlex
 import struct
@@ -81,7 +82,7 @@ def section(items):
 
 
 def parse(path):
-    one, needs, whys = {}, [], []
+    one, needs, whys, opens = {}, [], [], []
     with open(path, encoding="utf-8") as f:
         for number, line in enumerate(f, 1):
             word, _, rest = line.strip().partition(" ")
@@ -94,18 +95,20 @@ def parse(path):
                 whys.append(why.strip())
                 if len(why.strip().encode()) > WHY_MAX:
                     sys.exit(f"mkmanifest: {path}:{number}: the reason is longer than {WHY_MAX} bytes")
+            elif word == "opens" and "/" in rest:
+                opens.append(rest)
             elif word in ("signature", "name", "flags", "class", "rt_share") and word not in one:
                 one[word] = rest
             else:
                 sys.exit(f"mkmanifest: {path}:{number}: {word!r} is unknown, or there twice")
-    return one, needs, whys
+    return one, needs, whys, opens
 
 
 def main():
     if len(sys.argv) != 3:
         sys.exit("usage: mkmanifest <text> <output>")
     path = sys.argv[1]
-    one, needs, whys = parse(path)
+    one, needs, whys, opens = parse(path)
     if "signature" not in one or len(needs) > NEEDS_MAX or len(set(needs)) != len(needs):
         sys.exit(f"mkmanifest: {path}: a signature, at most {NEEDS_MAX} needs, and none twice")
     flags = 0
@@ -132,9 +135,13 @@ def main():
     if "class" in one:
         fields.append(("class", "CSTR", [text(one["class"])]))
     with open(sys.argv[2], "wb") as f:
-        f.write(section([("MIMS", 1, "BEOS:APP_SIG", text(one["signature"])),
-                         ("APPF", 1, "BEOS:APP_FLAGS", struct.pack("<I", flags)),
-                         ("KMAN", 1, "application/x-vnd.kaos-manifest", flat("KMAN", fields))]))
+        items = [("MIMS", 1, "BEOS:APP_SIG", text(one["signature"])),
+                 ("APPF", 1, "BEOS:APP_FLAGS", struct.pack("<I", flags)),
+                 ("KMAN", 1, "application/x-vnd.kaos-manifest", flat("KMAN", fields))]
+        if opens:
+            items.append(("MSGG", 1, "BEOS:FILE_TYPES",
+                          flat("MSGG", [("types", "CSTR", [text(t) for t in opens])])))
+        f.write(section(items))
 
 
 main()

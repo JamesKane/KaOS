@@ -466,6 +466,176 @@ void restart()
 	NEED(next.SendMessage(&again, &reply) == B_OK && reply.GetInt32("error", 1) == B_OK, 0);
 }
 
+// ---- The MIME database (§3.4, §4.8) ----
+
+class TypeEars : public BLooper
+{
+  public:
+	TypeEars() : BLooper("type ears") {}
+	void MessageReceived(BMessage* m) override
+	{
+		if (m->what == 'MMCH') {
+			const std::string type(m->GetString("be:type", ""));
+			if (type == "text/x-letter") {
+				(void)__atomic_fetch_or(&letter, m->GetInt32("be:which", 0), __ATOMIC_RELEASE);
+			}
+		}
+	}
+	int32 letter = 0;
+};
+BMessage set_of(const char* type, const char* which, type_code is, const std::string& data)
+{
+	BMessage m(kMimeSet);
+	(void)m.AddString("type", type);
+	(void)m.AddString("which", which);
+	(void)m.AddData("data", is, data.data(), ssize_t(data.size()), false);
+	return m;
+}
+std::string text_of(const char* path, const char* attribute)
+{
+	OpenFile f;
+	std::string value;
+	if (g_files.open(path, uint32_t{KAOS_FS_READ_ATTR}, f) != B_OK ||
+	    g_files.attribute(f, attribute, 1024, value) != B_OK) {
+		return "none";
+	}
+	return value.c_str();
+}
+status_t asks(const BMessenger& to, const BMessage& what, const char* path = nullptr,
+              uint32 rights = 0)
+{
+	BMessage m(kAppAsk), reply;
+	(void)m.AddMessage("ask", &what);
+	if (path != nullptr) {
+		(void)m.AddString("path", path);
+		(void)m.AddUInt32("rights", rights);
+	}
+	const status_t s = tell(to, m, &reply);
+	NEED(s == B_OK, s);
+	return reply.GetInt32("answer", 1);
+}
+std::string finds(const BMessenger& to, const char* type)
+{
+	BMessage m(kMimeFindApp), reply;
+	(void)m.AddString("type", type);
+	const status_t s = to.SendMessage(&m, &reply);
+	NEED(s == B_OK, s);
+	entry_ref ref;
+	const bool there = reply.GetInt32("error", 1) == B_OK;
+	NEED(!there || (reply.FindRef("ref", &ref) == B_OK && ref.cap == nullptr &&
+	                std::string(ref.name) == "app"),
+	     0);
+	return there ? reply.GetString("signature", "") : "none";
+}
+void types()
+{
+	auto* const listens = new TypeEars;
+	NEED(listens->Run() >= 0, 0);
+	BMessage watch(kMimeStartWatching), reply;
+	(void)watch.AddMessenger("target", BMessenger(listens));
+	status_t s = request(watch, reply);
+	NEED(s == B_OK, s);
+
+	// A service writes the user's layer, and who watches is told.
+	const std::string z(1, '\0');
+	constexpr const char* kLetter = "/home/config/settings/mime_db/text/x-letter";
+	BMessage m = set_of("Text/X-Letter", "META:PREF_APP", 'MSIG', kHomeApp + z);
+	NEED(finds(desk(), "text/x-letter") == kSingleApp, 0); // its supertype's
+	s = request(m, reply);
+	NEED(s == B_OK, s);
+	NEED(text_of(kLetter, "META:PREF_APP") == kHomeApp, 0);
+	NEED(finds(desk(), "text/x-letter") == kHomeApp, 0);
+	for (uint32 i = 0; __atomic_load_n(&listens->letter, __ATOMIC_ACQUIRE) != 2; i++) {
+		NEED(i < 500, listens->letter);
+		(void)snooze(10'000);
+	}
+	m = BMessage(kMimeUnset);
+	(void)m.AddString("type", "text/x-letter");
+	(void)m.AddString("which", "META:PREF_APP");
+	s = request(m, reply);
+	NEED(s == B_OK && finds(desk(), "text/x-letter") == kSingleApp, s);
+	s = request(m = set_of("../../etc", "META:PREF_APP", 'MSIG', kHomeApp + z), reply);
+	NEED(s == B_BAD_VALUE, s);
+
+	// What files are: by their bytes, by their names, and a whole tree.
+	s = request(m = set_of("image/gif", "META:SNIFF_RULE", B_STRING_TYPE, "0.8 ('GIF8')" + z),
+	            reply);
+	NEED(s == B_OK, s);
+	const uint32 rights = uint32{KAOS_FS_READ} | KAOS_FS_READ_ATTR | KAOS_FS_WRITE_ATTR;
+	for (const auto& [name, data] : {std::pair("/home/Documents/in/picture", "GIF89a..."),
+	                                 std::pair("/home/Documents/in/below/words", "only words"),
+	                                 std::pair("/home/Documents/in/below/noise", "\x01\x02\xff"),
+	                                 std::pair("/home/Documents/in/typed", "GIF89a...")}) {
+		s = g_files.replace(name, data, false);
+		NEED(s == B_OK, s);
+	}
+	{
+		OpenFile f;
+		NEED(g_files.open("/home/Documents/in/typed", rights, f) == B_OK, 0);
+		s = g_files.set_attribute(f, "BEOS:TYPE", 'MIMS', "text/x-letter" + z);
+		NEED(s == B_OK, s);
+	}
+	const entry_ref tree = ref_to("/home/Documents/in", rights);
+	m = BMessage(kMimeUpdate);
+	(void)m.AddRef("ref", &tree);
+	(void)m.AddBool("recursive", true);
+	s = request(m, reply);
+	NEED(s == B_OK, s);
+	const auto is = [](const char* path) { return text_of(path, "BEOS:TYPE"); };
+	NEED(is("/home/Documents/in") == "application/x-vnd.be-directory", 0);
+	NEED(is("/home/Documents/in/picture") == "image/gif", 0);
+	NEED(is("/home/Documents/in/below/words") == "text/plain", 0);
+	NEED(is("/home/Documents/in/below/noise") == "application/octet-stream", 0);
+	NEED(is("/home/Documents/in/typed") == "text/x-letter", 0); // it had one
+	(void)m.AddInt32("force", 2);
+	s = request(m, reply);
+	NEED(s == B_OK && is("/home/Documents/in/typed") == "image/gif", s);
+
+	// A document without a type is opened by what it is.
+	NEED(g_files.replace("/home/Documents/untyped", "only words", false) == B_OK, 0);
+	const entry_ref untyped =
+	    ref_to("/home/Documents/untyped", uint32_t{KAOS_FS_READ} | KAOS_FS_READ_ATTR);
+	BMessage open(kLaunch);
+	(void)open.AddRef("ref", &untyped);
+	const int64 team = started(open);
+	const BMessenger to = app(team);
+	NEED(is("/home/Documents/untyped") == "none", 0); // to open a file does not change it
+
+	// A confined program claims what its executable says it opens, and nothing else.
+	const BMessage own = set_of("text/x-own", "META:PREF_APP", 'MSIG', kSingleApp + z);
+	s = asks(to, own);
+	NEED(s == B_OK && finds(desk(), "text/x-own") == kSingleApp, s);
+	NEED(text_of("/var/lib/registrar/mime_claims/text/x-own", "META:PREF_APP") == kSingleApp, 0);
+	NEED(!g_files.has_name("/home/config/settings/mime_db/text/x-own"), 0);
+	s = asks(to, set_of("image/gif", "META:PREF_APP", 'MSIG', kSingleApp + z));
+	NEED(s == B_NOT_ALLOWED, s);
+	m = BMessage(kMimeDelete);
+	(void)m.AddString("type", "image/gif");
+	s = asks(to, m);
+	NEED(s == B_NOT_ALLOWED, s);
+	// It has the registrar write only where it could itself.
+	constexpr const char* kMine = "/home/config/cache/x-vnd.test-single/mine";
+	NEED(makes(to, kMine) == B_OK, 0);
+	const BMessage update(kMimeUpdate);
+	s = asks(to, update, kMine, uint32{KAOS_FS_READ} | KAOS_FS_READ_ATTR);
+	NEED(s != B_OK && is(kMine) == "none", s);
+	s = asks(to, update, kMine, rights);
+	NEED(s == B_OK && is(kMine) == "application/octet-stream", s);
+
+	// Another registrar knows whose the claim is; the user's word is above it.
+	(void)kaos_syscall_short(KAOS_SYS_IPC_CALL, service::self().startup.slot(KAOS_SLOT_LOOKUP),
+	                         0x600D'B1E5, kaos_meta(0, 0), 0, 0);
+	kaos_handle_t badge = 0;
+	const uint32_t tag =
+	    registrar::messenger(me(), service::self().startup.slot(KAOS_SLOT_LOOKUP), 60'000, badge);
+	NEED(tag == 0, tag);
+	const BMessenger next = BPrivate::messenger_over(badge);
+	NEED(finds(next, "text/x-own") == kSingleApp, 0);
+	m = set_of("text/x-own", "META:PREF_APP", 'MSIG', kHomeApp + z);
+	NEED(next.SendMessage(&m, &reply) == B_OK && reply.GetInt32("error", 1) == B_OK, 0);
+	NEED(finds(next, "text/x-own") == kHomeApp, 0);
+}
+
 // ---- The services of the volume (§4.7) ----
 
 // SERVICE by its name: how often it was started, and the team. State READY, or it waits for that.
@@ -602,9 +772,9 @@ void services()
 constexpr struct {
 	const char* name;
 	void (*run)();
-} kScenarios[] = {{"one", one},          {"queue", queue},     {"single", single},
-                  {"names", name_space}, {"own-exe", own_exe}, {"restart", restart},
-                  {"services", services}};
+} kScenarios[] = {{"one", one},           {"queue", queue},     {"single", single},
+                  {"names", name_space},  {"own-exe", own_exe}, {"restart", restart},
+                  {"services", services}, {"mime", types}};
 
 } // namespace
 

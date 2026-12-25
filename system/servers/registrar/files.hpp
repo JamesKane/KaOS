@@ -57,7 +57,11 @@ class Files
 	status_t open_by_numbers(const entry_ref& ref, uint32_t rights, OpenFile& out);
 	status_t path_of(const OpenFile& file, std::string& out);
 	// B_ENTRY_NOT_FOUND: it has none of that name; B_BAD_VALUE: more than `most` bytes.
-	status_t attribute(const OpenFile& file, const char* name, size_t most, std::string& out);
+	status_t attribute(const OpenFile& file, const char* name, size_t most, std::string& out,
+	                   uint32_t* type = nullptr);
+	status_t set_attribute(const OpenFile& file, const char* name, uint32_t type,
+	                       std::string_view value);
+	status_t remove_attribute(const OpenFile& file, const char* name);
 	bool has_name(std::string_view path); // of anything
 	status_t read(const OpenFile& file, uint64_t offset, size_t most, std::string& out);
 
@@ -67,6 +71,12 @@ class Files
 	status_t make_directory(std::string_view path); // and those above it, but for the first
 	std::vector<std::string> directories(std::string_view path); // the names in it, sorted
 	std::vector<std::string> files(std::string_view path);
+	std::vector<std::string> directories(const OpenFile& directory);
+	std::vector<std::string> files(const OpenFile& directory);
+	// What is in a directory by that name, and no link.
+	status_t open_in(const OpenFile& directory, std::string_view name, uint32_t rights,
+	                 OpenFile& out);
+	status_t remove(std::string_view path); // a file, or a directory that is empty
 	void remove_tree(std::string_view path);
 
 	// With exactly `rights`. `make`: a directory, if it is not there.
@@ -78,7 +88,7 @@ class Files
 	                                        std::string_view value);
 
   private:
-	std::vector<std::string> names(std::string_view path, uint8_t type);
+	std::vector<std::string> names(const OpenFile& directory, uint8_t type);
 	void remove_all(const Caller& c, fs::Fid directory, uint32_t depth);
 
 	fs::Namespace names_;

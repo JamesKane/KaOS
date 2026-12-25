@@ -4,6 +4,7 @@
 
 #include <TypeConstants.h>
 #include <algorithm>
+#include <cstring>
 
 namespace kaos::registrar::mime {
 
@@ -73,6 +74,86 @@ const Attribute* find_attribute(std::string_view name)
 		}
 	}
 	return nullptr;
+}
+
+std::string guess(std::span<const Kind> kinds, std::string_view name,
+                  std::span<const std::byte> start)
+{
+	constexpr std::string_view kElf = "\x7f"
+	                                  "ELF";
+	if (start.size() >= kElf.size() && std::memcmp(start.data(), kElf.data(), kElf.size()) == 0) {
+		return "application/x-vnd.be-elfexecutable";
+	}
+	const size_t dot = name.rfind('.');
+	std::string extension(dot == std::string_view::npos ? std::string_view()
+	                                                    : name.substr(dot + 1));
+	for (char& c : extension) {
+		c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+	}
+	const auto by_rule = [&](bool claimed) {
+		const Kind* best = nullptr;
+		for (const Kind& k : kinds) {
+			if (k.rule_claimed == claimed &&
+			    (best == nullptr || k.rule.priority > best->rule.priority) &&
+			    sniff::matches(k.rule, start)) {
+				best = &k;
+			}
+		}
+		return best;
+	};
+	const auto by_name = [&](bool claimed) -> const Kind* {
+		const auto k = std::ranges::find_if(kinds, [&](const Kind& each) {
+			return each.extensions_claimed == claimed && !extension.empty() &&
+			       std::ranges::find(each.extensions, extension) != each.extensions.end();
+		});
+		return k == kinds.end() ? nullptr : &*k;
+	};
+#ifdef KAOS_REGISTRAR_FLAW_CLAIMED_RULES
+	if (const Kind* const k = by_rule(true); k != nullptr) {
+		return k->type;
+	}
+#endif
+	const Kind* k = by_rule(false);
+	k = k != nullptr ? k : by_name(false);
+	k = k != nullptr ? k : by_name(true);
+	if (k == nullptr && sniff::is_text(start)) {
+		return "text/plain";
+	}
+	k = k != nullptr ? k : by_rule(true);
+	return k != nullptr ? k->type : "application/octet-stream";
+}
+
+Kind Database::kind(const std::string& type) const
+{
+	Kind k;
+	k.type = type;
+	Value v;
+	const auto here = [&](const char* which, bool& claimed) {
+		Value other;
+		if (get(type, which, v) != B_OK) {
+			return false;
+		}
+		claimed = store_.read(Layer::User, type, which, other) != B_OK &&
+		          store_.read(Layer::System, type, which, other) != B_OK;
+		return true;
+	};
+	if (here("META:SNIFF_RULE", k.rule_claimed)) {
+		sniff::Error error;
+		(void)sniff::parse(std::string_view(v.data).substr(0, v.data.find('\0')), k.rule, error);
+	}
+	BMessage m;
+	if (here("META:EXTENS", k.extensions_claimed) &&
+	    m.Unflatten(v.data.data(), ssize_t(v.data.size())) == B_OK) {
+		const char* text = nullptr;
+		for (int32 i = 0; m.FindString("extensions", i, &text) == B_OK; i++) {
+			std::string e(text[0] == '.' ? text + 1 : text);
+			for (char& c : e) {
+				c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+			}
+			k.extensions.push_back(std::move(e));
+		}
+	}
+	return k;
 }
 
 status_t Database::get(const std::string& type, const char* which, Value& out) const

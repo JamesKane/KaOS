@@ -103,6 +103,20 @@ class App : public BLooper
 			}
 			break;
 		}
+		case kAppAsk: {
+			BMessage ask, answer;
+			status = m->FindMessage("ask", &ask);
+			if (const char* const path = m->GetString("path", nullptr); path != nullptr) {
+				entry_ref ref;
+				status = ref_of(path, ref, m->GetUInt32("rights", 0));
+				(void)ask.AddRef("ref", &ref);
+			}
+			if (status == B_OK) {
+				status = registrar_desk().SendMessage(&ask, &answer);
+				(void)reply.AddInt32("answer", answer.GetInt32("error", B_ERROR));
+			}
+			break;
+		}
 		case kAppSlot: {
 			bool there = false;
 			for (uint32_t i = KAOS_STARTUP_SLOTS_FIXED; i < self().startup.header().slot_count;
@@ -156,13 +170,12 @@ class App : public BLooper
 		}
 		return s;
 	}
-	static status_t ref_of(const char* path, entry_ref& ref)
+	static status_t ref_of(const char* path, entry_ref& ref,
+	                       uint32 rights = uint32_t{KAOS_FS_READ} | KAOS_FS_READ_ATTR)
 	{
 		fs::Fid f;
 		kaos_node_info info{};
-		const status_t s =
-		    g_names->open(me(), path, 0,
-			              uint32_t{KAOS_FS_READ} | KAOS_FS_READ_ATTR | KAOS_FS_EXPORT, 0, f, &info);
+		const status_t s = g_names->open(me(), path, 0, rights | KAOS_FS_EXPORT, 0, f, &info);
 		if (s != B_OK) {
 			return s;
 		}

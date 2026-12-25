@@ -12,6 +12,7 @@ enum : uint32 {
 	kAppMake = 'aMak',   // `path`: a new file
 	kAppLaunch = 'aLau', // `type`, or `path` of a file; `argv` -> `answer`, the registrar's; `team`
 	kAppSlot = 'aSlt',   // `name`: whether it has this startup capability
+	kAppAsk = 'aAsk',    // `ask`: a message for the registrar; `path` of its `ref` -> `answer`
 	kAppNote = 'aNot',   // `n`: no reply
 	kAppEnd = 'aEnd',    // `code`
 };

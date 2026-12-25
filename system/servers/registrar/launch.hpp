@@ -28,6 +28,9 @@ class Launches
 	void run(); // the threads
 	// LAUNCH, whose reply goes to whoever sent it.
 	void launch(std::unique_ptr<BMessage> request, const Asking& who);
+	// FIND_APP: the program that a launch of the same would start. For any thread.
+	status_t find(const BMessage& message, const Asking& who, entry_ref& ref,
+	              std::string& signature);
 	// The registrar that was before (§4.10): its teams are watched again.
 	void take_over();
 	// The services of the volume (§4.7, LLD-03.2 §4.5), from START on: a thread of its own.
@@ -57,6 +60,7 @@ class Launches
 		std::string folder;
 		policy::Digest digest{};
 		policy::Grants grants;
+		std::vector<std::string> file_types;
 		bool found = false;
 	};
 	struct Plan;
@@ -80,7 +84,6 @@ class Launches
 	void run(Order& order);
 	status_t choose_file(Order& order, std::vector<Choice>& out);
 	status_t choose_type(const std::string& type, const Asking& who, std::vector<Choice>& out);
-	std::string preferred(const std::string& type);
 	// B_ENTRY_NOT_FOUND: it is not what was looked for, and the next one is tried.
 	status_t start(Order& order, Choice& choice);
 	uint32_t prepare(const Caller& c, const Choice& choice, launch::Request& r, Known& out);

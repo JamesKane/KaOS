@@ -3,6 +3,7 @@
 #include "desk.hpp"
 
 #include "launch.hpp"
+#include "mimedesk.hpp"
 
 #include <AppDefs.h>
 #include <StorageDefs.h>
@@ -179,8 +180,22 @@ void RosterDesk::serve(BMessage& message, const Asking& who)
 		}
 		s_.launches->launch(std::unique_ptr<BMessage>(DetachCurrentMessage()), who);
 		return;
+	case kMimeSet:
+	case kMimeUnset:
+	case kMimeInstall:
+	case kMimeDelete:
+	case kMimeUpdate:
+	case kMimeFindApp:
+	case kMimeStartWatching:
+	case kMimeStopWatching:
+		if (s_.mime == nullptr) {
+			status = B_NOT_SUPPORTED;
+			break;
+		}
+		s_.mime->serve(std::unique_ptr<BMessage>(DetachCurrentMessage()), who);
+		return;
 	default:
-		// The MIME database, recent documents, the policy and the shutdown have desks of their own,
+		// Recent documents, the policy and the shutdown have desks of their own,
 		// which this registrar does not have yet.
 		status = B_NOT_SUPPORTED;
 		break;

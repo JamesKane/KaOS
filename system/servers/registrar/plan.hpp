@@ -8,8 +8,6 @@
 
 namespace kaos::registrar {
 
-policy::Place place_of(const std::string& path);
-
 // TAKE_START's answer (LLD-03.2 §3.3), and what the table says.
 struct Launches::Taken {
 	uint32_t index = 0;
