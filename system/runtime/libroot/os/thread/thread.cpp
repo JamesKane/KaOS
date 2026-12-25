@@ -5,6 +5,8 @@
 #include "thread.hpp"
 
 #include "../kernel/kit.hpp"
+#include "../signal/interrupt.hpp"
+#include "../signal/signal.hpp"
 #include "table.hpp"
 
 #include <limits.h>
@@ -35,7 +37,7 @@ struct ExitCallback {
 namespace {
 
 constexpr size_t kStackDefault = size_t{1024} * 1024;
-constexpr size_t kStackLeast = 64 * 1024; // of one that is not the program's own
+constexpr size_t kStackLeast = size_t{64} * 1024; // of one that is not the program's own
 constexpr size_t kGuardDefault = size_t{64} * 1024;
 
 constinit ThreadTable g_threads;
@@ -151,6 +153,7 @@ void release(Thread* t)
 void count_out_if_killed(const Thread* t)
 {
 	if ((__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) & kFinished) == 0) {
+		uncount_mask(t);
 		__atomic_fetch_sub(&g_count, 1, __ATOMIC_ACQ_REL);
 	}
 }
@@ -239,6 +242,7 @@ void close_mailbox(Thread* t)
 	if (__atomic_fetch_sub(&g_count, 1, __ATOMIC_ACQ_REL) == 1) {
 		exit(0);
 	}
+	uncount_mask(t);
 	__atomic_fetch_or(&t->state, kFinished, __ATOMIC_RELEASE);
 	for (;;) {
 		(void)call(KAOS_SYS_THREAD_EXIT, 0);
@@ -351,9 +355,11 @@ Thread* make_record(void* argument)
 int start(Thread* t)
 {
 	__atomic_fetch_add(&g_count, 1, __ATOMIC_RELAXED);
+	count_mask(t);
 	if (call(KAOS_SYS_THREAD_START, t->handle).status == KAOS_OK) {
 		return 0;
 	}
+	uncount_mask(t);
 	__atomic_fetch_sub(&g_count, 1, __ATOMIC_RELAXED);
 	return EAGAIN;
 }
@@ -444,12 +450,39 @@ void threads_start()
 	t->koid = tcb->koid;
 	t->note.koid = static_cast<int64_t>(tcb->koid);
 	t->priority = B_NORMAL_PRIORITY;
-	t->signal_mask = h.signal_mask;
 	t->tls_area.tp = tcb->self;
 	kaos_thread_info info{};
 	(void)call(KAOS_SYS_THREAD_INFO, t->handle, to_word(&info));
 	memcpy(t->name, info.name, sizeof t->name - 1);
 	(void)g_threads.add(t->koid, t, more_table); // the first pair: it cannot fail
+}
+
+bool start_helper(void* (*function)(void*), const char* name, size_t stack)
+{
+	Thread* const t = make_record(nullptr);
+	if (t == nullptr) {
+		return false;
+	}
+	pthread_attr_t attr;
+	(void)pthread_attr_init(&attr);
+	(void)pthread_attr_setstacksize(&attr, stack);
+	t->start = function;
+	t->state = kHelper | kDetached;
+	t->signal_mask = 0;
+	if (create(t, &attr) != 0) {
+		release(t);
+		return false;
+	}
+	(void)pthread_setname_np(t, name);
+	// Its stack is there before it runs: the one that serves faults must not have any.
+	for (size_t at = t->guard_size; at < t->guard_size + t->stack_size; at += kPage) {
+		const_cast<volatile char*>(t->stack_base)[at] = 0;
+	}
+	if (call(KAOS_SYS_THREAD_START, t->handle).status != KAOS_OK) {
+		release(t);
+		return false;
+	}
+	return true;
 }
 
 Thread* find_thread(kaos_koid_t koid)
@@ -499,6 +532,10 @@ void undo_waits(ThreadNote& note)
 {
 	if (sync::Blocked* const b = __atomic_exchange_n(&note.blocked, nullptr, __ATOMIC_ACQUIRE)) {
 		b->undo(b);
+	}
+	if (Interrupt* const wait = note.interrupt; wait != nullptr) {
+		note.interrupt = nullptr;
+		Interrupt::forget(wait);
 	}
 	const uint32_t use = note.use;
 	note.use = kUsesNothing;

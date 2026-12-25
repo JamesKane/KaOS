@@ -28,6 +28,11 @@ template <class S> class Port
 	// The message is the port's if the answer is ok, else still the caller's.
 	Answer write(PortMessage* m, uint64_t deadline)
 	{
+		Uninterrupted how;
+		return write(m, deadline, how);
+	}
+	template <class How> Answer write(PortMessage* m, uint64_t deadline, How& how)
+	{
 		Wait wait;
 		Chosen<S> chosen;
 		{
@@ -45,11 +50,16 @@ template <class S> class Port
 			}
 		}
 		chosen.tell(kGranted);
-		return wait.on == nullptr ? Answer::ok : finish(wait, deadline);
+		return wait.on == nullptr ? Answer::ok : finish(wait, deadline, how);
 	}
 
 	// The first message, which is the caller's then.
 	Answer read(PortMessage*& out, uint64_t deadline)
+	{
+		Uninterrupted how;
+		return read(out, deadline, how);
+	}
+	template <class How> Answer read(PortMessage*& out, uint64_t deadline, How& how)
 	{
 		Wait wait;
 		Chosen<S> chosen;
@@ -69,7 +79,7 @@ template <class S> class Port
 		if (wait.on == nullptr) {
 			return Answer::ok;
 		}
-		const Answer a = finish(wait, deadline);
+		const Answer a = finish(wait, deadline, how);
 		out = static_cast<PortMessage*>(wait.waiter.message);
 		return a;
 	}
@@ -93,7 +103,8 @@ template <class S> class Port
 			wait.waiter.looks = true;
 			join(wait, readers_);
 		}
-		const Answer a = finish(wait, deadline);
+		Uninterrupted how;
+		const Answer a = finish(wait, deadline, how);
 		size = wait.waiter.size;
 		return a;
 	}
@@ -149,9 +160,9 @@ template <class S> class Port
 		list.append(w.waiter);
 		S::blocked(&w);
 	}
-	Answer finish(Wait& w, uint64_t deadline)
+	template <class How> Answer finish(Wait& w, uint64_t deadline, How& how)
 	{
-		switch (sleep<S>(w.waiter, &lock_, deadline, [&] { w.in->unlink(w.waiter); })) {
+		switch (sleep<S>(w.waiter, &lock_, deadline, how, [&] { w.in->unlink(w.waiter); })) {
 		case kGranted:
 			return Answer::ok;
 		case kDeleted:

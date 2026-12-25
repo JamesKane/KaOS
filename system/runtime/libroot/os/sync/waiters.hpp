@@ -87,17 +87,20 @@ template <class S> class Chosen
 };
 
 // Sleeps until `w` has been told something. When the time is over, `give_up` takes it off the list
-// under the lock, and the answer is kWaiting. One that was chosen meanwhile is told, and stays.
-template <class S, class GiveUp>
-uint32_t sleep(Waiter& w, uint32_t* lock, uint64_t deadline, GiveUp&& give_up)
+// under the lock, and the answer is kWaiting; when `how` made the word kInterrupted, it is that.
+// One that was chosen meanwhile is told, and stays: the chooser's word is the last.
+template <class S, class How, class GiveUp>
+uint32_t sleep(Waiter& w, uint32_t* lock, uint64_t deadline, How& how, GiveUp&& give_up)
 {
-	for (;;) {
+	how.begin(&w.word);
+	for (bool chosen = false;;) {
 		const uint32_t word = S::load32(&w.word, Order::acquire);
-		if (word != kWaiting) {
+		if (word != kWaiting && word != kInterrupted) {
 			S::blocked(nullptr);
+			how.end();
 			return word;
 		}
-		if (S::wait(&w.word, kWaiting, deadline)) {
+		if ((word == kWaiting || chosen) && S::wait(&w.word, word, deadline)) {
 			continue;
 		}
 		bool out = false;
@@ -110,8 +113,10 @@ uint32_t sleep(Waiter& w, uint32_t* lock, uint64_t deadline, GiveUp&& give_up)
 			}
 		}
 		if (out) {
-			return kWaiting;
+			how.end();
+			return word;
 		}
+		chosen = true;
 		deadline = kNoLimit; // its word is about to be written
 	}
 }

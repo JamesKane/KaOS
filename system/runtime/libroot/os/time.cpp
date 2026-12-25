@@ -2,7 +2,7 @@
 // Copyright (c) 2026, The KaOS Authors
 //
 // Clocks and sleeping (LLD-10.1 §4.8). Both clocks are read without a kernel call.
-#include "root.hpp"
+#include "signal/signal.hpp"
 
 #include <sys/time.h>
 #include <time.h>
@@ -116,12 +116,27 @@ uint64_t realtime_ns()
 	}
 }
 
-// Nothing wakes it yet; signals will, through this word (LLD-10.2 §3.4).
+// For libroot's own waits: nothing ends it.
 void sleep_until(uint64_t deadline_ns)
 {
 	static const uint32_t word = 0;
 	while (monotonic_ns() < deadline_ns) {
 		(void)call(KAOS_SYS_ADDR_WAIT, to_word(&word), 0, deadline(deadline_ns));
+	}
+}
+
+uint64_t sleep_or_signal(uint64_t deadline_ns)
+{
+	const Seen first = event_now();
+	for (Seen seen = first;; seen = event_now()) {
+		const uint64_t now = monotonic_ns();
+		if (now >= deadline_ns) {
+			return 0;
+		}
+		if (handler_ran(first)) {
+			return deadline_ns - now;
+		}
+		event_wait(seen, deadline_ns);
 	}
 }
 
@@ -202,17 +217,24 @@ int clock_nanosleep(clockid_t clock, int flags, const struct timespec* time,
 		if (time->tv_sec < 0) {
 			return EINVAL;
 		}
-		sleep_until(sum(monotonic_ns(), ns));
-	} else if (clock == CLOCK_MONOTONIC) {
-		sleep_until(ns);
-	} else {
+		const uint64_t left = sleep_or_signal(sum(monotonic_ns(), ns));
+		if (left != 0 && remaining != nullptr) {
+			*remaining = to_timespec(left);
+		}
+		return left != 0 ? EINTR : 0;
+	}
+	if (clock == CLOCK_MONOTONIC) {
+		return sleep_or_signal(ns) != 0 ? EINTR : 0;
+	}
+	{
 		// Looked at again each second at most: somebody may set the clock.
 		for (uint64_t now = realtime_ns(); now < ns; now = realtime_ns()) {
 			const uint64_t left = ns - now;
-			sleep_until(sum(monotonic_ns(), left < kSecond ? left : kSecond));
+			if (sleep_or_signal(sum(monotonic_ns(), left < kSecond ? left : kSecond)) != 0) {
+				return EINTR;
+			}
 		}
 	}
-	(void)remaining; // for a sleep that a signal ended
 	return 0;
 }
 
@@ -224,14 +246,14 @@ int nanosleep(const struct timespec* time, struct timespec* remaining) noexcept
 
 unsigned int sleep(unsigned int seconds) noexcept
 {
-	sleep_until(sum(monotonic_ns(), seconds * kSecond));
-	return 0;
+	const uint64_t left = sleep_or_signal(sum(monotonic_ns(), seconds * kSecond));
+	return static_cast<unsigned int>((left + kSecond - 1) / kSecond);
 }
 
 int usleep(useconds_t microseconds) noexcept
 {
-	sleep_until(sum(monotonic_ns(), uint64_t{microseconds} * 1000));
-	return 0;
+	const uint64_t until = sum(monotonic_ns(), uint64_t{microseconds} * 1000);
+	return sleep_or_signal(until) == 0 ? 0 : fail(EINTR);
 }
 
 time_t time(time_t* out) noexcept

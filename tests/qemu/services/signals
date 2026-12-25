@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The servers of P2.init, and libroot's signals (LLD-10.2 §8).
+service syslog_daemon
+	image      system/servers/syslog_daemon
+	signature  application/x-vnd.kaos-syslog_daemon
+	policy     restart
+	authority  log fixed_high
+	grant      log-ring
+	endpoint   keep
+	faults     init
+service loader
+	image      system/servers/loader
+	signature  application/x-vnd.kaos-loader
+	policy     critical
+	needs      syslog_daemon
+	authority  mint_exec fixed_high
+	grant      bootfs
+	faults     init
+service debug_server
+	image      system/servers/debug_server
+	signature  application/x-vnd.kaos-debug_server
+	policy     restart
+	needs      syslog_daemon loader
+	authority  fixed_high
+	endpoint   keep
+	faults     init
+service signals
+	image      system/test/signals
+	signature  application/x-vnd.kaos-test-signals
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     debug_server
+	authority  log
+	ready      3600
+service end-term
+	image      system/test/signals
+	signature  application/x-vnd.kaos-test-end-term
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     debug_server
+	authority  log
+	ready      3600
+	arg        term
+service end-alarm
+	image      system/test/signals
+	signature  application/x-vnd.kaos-test-end-alarm
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     debug_server
+	authority  log
+	ready      3600
+	arg        alarm
+service end-abort
+	image      system/test/signals
+	signature  application/x-vnd.kaos-test-end-abort
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     debug_server
+	authority  log
+	ready      3600
+	arg        abort
+service end-fault
+	image      system/test/signals
+	signature  application/x-vnd.kaos-test-end-fault
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     debug_server
+	authority  log
+	ready      3600
+	arg        fault
+service end-overflow
+	image      system/test/signals
+	signature  application/x-vnd.kaos-test-end-overflow
+	policy     once
+	endpoint   none
+	needs      syslog_daemon loader debug_server
+	faults     debug_server
+	authority  log
+	ready      3600
+	arg        overflow

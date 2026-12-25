@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# The servers that a crash needs, and the test of signals.
+file system/init                 files/kaos-init                        exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/boot/services        services/signals                        config type=text/plain
+file system/runtime_loader       ../sysroot/root/lib/runtime_loader     exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libroot.so.1     ../sysroot/root/lib/libroot.so.1       exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libc++.so.1 ../sysroot/root/lib/libc++.so.1 exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libc++abi.so.1 ../sysroot/root/lib/libc++abi.so.1 exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libunwind.so.1 ../sysroot/root/lib/libunwind.so.1 exec type=application/x-vnd.kaos-elf-executable
+file system/servers/loader       ../system/files/loader                 exec type=application/x-vnd.kaos-elf-executable
+file system/servers/syslog_daemon ../system/files/syslog_daemon         exec type=application/x-vnd.kaos-elf-executable
+file system/servers/debug_server ../system/files/debug_server           exec type=application/x-vnd.kaos-elf-executable
+file system/test/signals ../system/files/signals                  exec type=application/x-vnd.kaos-elf-executable

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// The functions that P2.libroot replaces (LLD-10.1 §4.2, "The skeleton"): signals, children, pipes
+// The functions that P2.libroot replaces (LLD-10.1 §4.2, "The skeleton"): children, pipes
 // and terminals. Each is `skeleton` in symbols.txt and answers ENOSYS, but that what needs no
 // server is done.
 #include "thread/thread.hpp"
@@ -32,11 +32,6 @@ template <class T> T not_yet()
 	}
 }
 
-bool valid_signal(int n)
-{
-	return n > 0 && n <= 64;
-}
-
 } // namespace
 
 #define NOT_YET(type, name, ...)                                                                   \
@@ -62,109 +57,6 @@ int system(const char* command) noexcept
 {
 	return command == nullptr ? 0 : not_yet<int>(); // null asks whether there is a shell
 }
-
-// ---- Signals ------------------------------------------------------------------------------------
-
-int sigemptyset(sigset_t* set) noexcept
-{
-	*set = {};
-	return 0;
-}
-
-int sigfillset(sigset_t* set) noexcept
-{
-	set->__signals[0] = ~0ul;
-	return 0;
-}
-
-int sigaddset(sigset_t* set, int n) noexcept
-{
-	if (!valid_signal(n)) {
-		return fail(EINVAL);
-	}
-	set->__signals[0] |= 1ul << (n - 1);
-	return 0;
-}
-
-int sigdelset(sigset_t* set, int n) noexcept
-{
-	if (!valid_signal(n)) {
-		return fail(EINVAL);
-	}
-	set->__signals[0] &= ~(1ul << (n - 1));
-	return 0;
-}
-
-int sigismember(const sigset_t* set, int n) noexcept
-{
-	return valid_signal(n) ? static_cast<int>(set->__signals[0] >> (n - 1) & 1) : fail(EINVAL);
-}
-
-// The mask is kept and passed on to new threads; nothing is delivered yet that it could stop.
-int pthread_sigmask(int how, const sigset_t* __restrict set, sigset_t* __restrict old) noexcept
-{
-	uint64_t& mask = self()->signal_mask;
-	if (old != nullptr) {
-		old->__signals[0] = mask;
-	}
-	if (set == nullptr) {
-		return 0;
-	}
-	const uint64_t with = set->__signals[0];
-	switch (how) {
-	case SIG_BLOCK:
-		mask |= with;
-		return 0;
-	case SIG_UNBLOCK:
-		mask &= ~with;
-		return 0;
-	case SIG_SETMASK:
-		mask = with;
-		return 0;
-	default:
-		return EINVAL;
-	}
-}
-
-int sigprocmask(int how, const sigset_t* __restrict set, sigset_t* __restrict old) noexcept
-{
-	const int r = pthread_sigmask(how, set, old);
-	return r == 0 ? 0 : fail(r);
-}
-
-int raise(int n) noexcept
-{
-	if (n == SIGABRT) {
-		kaos_root_abort();
-	}
-	return not_yet<int>();
-}
-
-void (*signal(int, void (*)(int)))(int) noexcept
-{
-	errno = ENOSYS;
-	return reinterpret_cast<void (*)(int) noexcept>(SIG_ERR);
-}
-
-unsigned int alarm(unsigned int) noexcept
-{
-	return 0; // it has no way to fail
-}
-
-NOT_YET(int, kill, pid_t, int)
-NOT_YET(int, killpg, pid_t, int)
-NOT_YET(int, pause, void)
-NOT_YET_ERROR(pthread_kill, pthread_t, int)
-NOT_YET(int, setitimer, int, const struct itimerval* __restrict, struct itimerval* __restrict)
-NOT_YET(int, getitimer, int, struct itimerval*)
-NOT_YET(int, sigaction, int, const struct sigaction* __restrict, struct sigaction* __restrict)
-NOT_YET(int, sigaltstack, const stack_t* __restrict, stack_t* __restrict)
-NOT_YET(int, sigpending, sigset_t*)
-NOT_YET(int, sigsuspend, const sigset_t*)
-NOT_YET(int, sigtimedwait, const sigset_t* __restrict, siginfo_t* __restrict,
-        const struct timespec* __restrict)
-NOT_YET_ERROR(sigwait, const sigset_t* __restrict, int* __restrict)
-NOT_YET(int, sigwaitinfo, const sigset_t* __restrict, siginfo_t* __restrict)
 
 // ---- Children -----------------------------------------------------------------------------------
 

@@ -383,7 +383,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-77 | closed | M8.rings | `ring.peer-kill`: the consumer's domain killed while the producer sleeps (LLD-02.9 §8) | M11.death |
 | D-78 | closed | M2.barriers | The host "Cache model" test over libdriver and the kernel's `Stream` code (LLD-01.3 §8.4). Done: `driver.cache` and `driver.cache_kernel` (H1), with four controls | P2.devices |
 | D-79 | open | M2.trap | FP and vector register writes bumping the save serial (LLD-01.2 §4.9) | P2.stop |
-| D-80 | open | M10.debug | `qemu.dbg.suspend-resume` (libroot `suspend_thread`/`resume_thread`) and `qemu.dbg.signal-frame` (`sigreturn`) (LLD-02.7 §8) | P2.libroot |
+| D-80 | open | M10.debug | `qemu.dbg.suspend-resume` (libroot `suspend_thread`/`resume_thread`) (LLD-02.7 §8). `qemu.dbg.signal-frame` is done: `qemu.signals` (LLD-10.2 §8 `sig.frame`) | P2.libroot |
 | D-81 | open | P2.storage | Storage tests that need the registrar's MIME database and launcher-built namespaces (HLD-06 §7) | P2.registrar |
 | D-82 | closed | M3.tables | `sv::dmap_remove_block`/`dmap_restore_block` (LLD-01.5 §5.2), for LLD-02.4's attribute pool. Done: `ktables.hpp`, `ktables_test`'s `dmap_block` | P2.reach |
 | D-83 | open | M2.barriers | The weaker fence's 10⁶ runs and the litmus results on the K3 (LLD-01.3 §8.4) | P4.k3 |
@@ -465,7 +465,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-159 | closed | P2.llds.messaging | `cap_info` on a `Badge` gives the endpoint's koid and the value: two messengers cannot be compared without it (LLD-04.3 §3.1) | P2.revoke |
 | D-160 | open | P2.llds.messaging | Named ports for other teams, by the registrar (LLD-04.4 §4.6); LLD-03.4 has no request for it yet | P2.registrar |
 | D-161 | closed | P2.llds.messaging | `runtime_loader` refuses `KAOS_PRIVATE` to an image that is not from `/system` (LLD-11.1 §3.1). Done with D-168 | P2.storage |
-| D-162 | open | P2.llds.messaging | `B_CAN_INTERRUPT`, and `EINTR` for `sem_wait`, with the test `sync.interrupt` (LLD-04.4 §4.3, §4.4): they need libroot's signals | P2.libroot |
+| D-162 | closed | P2.llds.messaging | `B_CAN_INTERRUPT`, and `EINTR` for `sem_wait`, with the test `sync.interrupt` (LLD-04.4 §4.3, §4.4): they need libroot's signals. Done: `signal/interrupt.hpp`, tested in `qemu.signals` with the control `deaf` | P2.libroot |
 | D-163 | closed | P2.llds.transport | `KAOS_META_BOUNDED`: without it one program that takes calls and never answers holds each thread that sends to it, the registrar's too (LLD-04.2 §1) | P2.boundcall |
 | D-164 | open | P2.messaging | `instantiate_object()` with an id finds an installed add-on by its signature and loads it (LLD-04.1 §4.7) | P2.registrar |
 | D-165 | closed | P2.messaging | `BStringList` with `AddStrings()` and `FindStrings()`, and the rest of `BString`'s calls (LLD-04.1 §4.8). Done: `message_test` `support` | P2.storage |

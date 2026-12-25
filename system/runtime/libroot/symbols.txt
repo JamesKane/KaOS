@@ -281,7 +281,7 @@ mkdtemp mkostemp mkstemp tmpfile tmpnam
 [kaos pipe skeleton]
 pclose pipe pipe2 popen system ttyname ttyname_r
 
-[kaos signal skeleton]
+[kaos signal]
 alarm kill killpg pause pthread_kill pthread_sigmask raise setitimer getitimer sigaction sigaddset
 sigaltstack sigdelset sigemptyset sigfillset sigismember signal sigpending sigprocmask sigsuspend
 sigtimedwait sigwait sigwaitinfo

@@ -22,8 +22,10 @@ function(root_layer name)
   add_dependencies(${name} sysroot-headers)
 endfunction()
 root_layer(root_layer)
-# The controls of `libroot`'s mmap and of `kernelkit`'s kills.
-root_layer(root_layer_forgetful KAOS_ROOT_FLAW_FORGETFUL "KAOS_ROOT_SYNC_FLAWS=.not_undone = true")
+# The controls of libroot's mmap and signals and of `kernelkit`'s kills.
+root_layer(root_layer_forgetful KAOS_ROOT_FLAW_FORGETFUL KAOS_ROOT_FLAW_SECOND_FAULT
+  "KAOS_ROOT_SYNC_FLAWS=.not_undone = true")
+root_layer(root_layer_registers KAOS_ROOT_FLAW_THIRTY_REGISTERS KAOS_ROOT_FLAW_ENTERING_STAYS)
 
 # FreeBSD's files keep their own style and warnings; compat/ stands for what is around them there.
 set(B ${CMAKE_CURRENT_SOURCE_DIR}/freebsd)
@@ -83,6 +85,9 @@ endfunction()
 root_library(root root_layer)
 root_library(root_forgetful root_layer_forgetful)
 set_target_properties(root_forgetful PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/flaws)
+root_library(root_registers root_layer_registers)
+set_target_properties(root_registers PROPERTIES LIBRARY_OUTPUT_DIRECTORY
+  ${CMAKE_BINARY_DIR}/flaws/registers)
 kaos_stage(root libroot.so.1)
 
 # -lroot, and the names other systems have for its parts (LLD-10.5 §2.2).

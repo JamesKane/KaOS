@@ -3,6 +3,7 @@
 //
 // A program's start and end (LLD-10.1 §4.10), with the lists of what runs at its end.
 #include "root.hpp"
+#include "signal/signal.hpp"
 
 #include <dlfcn.h>
 #include <kaos/crash.h>
@@ -153,9 +154,10 @@ void* __dso_handle = nullptr; // libroot's own; no destructor of its is register
 	kaos_root_exit(status);
 }
 
-// Until signals are here (LLD-10.2 §4.7) nobody can catch it.
+// LLD-10.2 §4.7. A handler may leave it with siglongjmp().
 [[noreturn]] void kaos_root_abort(void)
 {
+	abort_handler();
 	static constexpr char kText[] = "abort() called\n";
 	kaos_root_log(kText, sizeof kText - 1);
 	crash(KAOS_ABORT_MAGIC, kText, sizeof kText - 2, SIGABRT);
@@ -255,6 +257,7 @@ void __cxa_finalize(void* dso)
 	g_team.koid = info.koid;
 	random_start();
 	threads_start();
+	signals_start();
 	auto** const argv = static_cast<char**>(calloc(size_t{h.argc} + 1, sizeof(char*)));
 	bool ok = argv != nullptr && files_start() && environ_start();
 	for (uint32_t i = 0; ok && i < h.argc; i++) {

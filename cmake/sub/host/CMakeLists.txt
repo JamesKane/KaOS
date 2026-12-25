@@ -1060,6 +1060,7 @@ endforeach()
 
 # libroot's descriptors (LLD-10.1 §8).
 kaos_add_ktest(fd_test SOURCES ${S}/tests/host/libroot/fd_test.cpp LIBS kaos_root_sync LABELS h1)
+kaos_add_ktest(signal_test SOURCES ${S}/tests/host/libroot/signal_test.cpp LIBS kaos_root_sync LABELS h1)
 
 # The startup block (LLD-03.1 §8).
 add_library(kaos_startup STATIC ${S}/system/runtime/startup/src/startup.cpp)

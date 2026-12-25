@@ -2,6 +2,7 @@
 // Copyright (c) 2026, The KaOS Authors
 //
 // Benaphores, semaphores and sem_t (LLD-04.4 §4.1, §4.3, §4.4).
+#include "../signal/interrupt.hpp"
 #include "../sync/semaphore.hpp"
 #include "kit.hpp"
 
@@ -89,19 +90,30 @@ sem_id enlist_shared(kaos_handle_t memory, const char* name, const int32* count)
 	return enlist(s);
 }
 
+bool wait_shared(sem_t& s, uint64_t deadline, Interrupt& how)
+{
+	how.begin_shared(&s.__count);
+	const bool got = Count::wait(&s.__count, &s.__waiters, deadline, how);
+	how.end();
+	return got;
+}
+
 status_t acquire(Sem& s, int32 count, uint32 flags, bigtime_t timeout)
 {
 	const uint64_t deadline = deadline_of(flags, timeout);
+	Interrupt how((flags & B_CAN_INTERRUPT) != 0 ? Interrupt::By::Handler : Interrupt::By::Nothing);
 	sync::Answer a = sync::Answer::ok;
 	if (s.shared != nullptr) {
 		if (count != 1) {
 			return count < 1 ? B_BAD_VALUE : B_UNSUPPORTED;
 		}
-		if (!Count::wait(&s.shared->__count, &s.shared->__waiters, deadline)) {
-			a = deadline == sync::kPoll ? sync::Answer::would_block : sync::Answer::timed_out;
+		if (!wait_shared(*s.shared, deadline, how)) {
+			a = deadline == sync::kPoll ? sync::Answer::would_block
+			    : how.over()            ? sync::Answer::interrupted
+			                            : sync::Answer::timed_out;
 		}
 	} else {
-		a = s.local.acquire(count, deadline);
+		a = s.local.acquire(count, deadline, how);
 	}
 	if (a == sync::Answer::ok) {
 		__atomic_store_n(&s.last_acquirer, this_note().koid, __ATOMIC_RELAXED);
@@ -130,8 +142,9 @@ int posix_wait(sem_t* s, uint64_t deadline)
 		errno = EINVAL;
 		return -1;
 	}
-	if (!Count::wait(&s->__count, &s->__waiters, deadline)) {
-		errno = deadline == sync::kPoll ? EAGAIN : ETIMEDOUT;
+	Interrupt how(Interrupt::By::FirmHandler);
+	if (!wait_shared(*s, deadline, how)) {
+		errno = deadline == sync::kPoll ? EAGAIN : how.over() ? EINTR : ETIMEDOUT;
 		return -1;
 	}
 	return 0;

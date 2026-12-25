@@ -96,10 +96,25 @@ template <class S> class Held
 	uint32_t* lock_;
 };
 
+// A wait that nothing ends but its object and the time. Its counterpart is signal/interrupt.hpp's:
+// `begin` with the word that is slept on, `end`, and for a count that teams share `over` before
+// each sleep.
+struct Uninterrupted {
+	void begin(uint32_t*) {}
+	bool over() { return false; }
+	void end() {}
+};
+
 // sem_t, and the semaphore that teams share (§4.4): a count, and how many may be asleep.
 template <class S> struct SharedCount {
-	// False: the time is over.
+	// False: the time is over, or `how` is.
 	static bool wait(uint32_t* count, uint32_t* waiters, uint64_t deadline)
+	{
+		Uninterrupted how;
+		return wait(count, waiters, deadline, how);
+	}
+	template <class How>
+	static bool wait(uint32_t* count, uint32_t* waiters, uint64_t deadline, How& how)
 	{
 		for (;;) {
 			uint32_t c = S::load32(count, Order::relaxed);
@@ -109,7 +124,7 @@ template <class S> struct SharedCount {
 				}
 				c = S::load32(count, Order::relaxed);
 			}
-			if (deadline == kPoll) {
+			if (deadline == kPoll || how.over()) {
 				return false;
 			}
 			S::fetch_add32(waiters, 1, Order::relaxed);

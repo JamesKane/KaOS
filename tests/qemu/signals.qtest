@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# libroot's signals (LLD-10.2 §8): masks, waits, timers, `sig.frame`, `sig.recover` and
+# `sig.handler-faults` in one program, and others that end by a signal: the code says which, and a
+# fault that nobody handles is debug_server's, with the registers of the first one (`sig.passon`,
+# `sig.overflow`). The frame is as long as the vector registers are, which two machines have
+# otherwise: 1024 bits, and none.
+configs   virt-plic-1 virt-aia-8 virt-vec1024-1 virt-noext-4
+kernel    debug
+bootfs    tests/qemu/manifests/signals.manifest
+cmdline   kaos.test.only=init
+timeout   90
+settle    1
+expect    ^signals: selftest=ok$
+forbid    ^PANIC
+forbid    FAIL
+forbid    ^init: signals ended by
+count     1 ^init: signals ended with code 0$
+count     1 ^init: end-term ended by signal 15$
+count     1 ^init: end-alarm ended by signal 14$
+count     1 ^init: end-abort ended by signal 6$
+count     2 ^init: end-(fault|overflow) ended by signal 11$
+count     1 ^syslog> \S+ error debug_server: fault: UNMAPPED write address 0x0000000000000000 pc 0x[0-9a-f]{16}$
+count     2 ^syslog> \S+ error debug_server: 0 0x[0-9a-f]{16} signals\+0x
+control   deaf bootfs tests/qemu/manifests/signals-flaws.manifest because ^signals: interrupts=FAIL$
+control   thirty bootfs tests/qemu/manifests/signals-registers.manifest because ^signals: wrong: in\.x\[i\] == out\.x\[i\]
+control   entering bootfs tests/qemu/manifests/signals-registers.manifest because ^init: signals ended by signal 11$
+control   second bootfs tests/qemu/manifests/signals-flaws.manifest because debug_server: 0 0x[0-9a-f]{16} libroot\.so\.1\+0x

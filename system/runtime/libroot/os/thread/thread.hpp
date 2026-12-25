@@ -12,6 +12,24 @@
 #include <pthread.h>
 #include <signal.h>
 
+namespace kaos::root {
+
+struct Disposition;
+
+// What a fault leaves for the trampoline (LLD-10.2 §3.3). The fault thread writes it, while the
+// thread waits.
+struct FaultRecord {
+	void* tcb; // tp's right value; the trampoline reads it and the next by their offsets
+	uint64_t vlenb;
+	kaos_regs regs;
+	uint64_t words[8]; // the fault message
+	const Disposition* disposition;
+	int32_t signal, code;
+	uint32_t entering; // 1 until the frame is built
+};
+
+} // namespace kaos::root
+
 struct __kaos_thread {
 	uint32_t exit_word; // the kernel's: 1 at any end of the thread
 	uint32_t state;     // kJoining and the others, as bits
@@ -28,8 +46,9 @@ struct __kaos_thread {
 	kaos_handle_t handle;
 	kaos_koid_t koid;
 	uint64_t signal_mask; // LLD-10.2 §3
+	uint64_t own_pending; // raised for this thread, which blocks them
 	stack_t alternate_stack;
-	void* fault;
+	kaos::root::FaultRecord fault;
 	kaos_handle_t poll_set; // LLD-10.4 §4.6
 	struct KeyValue* keys;  // PTHREAD_KEYS_MAX of them, from the first pthread_setspecific on
 	struct ThreadDestructor* destructors;
@@ -56,6 +75,7 @@ inline constexpr uint32_t kNative = 1 << 3;   // spawn_thread's: freed when nobo
 inline constexpr uint32_t kNotStarted = 1 << 4;
 inline constexpr uint32_t kEndAtStart = 1 << 5; // killed before it ran
 inline constexpr uint32_t kKilling = 1 << 6;    // kill_thread() is at its record
+inline constexpr uint32_t kHelper = 1 << 7;     // libroot's own: it does not keep the team alive
 
 inline Thread* thread_of(void* tp)
 {
@@ -74,6 +94,9 @@ inline Thread* self()
 // Without a lock: the caller may be serving a thread that holds any of them. The record can go as
 // soon as this returns, unless its thread cannot end meanwhile.
 Thread* find_thread(kaos_koid_t koid);
+
+// A thread of libroot's own, which never ends.
+bool start_helper(void* (*start)(void*), const char* name, size_t stack);
 
 // For the Kernel Kit; status_t's values for an answer.
 int64_t spawn(int32_t (*start)(void*), const char* name, int32_t priority, void* argument);

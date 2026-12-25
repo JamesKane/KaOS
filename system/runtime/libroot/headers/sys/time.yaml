@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# What <sys/time.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in. LLVM's
+# entries for ITIMER_* have no value, and win over ours: the values are in a header of our own.
+macros:
+  - {macro_name: __KAOS_ITIMERS, standards: [posix], macro_header: kaos-itimer-macros.h}
+functions: []

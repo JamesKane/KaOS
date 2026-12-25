@@ -119,6 +119,8 @@ class Hold
 uint64_t monotonic_ns();
 uint64_t realtime_ns();
 void sleep_until(uint64_t deadline_ns);
+// The same, ended by a signal's handler: what is left.
+uint64_t sleep_or_signal(uint64_t deadline_ns);
 
 // random.cpp: before anything asks for a number.
 void random_start();

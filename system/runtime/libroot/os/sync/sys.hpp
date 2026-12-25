@@ -13,11 +13,14 @@
 
 namespace kaos::root {
 
+class Interrupt;
+
 struct ThreadNote {    // all 0 at first, as the thread's record is
 	uint32_t critical; // how many inner locks it holds, with the bits below
 	uint32_t use;      // the kind of object it is in, and its number
 	int32_t used;
 	sync::Blocked* blocked; // and how to end its wait there
+	Interrupt* interrupt;   // or a signal may end it (signal/interrupt.hpp)
 	int64_t koid;
 };
 inline constexpr uint32_t kDying = 1u << 31;  // it is being killed: it enters nothing any more

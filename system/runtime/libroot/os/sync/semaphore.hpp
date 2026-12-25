@@ -21,6 +21,11 @@ template <class S> class Semaphore
 
 	Answer acquire(int32_t n, uint64_t deadline)
 	{
+		Uninterrupted how;
+		return acquire(n, deadline, how);
+	}
+	template <class How> Answer acquire(int32_t n, uint64_t deadline, How& how)
+	{
 		if (n < 1) {
 			return Answer::bad_value;
 		}
@@ -58,14 +63,12 @@ template <class S> class Semaphore
 		}
 		Chosen<S> chosen;
 		const uint32_t told =
-		    sleep<S>(wait.waiter, &lock_, deadline, [&] { leave_line(wait, chosen); });
-		if (told != kWaiting) {
-			return told == kGranted   ? Answer::ok
-			       : told == kDeleted ? Answer::gone
-			                          : Answer::interrupted;
-		}
+		    sleep<S>(wait.waiter, &lock_, deadline, how, [&] { leave_line(wait, chosen); });
 		chosen.tell(kGranted);
-		return Answer::timed_out;
+		return told == kGranted       ? Answer::ok
+		       : told == kDeleted     ? Answer::gone
+		       : told == kInterrupted ? Answer::interrupted
+		                              : Answer::timed_out;
 	}
 
 	// `all`: what those that wait need, and no more. `if_waiting`: that at most.

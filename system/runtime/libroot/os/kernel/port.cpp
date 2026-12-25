@@ -4,6 +4,7 @@
 // Ports (LLD-04.4 §4.5), and libbe's part of their road to other teams (§4.6).
 #include "../sync/port.hpp"
 
+#include "../signal/interrupt.hpp"
 #include "kit.hpp"
 
 #include <kaos/port_ops.h>
@@ -123,7 +124,8 @@ status_t put(port_id id, thread_id sender, int32 code, const iovec* parts, size_
 	if (const status_t s = gather(code, sender, parts, count, m); s != B_OK) {
 		return s;
 	}
-	const Answer a = p->queue.write(m, deadline_of(flags, timeout));
+	Interrupt how((flags & B_CAN_INTERRUPT) != 0 ? Interrupt::By::Handler : Interrupt::By::Nothing);
+	const Answer a = p->queue.write(m, deadline_of(flags, timeout), how);
 	if (a != Answer::ok) {
 		::free(m);
 	}
@@ -144,7 +146,8 @@ ssize_t get(port_id id, thread_id* sender, int32* code, void* buffer, size_t siz
 		return B_BAD_VALUE;
 	}
 	PortMessage* m = nullptr;
-	const Answer a = p->queue.read(m, deadline_of(flags, timeout));
+	Interrupt how((flags & B_CAN_INTERRUPT) != 0 ? Interrupt::By::Handler : Interrupt::By::Nothing);
+	const Answer a = p->queue.read(m, deadline_of(flags, timeout), how);
 	if (a != Answer::ok || m == nullptr) {
 		return to_status(a, B_BAD_PORT_ID);
 	}

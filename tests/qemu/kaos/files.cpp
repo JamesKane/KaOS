@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cerrno>
 #include <climits>
+#include <csetjmp>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -575,6 +577,21 @@ void mappings()
 	CHECK(ftruncate(small, off_t(kBorder + kPage)) == 0 && r[kPage] == 0 && r[kBorder] == 0);
 	r[kBorder + 1] = 'e';
 	CHECK(get("small").substr(kBorder, 3) == std::string("\0e\0", 3));
+	// Behind the last page there is nothing.
+	static siginfo_t info;
+	static sigjmp_buf back;
+	struct sigaction bus{};
+	bus.sa_flags = SA_SIGINFO;
+	bus.sa_sigaction = [](int, siginfo_t* i, void*) {
+		info = *i;
+		siglongjmp(back, 1);
+	};
+	CHECK(sigaction(SIGBUS, &bus, nullptr) == 0);
+	if (sigsetjmp(back, 1) == 0) {
+		(void)static_cast<volatile char*>(r)[kBorder + kPage];
+	}
+	CHECK(info.si_signo == SIGBUS && info.si_code == BUS_ADRERR &&
+	      info.si_addr == r + kBorder + kPage && signal(SIGBUS, SIG_DFL) != SIG_ERR);
 	CHECK(munmap(r, kBorder + 2 * kPage) == 0 && close(small) == 0);
 	// The bootfs gives memory that ends with its file.
 	const int boot = open("/system/test/files", O_RDONLY);
