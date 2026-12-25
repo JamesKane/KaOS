@@ -211,6 +211,8 @@ def parse_qtest(path, config=None):
             raise RunnerError(f"{where}: unknown directive {word!r}")
     if not q.configs and not q.boards:
         raise RunnerError(f"{path}: no configs")
+    if not q.expects and not q.counts:
+        raise RunnerError(f"{path}: it expects nothing, so nothing could fail")
     if q.boards:
         check_board_test(q)
     cards = q.board_env or q.firmware_memory or any(c.card for c in q.controls.values())

@@ -106,7 +106,8 @@ void trampoline_drop_identity()
 	}
 }
 
-// The debug kernel's check of this hart's own compare: armed 1 ms ahead, STIP rises.
+// The debug kernel's check of this hart's own compare: armed 1 ms ahead, STIP rises. A dead one
+// never does; an emulator on a busy machine can be late by more than 50 ms.
 bool timer_works()
 {
 #if KAOS_DEBUG
@@ -116,7 +117,7 @@ bool timer_works()
 	clk.arm(when);
 	u64 sip = 0;
 	while ((sip & kStip) == 0) {
-		if (clk.now() > when + 50'000'000) {
+		if (clk.now() > when + 500'000'000) {
 			return false;
 		}
 		asm volatile("csrr %0, sip" : "=r"(sip)); // no wfi: a dead compare would never wake it
@@ -166,7 +167,7 @@ bool start_one(const boot::BootFacts& f, u32 core, const SecondaryStart& common,
 			not_started(report, hartid, "HART_NO_ARRIVAL", 0, hsm_state(hartid));
 			return false;
 		}
-		while (!settled()) { // it joined first: its status follows at once
+		while (!settled()) { // it joined first: its status follows
 		}
 	}
 	if (status_of(b) == StartUp) {
@@ -360,12 +361,12 @@ extern "C" [[noreturn]] void secondary_main(u64 hartid, Core* core)
 	if (differs == 0) {
 		timer_init(f.timebase_hz);
 		intc_init_core(f, hart_of_core(f, u32(core->index)));
-		if (!timer_works()) {
-			kpanic("a secondary's timer does not fire", hartid);
-		}
 	}
 	if (__atomic_exchange_n(&b.claim, u32(ClaimJoined), __ATOMIC_ACQ_REL) == ClaimAbandoned) {
 		hart_stop(); // core 0 gave up on this hart and reported it
+	}
+	if (differs == 0 && !timer_works()) { // core 0 waits for the status now
+		kpanic("a secondary's timer does not fire", hartid);
 	}
 	if (differs != 0) { // KD-19's second line: a hart of another class
 		b.detail = differs;
