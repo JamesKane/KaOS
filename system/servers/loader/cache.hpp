@@ -26,6 +26,12 @@ struct FileKey {
 	bool operator==(const FileKey&) const = default;
 };
 
+// Of a file and not of an image, as its digest is.
+struct Resources {
+	kaos_handle_t memory = 0; // 0: it has none
+	uint64_t size = 0;
+};
+
 struct Entry {
 	Image image; // its handles are the cache's
 	uint64_t bytes = 0;
@@ -62,11 +68,14 @@ class Cache
 
 	// ---- Images ----
 	// Null: not known, or of another version. With `digest`, one whose file's digest is known.
-	Entry* by_file(FileKey file, uint64_t version, Hash* digest);
+	// The same with `rsrc`; the handle stays the cache's.
+	Entry* by_file(FileKey file, uint64_t version, Hash* digest, Resources* rsrc = nullptr);
 	Entry* by_content(const Hash& content);
 	Entry& add(const Image& image, uint64_t bytes, const Hash& content);
 	// `file` has this version of its contents. `digest`: null if nobody asked for it.
-	void identify(FileKey file, uint64_t version, Entry& e, const Hash* digest);
+	// The handle of `rsrc` is the cache's then.
+	void identify(FileKey file, uint64_t version, Entry& e, const Hash* digest,
+	              const Resources* rsrc = nullptr);
 	void forget_volume(uint64_t volume);
 
 	// One use more. False: that is above its share. A session that is gone has none.
@@ -97,9 +106,11 @@ class Cache
 	struct File {
 		uint64_t version = 0;
 		Entry* entry = nullptr;
-		bool has_digest = false;
+		bool has_digest = false, has_rsrc = false;
 		Hash digest{};
+		Resources rsrc;
 	};
+	using Files = std::unordered_map<FileKey, File, FileHash>;
 	struct Share {
 		uint64_t bytes = 0, images = 0;
 	};
@@ -108,12 +119,15 @@ class Cache
 	void busy(Entry& e);
 	void drop(Entry& e);
 	void forget(FileKey file, const Entry& e);
+	Files::iterator erase(Files::iterator it);
+	void drop_rsrc(File& f);
+	void grow(Entry& e, uint64_t bytes);
 
 	Limits limits_;
 	std::unordered_map<uint64_t, Session> sessions_;
 	std::unordered_map<uint64_t, std::vector<uint64_t>> families_;
 	std::unordered_map<uint64_t, std::unique_ptr<Entry>> entries_;
-	std::unordered_map<FileKey, File, FileHash> files_;
+	Files files_;
 	std::unordered_map<Hash, Entry*, ContentHash> contents_;
 	std::list<Entry*> idle_; // the one that was used last is the last
 	uint64_t idle_bytes_ = 0, next_id_ = kFirstId;

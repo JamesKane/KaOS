@@ -27,7 +27,7 @@ uint64_t write_reply(uint64_t* words, const Image& image)
 	words[1] = image.entry;
 	words[2] = image.id;
 	__builtin_memcpy(&words[3], image.digest, sizeof image.digest);
-	words[7] = 0;
+	words[7] = image.rsrc != 0 ? image.rsrc_size : 0;
 	uint64_t* w = &words[KAOS_LOAD_REPLY_SEGMENTS];
 	for (uint32_t i = 0; i < image.segment_count; i++) {
 		const kaos_image_segment& s = image.segments[i];
@@ -37,7 +37,10 @@ uint64_t write_reply(uint64_t* words, const Image& image)
 	}
 	*w++ = image.text;
 	*w++ = image.image;
-	return kaos_meta(static_cast<uint32_t>(w - words), 2);
+	if (image.rsrc != 0) {
+		*w++ = image.rsrc;
+	}
+	return kaos_meta(static_cast<uint32_t>(w - words), image.rsrc != 0 ? 3 : 2);
 }
 
 } // namespace kaos::loader

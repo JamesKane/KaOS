@@ -31,6 +31,14 @@ struct Phdr {
 };
 static_assert(sizeof(Phdr) == 56);
 
+struct Shdr {
+	u32 name, type;
+	u64 flags, addr, offset, size;
+	u32 link, info;
+	u64 addralign, entsize;
+};
+static_assert(sizeof(Shdr) == 64);
+
 struct Sym {
 	u32 name;
 	u8 info, other;
@@ -79,6 +87,7 @@ struct Verdaux {
 inline constexpr u32 kPtLoad = 1, kPtDynamic = 2, kPtInterp = 3, kPtNote = 4, kPtPhdr = 6,
                      kPtTls = 7, kPtRelro = 0x6474e552;
 inline constexpr u32 kPfX = 1, kPfW = 2, kPfR = 4;
+inline constexpr u32 kShtNobits = 8;
 inline constexpr u16 kEtDyn = 3, kEmRiscv = 243;
 inline constexpr u32 kEfFloatAbi = 6, kEfFloatDouble = 4;
 

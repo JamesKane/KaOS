@@ -7,7 +7,9 @@
 #include <kaos/abi/ipc.h>
 #include <kaos/bootfs/blake3.hpp>
 #include <kaos/loader/boot.hpp>
+#include <kaos/loader/protocol.h>
 #include <memory>
+#include <vector>
 
 namespace kaos::loader {
 
@@ -40,6 +42,13 @@ struct Try {
 	ErrorDetail& detail;
 	elf::Headers headers;
 	std::byte* parts[elf::kSegmentsMax]{};
+	// What has been read of the file and is looked at. No byte of it is taken from the file twice,
+	// so the digest is of the very program that runs and of the very resources that are read.
+	struct Held {
+		uint64_t offset, size;
+		const std::byte* at;
+	};
+	std::vector<Held> held;
 
 	uint32_t io(int32_t status) const
 	{
@@ -48,7 +57,7 @@ struct Try {
 	}
 	uint32_t bad(elf::Error e) const { return elf_error(e, headers, limits.isa_have, detail); }
 
-	uint32_t run(bool digest)
+	uint32_t run(uint32_t flags)
 	{
 		// The first look says how large the memories must be, and no more than that.
 		auto first = std::make_unique_for_overwrite<std::byte[]>(kFirstLook);
@@ -78,8 +87,96 @@ struct Try {
 		}
 #endif
 		hash_content();
-		return digest ? hash_file() : 0;
+		for (uint32_t i = 0; i < headers.count; i++) {
+			held.push_back({headers.segments[i].offset, headers.segments[i].filesz, parts[i]});
+		}
+		if ((flags & KAOS_LOAD_RESOURCES) != 0) {
+			if (const uint32_t error = resources(); error != 0) {
+				return error;
+			}
+		}
+		return (flags & KAOS_LOAD_DIGEST) != 0 ? hash_file() : 0;
 	}
+
+	// The bytes from `at` on, to `end` at most: where they are held, or null for some that are
+	// not. `end`: how far that goes.
+	const std::byte* piece(uint64_t at, uint64_t& end) const
+	{
+		for (const Held& h : held) {
+			if (at >= h.offset && at - h.offset < h.size) {
+				end = std::min(end, h.offset + h.size);
+				return h.at + (at - h.offset);
+			}
+		}
+		for (const Held& h : held) {
+			end = h.size != 0 && h.offset > at ? std::min(end, h.offset) : end;
+		}
+		return nullptr;
+	}
+
+	int32_t fetch(uint64_t offset, std::span<std::byte> to)
+	{
+		const uint64_t all = offset + to.size();
+		for (uint64_t at = offset; at < all;) {
+			uint64_t end = all;
+			const std::byte* const from = piece(at, end);
+			end = from != nullptr ? end : std::min<uint64_t>(end, at + kReadChunk);
+			const std::span<std::byte> here = to.subspan(at - offset, end - at);
+			if (from != nullptr) {
+				std::copy_n(from, here.size(), here.begin());
+			} else if (const int32_t s = file.read(at, here); s != 0) {
+				return s;
+			}
+			at = end;
+		}
+		return 0;
+	}
+
+	uint32_t resources()
+	{
+		const elf::Bytes start{held.front().at, held.front().size}; // it has the header
+		elf::Part table, names, found;
+		if (const elf::Error e = elf::section_table(start, size, table); e != elf::Error::Ok) {
+			return bad(e);
+		}
+		sections = std::make_unique_for_overwrite<std::byte[]>(table.size);
+		if (const int32_t s = fetch(table.offset, {sections.get(), table.size}); s != 0) {
+			return io(s);
+		}
+		const elf::Bytes all{sections.get(), table.size};
+		if (table.size == 0) {
+			return 0;
+		}
+		held.push_back({table.offset, table.size, sections.get()});
+		if (const elf::Error e = elf::section_names(start, all, size, names); e != elf::Error::Ok) {
+			return bad(e);
+		}
+		strings = std::make_unique_for_overwrite<std::byte[]>(names.size);
+		if (const int32_t s = fetch(names.offset, {strings.get(), names.size}); s != 0) {
+			return io(s);
+		}
+		held.push_back({names.offset, names.size, strings.get()});
+		const elf::Error e =
+		    elf::find_section(all, {strings.get(), names.size}, kResources, size, found);
+		if (e != elf::Error::Ok || found.size > kResourcesMax) {
+			return bad(e != elf::Error::Ok ? e : elf::Error::BadSection);
+		}
+		if (found.size == 0) {
+			return 0;
+		}
+		if (!rooms.make(false, (found.size + kPage - 1) / kPage, out.rsrc)) {
+			return KAOS_LOADER_NO_MEMORY;
+		}
+		if (const int32_t s = fetch(found.offset, {out.rsrc.at, found.size}); s != 0) {
+			return io(s);
+		}
+		out.rsrc_size = found.size;
+#if !defined(KAOS_LOADER_FLAW_RSRC_APART)
+		held.push_back({found.offset, found.size, out.rsrc.at});
+#endif
+		return 0;
+	}
+	std::unique_ptr<std::byte[]> sections, strings;
 
 	// Each segment on pages of its own, in one of the two memories.
 	uint32_t lay_out()
@@ -162,29 +259,20 @@ struct Try {
 		finish(h, out.content);
 	}
 
-	// The segments' bytes from the copy, so that the digest is of what runs; the others read.
+	// What is held from there, and the others read.
 	uint32_t hash_file()
 	{
 		bootfs::Blake3 h;
-		const auto piece = std::make_unique_for_overwrite<std::byte[]>(kReadChunk);
+		const auto some = std::make_unique_for_overwrite<std::byte[]>(kReadChunk);
 		for (uint64_t at = 0; at < size;) {
 			uint64_t end = size;
-			const std::byte* from = nullptr;
-			for (uint32_t i = 0; i < headers.count; i++) {
-				const elf::Segment& s = headers.segments[i];
-				if (at >= s.offset && at - s.offset < s.filesz) {
-					from = parts[i] + (at - s.offset);
-					end = s.offset + s.filesz;
-					break;
-				}
-				end = s.filesz != 0 && s.offset > at ? std::min(end, s.offset) : end;
-			}
+			const std::byte* from = piece(at, end);
 			if (from == nullptr) {
 				end = std::min<uint64_t>(end, at + kReadChunk);
-				if (const int32_t s = file.read(at, {piece.get(), end - at}); s != 0) {
+				if (const int32_t s = file.read(at, {some.get(), end - at}); s != 0) {
 					return io(s);
 				}
-				from = piece.get();
+				from = some.get();
 			}
 			h.update(as_u8(from, end - at));
 			at = end;
@@ -203,7 +291,7 @@ struct Try {
 
 } // namespace
 
-uint32_t read_image(Source& file, Rooms& rooms, const elf::Limits& limits, bool digest,
+uint32_t read_image(Source& file, Rooms& rooms, const elf::Limits& limits, uint32_t flags,
                     FileImage& out, ErrorDetail& detail)
 {
 	uint64_t version = 0, size = 0;
@@ -221,8 +309,11 @@ uint32_t read_image(Source& file, Rooms& rooms, const elf::Limits& limits, bool 
 			            .size = size,
 			            .out = out,
 			            .detail = detail,
-			            .headers = {}}
-			            .run(digest);
+			            .headers = {},
+			            .held = {},
+			            .sections = {},
+			            .strings = {}}
+			            .run(flags);
 		}
 		// What was read is one version only if no other has come meanwhile. An error in a file
 		// that is being written says nothing of the file either.
@@ -238,6 +329,7 @@ uint32_t read_image(Source& file, Rooms& rooms, const elf::Limits& limits, bool 
 		}
 		rooms.drop(out.text);
 		rooms.drop(out.data);
+		rooms.drop(out.rsrc);
 		if (after == 0 && version == before) {
 			return error;
 		}

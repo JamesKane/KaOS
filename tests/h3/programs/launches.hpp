@@ -38,4 +38,7 @@ class Launches
 	kaos_handle_t control_ = 0, sched_ = 0;
 };
 
+// The program's own resources (service.manifest), as the loader gives them (LLD-03.3 §3.4).
+void check_resources(const kaos::loader::Image& image);
+
 } // namespace scenario

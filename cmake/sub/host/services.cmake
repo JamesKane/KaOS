@@ -143,6 +143,7 @@ target_include_directories(loader_test PRIVATE ${S}/system/libs/imageload/includ
 set(loader_tests loader_test)
 foreach(c IN ITEMS "no-stat|NO_STAT|image|race|FAIL .*holds" "first-read|FIRST_READ|image|liar|FAIL .*read_headers"
     "no-keys|NO_KEYS|cache|share|FAIL .*images.. == 1" "whole-share|WHOLE_SHARE|cache|limit|FAIL .*c.use"
+    "rsrc-apart|RSRC_APART|image|resources|the digest is of other resources"
     "evict-used|EVICT_USED|cache|evict|FAIL .*c.images")
   string(REPLACE "|" ";" c "${c}")
   list(GET c 0 name)
@@ -154,6 +155,8 @@ foreach(c IN ITEMS "no-stat|NO_STAT|image|race|FAIL .*holds" "first-read|FIRST_R
   list(APPEND loader_tests loader_test_flaw_${name})
 endforeach()
 foreach(t IN LISTS loader_tests)
-  target_compile_definitions(${t} PRIVATE KAOS_ELF_SAMPLE="${CMAKE_CURRENT_BINARY_DIR}/elf/libsample.so")
+  target_compile_definitions(${t} PRIVATE KAOS_ELF_SAMPLE="${CMAKE_CURRENT_BINARY_DIR}/elf/libsample.so"
+    KAOS_ELF_RSRC="${CMAKE_CURRENT_BINARY_DIR}/elf/librsrc.so"
+    KAOS_ELF_RSRC_DATA="${S}/tests/data/policy/sample.manifest")
   add_dependencies(${t} elf_sample)
 endforeach()

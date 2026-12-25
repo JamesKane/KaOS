@@ -152,6 +152,7 @@ target_link_libraries(needs-private PRIVATE private_kit)
 
 # The program of the host tests' service tables (LLD-12.2), which does what its arguments say.
 include(${KAOS_SRC}/system/servers/sources.cmake)
+include(${KAOS_SRC}/cmake/KaosManifest.cmake)
 set(P ${KAOS_SRC}/tests/h3/programs)
 set(service ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.cpp
   ${P}/service_servers.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp ${P}/service_generic.cpp
@@ -172,6 +173,8 @@ target_include_directories(${t} PRIVATE ${KAOS_SERVICE_INCLUDES} ${L}/launch/inc
 target_compile_definitions(${t} PRIVATE KAOS_DIES=2)
 target_compile_options(${t} PRIVATE -fno-exceptions -fno-rtti)
 target_link_options(${t} PRIVATE -Wl,--gc-sections -Wl,--as-needed)
+target_include_directories(${t} PRIVATE ${L}/policy/include)
+kaos_manifest(${t} ${P}/service.manifest)
 endforeach()
 
 # A driver over libdriver, for QEMU's disk and random numbers; the control does not stop its device.

@@ -43,6 +43,7 @@ bool read_reply(const uint64_t* words, uint64_t meta, uint32_t flags, Image& out
 	out.text = words[count - caps];
 	out.image = words[count - caps + 1];
 	out.rsrc = caps == 3 && (flags & KAOS_LOAD_RESOURCES) != 0 ? words[count - 1] : 0;
+	out.rsrc_size = out.rsrc != 0 ? out.rsrc_size : 0;
 	return true;
 }
 

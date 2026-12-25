@@ -89,7 +89,8 @@ set(service SOURCES ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.c
     ${L}/deviceclient/src/deviceclient.cpp ${L}/deviceclient/src/device.cpp ${L}/deviceclient/src/disk.cpp ${L}/deviceclient/src/network.cpp ${KAOS_SERVICE_SOURCES}
     ${P}/service_files.cpp ${S}/system/runtime/libroot/os/fd/paths.cpp ${L}/fs/src/session.cpp ${L}/fs/src/namespace.cpp ${KAOS_FSCORE} ${KAOS_FSCORE_KEYS} ${L}/fsserver/src/service.cpp
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${L}/deviceclient/include ${S}/lib/sync/include
-    ${L}/fs/include ${L}/fsserver/include ${S}/tests/libs/fstest ${S}/system/kits/support/headers LIBS kaos_bootfs kaos_ring
+    ${L}/fs/include ${L}/fsserver/include ${S}/tests/libs/fstest ${S}/system/kits/support/headers ${L}/policy/include LIBS kaos_bootfs kaos_ring
+  MANIFEST ${P}/service.manifest
   DEFINES KAOS_DIES=40)
 kaos_host_server(service ${service})
 kaos_host_server(service-undo ${service} KAOS_KCALL_HOOK)

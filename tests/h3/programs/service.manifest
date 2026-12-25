@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# The tests' program as an application: the loader gives this back (LLD-03.3 §3.4).
+signature application/x-vnd.KaOS-Test-Service
+name      Service
+flags     multiple
+need      files:documents  To see what a need becomes.

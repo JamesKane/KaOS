@@ -126,7 +126,7 @@ const char* error_name(Error e)
 	    "Ok",         "NotElf",     "NotDyn",       "FloatAbi",       "BadHeaders", "BadSegment",
 	    "WriteExec",  "SharedPage", "TooMany",      "NoNote",         "WrongAbi",   "NeedsIsa",
 	    "BadTls",     "BadRelro",   "BadDynamic",   "ForbiddenEntry", "NoHash",     "BadSymbol",
-	    "BadVersion", "BadReloc",   "UnknownReloc", "BadEntry"};
+	    "BadVersion", "BadReloc",   "UnknownReloc", "BadEntry",       "BadSection"};
 	const auto i = static_cast<u32>(e);
 	return i < sizeof(kNames) / sizeof(kNames[0]) ? kNames[i] : "?";
 }
@@ -220,6 +220,61 @@ Error read_headers(Bytes file, u64 file_size, const Limits& limits, Headers& out
 		return Error::BadEntry;
 	}
 	out = r;
+	return Error::Ok;
+}
+
+Error section_table(Bytes file, u64 file_size, Part& table)
+{
+	table = {};
+	if (file.size() < sizeof(Ehdr)) {
+		return Error::NotElf;
+	}
+	const auto h = load<Ehdr>(file.data());
+	if (h.shnum == 0) {
+		return h.shoff == 0 ? Error::Ok : Error::BadSection; // 65280 and more are written elsewhere
+	}
+	if (h.shnum > kSectionsMax || h.shentsize != sizeof(Shdr) || h.shstrndx >= h.shnum ||
+	    !fits(h.shoff, sizeof(Shdr) * u64{h.shnum}, file_size)) {
+		return Error::BadSection;
+	}
+	table = {h.shoff, sizeof(Shdr) * u64{h.shnum}};
+	return Error::Ok;
+}
+
+Error section_names(Bytes file, Bytes table, u64 file_size, Part& names)
+{
+	names = {};
+	if (file.size() < sizeof(Ehdr)) {
+		return Error::NotElf;
+	}
+	const u64 at = sizeof(Shdr) * u64{load<Ehdr>(file.data()).shstrndx};
+	if (!fits(at, sizeof(Shdr), table.size())) {
+		return Error::BadSection;
+	}
+	const auto s = load<Shdr>(&table[at]);
+	if (s.type == kShtNobits || s.size > kSectionNamesMax || !fits(s.offset, s.size, file_size)) {
+		return Error::BadSection;
+	}
+	names = {s.offset, s.size};
+	return Error::Ok;
+}
+
+Error find_section(Bytes table, Bytes names, const char* name, u64 file_size, Part& out)
+{
+	const u64 length = __builtin_strlen(name) + 1; // with its NUL
+	out = {};
+	for (u64 at = 0; fits(at, sizeof(Shdr), table.size()); at += sizeof(Shdr)) {
+		const auto s = load<Shdr>(&table[at]);
+		if (!fits(s.name, length, names.size()) ||
+		    __builtin_memcmp(&names[s.name], name, length) != 0) {
+			continue;
+		}
+		if (s.type == kShtNobits || !fits(s.offset, s.size, file_size)) {
+			return Error::BadSection;
+		}
+		out = {s.offset, s.size};
+		return Error::Ok;
+	}
 	return Error::Ok;
 }
 

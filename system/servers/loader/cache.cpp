@@ -82,12 +82,16 @@ void Cache::gone(uint64_t key)
 
 // ---- Images ----
 
-Entry* Cache::by_file(FileKey file, uint64_t version, Hash* digest)
+Entry* Cache::by_file(FileKey file, uint64_t version, Hash* digest, Resources* rsrc)
 {
 	const auto it = files_.find(file);
 	if (!known(it != files_.end()) || it->second.version != version ||
-	    (digest != nullptr && !it->second.has_digest)) {
+	    (digest != nullptr && !it->second.has_digest) ||
+	    (rsrc != nullptr && !it->second.has_rsrc)) {
 		return nullptr;
+	}
+	if (rsrc != nullptr) {
+		*rsrc = it->second.rsrc;
 	}
 	if (digest != nullptr) {
 		*digest = it->second.digest;
@@ -115,30 +119,62 @@ Entry& Cache::add(const Image& image, uint64_t bytes, const Hash& content)
 	return e;
 }
 
+// `bytes` may be a number below 0.
+void Cache::grow(Entry& e, uint64_t bytes)
+{
+	e.bytes += bytes;
+	idle_bytes_ += e.idle ? bytes : 0;
+}
+
+void Cache::drop_rsrc(File& f)
+{
+	if (f.rsrc.memory != 0) {
+		dead_.push_back(f.rsrc.memory);
+		grow(*f.entry, -f.rsrc.size);
+	}
+	f.rsrc = {};
+	f.has_rsrc = false;
+}
+
+Cache::Files::iterator Cache::erase(Files::iterator it)
+{
+	drop_rsrc(it->second);
+	return files_.erase(it);
+}
+
 void Cache::forget(FileKey file, const Entry& e)
 {
 	if (const auto it = files_.find(file); it != files_.end() && it->second.entry == &e) {
-		files_.erase(it);
+		erase(it);
 	}
 }
 
-void Cache::identify(FileKey file, uint64_t version, Entry& e, const Hash* digest)
+void Cache::identify(FileKey file, uint64_t version, Entry& e, const Hash* digest,
+                     const Resources* rsrc)
 {
 	if (const auto it = files_.find(file); it != files_.end() && it->second.entry != &e) {
 		std::erase(it->second.entry->files, file);
-		files_.erase(it);
+		erase(it);
 	}
 	if (!files_.contains(file)) {
 		if (e.files.size() >= kFilesOfImage) { // the first of them is read again if need be
-			files_.erase(e.files.front());
+			erase(files_.find(e.files.front()));
 			e.files.erase(e.files.begin());
 		}
 		e.files.push_back(file);
 	}
 	File& to = files_[file];
-	const bool keeps = to.entry == &e && to.version == version && to.has_digest;
+	const bool same = to.entry == &e && to.version == version, keeps = same && to.has_digest;
 	to.entry = &e;
 	to.version = version;
+	if (!same || rsrc != nullptr) {
+		drop_rsrc(to);
+	}
+	if (rsrc != nullptr) {
+		to.rsrc = *rsrc;
+		to.has_rsrc = true;
+		grow(e, rsrc->memory != 0 ? rsrc->size : 0);
+	}
 	if (digest != nullptr) {
 		to.digest = *digest;
 	}
@@ -150,7 +186,7 @@ void Cache::forget_volume(uint64_t volume)
 	for (auto it = files_.begin(); it != files_.end();) {
 		if (it->first.volume == volume) {
 			std::erase(it->second.entry->files, it->first);
-			it = files_.erase(it);
+			it = erase(it);
 		} else {
 			++it;
 		}

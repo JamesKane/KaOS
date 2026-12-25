@@ -1766,6 +1766,15 @@ void kfs_loader()
 	     detail.word[0]);
 	NEED(a.id > UINT32_MAX && a.entry == boot.entry && a.segment_count == boot.segment_count, a.id);
 	NEED(std::memcmp(a.digest, boot.digest, sizeof a.digest) == 0, 0);
+	// Its resources: read, from the loader's memory, and with another file's name.
+	const uint32_t both = uint32_t{KAOS_LOAD_DIGEST} | KAOS_LOAD_RESOURCES;
+	for (const char* const file : {"/work/program", "/work/program", "/work/copy"}) {
+		loader::Image whole;
+		e = l.load(file, whole, both);
+		NEED(e == 0 && whole.id == a.id, uint64_t{e} << 32 | uint32_t(l.detail));
+		NEED(std::memcmp(whole.digest, a.digest, sizeof a.digest) == 0, 0);
+		check_resources(whole);
+	}
 	// What the text says is what the file says, and nobody can change it.
 	uint64_t pages = 0;
 	for (uint32_t i = 0; i < a.segment_count; i++) {

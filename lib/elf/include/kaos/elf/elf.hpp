@@ -45,6 +45,7 @@ enum class Error : u8 {
 	BadReloc,       // a relocation outside the writable segments
 	UnknownReloc,   // of a type §4.5 does not list
 	BadEntry,       // the entry address is not in an executable segment
+	BadSection,     // a section table, or the section asked for, outside the file
 };
 const char* error_name(Error e);
 
@@ -84,6 +85,17 @@ struct Limits {
 
 // `file` is the file, or as much of it as holds the headers: `file_size` bounds the segments.
 Error read_headers(Bytes file, u64 file_size, const Limits& limits, Headers& out);
+
+// The sections, which no running program needs: for the one with the resources alone (LLD-03.5
+// §3.5). Their table and their names are read in turn, for the file may not be in memory.
+inline constexpr u32 kSectionsMax = 4096;
+inline constexpr u64 kSectionNamesMax = u64{1} << 20;
+struct Part { // of the file; nothing if its size is 0
+	u64 offset = 0, size = 0;
+};
+Error section_table(Bytes file, u64 file_size, Part& table); // `file`: it begins with the header
+Error section_names(Bytes file, Bytes table, u64 file_size, Part& names);
+Error find_section(Bytes table, Bytes names, const char* name, u64 file_size, Part& out);
 
 // An image's bytes by its own addresses.
 class View

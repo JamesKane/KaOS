@@ -44,6 +44,21 @@ void use(const View& v, const Dynamic& d)
 	g_sum = g_sum + (check_relocations(v, d) == Error::Ok);
 }
 
+// The resources, as the loader looks for them.
+void sections(Bytes file)
+{
+	Part table, names, found;
+	if (section_table(file, file.size(), table) != Error::Ok || table.size == 0) {
+		return;
+	}
+	const Bytes all = file.subspan(table.offset, table.size);
+	if (section_names(file, all, file.size(), names) == Error::Ok &&
+	    find_section(all, file.subspan(names.offset, names.size), ".kaos.rsrc", file.size(),
+	                 found) == Error::Ok) {
+		take(file.subspan(found.offset, found.size));
+	}
+}
+
 } // namespace
 
 extern "C" std::size_t LLVMFuzzerMutate(std::uint8_t* data, std::size_t size, std::size_t max_size);
@@ -87,6 +102,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 	if (read_headers(in, size, {.abi_version = 0x10000, .isa_have = 7}, h) != Error::Ok) {
 		return 0;
 	}
+	sections(in);
 	for (u32 i = 0; i < h.count; i++) {
 		take(in.subspan(h.segments[i].offset, h.segments[i].filesz));
 	}

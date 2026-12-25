@@ -23,13 +23,28 @@ namespace {
 constexpr elf::Limits kLimits{.abi_version = 0x10000, .isa_have = 7};
 constexpr int32_t kShorter = -5;
 
-std::vector<std::byte> sample()
+std::vector<std::byte> read_file(const char* path)
 {
-	std::ifstream f(KAOS_ELF_SAMPLE, std::ios::binary);
+	std::ifstream f(path, std::ios::binary);
 	const std::vector<char> v{std::istreambuf_iterator<char>(f), {}};
 	std::vector<std::byte> bytes(v.size());
 	std::memcpy(bytes.data(), v.data(), v.size());
 	return bytes;
+}
+
+std::vector<std::byte> sample()
+{
+	return read_file(KAOS_ELF_SAMPLE);
+}
+Hash digest_of(const std::vector<std::byte>& bytes)
+{
+	uint8_t sum[32];
+	bootfs::Blake3 h;
+	h.update({reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()});
+	h.finish(sum);
+	Hash all{};
+	std::copy_n(sum, sizeof sum, all.begin());
+	return all;
 }
 
 struct TestFile final : Source {
@@ -139,7 +154,7 @@ KTEST_CASE(loader_image, whole)
 	TestRooms rooms;
 	FileImage m;
 	ErrorDetail detail;
-	REQUIRE(read_image(file, rooms, kLimits, true, m, detail) == 0);
+	REQUIRE(read_image(file, rooms, kLimits, KAOS_LOAD_DIGEST, m, detail) == 0);
 	CHECK(m.version == 1 && holds(m, file.bytes) && rooms.rooms == 2);
 	// Segments on pages of their own: none has another's byte behind its own.
 	CHECK(m.image.segment_count >= 3 && m.text.pages != 0 && m.data.pages != 0);
@@ -153,12 +168,12 @@ KTEST_CASE(loader_image, whole)
 	TestFile longer;
 	longer.bytes.resize(longer.bytes.size() + 5000, std::byte{7});
 	FileImage n;
-	REQUIRE(read_image(longer, rooms, kLimits, true, n, detail) == 0);
+	REQUIRE(read_image(longer, rooms, kLimits, KAOS_LOAD_DIGEST, n, detail) == 0);
 	CHECK(n.content == m.content && n.digest != m.digest);
 	rooms.drop(n.text);
 	rooms.drop(n.data);
 	longer.bytes[byte_in(longer.bytes, true)] ^= std::byte{1};
-	REQUIRE(read_image(longer, rooms, kLimits, false, n, detail) == 0);
+	REQUIRE(read_image(longer, rooms, kLimits, 0, n, detail) == 0);
 	CHECK(n.content != m.content);
 	for (Room* r : {&n.text, &n.data, &m.text, &m.data}) {
 		rooms.drop(*r);
@@ -172,7 +187,9 @@ KTEST_CASE(loader_image, refused)
 	FileImage m;
 	ErrorDetail detail;
 	TestFile file;
-	const auto error = [&] { return read_image(file, rooms, kLimits, true, m, detail); };
+	const auto error = [&] {
+		return read_image(file, rooms, kLimits, KAOS_LOAD_DIGEST, m, detail);
+	};
 	file.bytes.clear();
 	CHECK(error() == KAOS_LOADER_NOT_AN_IMAGE);
 	file.bytes.assign(100'000, std::byte{'x'});
@@ -185,7 +202,7 @@ KTEST_CASE(loader_image, refused)
 	CHECK(error() == KAOS_LOADER_NO_MEMORY);
 	rooms.most = ~uint64_t{0};
 	const elf::Limits old{.abi_version = 0x20000, .isa_have = 7};
-	CHECK(read_image(file, rooms, old, false, m, detail) == KAOS_LOADER_NEEDS_ABI);
+	CHECK(read_image(file, rooms, old, 0, m, detail) == KAOS_LOADER_NEEDS_ABI);
 	file.before_read = [](TestFile& f, uint32_t n) { f.bytes.resize(n > 1 ? 10 : f.bytes.size()); };
 	CHECK(error() == KAOS_LOADER_IO && int32_t(detail.word[0]) == kShorter);
 	CHECK(rooms.rooms == 0);
@@ -211,7 +228,8 @@ KTEST_CASE(loader_image, race)
 		};
 		FileImage m;
 		ErrorDetail detail;
-		const uint32_t error = read_image(file, rooms, kLimits, round % 2 == 0, m, detail);
+		const uint32_t error =
+		    read_image(file, rooms, kLimits, round % 2 == 0 ? KAOS_LOAD_DIGEST : 0, m, detail);
 		changing += error == KAOS_LOADER_CHANGING ? 1 : 0;
 		if (error == 0) {
 			good++;
@@ -242,7 +260,7 @@ KTEST_CASE(loader_image, liar)
 		};
 		FileImage m;
 		ErrorDetail detail;
-		const uint32_t error = read_image(file, rooms, kLimits, false, m, detail);
+		const uint32_t error = read_image(file, rooms, kLimits, 0, m, detail);
 		if (error == 0) {
 			// It may be a field that has no meaning here; then the rules hold for the copy.
 			elf::Headers h;
@@ -261,6 +279,114 @@ KTEST_CASE(loader_image, liar)
 }
 
 // `loader.share`: 40 teams, two copies of one file, one image.
+// The resources, for who asks for them: the section's own bytes, whatever the image is.
+KTEST_CASE(loader_image, resources)
+{
+	const std::vector<std::byte> section = read_file(KAOS_ELF_RSRC_DATA);
+	TestRooms rooms;
+	FileImage m, plain;
+	ErrorDetail detail;
+	TestFile file;
+	const uint32_t all = uint32_t{KAOS_LOAD_DIGEST} | KAOS_LOAD_RESOURCES;
+	const auto drop = [&](FileImage& i) {
+		for (Room* r : {&i.text, &i.data, &i.rsrc}) {
+			rooms.drop(*r);
+		}
+	};
+	REQUIRE(read_image(file, rooms, kLimits, all, plain, detail) == 0);
+	CHECK(plain.rsrc.at == nullptr && plain.rsrc_size == 0); // it has none
+	file.bytes = read_file(KAOS_ELF_RSRC);
+	REQUIRE(read_image(file, rooms, kLimits, KAOS_LOAD_DIGEST, m, detail) == 0);
+	CHECK(m.rsrc.at == nullptr && m.rsrc_size == 0); // nobody asked
+	const Hash content = m.content;
+	drop(m);
+	REQUIRE(read_image(file, rooms, kLimits, all, m, detail) == 0);
+	CHECK(m.rsrc_size == section.size() &&
+	      std::memcmp(m.rsrc.at, section.data(), section.size()) == 0);
+	CHECK(m.digest == digest_of(file.bytes) && m.content == content);
+	drop(m);
+
+	// A server that gives other resources at each read: what the digest says of them is
+	// what they are.
+	elf::Part table, names, found;
+	const auto part = [&](const elf::Part& p) {
+		return elf::Bytes(file.bytes).subspan(p.offset, p.size);
+	};
+	REQUIRE(elf::section_table(file.bytes, file.bytes.size(), table) == elf::Error::Ok &&
+	        elf::section_names(file.bytes, part(table), file.bytes.size(), names) ==
+	            elf::Error::Ok &&
+	        elf::find_section(part(table), part(names), kResources, file.bytes.size(), found) ==
+	            elf::Error::Ok);
+	const uint64_t at = found.offset + 5;
+	uint32_t seen = 0;
+	file.after_read = [&](uint32_t, uint64_t offset, std::span<std::byte> to) {
+		if (at >= offset && at - offset < to.size()) {
+			to[at - offset] ^= std::byte(seen++);
+		}
+	};
+	REQUIRE(read_image(file, rooms, kLimits, all, m, detail) == 0);
+	std::vector<std::byte> had = file.bytes;
+	std::copy_n(m.rsrc.at, m.rsrc_size, had.begin() + ptrdiff_t(found.offset));
+	CHECK_MSG(m.digest == digest_of(had), "the digest is of other resources than are given");
+	drop(m);
+	file.after_read = nullptr;
+
+	// A table that leads out of the file, and one that would be too large.
+	const std::vector<std::byte> good = file.bytes;
+	elf::Ehdr h{};
+	const auto with = [&](auto change) {
+		std::memcpy(&h, good.data(), sizeof h);
+		change(h);
+		file.bytes = good;
+		std::memcpy(file.bytes.data(), &h, sizeof h);
+		return read_image(file, rooms, kLimits, all, m, detail);
+	};
+	CHECK(with([&](elf::Ehdr& e) { e.shoff = good.size() - 10; }) == KAOS_LOADER_NOT_AN_IMAGE);
+	CHECK(with([](elf::Ehdr& e) { e.shoff = ~uint64_t{0} - 8; }) == KAOS_LOADER_NOT_AN_IMAGE);
+	CHECK(with([](elf::Ehdr& e) { e.shnum = 60000; }) == KAOS_LOADER_NOT_AN_IMAGE);
+	CHECK(with([](elf::Ehdr& e) { e.shstrndx = e.shnum; }) == KAOS_LOADER_NOT_AN_IMAGE);
+	CHECK(detail.word[0] == uint64_t(elf::Error::BadSection));
+	CHECK(read_image(file, rooms, kLimits, KAOS_LOAD_DIGEST, m, detail) == 0); // it runs as it is
+	drop(m);
+	drop(plain);
+	CHECK(rooms.rooms == 0);
+}
+
+KTEST_CASE(loader_cache, resources)
+{
+	Cache c({.idle = 100 * kMiB});
+	const FileKey one{.volume = 4, .node = 1}, two{.volume = 4, .node = 2};
+	Entry& e = c.add(named(10), kMiB, hash_of(1));
+	Resources r{.memory = 50, .size = 1000}, got;
+	c.identify(one, 1, e, nullptr);
+	CHECK(c.by_file(one, 1, nullptr) == &e && c.by_file(one, 1, nullptr, &got) == nullptr);
+	c.identify(one, 1, e, nullptr, &r);
+	CHECK(c.by_file(one, 1, nullptr, &got) == &e && got.memory == 50 && got.size == 1000);
+	CHECK(c.idle_bytes() == kMiB + 1000);
+	c.identify(one, 1, e, nullptr); // it is not forgotten
+	CHECK(c.by_file(one, 1, nullptr, &got) == &e && c.take_dead().empty());
+	// The same image in another file, which has none.
+	r = {};
+	c.identify(two, 1, e, nullptr, &r);
+	CHECK(c.by_file(two, 1, nullptr, &got) == &e && got.memory == 0);
+	// Another version of the file.
+	r = {.memory = 51, .size = 10};
+	c.identify(one, 2, e, nullptr, &r);
+	CHECK(c.take_dead() == std::vector<kaos_handle_t>{50} && c.idle_bytes() == kMiB + 10);
+	c.identify(one, 3, e, nullptr);
+	CHECK(c.take_dead() == std::vector<kaos_handle_t>{51} && c.idle_bytes() == kMiB);
+	CHECK(c.by_file(one, 3, nullptr, &got) == nullptr);
+	r = {.memory = 52, .size = 10};
+	c.identify(one, 3, e, nullptr, &r);
+	c.forget_volume(4);
+	CHECK(c.take_dead() == std::vector<kaos_handle_t>{52} && c.idle_bytes() == kMiB);
+	r = {.memory = 53, .size = 10};
+	c.identify(one, 3, e, nullptr, &r);
+	c.trim(0);
+	const std::vector<kaos_handle_t> dead = c.take_dead();
+	CHECK(dead.size() == 3 && std::ranges::contains(dead, 53U) && c.idle_bytes() == 0);
+}
+
 KTEST_CASE(loader_cache, share)
 {
 	Cache c({.idle = 0});

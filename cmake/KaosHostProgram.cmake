@@ -28,7 +28,7 @@ if(KAOS_HOST_SANITIZE)
 endif()
 
 function(kaos_host_program name)
-  cmake_parse_arguments(P "PIE" "" "SOURCES;LIBS;DEFINES;INCLUDES" ${ARGN})
+  cmake_parse_arguments(P "PIE" "MANIFEST" "SOURCES;LIBS;DEFINES;INCLUDES" ${ARGN})
   set(base ${KAOS_SYSHOST_WINDOW})
   if(P_PIE)
     set(base pie)
@@ -41,10 +41,17 @@ function(kaos_host_program name)
   target_compile_options(prog_${name} PRIVATE -falign-functions=16) # the ABI wants an even pc
   set_target_properties(prog_${name} PROPERTIES OUTPUT_NAME ${name}
     RUNTIME_OUTPUT_DIRECTORY ${KAOS_HOST_PROGRAMS})
+  set(rsrc "")
+  if(P_MANIFEST) # what it asks for (LLD-03.5 §3.1)
+    set(rsrc ${CMAKE_CURRENT_BINARY_DIR}/${name}.rsrc)
+    add_custom_command(OUTPUT ${rsrc}
+      COMMAND ${Python3_EXECUTABLE} ${KAOS_SRC}/tools/mkmanifest ${P_MANIFEST} ${rsrc}
+      DEPENDS ${KAOS_SRC}/tools/mkmanifest ${P_MANIFEST} VERBATIM)
+  endif()
   add_custom_command(OUTPUT ${KAOS_HOST_STUBS}/${name}
     COMMAND ${Python3_EXECUTABLE} ${KAOS_SRC}/tools/mkhoststub ${name} ${base}
-            ${KAOS_HOST_STUBS}/${name}
-    DEPENDS ${KAOS_SRC}/tools/mkhoststub VERBATIM)
+            ${KAOS_HOST_STUBS}/${name} ${rsrc}
+    DEPENDS ${KAOS_SRC}/tools/mkhoststub ${rsrc} VERBATIM)
   add_custom_target(stub_${name} DEPENDS ${KAOS_HOST_STUBS}/${name})
   add_dependencies(prog_${name} stub_${name})
   set_property(GLOBAL APPEND PROPERTY KAOS_HOST_PROGRAM_LIST prog_${name})

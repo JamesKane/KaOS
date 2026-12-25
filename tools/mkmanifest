@@ -3,7 +3,8 @@
 # Copyright (c) 2026, The KaOS Authors
 #
 # mkmanifest (LLD-03.5 §3.1, §3.5): an executable's resources, from a text file with the manifest's
-# own words. `llvm-objcopy --add-section .kaos.rsrc=<output>` puts them into the program.
+# own words. `llvm-objcopy --add-section .kaos.rsrc=<output> --set-section-alignment .kaos.rsrc=4096`
+# puts them into the program (cmake/KaosManifest.cmake).
 #
 #   mkmanifest <text> <output>
 #

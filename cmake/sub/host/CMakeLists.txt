@@ -871,7 +871,12 @@ foreach(name IN ITEMS other sample)
             ${needs} -o ${elf_dir}/lib${name}.so
     DEPENDS ${elf_src}/${name}.S ${elf_src}/${name}.map ${needs} VERBATIM COMMAND_EXPAND_LISTS)
 endforeach()
-add_custom_target(elf_sample ALL DEPENDS ${elf_dir}/libsample.so)
+# With resources, at a page as the boot image wants them (LLD-03.5 §3.5); any bytes will do here.
+add_custom_command(OUTPUT ${elf_dir}/librsrc.so
+  COMMAND ${KAOS_LLVM_ROOT}/bin/llvm-objcopy --add-section .kaos.rsrc=${S}/tests/data/policy/sample.manifest
+    --set-section-alignment .kaos.rsrc=4096 ${elf_dir}/libsample.so ${elf_dir}/librsrc.so
+  DEPENDS ${elf_dir}/libsample.so ${S}/tests/data/policy/sample.manifest VERBATIM)
+add_custom_target(elf_sample ALL DEPENDS ${elf_dir}/libsample.so ${elf_dir}/librsrc.so)
 add_library(kaos_elf STATIC ${S}/lib/elf/src/elf.cpp)
 target_include_directories(kaos_elf PUBLIC ${S}/lib/elf/include)
 kaos_add_ktest(elf_test SOURCES ${elf_src}/elf_test.cpp LIBS kaos_elf LABELS h1)
@@ -889,9 +894,10 @@ if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
   set(elf_seed ${CMAKE_BINARY_DIR}/fuzz/elf-seed)
   file(MAKE_DIRECTORY ${elf_seed})
   add_custom_command(OUTPUT ${elf_seed}/libsample.so ${elf_seed}/libother.so
+    COMMAND ${CMAKE_COMMAND} -E copy ${elf_dir}/librsrc.so ${elf_seed}/librsrc.so
     COMMAND ${KAOS_LLVM_ROOT}/bin/llvm-objcopy --strip-sections ${elf_dir}/libsample.so ${elf_seed}/libsample.so
     COMMAND ${KAOS_LLVM_ROOT}/bin/llvm-objcopy --strip-sections ${elf_dir}/libother.so ${elf_seed}/libother.so
-    DEPENDS elf_sample ${elf_dir}/libsample.so)
+    DEPENDS elf_sample ${elf_dir}/libsample.so ${elf_dir}/librsrc.so)
   add_custom_target(elf_seed ALL DEPENDS ${elf_seed}/libsample.so)
   foreach(t smoke full control)
     set(corpus ${CMAKE_BINARY_DIR}/fuzz/elf-${t})

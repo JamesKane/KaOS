@@ -9,6 +9,8 @@
 #include <kaos/abi/rights.h>
 #include <kaos/debugclient/debugclient.hpp>
 #include <kaos/logclient/logclient.hpp>
+#include <kaos/policy/resources.hpp>
+#include <kaos/service/shared.hpp>
 
 namespace scenario {
 
@@ -31,6 +33,30 @@ uint64_t load_boot(kaos_handle_t loader, kstd::StrView name, uint32_t flags,
 	return r.r1;
 }
 
+} // namespace
+
+void check_resources(const loader::Image& image)
+{
+	NEED(image.rsrc != 0 && image.rsrc_size != 0, image.rsrc_size);
+	kaos_cap_info i{};
+	NEED(kcall(KAOS_SYS_CAP_INFO, image.rsrc, reinterpret_cast<uint64_t>(&i)).status == KAOS_OK, 0);
+	NEED(i.rights == (uint32_t{KAOS_RIGHT_MAP_READ} | KAOS_RIGHT_GRANT), i.rights);
+	service::Mapped memory;
+	NEED(memory.map(image.rsrc, (image.rsrc_size + 4095) / 4096 * 4096, KAOS_PROT_READ),
+	     image.rsrc_size);
+	resources::Section section;
+	NEED(section.open(memory.at, image.rsrc_size), image.rsrc_size);
+	resources::Item item;
+	NEED(section.find('MIMS', 1, item), 0);
+	constexpr char kSignature[] = "application/x-vnd.KaOS-Test-Service";
+	NEED(item.size == sizeof kSignature &&
+	         __builtin_memcmp(item.data, kSignature, sizeof kSignature) == 0,
+	     item.size);
+	NEED(section.find('KMAN', 1, item) && item.size != 0, item.size);
+}
+
+namespace {
+
 void loader_protocol()
 {
 	const kaos_handle_t loader = self().startup.slot(KAOS_SLOT_LOADER);
@@ -49,6 +75,12 @@ void loader_protocol()
 		any |= b;
 	}
 	NEED(any != 0, 0);
+	NEED(image.rsrc == 0 && image.rsrc_size == 0, image.rsrc_size); // nobody asked
+	loader::Image whole;
+	NEED(loader::load_boot(loader, me, "system/test/service", KAOS_LOAD_RESOURCES, whole, detail) ==
+	         0,
+	     detail.word[0]);
+	check_resources(whole);
 	// No handle that is given out can change the code of others.
 	kaos_cap_info i{};
 	NEED(kcall(KAOS_SYS_CAP_INFO, image.text, reinterpret_cast<uint64_t>(&i)).status == KAOS_OK, 0);

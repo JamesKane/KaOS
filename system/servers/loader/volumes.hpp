@@ -56,7 +56,8 @@ class Volumes
 	uint32_t from_boot(const Request& r, const kaos_node_info& node, Image& out,
 	                   ErrorDetail& detail);
 	uint32_t from_file(Worker& w, uint32_t volume, const Request& r, const Caller& me,
-	                   const kaos_node_info& node, Entry*& out, Hash& digest, ErrorDetail& detail);
+	                   const kaos_node_info& node, Entry*& out, Hash& digest, Resources& rsrc,
+	                   ErrorDetail& detail);
 	void bury_dead();
 
 	service::Lock& lock_;

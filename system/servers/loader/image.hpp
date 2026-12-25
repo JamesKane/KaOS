@@ -18,6 +18,8 @@ namespace kaos::loader {
 inline constexpr uint64_t kFileMax = uint64_t{2} << 30, kTextMax = uint64_t{512} << 20;
 inline constexpr size_t kReadChunk = size_t{256} * 1024;
 inline constexpr uint32_t kRetries = 3;
+inline constexpr uint64_t kResourcesMax = uint64_t{64} << 20;
+inline constexpr const char* kResources = ".kaos.rsrc";
 
 using Hash = std::array<uint8_t, 32>;
 
@@ -47,13 +49,16 @@ class Rooms
 struct FileImage {
 	Image image;     // without handles
 	Room text, data; // still mapped here
-	Hash content{};  // of the headers and all that the segments have
-	Hash digest{};   // of the whole file, if it was asked for
+	Room rsrc;       // the resources, if they were asked for and there are any
+	uint64_t rsrc_size = 0;
+	Hash content{}; // of the headers and all that the segments have
+	Hash digest{};  // of the whole file, if it was asked for
 	uint64_t version = 0;
 };
 
-// A KAOS_LOADER_* error, with nothing left; or 0, and the rooms are the caller's.
-uint32_t read_image(Source& file, Rooms& rooms, const elf::Limits& limits, bool digest,
+// `flags`: KAOS_LOAD_*. A KAOS_LOADER_* error, with nothing left; or 0, and the rooms are the
+// caller's.
+uint32_t read_image(Source& file, Rooms& rooms, const elf::Limits& limits, uint32_t flags,
                     FileImage& out, ErrorDetail& detail);
 
 } // namespace kaos::loader

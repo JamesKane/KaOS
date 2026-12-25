@@ -8,6 +8,7 @@
 #   mkhoststub <name> <window base> <output>    at a fixed address, as the kernel loads `init`
 #   mkhoststub <name> pie <output>              as the loader service takes it (LLD-10.5 §4.5): the
 #                                               ABI note, and a dynamic table without a symbol
+#   mkhoststub <name> pie <output> <section>    with resources (LLD-03.5 §3.5), tools/mkmanifest's
 import struct
 import sys
 from pathlib import Path
@@ -51,12 +52,31 @@ def pie(page):
     return bytes(head) + page
 
 
+def with_resources(image, section):
+    names = b"\0.shstrtab\0.kaos.rsrc\0"
+    body = section.ljust(-len(section) % PAGE + len(section), b"\0")
+    names_at = len(image) + len(body)
+    table_at = names_at + -(-len(names) // 8) * 8
+    header = bytearray(image[:64])
+    struct.pack_into("<Q", header, 40, table_at)  # e_shoff
+    struct.pack_into("<HHH", header, 58, 64, 3, 1)  # e_shentsize, e_shnum, e_shstrndx
+
+    def shdr(name, kind, at, size, align):
+        return struct.pack("<IIQQQQIIQQ", name, kind, 0, 0, at, size, 0, 0, align, 0)
+    table = (bytes(64) + shdr(names.index(b".shstrtab"), 3, names_at, len(names), 1)
+             + shdr(names.index(b".kaos.rsrc"), 1, len(image), len(section), PAGE))
+    return bytes(header) + image[64:] + body + names.ljust(table_at - names_at, b"\0") + table
+
+
 def main():
-    if len(sys.argv) != 4 or not 0 < len(sys.argv[1].encode()) < 240:
-        print("mkhoststub <name> <window base>|pie <output>", file=sys.stderr)
+    if len(sys.argv) not in (4, 5) or not 0 < len(sys.argv[1].encode()) < 240:
+        print("mkhoststub <name> <window base>|pie <output> [<section>]", file=sys.stderr)
         return 2
     page = (MARK + sys.argv[1].encode()).ljust(PAGE, b"\0")
-    Path(sys.argv[3]).write_bytes(pie(page) if sys.argv[2] == "pie" else fixed(int(sys.argv[2], 0), page))
+    image = pie(page) if sys.argv[2] == "pie" else fixed(int(sys.argv[2], 0), page)
+    if len(sys.argv) == 5:
+        image = with_resources(image, Path(sys.argv[4]).read_bytes())
+    Path(sys.argv[3]).write_bytes(image)
     return 0
 
 

@@ -89,7 +89,11 @@ class OwnRooms final : public Rooms
 		if (!code && kcall(KAOS_SYS_MEM, KAOS_MEM_OP_SEAL, room.memory).status != KAOS_OK) {
 			return 0;
 		}
-		return kcall(KAOS_SYS_CAP_COPY, room.memory,
+		return copy(room.memory, code);
+	}
+	static kaos_handle_t copy(kaos_handle_t memory, bool code)
+	{
+		return kcall(KAOS_SYS_CAP_COPY, memory,
 		             uint32_t{KAOS_RIGHT_MAP_READ} | KAOS_RIGHT_GRANT |
 		                 (code ? uint32_t{KAOS_RIGHT_MAP_EXEC} : 0U))
 		    .r1;
@@ -232,11 +236,12 @@ void Volumes::serve(Worker& w, uint32_t volume, const Request& r)
 	Image image;
 	Entry* entry = nullptr;
 	Hash digest{};
+	Resources rsrc; // this answer's own handle
 	if (error == 0) {
 		error = (node.mode & KAOS_MODE_TYPE) != KAOS_MODE_FILE ? uint32_t{KAOS_LOADER_NO_FILE}
 		        : volume == KAOS_VOLUME_BOOTFS
 		            ? from_boot(r, node, image, detail)
-		            : from_file(w, volume, r, me, node, entry, digest, detail);
+		            : from_file(w, volume, r, me, node, entry, digest, rsrc, detail);
 		(void)w.server.close(me, kFid);
 	}
 	if (error == KAOS_LOADER_NO_VOLUME) {
@@ -246,6 +251,7 @@ void Volumes::serve(Worker& w, uint32_t volume, const Request& r)
 		w.volume = w.queue.empty() ? 0 : w.volume;
 	}
 	if (error != 0) {
+		service::close(rsrc.memory);
 		return answer(me, r.token, error, detail);
 	}
 	if (entry != nullptr) { // pinned, so its handles are good until the answer has left
@@ -253,12 +259,15 @@ void Volumes::serve(Worker& w, uint32_t volume, const Request& r)
 		if ((r.flags & KAOS_LOAD_DIGEST) != 0) {
 			std::copy(digest.begin(), digest.end(), image.digest);
 		}
+		image.rsrc = rsrc.memory;
+		image.rsrc_size = rsrc.size;
 	}
 	const uint64_t meta = write_reply(me.words, image);
 	(void)kcall(KAOS_SYS_IPC_REPLY, r.token, 0, meta);
 	if (entry != nullptr) {
 		const Hold hold(lock_);
 		cache_.unpin(*entry);
+		service::close(rsrc.memory);
 	} else {
 		BootImages::close(image);
 	}
@@ -353,11 +362,12 @@ uint32_t Volumes::from_boot(const Request& r, const kaos_node_info& node, Image&
 }
 
 uint32_t Volumes::from_file(Worker& w, uint32_t volume, const Request& r, const Caller& me,
-                            const kaos_node_info& node, Entry*& out, Hash& digest,
+                            const kaos_node_info& node, Entry*& out, Hash& digest, Resources& rsrc,
                             ErrorDetail& detail)
 {
 	const FileKey file{.volume = volume, .node = node.ino};
 	const bool wants = (r.flags & KAOS_LOAD_DIGEST) != 0;
+	const bool resources = (r.flags & KAOS_LOAD_RESOURCES) != 0;
 	const bool stable = (node.flags & KAOS_NODE_UNSTABLE) == 0;
 	const auto taken = [&](Entry& e) -> uint32_t { // under the lock
 		if (!cache_.use(r.session, e)) {
@@ -369,9 +379,15 @@ uint32_t Volumes::from_file(Worker& w, uint32_t volume, const Request& r, const 
 	};
 	if (stable) {
 		const Hold hold(lock_);
-		if (Entry* const e = cache_.by_file(file, node.data_version, wants ? &digest : nullptr);
+		Resources kept;
+		if (Entry* const e = cache_.by_file(file, node.data_version, wants ? &digest : nullptr,
+		                                    resources ? &kept : nullptr);
 		    e != nullptr) {
-			return taken(*e);
+			// The file may be forgotten before the answer has left.
+			rsrc = {.memory = kept.memory != 0 ? OwnRooms::copy(kept.memory, false) : 0,
+			        .size = kept.size};
+			return rsrc.memory == 0 && kept.memory != 0 ? uint32_t{KAOS_LOADER_NO_MEMORY}
+			                                            : taken(*e);
 		}
 	}
 	ServedFile source(w.server, me);
@@ -379,23 +395,38 @@ uint32_t Volumes::from_file(Worker& w, uint32_t volume, const Request& r, const 
 	FileImage made;
 	const elf::Limits limits{.abi_version = KAOS_ABI_VERSION,
 	                         .isa_have = self().support->isa_common};
-	uint32_t error = read_image(source, rooms, limits, wants, made, detail);
+	uint32_t error = read_image(source, rooms, limits, r.flags, made, detail);
 	if (error == KAOS_LOADER_NO_MEMORY) {
 		{
 			const Hold hold(lock_);
 			cache_.trim(0);
 		}
 		bury_dead();
-		error = read_image(source, rooms, limits, wants, made, detail);
+		error = read_image(source, rooms, limits, r.flags, made, detail);
 	}
 	if (error != 0) {
 		return error;
 	}
 	digest = made.digest;
+	Resources kept;
+	if (made.rsrc.memory != 0) {
+		kept = {.memory = OwnRooms::finish(made.rsrc, false), .size = made.rsrc_size};
+		rsrc = {.memory = kept.memory != 0 ? OwnRooms::copy(kept.memory, false) : 0,
+		        .size = made.rsrc_size};
+		rooms.drop(made.rsrc);
+		if (rsrc.memory == 0) {
+			service::close(kept.memory);
+			rooms.drop(made.text);
+			rooms.drop(made.data);
+			return KAOS_LOADER_NO_MEMORY;
+		}
+	}
 	const uint64_t bytes = (made.text.pages + made.data.pages) * 4096;
 	const auto known = [&](Entry& e) -> uint32_t { // under the lock
 		if (stable) {
-			cache_.identify(file, made.version, e, wants ? &digest : nullptr);
+			cache_.identify(file, made.version, e, wants ? &digest : nullptr,
+			                resources ? &kept : nullptr);
+			kept.memory = 0;
 		}
 		return taken(e);
 	};
@@ -427,6 +458,7 @@ uint32_t Volumes::from_file(Worker& w, uint32_t volume, const Request& r, const 
 	}
 	rooms.drop(made.text);
 	rooms.drop(made.data);
+	service::close(kept.memory); // nobody could say which version of the file it is
 	return error;
 }
 
