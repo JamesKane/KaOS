@@ -77,6 +77,9 @@ inline constexpr uint32_t kEndAtStart = 1 << 5; // killed before it ran
 inline constexpr uint32_t kKilling = 1 << 6;    // kill_thread() is at its record
 inline constexpr uint32_t kHelper = 1 << 7;     // libroot's own: it does not keep the team alive
 
+inline constexpr uint32_t kSuspended = 1 << 8;
+inline constexpr uint32_t kByItself = 1 << 9; // it waits for the end of kSuspended
+
 inline Thread* thread_of(void* tp)
 {
 	return reinterpret_cast<Thread*>(static_cast<char*>(tp) - KAOS_TCB_SIZE -
@@ -101,6 +104,7 @@ bool start_helper(void* (*start)(void*), const char* name, size_t stack);
 // For the Kernel Kit; status_t's values for an answer.
 int64_t spawn(int32_t (*start)(void*), const char* name, int32_t priority, void* argument);
 int32_t resume(kaos_koid_t koid);
+int32_t suspend(kaos_koid_t koid);
 int32_t kill(kaos_koid_t koid);
 int32_t wait_for(kaos_koid_t koid, uint64_t deadline, int32_t* status);
 bool on_exit(void (*callback)(void*), void* data);

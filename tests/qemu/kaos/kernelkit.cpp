@@ -6,6 +6,7 @@
 #include <OS.h>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <initializer_list>
@@ -290,6 +291,85 @@ void kills()
 	CHECK(delete_sem(g_sem) == B_OK && delete_port(g_port) == B_OK);
 }
 
+// ---- Suspended ----------------------------------------------------------------------------------
+
+// `qemu.dbg.suspend-resume` (LLD-02.7 §8): one that runs, one in a wait with a time, and one in
+// libroot's locks all the time.
+int64 g_turns, g_end;
+
+bool suspended(thread_id t)
+{
+	thread_info i;
+	return get_thread_info(t, &i) == B_OK && i.state == B_THREAD_SUSPENDED;
+}
+bool turns()
+{
+	const int64 from = atomic_get64(&g_turns);
+	return until([&] { return atomic_get64(&g_turns) != from; });
+}
+
+void suspends()
+{
+	CHECK(suspend_thread(1) == B_BAD_THREAD_ID);
+	thread_id t = run([](void*) -> status_t {
+		while (atomic_get64(&g_end) == 0) {
+			atomic_add64(&g_turns, 1);
+		}
+		return 5;
+	});
+	for (int32 i = 0; i < 20; i++) {
+		CHECK(turns() && resume_thread(t) == B_BAD_THREAD_STATE);
+		CHECK(suspend_thread(t) == B_OK && suspend_thread(t) == B_OK && suspended(t));
+		const int64 at = atomic_get64(&g_turns);
+		snooze(500);
+		CHECK(atomic_get64(&g_turns) == at && resume_thread(t) == B_OK && !suspended(t));
+	}
+	atomic_set64(&g_end, 1);
+	CHECK(result(t) == 5);
+
+	// The time goes on, and the wait ends when it would have; or with the thread, if that is later.
+	for (const bigtime_t stopped : {20'000, 150'000}) {
+		static bigtime_t from, took;
+		from = system_time();
+		t = run([](void*) -> status_t {
+			snooze_until(from + 100'000, B_SYSTEM_TIMEBASE);
+			took = system_time() - from;
+			return B_OK;
+		});
+		CHECK(sleeps(t) && suspend_thread(t) == B_OK);
+		snooze_until(from + stopped, B_SYSTEM_TIMEBASE);
+		CHECK(resume_thread(t) == B_OK && result(t) == B_OK);
+		CHECK(took >= 100'000 && took >= stopped);
+	}
+
+	// Never in a lock that the others need.
+	g_end = 0;
+	t = run([](void*) -> status_t {
+		while (atomic_get64(&g_end) == 0) {
+			(void)find_thread("nobody");
+			std::free(std::malloc(100'000));
+			atomic_add64(&g_turns, 1);
+		}
+		return 6;
+	});
+	for (int32 i = 0; i < 100; i++) {
+		CHECK(suspend_thread(t) == B_OK && find_thread("nobody") == B_NAME_NOT_FOUND);
+		std::free(std::malloc(100'000));
+		CHECK(resume_thread(t) == B_OK);
+	}
+	atomic_set64(&g_end, 1);
+	CHECK(result(t) == 6);
+
+	// By itself; waited for, which wakes it; and killed while it is stopped.
+	t = run([](void*) -> status_t { return suspend_thread(find_thread(nullptr)); });
+	CHECK(until([&] { return suspended(t); }) && resume_thread(t) == B_OK && result(t) == B_OK);
+	t = run([](void*) -> status_t { return suspend_thread(find_thread(nullptr)); });
+	CHECK(until([&] { return suspended(t); }) && result(t) == B_OK);
+	t = run([](void*) { return snooze(B_INFINITE_TIMEOUT); });
+	CHECK(sleeps(t) && suspend_thread(t) == B_OK && kill_thread(t) == B_OK &&
+	      result(t) == B_INTERRUPTED);
+}
+
 } // namespace
 
 int main()
@@ -299,6 +379,7 @@ int main()
 	ports();
 	threads();
 	kills();
+	suspends();
 	std::printf("kernelkit: selftest=%s\n", g_bad == 0 ? "ok" : "FAIL");
 	return g_bad == 0 ? 0 : 1;
 }

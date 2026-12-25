@@ -159,6 +159,9 @@ typedef status_t (*thread_func)(void*);
 
 thread_id spawn_thread(thread_func function, const char* name, int32 priority, void* data);
 status_t resume_thread(thread_id id);
+/* It stops wherever it is, but never in a lock of the system library. A lock of the program's own
+   stays taken; and two threads that suspend each other both stay so. */
+status_t suspend_thread(thread_id id);
 status_t kill_thread(thread_id id);
 status_t rename_thread(thread_id id, const char* name);
 status_t set_thread_priority(thread_id id, int32 priority); /* the old one, or an error */

@@ -383,7 +383,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-77 | closed | M8.rings | `ring.peer-kill`: the consumer's domain killed while the producer sleeps (LLD-02.9 §8) | M11.death |
 | D-78 | closed | M2.barriers | The host "Cache model" test over libdriver and the kernel's `Stream` code (LLD-01.3 §8.4). Done: `driver.cache` and `driver.cache_kernel` (H1), with four controls | P2.devices |
 | D-79 | open | M2.trap | FP and vector register writes bumping the save serial (LLD-01.2 §4.9) | P2.stop |
-| D-80 | open | M10.debug | `qemu.dbg.suspend-resume` (libroot `suspend_thread`/`resume_thread`) (LLD-02.7 §8). `qemu.dbg.signal-frame` is done: `qemu.signals` (LLD-10.2 §8 `sig.frame`) | P2.libroot |
+| D-80 | closed | M10.debug | `qemu.dbg.suspend-resume` (libroot `suspend_thread`/`resume_thread`) and `qemu.dbg.signal-frame` (`sigreturn`) (LLD-02.7 §8). Done: `suspends()` in `qemu.kernelkit`, and `sig.frame` in `qemu.signals` (LLD-10.2 §8) | P2.libroot |
 | D-81 | open | P2.storage | Storage tests that need the registrar's MIME database and launcher-built namespaces (HLD-06 §7) | P2.registrar |
 | D-82 | closed | M3.tables | `sv::dmap_remove_block`/`dmap_restore_block` (LLD-01.5 §5.2), for LLD-02.4's attribute pool. Done: `ktables.hpp`, `ktables_test`'s `dmap_block` | P2.reach |
 | D-83 | open | M2.barriers | The weaker fence's 10⁶ runs and the litmus results on the K3 (LLD-01.3 §8.4) | P4.k3 |

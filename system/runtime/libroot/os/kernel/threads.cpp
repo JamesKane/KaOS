@@ -72,6 +72,10 @@ status_t resume_thread(thread_id id)
 {
 	return resume(static_cast<kaos_koid_t>(id));
 }
+status_t suspend_thread(thread_id id)
+{
+	return suspend(static_cast<kaos_koid_t>(id));
+}
 status_t kill_thread(thread_id id)
 {
 	return kaos::root::kill(static_cast<kaos_koid_t>(id));
@@ -157,9 +161,9 @@ status_t _get_thread_info(thread_id id, thread_info* info, size_t size)
 		    *info = {.thread = static_cast<thread_id>(t->koid),
 			         .team = team_koid(),
 			         .name = {},
-			         .state = (t->state & kNotStarted) != 0    ? B_THREAD_SUSPENDED
-			                  : k.state == KAOS_THREAD_BLOCKED ? B_THREAD_WAITING
-			                                                   : B_THREAD_RUNNING,
+			         .state = (t->state & (kNotStarted | kSuspended)) != 0 ? B_THREAD_SUSPENDED
+			                  : k.state == KAOS_THREAD_BLOCKED             ? B_THREAD_WAITING
+			                                                               : B_THREAD_RUNNING,
 			         .priority = t->priority,
 			         .sem = -1,
 			         .user_time = static_cast<bigtime_t>(k.cpu_time_ns / 1000),

@@ -572,10 +572,69 @@ int32_t resume(kaos_koid_t koid)
 	if (t == nullptr || ended(t)) {
 		return B_BAD_THREAD_ID;
 	}
-	if ((__atomic_fetch_and(&t->state, ~kNotStarted, __ATOMIC_ACQ_REL) & kNotStarted) == 0) {
+	uint32_t* const state = &t->state;
+	const uint32_t was =
+	    __atomic_fetch_and(state, ~(kNotStarted | kSuspended | kByItself), __ATOMIC_ACQ_REL);
+	if ((was & kNotStarted) != 0) {
+		return start(t) == 0 ? B_OK : B_NO_MORE_THREADS;
+	}
+	if ((was & kSuspended) == 0) {
 		return B_BAD_THREAD_STATE;
 	}
-	return start(t) == 0 ? B_OK : B_NO_MORE_THREADS;
+	if ((was & kByItself) != 0) {
+		(void)call(KAOS_SYS_ADDR_WAKE, to_word(state), 0);
+	} else {
+		(void)call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_RESUME, t->handle);
+	}
+	return B_OK;
+}
+
+// Stops `t` and looks where: never in a lock of libroot's own, which all the others would then
+// wait for. Under g_lock, so it can wait for that one, and is let go for it.
+bool stop_outside_locks(Thread* t)
+{
+	if (call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_STOP, t->handle).status != KAOS_OK) {
+		return false;
+	}
+	for (kaos_regs r{}; !ended(t);) { // it has stopped when its registers can be read
+		if (call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_REGS_GET, t->handle, to_word(&r)).status ==
+		    KAOS_OK) {
+			if (__atomic_load_n(&t->note.critical, __ATOMIC_ACQUIRE) == 0) {
+				return true;
+			}
+			break;
+		}
+		sleep_until(monotonic_ns() + 20'000);
+	}
+	(void)call(KAOS_SYS_DEBUG, KAOS_DEBUG_OP_RESUME, t->handle);
+	return false;
+}
+
+int32_t suspend(kaos_koid_t koid)
+{
+	Thread* const me = self();
+	if (koid == me->koid) {
+		uint32_t* const state = &me->state;
+		uint32_t now = __atomic_or_fetch(state, kSuspended | kByItself, __ATOMIC_ACQ_REL);
+		for (; (now & kByItself) != 0; now = __atomic_load_n(state, __ATOMIC_ACQUIRE)) {
+			(void)call(KAOS_SYS_ADDR_WAIT, to_word(state), now, kForever);
+		}
+		return B_OK;
+	}
+	for (;; sleep_until(monotonic_ns() + 50'000)) {
+		const Hold l(g_lock);
+		Thread* const t = find_thread(koid);
+		if (t == nullptr || ended(t)) {
+			return B_BAD_THREAD_ID;
+		}
+		if ((__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) & (kNotStarted | kSuspended)) != 0) {
+			return B_OK;
+		}
+		if (stop_outside_locks(t)) {
+			__atomic_fetch_or(&t->state, kSuspended, __ATOMIC_ACQ_REL);
+			return B_OK;
+		}
+	}
 }
 
 // The thread is never ended while it holds an inner lock: it is told to end itself then. What it
@@ -645,7 +704,7 @@ int32_t wait_for(kaos_koid_t koid, uint64_t deadline, int32_t* status)
 		    0) {
 			return B_BAD_THREAD_ID; // another gets it
 		}
-		to_start = (__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) & kNotStarted) != 0;
+		to_start = (__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) & (kNotStarted | kSuspended)) != 0;
 	}
 	if (to_start) {
 		(void)resume(koid); // as BeOS does
