@@ -5,6 +5,7 @@
 // program, and the roster.
 #include "../../../system/servers/registrar/lookups.hpp"
 #include "../../../system/servers/registrar/mime.hpp"
+#include "../../../system/servers/registrar/mounts.hpp"
 #include "../../../system/servers/registrar/programs.hpp"
 #include "../../../system/servers/registrar/requests.hpp"
 #include "../../../system/servers/registrar/roster.hpp"
@@ -13,6 +14,7 @@
 #include <TypeConstants.h>
 #include <algorithm>
 #include <kaos/debugclient/protocol.h>
+#include <kaos/fs/protocol.h>
 #include <kaos/ktest/ktest.hpp>
 #include <map>
 #include <random>
@@ -639,17 +641,23 @@ KTEST_CASE(reg_roster, at_random)
 
 // ---- Looking services up ------------------------------------------------------------------------
 
+namespace {
+kaos::policy::Grants granted(std::initializer_list<const char*> texts)
+{
+	kaos::policy::Grants g;
+	for (const char* const text : texts) {
+		kaos::policy::Need need;
+		if (!kaos::policy::parse_need(text, need)) {
+			return {}; // which no test expects
+		}
+		g.add(need);
+	}
+	return g;
+}
+} // namespace
+
 KTEST_CASE(reg_lookup, allowed)
 {
-	const auto granted = [&](std::initializer_list<const char*> texts) {
-		kaos::policy::Grants g;
-		for (const char* const text : texts) {
-			kaos::policy::Need need;
-			CHECK_MSG(kaos::policy::parse_need(text, need), text);
-			g.add(need);
-		}
-		return g;
-	};
 	const auto may = [&](const char* name, const kaos::policy::Grants* g, uint32_t& flags) {
 		const int s = find_service(std::string("application/x-vnd.kaos-") + name);
 		CHECK_MSG(s >= 0, name);
@@ -718,4 +726,91 @@ KTEST_CASE(reg_lookup, waits)
 	}
 	CHECK_MSG(ask(4, 200, 300, 90) == Lookups::Asked::TooMany, "a team waits without a limit");
 	CHECK(ask(4, 201, 301, 90) == Lookups::Asked::Waits && l.expire(90).size() == 17);
+}
+
+// ---- What a program sees ------------------------------------------------------------------------
+
+KTEST_CASE(reg_mounts, table)
+{
+	using kaos::policy::Place;
+	constexpr uint32_t kWrites = uint32_t{KAOS_FS_WRITE} | KAOS_FS_WRITE_ATTR | KAOS_FS_CREATE |
+	                             KAOS_FS_DELETE | KAOS_FS_RENAME;
+	const std::vector<std::string> home = {"Documents", "Letters", "config", "Games"};
+	struct Line {
+		char writes, runs;
+		bool operator==(const Line&) const = default;
+	};
+	size_t left = 0;
+	std::vector<Mount> all;
+	const auto seen = [&](Place place, const char* path, const kaos::policy::Grants& g,
+	                      bool safe = false, size_t most = 16) {
+		all = mounts_for({.place = place,
+		                  .path = path,
+		                  .folder = "x-vnd.me",
+		                  .tmp = "77",
+		                  .grants = &g,
+		                  .home = home,
+		                  .safe = safe},
+		                 most, left);
+		std::map<std::string, Line> lines;
+		for (const Mount& m : all) {
+			const uint32_t w = m.rights & kWrites;
+			CHECK(w == 0 || w == kWrites);
+			CHECK((m.rights & KAOS_FS_READ) != 0 && (m.rights & KAOS_FS_MANAGE) == 0);
+			CHECK_MSG(lines
+			              .emplace(m.path, Line{w != 0 ? 'w' : '-',
+			                                    (m.rights & KAOS_FS_EXECUTE) != 0 ? 'x' : '-'})
+			              .second,
+			          m.path.c_str());
+			CHECK(m.source == (m.path == "/tmp" && !g.trusted() ? "/tmp/77" : m.path));
+		}
+		return lines;
+	};
+	const Line read{'-', '-'}, run{'-', 'x'}, own{'w', '-'}, whole{'w', 'x'};
+	using Lines = std::map<std::string, Line>;
+	const Lines least = {{"/system", run},
+	                     {"/var/lib/registrar/mime_claims", read},
+	                     {"/home/config/settings/mime_db", read},
+	                     {"/home/config/lib", run},
+	                     {"/home/config/add-ons", run},
+	                     {"/home/config/settings/x-vnd.me", own},
+	                     {"/home/config/cache/x-vnd.me", own},
+	                     {"/tmp", own}};
+	const kaos::policy::Grants none;
+	CHECK_MSG(seen(Place::Elsewhere, "/home/Downloads/app", none) == least,
+	          "a program can run what it wrote");
+	CHECK(seen(Place::System, "/system/apps/Mail", none) == least);
+	CHECK(seen(Place::Apps, "/apps/app", none) == least);
+	Lines more = least;
+	more["/apps/Mail"] = run;
+	CHECK(seen(Place::Apps, "/apps/Mail/bin/Mail", none) == more);
+	more["/apps"] = read;
+	CHECK(seen(Place::Apps, "/apps/Mail/Mail", granted({"files:apps"})) == more);
+	Lines safe = least;
+	safe.erase("/home/config/lib");
+	safe.erase("/home/config/add-ons");
+	CHECK(seen(Place::System, "/system/apps/Mail", none, true) == safe);
+	// The user's directories, each once, and never the one where every program's rights are.
+	more = least;
+	more["/home/Documents"] = more["/home/Music"] = own;
+	CHECK(seen(Place::System, "/system/x", granted({"files:documents", "files:music"})) == more);
+	more["/home/Letters"] = more["/home/Games"] = own;
+	more.erase("/home/Music");
+	CHECK_MSG(seen(Place::System, "/system/x", granted({"files:home", "files:documents"})) == more,
+	          "files:home has the policy file");
+	CHECK(left == 0);
+	CHECK(seen(Place::System, "/system/x", granted({"files:home"}), false, 9).size() == 9 &&
+	      left == 2);
+	// What a tool and the installer have.
+	CHECK((seen(Place::System, "/system/bin/sh", granted({"trusted-tool"})) ==
+	       Lines{{"/system", run},
+	             {"/var/lib/registrar/mime_claims", read},
+	             {"/apps", whole},
+	             {"/home", whole},
+	             {"/tmp", whole},
+	             {"/var/log", read}}));
+	more = least;
+	more["/system"] = whole;
+	more["/apps"] = own;
+	CHECK(seen(Place::System, "/system/x", granted({"system:write"})) == more);
 }

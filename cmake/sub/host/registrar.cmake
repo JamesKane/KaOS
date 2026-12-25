@@ -41,8 +41,8 @@ endif()
 # ---- The registrar without its threads and messages ----
 set(R ${S}/system/servers/registrar)
 set(registrar_includes ${policy_includes} ${S}/system/libs/lookup/include
-  ${S}/system/libs/debugclient/include)
-set(registrar_parts ${S}/tests/host/registrar/registrar_test.cpp ${R}/lookups.cpp ${R}/mime.cpp ${R}/programs.cpp
+  ${S}/system/libs/debugclient/include ${S}/system/libs/fs/include)
+set(registrar_parts ${S}/tests/host/registrar/registrar_test.cpp ${R}/lookups.cpp ${R}/mime.cpp ${R}/mounts.cpp ${R}/programs.cpp
   ${R}/requests.cpp ${R}/roster.cpp ${policy_sources} ${KAOS_BE_SUPPORT_SOURCES})
 kaos_add_ktest(registrar_test SOURCES ${registrar_parts} LIBS looper_kit LABELS h1)
 target_include_directories(registrar_test PRIVATE ${registrar_includes})
@@ -55,6 +55,8 @@ foreach(c IN ITEMS
     "any-net|ANY_NET|reg_lookup|allowed|a program without a net need has the network"
     "old-badge|OLD_BADGE|reg_lookup|waits|a badge of the service.s last life is given"
     "no-limit|NO_LIMIT|reg_lookup|waits|a team waits without a limit"
+    "runs-cache|RUNS_CACHE|reg_mounts|table|a program can run what it wrote"
+    "config|CONFIG|reg_mounts|table|files:home has the policy file"
     "any-boot|ANY_BOOT|reg_roster|file|a koid of another boot is taken for a team")
   string(REPLACE "|" ";" c "${c}")
   list(POP_FRONT c name flaw suite case regex)
