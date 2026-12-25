@@ -2,12 +2,15 @@
 // Copyright (c) 2026, The KaOS Authors
 //
 // What the transport takes from libroot: the calling thread's message page and the team's Domain.
-// And what the Storage Kit takes: the team's namespace of files, and the support page.
+// And what the Storage Kit takes: the team's namespace of files, the support page, and
+// the working directory.
 #include "../../storage/private/storage.hpp"
 #include "kernel.hpp"
 
+#include <cerrno>
 #include <kaos/startup.h>
 #include <kaos/tcb.h>
+#include <unistd.h>
 
 namespace BPrivate {
 
@@ -33,6 +36,10 @@ kaos::fs::Namespace* storage_names()
 const kaos_support_page* storage_support()
 {
 	return static_cast<const kaos_support_page*>(kaos_this_tcb()->support);
+}
+status_t storage_working_directory(char* path, size_t size)
+{
+	return ::getcwd(path, size) != nullptr ? B_OK : errno;
 }
 
 } // namespace BPrivate

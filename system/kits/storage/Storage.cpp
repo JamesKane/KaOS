@@ -104,6 +104,27 @@ void to_stat(const kaos_node_info& info, struct stat& st)
 	time(info.changed, st.st_ctim);
 }
 
+status_t from_here(const char*& path, WholePath& text)
+{
+	if (path == nullptr || path[0] == 0) {
+		return B_BAD_VALUE;
+	}
+	if (path[0] == '/') {
+		return B_OK;
+	}
+	if (const status_t s = storage_working_directory(text, sizeof text); s != B_OK) {
+		return s;
+	}
+	const size_t here = std::strlen(text), size = std::strlen(path);
+	if (here + 1 + size >= sizeof text) {
+		return B_NAME_TOO_LONG;
+	}
+	text[here] = '/';
+	std::memcpy(text + here + 1, path, size + 1);
+	path = text;
+	return B_OK;
+}
+
 bool split(const char* path, char* directory, char* leaf)
 {
 	size_t size = path != nullptr ? std::strlen(path) : 0;

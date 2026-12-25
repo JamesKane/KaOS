@@ -34,7 +34,7 @@ void Core::adopt()
 		header_->version = KAOS_FS_VERSION;
 	}
 	header_->mounts++;
-	const uint64_t durable = volume_.durable_txn();
+	const uint64_t durable = volume_.mounted_txn();
 	header_->durable_txn = durable;
 	sessions_used_ = exports_used_ = 0;
 	free_fids_.clear();
@@ -413,7 +413,7 @@ int32_t Core::lost(Fid& f)
 
 void Core::wrote(Fid& f)
 {
-	if (f.txn != kLost) {
+	if (f.txn < kStores) {
 		f.txn = volume_.open_txn();
 	}
 }
@@ -736,6 +736,9 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 			a.words[1] = bytes;
 			a.count = 2;
 			a.give = memory;
+			if (write && f->txn != kLost) {
+				f->txn = kStores;
+			}
 		}
 		return s;
 	}

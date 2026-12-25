@@ -43,6 +43,13 @@ kaos_handle_t copy_of(kaos_handle_t h)
 	return kcall(KAOS_SYS_CAP_COPY, h, i.rights).r1;
 }
 
+bool peer_gone(kaos_handle_t bell)
+{
+	kaos_cap_info i{};
+	return kcall(KAOS_SYS_CAP_INFO, bell, reinterpret_cast<uint64_t>(&i)).status == KAOS_OK &&
+	       (i.aux0 & KAOS_WS_PEER_GONE) != 0;
+}
+
 } // namespace
 
 uint32_t server_ends()
@@ -92,22 +99,25 @@ void Session::adopt(kaos_handle_t badge)
 void Session::close_all()
 {
 	notes_.close();
-	end_rings();
+	for (Pair& p : pairs_) {
+		end_rings(p);
+	}
 	service::close(badge_);
 }
 
-void Session::end_rings()
+void Session::end_rings(Pair& p)
 {
-	out_.reset();
-	in_.reset();
-	mine_.drop();
-	theirs_.drop();
-	service::close(set_);
-	service::close(bell_);
-	service::close(ringer_);
-	service::close(signal_);
-	depth_ = 0;
-	gone_ = false;
+	p.out.reset();
+	p.in.reset();
+	p.mine.drop();
+	p.theirs.drop();
+	service::close(p.set);
+	service::close(p.bell);
+	service::close(p.ringer);
+	service::close(p.signal);
+	p.depth = 0;
+	p.area = 0;
+	p.gone = false;
 }
 
 // The reply's words are in me.words; `count` of them, the last `got` are handles.
@@ -165,10 +175,10 @@ status_t Session::call_text(const Caller& me, uint64_t tag, std::string_view a, 
 		__builtin_memcpy(to + a.size(), b.data(), b.size());
 		words += more;
 	} else {
-		if (const status_t s = open_rings(me); s != 0) {
+		if (const status_t s = open_rings(me, pairs_[0]); s != 0) {
 			return s;
 		}
-		char* to = reinterpret_cast<char*>(client_area());
+		char* to = reinterpret_cast<char*>(pairs_[0].client_area());
 		__builtin_memcpy(to, a.data(), a.size());
 		__builtin_memcpy(to + a.size(), b.data(), b.size());
 		me.words[4] = KAOS_FS_PLACE_IN_AREA | size;
@@ -190,7 +200,7 @@ status_t Session::probe(const Caller& me, uint32_t& volume)
 status_t Session::walk(const Caller& me, uint32_t from, std::string_view path, uint32_t to,
                        uint32_t rights, uint32_t flags, uint32_t mode, uint32_t links, Walked& out)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	out.text_size = 0;
 	out.text[0] = 0;
 	for (unsigned round = 0;; round++) {
@@ -198,17 +208,17 @@ status_t Session::walk(const Caller& me, uint32_t from, std::string_view path, u
 		me.words[1] = two(flags, rights);
 		me.words[2] = two(mode, links);
 		// Text that does not fit in the reply goes to the upper half of the server's area.
-		const uint64_t half = in_ ? uint64_t{KAOS_FS_AREA} / 2 : 0;
-		me.words[3] = in_ ? KAOS_FS_PLACE_IN_AREA | half << 32 | half : 0;
+		const uint64_t half = pairs_[0].in ? uint64_t{KAOS_FS_AREA} / 2 : 0;
+		me.words[3] = pairs_[0].in ? KAOS_FS_PLACE_IN_AREA | half << 32 | half : 0;
 		uint32_t count = 0, got = 0;
 		status_t s = call_text(me, KAOS_FS_WALK, path, {}, 0, count, got);
-		if (s == kBufferOverflow && round == 0 && !in_) {
+		if (s == kBufferOverflow && round == 0 && !pairs_[0].in) {
 			// The fid may have been made: the number is this call's own, so it is closed and the
 			// walk asked again with a place for the text.
 			me.words[0] = 1;
 			me.words[1] = to;
 			(void)call(me, KAOS_FS_CLOSE, 2, 0, count, got);
-			s = open_rings(me);
+			s = open_rings(me, pairs_[0]);
 			if (s == 0) {
 				continue;
 			}
@@ -246,10 +256,10 @@ status_t Session::walk(const Caller& me, uint32_t from, std::string_view path, u
 			return kIoError;
 		}
 		if (in_area) {
-			if (!in_ || size > KAOS_FS_AREA / 2) {
+			if (!pairs_[0].in || size > KAOS_FS_AREA / 2) {
 				return kIoError;
 			}
-			__builtin_memcpy(out.text, server_area() + KAOS_FS_AREA / 2, size);
+			__builtin_memcpy(out.text, pairs_[0].server_area() + KAOS_FS_AREA / 2, size);
 		} else {
 			if (at + size > size_t{count} * 8) {
 				return kIoError;
@@ -318,7 +328,7 @@ status_t Session::preallocate(const Caller& me, uint32_t fid, uint64_t offset, u
 status_t Session::symlink(const Caller& me, uint32_t dir, std::string_view name,
                           std::string_view target)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	me.words[0] = dir;
 	me.words[1] = name.size();
@@ -328,7 +338,7 @@ status_t Session::symlink(const Caller& me, uint32_t dir, std::string_view name,
 
 status_t Session::link(const Caller& me, uint32_t fid, uint32_t dir, std::string_view name)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	me.words[0] = two(fid, dir);
 	me.words[1] = me.words[2] = me.words[3] = 0;
@@ -338,7 +348,7 @@ status_t Session::link(const Caller& me, uint32_t fid, uint32_t dir, std::string
 status_t Session::rename(const Caller& me, uint32_t from, std::string_view old_name, uint32_t to,
                          std::string_view new_name, uint32_t flags)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	me.words[0] = two(from, to);
 	me.words[1] = two(uint32_t(old_name.size()), flags);
@@ -349,7 +359,7 @@ status_t Session::rename(const Caller& me, uint32_t from, std::string_view old_n
 status_t Session::remove(const Caller& me, uint32_t dir, std::string_view name, uint32_t flags,
                          uint64_t ino)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	me.words[0] = two(dir, flags);
 	me.words[1] = ino;
@@ -375,7 +385,7 @@ status_t Session::read_link(const Caller& me, uint32_t fid, std::span<char> to, 
 
 status_t Session::export_node(const Caller& me, uint32_t fid, uint32_t rights, kaos_handle_t& badge)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	me.words[0] = two(fid, rights);
 	me.words[1] = me.words[2] = me.words[3] = 0;
@@ -387,7 +397,7 @@ status_t Session::export_node(const Caller& me, uint32_t fid, uint32_t rights, k
 status_t Session::map(const Caller& me, uint32_t fid, uint32_t rights, uint64_t offset,
                       uint64_t& first, uint64_t& bytes, kaos_handle_t& memory)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	me.words[0] = two(fid, rights);
 	me.words[1] = offset;
@@ -402,7 +412,7 @@ status_t Session::map(const Caller& me, uint32_t fid, uint32_t rights, uint64_t 
 status_t Session::export_entry(const Caller& me, uint32_t dir, std::string_view name,
                                uint32_t rights, kaos_handle_t& badge)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	me.words[0] = two(dir, rights);
 	me.words[1] = KAOS_FS_EXPORT_ENTRY;
@@ -525,7 +535,7 @@ status_t Session::by_id(const Caller& me, uint64_t ino, uint32_t to, uint32_t ri
 status_t Session::attr_info(const Caller& me, uint32_t fid, std::string_view name, uint32_t& type,
                             uint64_t& size)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	me.words[0] = fid;
 	me.words[1] = me.words[2] = me.words[3] = 0;
@@ -542,7 +552,7 @@ status_t Session::attr_info(const Caller& me, uint32_t fid, std::string_view nam
 
 status_t Session::attr_remove(const Caller& me, uint32_t fid, std::string_view name)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	me.words[0] = fid;
 	me.words[1] = me.words[2] = me.words[3] = 0;
@@ -552,7 +562,7 @@ status_t Session::attr_remove(const Caller& me, uint32_t fid, std::string_view n
 status_t Session::attr_rename(const Caller& me, uint32_t fid, std::string_view from,
                               std::string_view to)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	me.words[0] = fid;
 	me.words[1] = from.size();
@@ -593,7 +603,7 @@ status_t Session::attr_list(const Caller& me, uint32_t fid, uint64_t cookie, uin
 
 status_t Session::index_create(const Caller& me, uint32_t fid, std::string_view name, uint32_t type)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	me.words[0] = fid;
 	me.words[1] = type;
@@ -603,7 +613,7 @@ status_t Session::index_create(const Caller& me, uint32_t fid, std::string_view 
 
 status_t Session::index_remove(const Caller& me, uint32_t fid, std::string_view name)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	me.words[0] = fid;
 	me.words[1] = me.words[2] = me.words[3] = 0;
@@ -662,7 +672,7 @@ status_t Session::tend(const Caller& me, uint32_t op, uint32_t fid, uint64_t fro
 status_t Session::query(const Caller& me, uint32_t fid, std::string_view text, uint32_t flags,
                         uint64_t cookie, Query& out)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	uint32_t count = 0, got = 0;
 	out = {};
 	me.words[0] = fid;
@@ -692,10 +702,10 @@ status_t Session::query(const Caller& me, uint32_t fid, std::string_view text, u
 status_t Session::query_next(const Caller& me, uint64_t number, std::span<std::byte> to,
                              size_t& done, bool& end)
 {
-	const Hold hold(lock_);
+	const Hold hold(pairs_[0].lock);
 	done = 0;
 	end = false;
-	if (const status_t s = open_rings(me); s != 0) {
+	if (const status_t s = open_rings(me, pairs_[0]); s != 0) {
 		return s;
 	}
 	// What does not fit in the reply comes by the upper half of the server's area.
@@ -716,9 +726,10 @@ status_t Session::query_next(const Caller& me, uint64_t number, std::span<std::b
 	if (size > room || (!in_area && size > (size_t{count} - 2) * 8)) {
 		return kIoError;
 	}
-	__builtin_memcpy(
-	    to.data(),
-	    in_area ? server_area() + half : reinterpret_cast<const std::byte*>(&me.words[2]), size);
+	__builtin_memcpy(to.data(),
+	                 in_area ? pairs_[0].server_area() + half
+	                         : reinterpret_cast<const std::byte*>(&me.words[2]),
+	                 size);
 	done = size;
 	return 0;
 }
@@ -873,40 +884,45 @@ status_t Session::unwatch(const Caller& me, uint64_t cookie, uint64_t ino, uint6
 
 // ---- The ring ----
 
-status_t Session::open_rings(const Caller& me)
+status_t Session::open_rings(const Caller& me, Pair& p, uint64_t area)
 {
-	if (in_) {
+	const uint32_t ends = server_ends();
+	if (p.in && p.area >= area && (p.ends == ends || !peer_gone(p.bell))) {
+		p.ends = ends;
 		return 0;
 	}
-	end_rings();
+	// Too small, or its server has ended while no request was on its way: nobody needs to know.
+	end_rings(p);
 	constexpr uint32_t depth = KAOS_FS_RING_DEPTH;
 	const uint64_t requests = kaos_fs_ring_bytes(sizeof(kaos_fs_request), depth),
 	               completions = kaos_fs_ring_bytes(sizeof(kaos_fs_completion), depth);
-	signal_ = kcall(KAOS_SYS_SIGNAL_CREATE).r1;
-	set_ = kcall(KAOS_SYS_WAITSET_CREATE).r1;
-	const kaos_sysret bell = kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_CREATE, signal_, 1);
-	bell_ = bell.r1;
+	p.signal = kcall(KAOS_SYS_SIGNAL_CREATE).r1;
+	p.set = kcall(KAOS_SYS_WAITSET_CREATE).r1;
+	const kaos_sysret bell = kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_CREATE, p.signal, 1);
+	p.bell = bell.r1;
 	kaos_handle_t ringer = bell.r2;
 	const bool good =
-	    bell.status == KAOS_OK && set_ != 0 &&
-	    kcall(KAOS_SYS_WAITSET_WATCH, set_, signal_, 1, kSignalCookie).status == KAOS_OK &&
-	    kcall(KAOS_SYS_WAITSET_WATCH, set_, bell_, KAOS_WS_PEER_GONE, kBellCookie).status ==
+	    bell.status == KAOS_OK && p.set != 0 &&
+	    kcall(KAOS_SYS_WAITSET_WATCH, p.set, p.signal, 1, kSignalCookie).status == KAOS_OK &&
+	    kcall(KAOS_SYS_WAITSET_WATCH, p.set, p.bell, KAOS_WS_PEER_GONE, kBellCookie).status ==
 	        KAOS_OK &&
-	    mine_.make(requests + kPage + KAOS_FS_AREA) &&
-	    Out::format(mine_.at, requests, sizeof(kaos_fs_request), depth, KAOS_FS_RING_REQUESTS) &&
-	    In::format(mine_.at + requests, kPage) && mine_.seal();
-	const kaos_handle_t view = good ? service::copy_for(mine_.memory, false) : 0;
+	    p.mine.make(requests + kPage + area) &&
+	    Out::format(p.mine.at, requests, sizeof(kaos_fs_request), depth, KAOS_FS_RING_REQUESTS) &&
+	    In::format(p.mine.at + requests, kPage) && p.mine.seal();
+	const kaos_handle_t view = good ? service::copy_for(p.mine.memory, false) : 0;
 	if (view == 0) {
 		service::close(ringer);
-		end_rings();
+		end_rings(p);
 		return kNoMemory;
 	}
 	// The words of the caller's own call are saved: this one comes in between.
+	uint64_t kept[7];
+	__builtin_memcpy(kept, me.words, sizeof kept);
 	me.words[0] = KAOS_FS_VERSION;
-	me.words[1] = 0;
+	me.words[1] = uint64_t(&p - pairs_);
 	me.words[2] = depth;
-	me.words[3] = KAOS_FS_AREA;
-	me.words[4] = KAOS_FS_AREA;
+	me.words[3] = area;
+	me.words[4] = area;
 	me.words[5] = view;
 	me.words[6] = ringer;
 	uint32_t count = 0, got = 0;
@@ -915,132 +931,194 @@ status_t Session::open_rings(const Caller& me)
 	service::close(sent);
 	service::close(ringer); // else the server's end would not show
 	if (s != 0) {
-		end_rings();
+		end_rings(p);
 		return s;
 	}
 	kaos_handle_t theirs = got == 2 ? me.words[count] : 0;
-	ringer_ = got == 2 ? me.words[count + 1] : 0;
-	bool right = got == 2 && count == 3 && me.words[0] == depth && me.words[1] == KAOS_FS_AREA &&
-	             me.words[2] == KAOS_FS_AREA &&
-	             theirs_.take(theirs, completions + kPage + KAOS_FS_AREA, KAOS_PROT_READ);
+	p.ringer = got == 2 ? me.words[count + 1] : 0;
+	bool right = got == 2 && count == 3 && me.words[0] == depth && me.words[1] == area &&
+	             me.words[2] == area &&
+	             p.theirs.take(theirs, completions + kPage + area, KAOS_PROT_READ);
 	if (right) {
-		out_ = Out::attach(mine_.at, requests, theirs_.at + completions, kPage,
-		                   sizeof(kaos_fs_request), KAOS_FS_RING_REQUESTS);
-		in_ = In::attach(mine_.at + requests, kPage, theirs_.at, completions,
-		                 sizeof(kaos_fs_completion), KAOS_FS_RING_COMPLETIONS);
-		right = out_ && in_ && in_->slot_count() == depth;
+		p.out = Out::attach(p.mine.at, requests, p.theirs.at + completions, kPage,
+		                    sizeof(kaos_fs_request), KAOS_FS_RING_REQUESTS);
+		p.in = In::attach(p.mine.at + requests, kPage, p.theirs.at, completions,
+		                  sizeof(kaos_fs_completion), KAOS_FS_RING_COMPLETIONS);
+		right = p.out && p.in && p.in->slot_count() == depth;
 	}
 	service::close(theirs);
 	if (!right) {
-		end_rings();
+		end_rings(p);
 		return kIoError; // it does not hold to the protocol
 	}
-	depth_ = depth;
+	__builtin_memcpy(me.words, kept, sizeof kept);
+	p.depth = depth;
+	p.area = area;
+	p.ends = ends;
 	return 0;
 }
 
 // One request and its completion. The lock is held.
-status_t Session::ring(const Caller& me, kaos_fs_request& q, kaos_fs_completion& out)
+status_t Session::ring(const Caller& me, Pair& p, kaos_fs_request& q, kaos_fs_completion& out)
 {
-	if (!in_) {
+	if (!p.in) {
 		return kIoError;
 	}
 	const uint64_t until = patience != 0 ? service::now(*me.support) + patience : 0;
-	q.tag = ++tags_;
-	Out& to = ring::there(out_);
-	In& from = ring::there(in_);
+	q.tag = ++p.tags;
+	Out& to = ring::there(p.out);
+	In& from = ring::there(p.in);
 	if (to.space() == 0) {
 		return kIoError; // one at a time: it cannot be full
 	}
 	to.put(0, &q);
 	if (to.publish(1)) {
-		(void)kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_RING, ringer_);
+		(void)kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_RING, p.ringer);
 	}
 	for (;;) {
 		if (from.broken() || to.broken()) {
-			end_rings();
+			end_rings(p);
 			return kIoError;
 		}
 		if (from.prepare_wait(1) == ring::Wait::go || from.ready() != 0) {
 			from.end_wait();
 			from.get(0, &out);
 			if (from.release(1)) {
-				(void)kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_RING, ringer_);
+				(void)kcall(KAOS_SYS_DOORBELL, KAOS_DOORBELL_OP_RING, p.ringer);
 			}
 			if (out.tag != q.tag) {
-				end_rings(); // it answers what was not asked
+				end_rings(p); // it answers what was not asked
 				return kIoError;
 			}
 			return out.status <= 0 ? out.status : kIoError;
 		}
-		if (gone_) {
+		if (p.gone) {
 			// The server has ended (§4.12): the rings are opened again by the next request, and
 			// this one is the caller's to repeat.
 			ended();
-			end_rings();
+			end_rings(p);
 			return kBusy;
 		}
-		if (kcall(KAOS_SYS_SIGNAL_WAIT, signal_, 1, 1 /* no wait */).status == KAOS_OK) {
+		if (kcall(KAOS_SYS_SIGNAL_WAIT, p.signal, 1, 1 /* no wait */).status == KAOS_OK) {
 			continue;
 		}
-		(void)kcall(KAOS_SYS_WAITSET_WATCH, set_, signal_, 1, kSignalCookie);
+		(void)kcall(KAOS_SYS_WAITSET_WATCH, p.set, p.signal, 1, kSignalCookie);
 		kaos_wait_event e[2]{};
 		const kaos_sysret r =
-		    kcall(KAOS_SYS_WAITSET_WAIT, set_, reinterpret_cast<uint64_t>(e), 2, until);
+		    kcall(KAOS_SYS_WAITSET_WAIT, p.set, reinterpret_cast<uint64_t>(e), 2, until);
 		if (r.status != KAOS_OK) {
-			end_rings();
+			end_rings(p);
 			return r.status == KAOS_TIMED_OUT ? kTimedOut : kIoError;
 		}
 		for (uint64_t i = 0; i < r.r1; i++) {
-			gone_ = gone_ || e[i].cookie == kBellCookie;
+			p.gone = p.gone || e[i].cookie == kBellCookie;
 		}
+	}
+}
+
+// ---- A pair for each request ----
+
+class Session::Taken
+{
+  public:
+	Taken(Session& s, bool sync) : p_(take(s, sync)) {}
+	~Taken() { p_.lock.release(); }
+	Taken(const Taken&) = delete;
+	Taken& operator=(const Taken&) = delete;
+	Pair& operator*() const { return p_; }
+
+	// The first pair that carries requests gets a large area once the program has moved much.
+	status_t open(Session& s, const Caller& me) const
+	{
+		const bool large =
+		    &p_ == &s.pairs_[1] && __atomic_load_n(&s.moved_, __ATOMIC_RELAXED) >= kGrowAfter;
+		const status_t e = s.open_rings(me, p_, large ? kLargeArea : uint64_t{KAOS_FS_AREA});
+		if (e == 0 || !large) {
+			return e;
+		}
+		__atomic_store_n(&s.moved_, 0, __ATOMIC_RELAXED); // there is no memory for it: later, then
+		return s.open_rings(me, p_);
+	}
+
+  private:
+	static Pair& take(Session& s, bool sync)
+	{
+		constexpr uint32_t kLast = KAOS_FS_PAIRS - 1;
+#ifdef KAOS_FS_FLAW_ONE_PAIR
+		s.pairs_[1].lock.acquire();
+		return s.pairs_[1];
+#endif
+		for (uint32_t i = sync ? kLast : 1; i <= kLast; i++) {
+			if (s.pairs_[i].lock.try_acquire()) {
+				return s.pairs_[i];
+			}
+		}
+		// Nobody but another SYNC waits behind a SYNC.
+		const uint32_t turn = __atomic_fetch_add(&s.turns_, 1, __ATOMIC_RELAXED);
+		Pair& p = s.pairs_[sync ? kLast : 1 + turn % (kLast - 1)];
+		p.lock.acquire();
+		return p;
+	}
+
+	static constexpr uint64_t kGrowAfter = 1024 * 1024, kLargeArea = 1024 * 1024;
+	Pair& p_;
+};
+
+void Session::count_moved(const Pair& p, uint64_t bytes)
+{
+	if (bytes == p.area && p.area == KAOS_FS_AREA) {
+		(void)__atomic_fetch_add(&moved_, bytes, __ATOMIC_RELAXED);
 	}
 }
 
 status_t Session::read(const Caller& me, uint32_t fid, uint64_t offset, std::span<std::byte> to,
                        size_t& done)
 {
-	const Hold hold(lock_);
+	const Taken taken(*this, false);
+	Pair& p = *taken;
 	done = 0;
-	if (const status_t s = open_rings(me); s != 0) {
+	if (const status_t s = taken.open(*this, me); s != 0) {
 		return s;
 	}
 	kaos_fs_request q{};
 	q.op = KAOS_FS_OP_READ;
 	q.fid = fid;
 	q.offset = offset;
-	q.length = uint32_t(to.size() < KAOS_FS_AREA ? to.size() : KAOS_FS_AREA);
+	q.length = uint32_t(to.size() < p.area ? to.size() : p.area);
 	kaos_fs_completion c{};
-	const status_t s = ring(me, q, c);
+	const status_t s = ring(me, p, q, c);
 	if (s != 0) {
 		return s;
 	}
 	if (c.count > q.length) {
 		return kIoError;
 	}
-	__builtin_memcpy(to.data(), server_area(), c.count);
+	__builtin_memcpy(to.data(), p.server_area(), c.count);
 	done = c.count;
+	count_moved(p, done);
 	return 0;
 }
 
 status_t Session::write(const Caller& me, uint32_t fid, uint64_t offset,
                         std::span<const std::byte> from, size_t& done)
 {
-	const Hold hold(lock_);
+	const Taken taken(*this, false);
+	Pair& p = *taken;
 	done = 0;
-	if (const status_t s = open_rings(me); s != 0) {
+	if (const status_t s = taken.open(*this, me); s != 0) {
 		return s;
 	}
 	kaos_fs_request q{};
 	q.op = KAOS_FS_OP_WRITE;
 	q.fid = fid;
 	q.offset = offset;
-	q.length = uint32_t(from.size() < KAOS_FS_AREA ? from.size() : KAOS_FS_AREA);
-	__builtin_memcpy(client_area(), from.data(), q.length);
+	q.length = uint32_t(from.size() < p.area ? from.size() : p.area);
+	__builtin_memcpy(p.client_area(), from.data(), q.length);
 	kaos_fs_completion c{};
-	const status_t s = ring(me, q, c);
+	const status_t s = ring(me, p, q, c);
 	if (s == 0) {
 		done = c.count <= q.length ? c.count : 0;
+		count_moved(p, done);
 	}
 	return s;
 }
@@ -1048,28 +1126,30 @@ status_t Session::write(const Caller& me, uint32_t fid, uint64_t offset,
 status_t Session::append(const Caller& me, uint32_t fid, std::span<const std::byte> from,
                          uint64_t& end)
 {
-	const Hold hold(lock_);
+	const Taken taken(*this, false);
+	Pair& p = *taken;
 	if (from.size() > KAOS_FS_AREA) {
 		return kBadValue; // an append is one piece, or it is not one
 	}
-	if (const status_t s = open_rings(me); s != 0) {
+	if (const status_t s = taken.open(*this, me); s != 0) {
 		return s;
 	}
 	kaos_fs_request q{};
 	q.op = KAOS_FS_OP_APPEND;
 	q.fid = fid;
 	q.length = uint32_t(from.size());
-	__builtin_memcpy(client_area(), from.data(), q.length);
+	__builtin_memcpy(p.client_area(), from.data(), q.length);
 	kaos_fs_completion c{};
-	const status_t s = ring(me, q, c);
+	const status_t s = ring(me, p, q, c);
 	end = s == 0 ? c.value : 0;
 	return s;
 }
 
 status_t Session::sync(const Caller& me, uint32_t fid, bool data_only)
 {
-	const Hold hold(lock_);
-	if (const status_t s = open_rings(me); s != 0) {
+	const Taken taken(*this, true);
+	Pair& p = *taken;
+	if (const status_t s = taken.open(*this, me); s != 0) {
 		return s;
 	}
 	kaos_fs_request q{};
@@ -1077,25 +1157,26 @@ status_t Session::sync(const Caller& me, uint32_t fid, bool data_only)
 	q.fid = fid;
 	q.flags = data_only ? uint16_t{KAOS_FS_SYNC_DATA_ONLY} : uint16_t{0};
 	kaos_fs_completion c{};
-	return ring(me, q, c);
+	return ring(me, p, q, c);
 }
 
 status_t Session::read_dir(const Caller& me, uint32_t fid, uint64_t cookie, std::span<std::byte> to,
                            size_t& done, uint64_t& next)
 {
-	const Hold hold(lock_);
+	const Taken taken(*this, false);
+	Pair& p = *taken;
 	done = 0;
 	next = 0;
-	if (const status_t s = open_rings(me); s != 0) {
+	if (const status_t s = taken.open(*this, me); s != 0) {
 		return s;
 	}
 	kaos_fs_request q{};
 	q.op = KAOS_FS_OP_READDIR;
 	q.fid = fid;
 	q.offset = cookie;
-	q.length = uint32_t(to.size() < KAOS_FS_AREA ? to.size() : KAOS_FS_AREA);
+	q.length = uint32_t(to.size() < p.area ? to.size() : p.area);
 	kaos_fs_completion c{};
-	const status_t s = ring(me, q, c);
+	const status_t s = ring(me, p, q, c);
 	if (s != 0) {
 		return s;
 	}
@@ -1104,7 +1185,7 @@ status_t Session::read_dir(const Caller& me, uint32_t fid, uint64_t cookie, std:
 	if (c.count > q.length) {
 		return kIoError;
 	}
-	__builtin_memcpy(to.data(), server_area(), c.count);
+	__builtin_memcpy(to.data(), p.server_area(), c.count);
 	for (size_t at = 0; at < c.count;) {
 		kaos_fs_dirent e{};
 		if (c.count - at < sizeof e) {
@@ -1125,31 +1206,32 @@ status_t Session::read_dir(const Caller& me, uint32_t fid, uint64_t cookie, std:
 status_t Session::attr_read(const Caller& me, uint32_t fid, std::string_view name, uint64_t offset,
                             std::span<std::byte> to, size_t& done, uint32_t& type, uint64_t& size)
 {
-	const Hold hold(lock_);
+	const Taken taken(*this, false);
+	Pair& p = *taken;
 	done = 0;
 	if (name.size() > KAOS_FS_NAME_MAX) {
 		return kNameTooLong;
 	}
-	if (const status_t s = open_rings(me); s != 0) {
+	if (const status_t s = taken.open(*this, me); s != 0) {
 		return s;
 	}
 	kaos_fs_request q{};
 	q.op = KAOS_FS_OP_READ_ATTR;
 	q.fid = fid;
 	q.offset = offset;
-	q.length = uint32_t(to.size() < KAOS_FS_AREA ? to.size() : KAOS_FS_AREA);
+	q.length = uint32_t(to.size() < p.area ? to.size() : p.area);
 	q.name = 0;
 	q.name_length = uint32_t(name.size());
-	__builtin_memcpy(client_area(), name.data(), name.size());
+	__builtin_memcpy(p.client_area(), name.data(), name.size());
 	kaos_fs_completion c{};
-	const status_t s = ring(me, q, c);
+	const status_t s = ring(me, p, q, c);
 	if (s != 0) {
 		return s;
 	}
 	if (c.count > q.length) {
 		return kIoError;
 	}
-	__builtin_memcpy(to.data(), server_area(), c.count);
+	__builtin_memcpy(to.data(), p.server_area(), c.count);
 	done = c.count;
 	size = c.value;
 	type = uint32_t(c.reserved);
@@ -1159,11 +1241,12 @@ status_t Session::attr_read(const Caller& me, uint32_t fid, std::string_view nam
 status_t Session::attr_write(const Caller& me, uint32_t fid, std::string_view name, uint32_t type,
                              uint64_t offset, std::span<const std::byte> from, bool truncate)
 {
-	const Hold hold(lock_);
+	const Taken taken(*this, false);
+	Pair& p = *taken;
 	if (name.size() > KAOS_FS_NAME_MAX || from.size() > KAOS_FS_AREA - 256) {
 		return name.size() > KAOS_FS_NAME_MAX ? kNameTooLong : kBadValue;
 	}
-	if (const status_t s = open_rings(me); s != 0) {
+	if (const status_t s = taken.open(*this, me); s != 0) {
 		return s;
 	}
 	kaos_fs_request q{};
@@ -1176,10 +1259,10 @@ status_t Session::attr_write(const Caller& me, uint32_t fid, std::string_view na
 	q.area = 256;
 	q.length = uint32_t(from.size());
 	q.reserved[0] = type;
-	__builtin_memcpy(client_area(), name.data(), name.size());
-	__builtin_memcpy(client_area() + 256, from.data(), from.size());
+	__builtin_memcpy(p.client_area(), name.data(), name.size());
+	__builtin_memcpy(p.client_area() + 256, from.data(), from.size());
 	kaos_fs_completion c{};
-	return ring(me, q, c);
+	return ring(me, p, q, c);
 }
 
 } // namespace kaos::fs

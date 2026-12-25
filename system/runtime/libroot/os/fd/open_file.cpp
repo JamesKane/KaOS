@@ -182,11 +182,16 @@ bool wait_for_server(uint32_t tries)
 	return true;
 }
 
+int close_fid(fs::Fid fid)
+{
+	const Critical whole;
+	return to_errno(asked([&] { return names()->close(me(), fid); }));
+}
+
 Found::~Found()
 {
 	if (node.fid) {
-		const Critical whole;
-		(void)names()->close(me(), node.fid);
+		(void)close_fid(node.fid);
 	}
 }
 
@@ -203,15 +208,13 @@ OpenFile* new_file(Kind kind)
 	return file;
 }
 
-void release(OpenFile* file)
+int release(OpenFile* file)
 {
 	if (!Table::drop(*file)) {
-		return;
+		return 0;
 	}
 	const Critical whole;
-	if (file->fid) {
-		(void)names()->close(me(), file->fid);
-	}
+	const int r = file->fid && close_fid(file->fid) == EIO ? EIO : 0;
 	if (file->pipe != nullptr) {
 		PipeEnd::close(file->pipe);
 	}
@@ -220,6 +223,7 @@ void release(OpenFile* file)
 	}
 	free(file->path);
 	free(file);
+	return r;
 }
 
 Ref another(OpenFile& file)
@@ -729,8 +733,8 @@ int kaos_root_open(const char* path, int flags, unsigned mode)
 
 int kaos_root_close(int fd)
 {
-	const Ref file(g_table.remove(fd));
-	return file ? 0 : EBADF;
+	OpenFile* const file = g_table.remove(fd);
+	return file != nullptr ? release(file) : EBADF;
 }
 
 int kaos_root_replace(int fd, int at)

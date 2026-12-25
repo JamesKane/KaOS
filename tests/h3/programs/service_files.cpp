@@ -41,7 +41,7 @@ using fs::Session;
 namespace {
 
 // What the server answers to a badge of `init`'s.
-enum : uint64_t { kState = 200, kMaster = 201, kDie = 202 };
+enum : uint64_t { kState = 200, kMaster = 201, kDie = 202, kLetGo = 203 };
 constexpr size_t kStatePages = (fsserver::kStateBytes + 4095) / 4096;
 constexpr uint32_t kAll = KAOS_FS_RIGHTS & ~uint32_t{KAOS_FS_APPEND_ONLY};
 constexpr size_t kLong = 100'000;
@@ -62,6 +62,19 @@ std::string pattern(size_t n, uint32_t salt = 0)
 
 // ---- The server ----
 
+// A SYNC of the file "slow" lasts until it is let go, and others are served meanwhile.
+struct SlowVolume : test::MemVolume {
+	fsserver::Ino slow = 0;
+	bool let_go = false;
+	bool begin(uint64_t /*call*/) override { return true; }
+	fsserver::Step sync(fsserver::Ino ino, bool data_only) override
+	{
+		return ino == slow && !let_go ? fsserver::Step::missed()
+		                              : test::MemVolume::sync(ino, data_only);
+	}
+};
+SlowVolume* g_volume;
+
 bool test_calls(void* self_, service::Ask& ask)
 {
 	if ((ask.badge & KAOS_BADGE_INIT) == 0) {
@@ -74,6 +87,10 @@ bool test_calls(void* self_, service::Ask& ask)
 		(void)kcall(KAOS_SYS_DOMAIN_KILL, self().startup.slot(KAOS_SLOT_DOMAIN), 9);
 	} else if (ask.tag == kState) {
 		ask.answer(KAOS_FS_DONE); // it has it already
+	} else if (ask.tag == kLetGo) {
+		ask.answer(KAOS_FS_DONE);
+		g_volume->let_go = true;
+		s->resume();
 	}
 	return true;
 }
@@ -81,9 +98,11 @@ bool test_calls(void* self_, service::Ask& ask)
 // The same tree at every start, with the same numbers.
 void serve()
 {
-	test::MemVolume volume;
+	SlowVolume volume;
+	g_volume = &volume;
 	volume.capacity = uint64_t{64} << 20; // a request may ask for anything
 	(void)volume.make("dir/a", KAOS_MODE_FILE | 0644, pattern(kLong));
+	volume.slow = volume.make("slow", KAOS_MODE_FILE | 0644, "");
 	(void)volume.make("dir/sub/b", KAOS_MODE_FILE | 0644, "b");
 	(void)volume.make("dir/link", KAOS_MODE_LINK | 0777, "sub/b");
 	(void)volume.make("dir/out", KAOS_MODE_LINK | 0777, "/else/where");
@@ -240,6 +259,61 @@ void worker(uint64_t n)
 	}
 }
 
+// The threads of a session do not wait for each other, not even behind a SYNC.
+void syncer(uint64_t fid)
+{
+	NEED(g_shared->sync(service::me(), uint32_t(fid), false) == 0, fid);
+	g_done++;
+	for (;;) {
+		pause_ms(100'000);
+	}
+}
+void reader(uint64_t fid)
+{
+	for (int i = 0; i < 20; i++) {
+		NEED(read_all(*g_shared, uint32_t(fid)) == pattern(kLong), i);
+	}
+	g_done++;
+	for (;;) {
+		pause_ms(100'000);
+	}
+}
+void side_by_side(const Server& server, const std::string& long_path)
+{
+	Session s;
+	server.open(s);
+	// A session's first text that does not fit in a message: the rings are opened in between.
+	NEED(open_file(s, 0, long_path, 1) == 0 && s.open_pairs() == 1, s.open_pairs());
+	NEED(open_file(s, 0, "slow", 2, KAOS_FS_WALK_CREATE) == 0 && open_file(s, 0, "dir/a", 3) == 0,
+	     0);
+	g_shared = &s;
+	g_done = 0;
+	NEED(service::spawn(syncer, 2, 20, "files.syncer"), 0);
+	pause_ms(20); // most often it is on its way then
+	for (int i = 0; i < 2; i++) {
+		NEED(service::spawn(reader, 3, 20, "files.reader"), i);
+	}
+	for (const uint64_t until = now() + 20 * kSecond; g_done != 2; pause_ms(5)) {
+		NEED(now() < until, g_done.load());
+	}
+	NEED(open_file(s, 0, long_path, 4) == 0, 0);
+	NEED(call(server.init, kLetGo).status == KAOS_OK, 0);
+	for (const uint64_t until = now() + 20 * kSecond; g_done != 3; pause_ms(5)) {
+		NEED(now() < until, g_done.load());
+	}
+	// After a megabyte in whole areas there is a larger one.
+	Session copies;
+	server.open(copies);
+	const std::string much = pattern(3 << 20, 5);
+	NEED(open_file(copies, 0, "much", 1, KAOS_FS_WALK_CREATE) == 0, 0);
+	write_all(copies, 1, much.substr(0, 500'000));
+	NEED(copies.own_region().size() < 200'000, copies.own_region().size());
+	write_all(copies, 1, much);
+	NEED(read_all(copies, 1) == much && copies.own_region().size() > (1 << 20) &&
+	         copies.open_pairs() == 1,
+	     copies.own_region().size());
+}
+
 void rings()
 {
 	const Server server;
@@ -297,6 +371,7 @@ void rings()
 	NEED(s.walk(me, 0, "far/more", 7, kAll, 0, 0, 0, w) == 0, 0);
 	NEED(w.result == KAOS_FS_WALKED_LINK && w.rest() == "/" + path + "/nothing/more", w.text_size);
 	NEED(s.close(me, 5) == 0 && s.close(me, 6) == 0, 0);
+	side_by_side(server, path);
 
 	// A directory in several pieces: every name once.
 	NEED(open_file(s, 0, "many", 8, KAOS_FS_WALK_MAKE_DIR | KAOS_FS_WALK_CREATE) == 0, 0);
@@ -2622,6 +2697,7 @@ void kfs_restart()
 	const fs::Fid late = s.open("/work/late", kReadWrite, KAOS_FS_WALK_CREATE);
 	NEED(late, uint64_t(uint32_t(s.last)));
 	size_t done = 0;
+	NEED(session.sync(s.me, late.number, false) == 0, 0);
 	NEED(session.write(s.me, late.number, 0, bytes(std::string("never synced")), done) == 0, 0);
 	for (uint32_t round = 0; round < 2; round++) {
 		NEED(!s.open("/work/die!"), round);
@@ -2631,6 +2707,11 @@ void kfs_restart()
 			return session.read(s.me, kept.number, 0, piece, done) == 0 &&
 			       session.stat(s.me, kept.number, after) == 0;
 		});
+		if (round == 0) { // what no sync had seen is gone, and its fid is told so, once
+			kaos_node_info lost{};
+			NEED(session.stat(s.me, late.number, lost) == 0 && lost.size == 0, lost.size);
+			NEED(session.sync(s.me, late.number, false) != 0, 0);
+		}
 		NEED(read_all(session, kept.number) == data, round);
 		NEED(after.size == data.size() && after.data_version == before.data_version, round);
 		// A change after the restart: its version is above every one of before the end.

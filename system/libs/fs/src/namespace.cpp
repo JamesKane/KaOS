@@ -662,7 +662,9 @@ status_t Namespace::close(const Caller& me, Fid fid)
 		return kBadValue;
 	}
 	const status_t r = s->close(me, fid.number);
-	give_number(fid.volume, fid.number);
+	if (r != kBusy) { // its server has ended with the call: the next one may have the fid still
+		give_number(fid.volume, fid.number);
+	}
 	return r;
 }
 

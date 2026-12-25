@@ -694,6 +694,70 @@ KTEST_CASE(kfs_volume, turns)
 	CHECK(whole(w.disk.image()));
 }
 
+// `kfs.numbers`: a write is in the transaction that was open then, or in an earlier one. The next
+// server tells a client by that number whether its write is lost (LLD-06.2 §4.12). Pages are
+// written while commits go through the cache, and whatever disk a crash leaves at any moment has
+// what it must.
+KTEST_CASE(kfs_volume, numbers)
+{
+	World w(kt_.seed + 13);
+	std::mt19937_64 rng(kt_.seed * 31 + 7);
+	Turns t(w, fss::CacheOptions{});
+	REQUIRE(t.volume.mount(false));
+	fss::Ino big = 0, marks = 0;
+	REQUIRE(t.volume.create(1, "big", kModeFile | 0644, {}, big).done());
+	REQUIRE(t.volume.create(1, "marks", kModeFile | 0644, {}, marks).done());
+	const auto bytes = [](const std::string& s) {
+		return std::span(reinterpret_cast<const u8*>(s.data()), s.size());
+	};
+	constexpr u64 kPages = 2000;
+	u32 count = 0;
+	REQUIRE(t.volume.write(marks, 0, bytes(std::string(kPages * kBlock, 0)), count).done());
+	REQUIRE(t.volume.sync(marks, false).done());
+	std::vector<u64> places(kPages), numbers;
+	std::iota(places.begin(), places.end(), u64{0});
+	std::shuffle(places.begin(), places.end(), rng);
+	u64 crashes = 0, between = 0;
+	while (numbers.size() + 200 < kPages) {
+		REQUIRE(t.volume.write(big, 0, bytes(pattern(4 * kMiB, rng())), count).done());
+		Asked sync{.step = [&] { return t.volume.sync(big, false); }};
+		t.gate.open = 0;
+		while (!t.ask(sync)) {
+			(void)t.volume.arrived();
+			(void)t.volume.turn(false);
+			t.gate.open = rng() % 8;
+			Asked mark{.step = [&] {
+				return t.volume.write(marks, places[numbers.size()] * kBlock, bytes("x"), count);
+			}};
+			if (numbers.size() < kPages && t.ask(mark)) {
+				REQUIRE(mark.answer.done());
+				numbers.push_back(t.volume.open_txn());
+			}
+			if (rng() % 16 != 0) {
+				continue;
+			}
+			crashes++;
+			World after(0, false);
+			after.disk.image() = w.disk.image();
+			Served volume(after.host(), fss::CacheOptions{});
+			REQUIRE(volume.mount(false));
+			for (std::size_t i = 0; i < numbers.size(); i++) {
+				u8 there = 0;
+				REQUIRE(volume.read(marks, places[i] * kBlock, {&there, 1}, count).done());
+				if (numbers[i] <= volume.mounted_txn()) {
+					CHECK_MSG(there == 'x', "a write is lost, and its number says that it is not");
+				} else {
+					between += there == 0 ? 1 : 0;
+				}
+			}
+		}
+		REQUIRE(sync.answer.done());
+	}
+	CHECK(crashes > 20 && between > 20);
+	t.gate.open = ~u64{0};
+	REQUIRE(t.volume.unmount());
+}
+
 // `kfs.stall`: a commit of 24 MiB is under way, and the disk answers nothing at all. Whoever
 // needs nothing from the disk is served, after no more than kCloseBlocks were copied; a program
 // that writes on and on waits, so that the commit closes; and SYNC is not answered early.

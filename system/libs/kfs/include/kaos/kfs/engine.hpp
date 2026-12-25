@@ -341,7 +341,10 @@ class Engine
 		return !io_.empty();
 	}
 
-	u64 open_txn() const { return open_; }
+	u64 open_txn() const
+	{
+		return open_;
+	} // what is written now is in it: it closes with no page dirty
 	u64 durable_txn() const { return durable_; }
 	u64 mounted_txn() const { return mounted_txn_; } // the transaction that the mount found
 	u64 ops() const { return ops_; }

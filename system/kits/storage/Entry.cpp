@@ -101,12 +101,14 @@ BEntry& BEntry::operator=(const BEntry& item)
 	return *this;
 }
 
-// `from`: a directory, or none for an absolute path.
+// `from`: a directory, if `relative`; else the path is absolute or the working directory's.
 status_t BEntry::set_to(uint32 volume, uint32 from, bool relative, const char* path, bool traverse)
 {
 	Unset();
-	if (path == nullptr || (!relative && path[0] != '/')) {
-		return fData->status = B_BAD_VALUE;
+	WholePath text;
+	if (const status_t s = relative ? path != nullptr ? B_OK : B_BAD_VALUE : from_here(path, text);
+	    s != B_OK) {
+		return fData->status = s;
 	}
 	char directory[B_PATH_NAME_LENGTH], leaf[B_FILE_NAME_LENGTH];
 	const bool root = std::strspn(path, "/") == std::strlen(path) && path[0] == '/';

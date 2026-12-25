@@ -186,9 +186,9 @@ void child_slots()
 	NEED(h.fd_count == 3, h.fd_count);
 	const kaos_startup_fd* const f = self().startup.fds();
 	NEED(f[0].fd == 1 && f[1].fd == 2 && f[2].fd == 9, f[0].fd);
-	NEED(f[0].slot == 21 && f[0].slots == 2 && f[0].kind == KAOS_FD_PIPE_WRITE, f[0].slot);
+	NEED(f[0].slot == 21 && f[0].slots == 2 && f[0].kind == KAOS_FD_LOG, f[0].slot);
 	NEED(f[1].slot == 21 && f[1].slots == 2 && f[1].record == f[0].record, f[1].slot);
-	NEED(f[2].slot == 23 && f[2].slots == 1 && f[2].kind == KAOS_FD_FILE, f[2].slot);
+	NEED(f[2].slot == 23 && f[2].slots == 1 && f[2].kind == KAOS_FD_NULL, f[2].slot);
 	NEED(f[2].offset == 1234 && f[2].status_flags == 0x400 && f[2].record != f[0].record, 0);
 
 	NEED(kstd::StrView(self().startup.environment("HOME")) == "/home", 0);
@@ -246,16 +246,17 @@ void rights()
 	                              {"/home/config", b, 5, KAOS_MOUNT_CREATE, 8}};
 	r.mounts = mounts;
 	r.mount_count = 2;
+	// Kinds whose handles libroot does not look at: these are no pipe's, and lead to no file.
 	launch::DescriptorSpec fds[] = {
 	    {1,
-		 KAOS_FD_PIPE_WRITE,
+		 KAOS_FD_LOG,
 		 10,
 		 0,
 		 0,
 		 2,
 		 {{"", s, KAOS_RIGHT_RAISE, KAOS_KIND_SIGNAL}, {"", b, KAOS_RIGHT_CALL, KAOS_KIND_BADGE}}},
-	    {2, KAOS_FD_PIPE_WRITE, 10, 0, 0, 0},
-	    {9, KAOS_FD_FILE, 11, 1234, 0x400, 1, {{"", b, KAOS_RIGHT_CALL, KAOS_KIND_BADGE}}}};
+	    {2, KAOS_FD_LOG, 10, 0, 0, 0},
+	    {9, KAOS_FD_NULL, 11, 1234, 0x400, 1, {{"", b, KAOS_RIGHT_CALL, KAOS_KIND_BADGE}}}};
 	r.descriptors = fds;
 	r.descriptor_count = 3;
 	launch::Team t = l.start("run=slots");

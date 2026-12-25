@@ -97,13 +97,20 @@ class Dead
 	Backing* list_ = nullptr;
 };
 
+uint64_t koid_of(uint64_t handle)
+{
+	kaos_cap_info i{};
+	(void)call(KAOS_SYS_CAP_INFO, handle, to_word(&i));
+	return i.koid;
+}
+
 void let_go(const Backing& b)
 {
 	if (b.handle != 0) {
 		(void)call(KAOS_SYS_CAP_CLOSE, b.handle);
 	}
 	if (b.file != nullptr) {
-		release(static_cast<OpenFile*>(b.file));
+		(void)release(static_cast<OpenFile*>(b.file));
 	}
 }
 
@@ -441,8 +448,9 @@ int make_writable(uint64_t start, uint64_t end)
 }
 
 // The next open file from `at` on whose memory is mapped shared and writable, or none. `at` goes
-// on behind it. An errno value if there is a gap.
-int next_to_sync(uint64_t& at, uint64_t end, Ref& out)
+// on behind it. An errno value if there is a gap. `memory`: the koid of what is mapped, 0 if none,
+// and which page of the file it shows first.
+int next_to_sync(uint64_t& at, uint64_t end, Ref& out, uint64_t& memory, uint64_t& page)
 {
 	const Hold l(g_lock);
 	while (at < end) {
@@ -453,6 +461,8 @@ int next_to_sync(uint64_t& at, uint64_t end, Ref& out)
 		at = r->end();
 		if (r->backing->file != nullptr && r->backing->shared && r->backing->writable) {
 			out = another(*static_cast<OpenFile*>(r->backing->file));
+			memory = r->backing->handle != 0 ? koid_of(r->backing->handle) : 0;
+			page = r->backing->file_first + r->first;
 			return 0;
 		}
 	}
@@ -464,11 +474,11 @@ int sync_range(uint64_t at, uint64_t end, bool wait)
 	fs::Fid last;
 	while (at < end) {
 		Ref file;
-		if (const int r = next_to_sync(at, end, file); r != 0) {
+		uint64_t memory = 0, page = 0;
+		if (const int r = next_to_sync(at, end, file, memory, page); r != 0) {
 			return r;
 		}
-		if (!file || !wait ||
-		    (file->fid.volume == last.volume && file->fid.number == last.number)) {
+		if (!file || !wait) {
 			continue;
 		}
 		const Critical whole;
@@ -476,11 +486,26 @@ int sync_range(uint64_t at, uint64_t end, bool wait)
 		if (s == nullptr) {
 			return EIO;
 		}
-		last = file->fid;
-		if (const fs::status_t st =
-		        done_once([&] { return s->sync(me(), file->fid.number, false); });
-		    st != 0) {
-			return to_errno(st);
+		if (file->fid.volume != last.volume || file->fid.number != last.number) {
+			last = file->fid;
+			if (const fs::status_t st =
+			        done_once([&] { return s->sync(me(), file->fid.number, false); });
+			    st != 0) {
+				return to_errno(st);
+			}
+		}
+		// The memory of a server that has ended is nobody's file any more (LLD-06.2 §4.12), and
+		// the server that was asked does not know of it.
+		uint64_t from = 0, bytes = 0, handle = 0;
+		if (memory != 0 && asked([&] {
+			                   return s->map(me(), file->fid.number, KAOS_FS_READ, page * kPage,
+							                 from, bytes, handle);
+		                   }) == 0) {
+			const bool same = koid_of(handle) == memory;
+			(void)call(KAOS_SYS_CAP_CLOSE, handle);
+			if (!same) {
+				return EIO;
+			}
 		}
 	}
 	return 0;

@@ -20,7 +20,7 @@ std::string table(const std::string& scenario)
 
 KTEST_CASE(fs, rings)
 {
-	Boot b(table("files-rings"));
+	Boot b(table("files-rings"), program("service", "one-pair"));
 	b.wait_log("t ended with code 0");
 	CHECK(count(b.log(), "fs ended") == 0);
 	CHECK(fine(b));

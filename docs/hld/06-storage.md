@@ -683,8 +683,8 @@ does not say:
 - **A fid is opened with as many rights as the way there has** (`kOpenMost` of `Namespace::open_at`): a class
   cannot know beforehand what a mount or a ref lets it do, and a call that needs a right that is not there is
   refused by the server then. `B_READ_ONLY` and `B_WRITE_ONLY` take rights away.
-- **No working directory yet.** A relative path without a `BDirectory` is `B_BAD_VALUE`; libroot's working
-  directory comes with P2.libroot (D-183).
+- **The working directory is libroot's.** A relative path without a `BDirectory` begins there. The kit takes the
+  directory's path as text at that moment, so one that is moved meanwhile is not followed; a `BDirectory` is.
 - **Refs.** `GetRef()` and `GetNodeRef()` put an export of the name or node into the ref, if the fid may export.
   A ref without one grants nothing: `B_NOT_ALLOWED`. A `BEntry` from a ref is that name alone, without its
   directory: `GetPath()`, `GetParent()`, `Rename()`, `MoveTo()` and `Remove()` are `B_NOT_ALLOWED`, because

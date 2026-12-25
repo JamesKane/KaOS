@@ -143,6 +143,7 @@ class Served final : public fsserver::Volume, public Events
 	void release(fsserver::Ino node) override { engine_.release(node); }
 	uint64_t open_txn() const override { return engine_.open_txn(); }
 	uint64_t durable_txn() const override { return engine_.durable_txn(); }
+	uint64_t mounted_txn() const override { return engine_.mounted_txn(); }
 
 	void log(const std::string& text) override;
 	void note(const std::string& text) override;

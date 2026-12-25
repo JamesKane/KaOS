@@ -225,6 +225,8 @@ class Volume
 	// The transaction that is open, and the last that is durable: for writes that were lost.
 	virtual uint64_t open_txn() const { return 0; }
 	virtual uint64_t durable_txn() const { return 0; }
+	// The last one that was there when the volume was mounted: a mount may commit too.
+	virtual uint64_t mounted_txn() const { return durable_txn(); }
 	// Somebody waits for what a commit brings (LLD-06.5 §4.7): commits come more often.
 	virtual void live(bool /*on*/) {}
 	// Who is asked about a change that no call made: what a mapping has stored gives the file a

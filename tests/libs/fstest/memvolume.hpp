@@ -23,7 +23,7 @@ namespace kaos::test {
 using fsserver::Ino;
 using fsserver::Step;
 
-class MemVolume final : public fsserver::Volume
+class MemVolume : public fsserver::Volume
 {
   public:
 	struct Node {
@@ -42,6 +42,7 @@ class MemVolume final : public fsserver::Volume
 	bool read_only = false;
 	bool missing = false; // each node misses once after forget()
 	uint64_t capacity = ~uint64_t{0};
+	bool maps = false; // MAP is answered, with no memory
 	uint64_t txn = 1, durable = 0;
 	uint32_t misses = 0, changes = 0;
 	void forget() { loaded_.clear(); }
@@ -356,6 +357,11 @@ class MemVolume final : public fsserver::Volume
 			n->created = c.created;
 		}
 		return {};
+	}
+	Step map(Ino, uint64_t, bool, uint64_t& first, uint64_t& bytes, uint64_t& memory) override
+	{
+		first = bytes = memory = 0;
+		return maps ? Step{} : Step::fail(fsserver::kNotSupported);
 	}
 	Step sync(Ino, bool) override
 	{

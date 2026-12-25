@@ -47,8 +47,10 @@ struct OpenFile {
 	}
 };
 
-// Gives a reference back. With the last one the file is closed.
-void release(OpenFile* file);
+// Gives a reference back. With the last one the file is closed: EIO if what was written through it
+// is lost (LLD-06.2 §4.12), else 0.
+int release(OpenFile* file);
+int close_fid(fs::Fid fid); // an errno value; it is closed all the same
 
 class Ref // a reference that is given back
 {
@@ -76,7 +78,7 @@ class Ref // a reference that is given back
 	void reset()
 	{
 		if (OpenFile* const f = take(); f != nullptr) {
-			release(f);
+			(void)release(f);
 		}
 	}
 

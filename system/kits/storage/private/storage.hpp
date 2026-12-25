@@ -2,10 +2,11 @@
 // Copyright (c) 2026, The KaOS Authors
 //
 // What the Storage Kit's classes stand on (HLD-06 §5.2): the team's one namespace of LLD-06.2,
-// the calling thread as that library wants it, and the two things that the kit asks of the
+// the calling thread as that library wants it, and the three things that the kit asks of the
 // system beneath it. On KaOS those come from the startup block; the host's tests have their own.
 #pragma once
 
+#include <StorageDefs.h>
 #include <SupportDefs.h>
 #include <kaos/fs/namespace.hpp>
 #include <sys/stat.h>
@@ -15,6 +16,8 @@ namespace BPrivate {
 // The team's one namespace, and the support page. Null: there is no file system.
 kaos::fs::Namespace* storage_names();
 const kaos_support_page* storage_support();
+// The path of libroot's working directory, with its 0.
+status_t storage_working_directory(char* path, size_t size);
 
 // What the classes have behind their one pointer (LLD-11.1 §4.2).
 struct NodeData {
@@ -68,6 +71,11 @@ status_t redeem(kaos_handle_t badge, uint32 volume, bool make, Fid& out, kaos_no
 void close(Fid fid);
 status_t stat(Fid fid, kaos_node_info& info);
 void to_stat(const kaos_node_info& info, struct stat& st);
+
+using WholePath = char[B_PATH_NAME_LENGTH];
+// Makes a relative path an absolute one, in `text`: it begins at the working directory. It is
+// text, so a directory that is moved meanwhile is not followed; a BDirectory is.
+status_t from_here(const char*& path, WholePath& text);
 
 // A path in two: the directory's part, which may be empty, and the last name. False: there is
 // no name, or it is `.` or `..`, or too long. `directory`: B_PATH_NAME_LENGTH bytes; `leaf`:

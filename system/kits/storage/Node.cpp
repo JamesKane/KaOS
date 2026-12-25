@@ -104,10 +104,11 @@ status_t BNode::set_to(uint32 volume, uint32 fid, status_t status)
 status_t BNode::SetTo(const char* path)
 {
 	Fid fid;
-	// A relative path would need a working directory, which this kit has none of.
-	const status_t s = path != nullptr && path[0] == '/'
-	                       ? open({}, path, walk_flags(), rights_wanted(), fid)
-	                       : B_BAD_VALUE;
+	WholePath text;
+	status_t s = from_here(path, text);
+	if (s == B_OK) {
+		s = open({}, path, walk_flags(), rights_wanted(), fid);
+	}
 	return set_to(fid.volume, fid.number, s);
 }
 

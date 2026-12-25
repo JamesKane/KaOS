@@ -90,12 +90,12 @@ status_t BPath::SetTo(const char* path, const char* leaf, bool normalize)
 {
 	// `path` may be this one's own text.
 	char* text = nullptr;
-	status_t s = B_OK;
+	WholePath here;
+	status_t s = from_here(path, here);
 	const size_t a = path != nullptr ? std::strlen(path) : 0,
 	             b = leaf != nullptr ? std::strlen(leaf) : 0;
-	if (path == nullptr || path[0] != '/' || (leaf != nullptr && leaf[0] == '/')) {
-		s = B_BAD_VALUE; // a relative path would need a working directory, which the kit has none
-		                 // of
+	if (s != B_OK || path == nullptr || (leaf != nullptr && leaf[0] == '/')) {
+		s = s != B_OK ? s : B_BAD_VALUE;
 	} else if (a + b + 2 > B_PATH_NAME_LENGTH) {
 		s = B_NAME_TOO_LONG;
 	} else {

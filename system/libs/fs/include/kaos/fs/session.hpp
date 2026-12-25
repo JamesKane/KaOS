@@ -2,8 +2,9 @@
 // Copyright (c) 2026, The KaOS Authors
 //
 // One team's session with one file system server (LLD-06.2 §5.1): the calls of §3.2 as
-// functions, and a ring pair for reading and writing. No libroot, no libbe, no heap. Every
-// function answers a status_t. Any thread may use it: one at a time is inside, the others wait.
+// functions, and ring pairs for reading and writing. No libroot, no libbe, no heap. Every function
+// answers a status_t. Any thread may use it: a request has a pair for itself until it ends, and a
+// thread waits only if all are taken.
 // The server is not trusted with this program's memory: what it says of lengths is checked.
 #pragma once
 
@@ -198,16 +199,46 @@ class Session
 	// The rings are opened again by the next request.
 	void reset_rings()
 	{
-		const service::Hold hold(lock_);
-		end_rings();
+		for (Pair& p : pairs_) {
+			const service::Hold hold(p.lock);
+			end_rings(p);
+		}
 	}
-	// For tests: the region, to write rubbish into.
-	std::span<std::byte> own_region() const { return {mine_.at, mine_.size}; }
-	kaos_handle_t own_memory() const { return mine_.memory; }
+	// For tests: the region of the pair that a lone thread reads and writes by, to write rubbish
+	// into; and how many pairs are open.
+	std::span<std::byte> own_region() const { return {pairs_[1].mine.at, pairs_[1].mine.size}; }
+	kaos_handle_t own_memory() const { return pairs_[1].mine.memory; }
+	uint32_t open_pairs() const
+	{
+		uint32_t n = 0;
+		for (const Pair& p : pairs_) {
+			n += p.in ? 1 : 0;
+		}
+		return n;
+	}
 
   private:
 	using In = ring::Consumer<ring::UserWorld>;
 	using Out = ring::Producer<ring::UserWorld>;
+
+	// Pair 0 is for the calls whose text does not fit in a message. Of the others the last is the
+	// only one that a SYNC takes: it can last long.
+	struct Pair {
+		service::Lock lock; // over the rest, while a request is on its way
+		kaos_handle_t signal = 0, set = 0, bell = 0, ringer = 0;
+		service::Mapped mine, theirs;
+		std::optional<Out> out;
+		std::optional<In> in;
+		uint32_t depth = 0;
+		uint64_t area = 0; // bytes of each side's
+		uint64_t tags = 0;
+		uint32_t ends = 0; // server_ends() when its server was last known to live
+		bool gone = false;
+		std::byte* client_area() const { return mine.at + kaos_fs_client_area(depth); }
+		const std::byte* server_area() const { return theirs.at + kaos_fs_server_area(depth); }
+	};
+	// A pair for one request, and its lock.
+	class Taken;
 
 	status_t call(const Caller& me, uint64_t tag, uint32_t words, uint32_t caps, uint32_t& count,
 	              uint32_t& got);
@@ -215,21 +246,16 @@ class Session
 	status_t call_text(const Caller& me, uint64_t tag, std::string_view a, std::string_view b,
 	                   uint32_t caps, uint32_t& count, uint32_t& got,
 	                   size_t most = KAOS_FS_PATH_MAX + KAOS_FS_NAME_MAX);
-	status_t open_rings(const Caller& me);
-	void end_rings();
-	status_t ring(const Caller& me, kaos_fs_request& q, kaos_fs_completion& out);
-	std::byte* client_area() const { return mine_.at + kaos_fs_client_area(depth_); }
-	const std::byte* server_area() const { return theirs_.at + kaos_fs_server_area(depth_); }
+	status_t open_rings(const Caller& me, Pair& p, uint64_t area = KAOS_FS_AREA);
+	static void end_rings(Pair& p);
+	status_t ring(const Caller& me, Pair& p, kaos_fs_request& q, kaos_fs_completion& out);
+	void count_moved(const Pair& p, uint64_t bytes);
 
-	kaos_handle_t badge_ = 0, signal_ = 0, set_ = 0, bell_ = 0, ringer_ = 0;
+	kaos_handle_t badge_ = 0;
 	NoticePort notes_;
-	service::Lock lock_;
-	service::Mapped mine_, theirs_;
-	std::optional<Out> out_;
-	std::optional<In> in_;
-	uint32_t depth_ = 0;
-	uint64_t tags_ = 0;
-	bool gone_ = false;
+	Pair pairs_[KAOS_FS_PAIRS];
+	uint64_t moved_ = 0; // by requests that filled an area
+	uint32_t turns_ = 0; // whose turn it is to be waited for
 };
 
 // A reply's tag as a status_t; `word` is word 0 of an ERROR.

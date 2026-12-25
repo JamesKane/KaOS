@@ -91,7 +91,7 @@ void Asleep::undo(sync::Blocked* self)
 #endif
 	for (uint32_t i = 0; i < a->file_count_; i++) {
 		if (kGive && a->files_[i] != nullptr) {
-			release(a->files_[i]);
+			(void)release(a->files_[i]);
 		}
 	}
 	free(a->block_);

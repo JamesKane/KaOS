@@ -17,11 +17,15 @@ class Lock
 	Lock(const Lock&) = delete;
 	Lock& operator=(const Lock&) = delete;
 
-	void acquire()
+	bool try_acquire()
 	{
 		uint32_t seen = 0;
-		if (__atomic_compare_exchange_n(&word_, &seen, 1u, false, __ATOMIC_ACQUIRE,
-		                                __ATOMIC_RELAXED)) {
+		return __atomic_compare_exchange_n(&word_, &seen, 1u, false, __ATOMIC_ACQUIRE,
+		                                   __ATOMIC_RELAXED);
+	}
+	void acquire()
+	{
+		if (try_acquire()) {
 			return;
 		}
 		while (__atomic_exchange_n(&word_, 2u, __ATOMIC_ACQUIRE) != 0) {

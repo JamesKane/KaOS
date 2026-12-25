@@ -283,7 +283,11 @@ status_t BDirectory::CreateSymLink(const char* path, const char* link_to_path, B
 
 status_t create_directory(const char* path, mode_t)
 {
-	if (path == nullptr || path[0] != '/' || std::strlen(path) >= B_PATH_NAME_LENGTH) {
+	WholePath text;
+	if (const status_t s = from_here(path, text); s != B_OK) {
+		return s;
+	}
+	if (std::strlen(path) >= B_PATH_NAME_LENGTH) {
 		return B_BAD_VALUE;
 	}
 	char part[B_PATH_NAME_LENGTH];

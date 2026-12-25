@@ -22,6 +22,9 @@ namespace kaos::fsserver {
 // Badges on the server's endpoint: the vfs's master, a session, an export.
 inline constexpr uint64_t kSessionBadge = uint64_t{1} << 61, kExportBadge = uint64_t{1} << 62;
 inline constexpr uint64_t kLost = ~uint64_t{0};
+// A fid with a mapping that can be written: what the mapping stores, nobody tells the fid. For the
+// next server it is newer than all that is durable.
+inline constexpr uint64_t kStores = kLost - 1;
 // SESSION's flags to a server: more than BY_ID, because an export's floor hangs on SYSTEM.
 inline constexpr uint32_t kSessionById = 1 << 0, kSessionSystem = 1 << 1;
 inline constexpr size_t kStateBytes =

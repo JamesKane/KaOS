@@ -952,6 +952,15 @@ KTEST_CASE(fs_restart, adopt)
 	CHECK(c.sync(1) == 0);
 	CHECK(c.close(2) == B_IO_ERROR);
 	CHECK(c.stat(2, info) == B_FILE_ERROR);
+	// A mapping that can be written tells no fid what it stores: nothing says that it is safe.
+	s.volume.maps = true;
+	REQUIRE(c.walk(0, "x", 6).status == 0 && c.walk(0, "x", 7).status == 0);
+	REQUIRE(c.map(6, KAOS_FS_READ | KAOS_FS_WRITE) == 0 && c.map(7, KAOS_FS_READ) == 0);
+	REQUIRE(c.write(6, 0, "z") == 0 && c.sync(6) == 0);
+	s.start();
+	CHECK(c.sync(7) == 0);
+	CHECK_MSG(c.sync(6) == B_IO_ERROR, "a mapping's stores are told");
+	CHECK(c.sync(6) == 0 && c.close(6) == 0 && c.close(7) == 0);
 	// A fid's number that was in use stays in use; a free one is free.
 	CHECK(c.walk(0, "a", 1).status == 1000 + KAOS_FS_EXISTS);
 	CHECK(c.walk(0, "a", 2).status == 0);

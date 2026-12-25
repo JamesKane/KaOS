@@ -61,7 +61,11 @@ void take_file(OpenFile& file)
 {
 	(void)another(file).take();
 }
-using Plan = FdPlan<OpenFile, take_file, release>;
+void give_file(OpenFile* file)
+{
+	(void)release(file);
+}
+using Plan = FdPlan<OpenFile, take_file, give_file>;
 
 // What all launches share, made by the first one.
 struct Shared {

@@ -87,8 +87,9 @@ status_t BFile::open_from(uint32 volume, uint32 from, const char* path, uint32 o
 
 status_t BFile::SetTo(const char* path, uint32 open_mode)
 {
-	if (path == nullptr || path[0] != '/') {
-		return set_to(0, 0, B_BAD_VALUE);
+	WholePath text;
+	if (const status_t s = from_here(path, text); s != B_OK) {
+		return set_to(0, 0, s);
 	}
 	return open_from(0, 0, path, open_mode);
 }

@@ -663,6 +663,53 @@ void threads()
 	CHECK(unlink("log") == 0);
 }
 
+// ---- A server that ends (LLD-06.2 §4.12) --------------------------------------------------------
+
+void restart()
+{
+	const std::string text(3 * kPage, 'k');
+	put("kept", text);
+	put("mapped", text);
+	const int kept = open("kept", O_RDWR), lost = open("lost", O_RDWR | O_CREAT, 0644);
+	const int closed = open("lost", O_WRONLY), mapped = open("mapped", O_RDWR);
+	CHECK(kept >= 0 && lost >= 0 && closed >= 0 && mapped >= 0);
+	CHECK(fsync(kept) == 0 && fsync(lost) == 0 && fsync(mapped) == 0);
+	const int full = PROT_READ | PROT_WRITE;
+	char* const m = map_file(mapped, 0, 3 * kPage, full, MAP_SHARED);
+	char* const p = map_file(kept, 0, 3 * kPage, full, MAP_PRIVATE);
+	CHECK(m != MAP_FAILED && p != MAP_FAILED);
+	m[0] = p[0] = '1';
+	CHECK(msync(m, 3 * kPage, MS_SYNC) == 0);
+	CHECK(write(lost, "never safe", 10) == 10 && write(closed, "nor this", 8) == 8);
+	m[1] = '2';
+
+	// It is not known whether this was done, so it is not asked for again.
+	FAILS(mkdir("/work/die!", 0755), EIO);
+	// What only reads waits for the next server, and descriptors go on.
+	char c = 0;
+	struct stat st;
+	CHECK(pread(kept, &c, 1, 2 * kPage) == 1 && c == 'k');
+	CHECK(stat("kept", &st) == 0 && st.st_size == off_t(3 * kPage) && get("kept") == text);
+	CHECK(fsync(kept) == 0 && pwrite(kept, "w", 1, 5) == 1 && fsync(kept) == 0);
+	// Writes that no sync had made safe are gone, and each descriptor hears of it once.
+	CHECK(get("lost").empty());
+	FAILS(fsync(lost), EIO);
+	CHECK(fsync(lost) == 0 && close(lost) == 0);
+	FAILS(close(closed), EIO);
+	FAILS(close(closed), EBADF);
+	// A mapping's memory is nobody's file any more: that stays so. A new one is the file's.
+	CHECK(m[0] == '1' && p[0] == '1' && p[kPage] == 'k');
+	FAILS(msync(m, 3 * kPage, MS_SYNC), EIO);
+	FAILS(msync(m, 3 * kPage, MS_SYNC), EIO);
+	CHECK(munmap(m, 3 * kPage) == 0 && munmap(p, 3 * kPage) == 0);
+	char* const n = map_file(mapped, 0, 3 * kPage, full, MAP_SHARED);
+	CHECK(n != MAP_FAILED && n[0] == '1');
+	n[1] = '3';
+	CHECK(msync(n, 3 * kPage, MS_SYNC) == 0 && get("mapped").substr(0, 3) == "13k");
+	CHECK(munmap(n, 3 * kPage) == 0 && close(mapped) == 0 && close(kept) == 0);
+	CHECK(unlink("kept") == 0 && unlink("lost") == 0 && unlink("mapped") == 0);
+}
+
 } // namespace
 
 int main()
@@ -680,7 +727,8 @@ int main()
 	                         {"directories", directories},
 	                         {"streams", streams},
 	                         {"mappings", mappings},
-	                         {"threads", threads}}) {
+	                         {"threads", threads},
+	                         {"restart", restart}}) {
 		const int before = g_bad;
 		part.run();
 		std::printf("files: %s=%s\n", part.name, g_bad == before ? "ok" : "FAIL");

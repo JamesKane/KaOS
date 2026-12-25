@@ -146,6 +146,10 @@ template <class S> class ClientOf
 		return w;
 	}
 	int32_t close(uint32_t fid) { return status_of(ask(KAOS_FS_CLOSE, {1, fid})); }
+	int32_t map(uint32_t fid, uint32_t rights)
+	{
+		return status_of(ask(KAOS_FS_MAP, {two(fid, rights), 0}));
+	}
 	int32_t dup(uint32_t fid, uint32_t to, uint32_t rights)
 	{
 		return status_of(ask(KAOS_FS_DUP, {two(fid, to), rights}));

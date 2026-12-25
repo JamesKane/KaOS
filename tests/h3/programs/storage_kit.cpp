@@ -43,6 +43,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 #if !defined(__KAOS__)
@@ -60,6 +61,15 @@ kaos::fs::Namespace* storage_names()
 const kaos_support_page* storage_support()
 {
 	return kaos::service::self().support;
+}
+const char* g_working = "/"; // no libroot here, which has it
+status_t storage_working_directory(char* path, size_t size)
+{
+	if (std::strlen(g_working) >= size) {
+		return B_NAME_TOO_LONG;
+	}
+	std::strcpy(path, g_working);
+	return B_OK;
 }
 
 } // namespace BPrivate
@@ -96,6 +106,16 @@ void say(const std::string& text)
 			wrong(#call, __LINE__, status_);                                                       \
 		}                                                                                          \
 	} while (false)
+
+// The working directory.
+void work_in(const char* path)
+{
+#if defined(__KAOS__)
+	NEED(::chdir(path) == 0, 0);
+#else
+	BPrivate::g_working = path;
+#endif
+}
 
 std::string read_all(BFile& file)
 {
@@ -171,8 +191,12 @@ void paths()
 	NEED(std::strcmp(BPath("/").Leaf(), "/") == 0, 0);
 	NEED(BPath("/").GetParent(&parent) == B_ENTRY_NOT_FOUND, 0);
 	NEED(BPath("/a", "b/c") == "/a/b/c", 0);
-	// No working directory: a relative path names nothing.
-	NEED(BPath("work/x").InitCheck() == B_BAD_VALUE, 0);
+	// A relative path begins at the working directory.
+	NEED(BPath("").InitCheck() == B_BAD_VALUE, 0);
+	work_in("/work");
+	NEED(BPath("kit/../x") == "/work/x" && BPath("kit", "y") == "/work/kit/y", 0);
+	work_in("/");
+	NEED(BPath("./work") == "/work", 0);
 	NEED(BPath("/a", "/b").InitCheck() == B_BAD_VALUE, 0);
 	NEED(BPath(static_cast<const char*>(nullptr)).InitCheck() == B_BAD_VALUE, 0);
 	const std::string longer = "/" + std::string(B_PATH_NAME_LENGTH, 'a');
@@ -247,7 +271,7 @@ void files()
 	NEED(BFile("/work/kit/none", B_READ_WRITE).InitCheck() == B_ENTRY_NOT_FOUND, 0);
 	NEED(BFile("/work/kit", B_READ_WRITE).InitCheck() == B_IS_A_DIRECTORY, 0);
 	OK(BFile("/work/kit", B_READ_ONLY).InitCheck());
-	NEED(BFile("kit/a.txt", B_READ_ONLY).InitCheck() == B_BAD_VALUE, 0);
+	NEED(BFile("kit/a.txt", B_READ_ONLY).InitCheck() == B_ENTRY_NOT_FOUND, 0);
 	{
 		BFile erased("/work/kit/a.txt", B_READ_WRITE | B_ERASE_FILE);
 		OK(erased.InitCheck());
@@ -269,7 +293,7 @@ void files()
 	OK(create_directory("/work/kit/p/q//r/", 0755));
 	OK(create_directory("/work/kit/p/q", 0755));
 	NEED(create_directory("/work/hello/x", 0755) != B_OK &&
-	         create_directory("p", 0755) == B_BAD_VALUE,
+	         create_directory("", 0755) == B_BAD_VALUE,
 	     0);
 	BDirectory r(&kit, "p/q/r");
 	OK(r.InitCheck());
@@ -464,7 +488,17 @@ void entries()
 	OK(none.InitCheck());
 	NEED(!none.Exists() && path_of(none) == "/work/kit/none", 0);
 	NEED(BEntry("/work/nothing/none").InitCheck() == B_ENTRY_NOT_FOUND, 0);
-	NEED(BEntry("relative").InitCheck() == B_BAD_VALUE, 0);
+	work_in("/work/kit");
+	NEED(path_of(BEntry("relative")) == "/work/kit/relative" &&
+	         BEntry("no/relative").InitCheck() == B_ENTRY_NOT_FOUND && BEntry("p/q").Exists(),
+	     0);
+	OK(create_directory("here/below", 0755));
+	NEED(BDirectory("here/below").InitCheck() == B_OK && BNode("/work/kit/here").IsDirectory(), 0);
+	OK(BFile("here/file", B_WRITE_ONLY | B_CREATE_FILE).InitCheck());
+	OK(BEntry("/work/kit/here/file").Remove());
+	OK(BEntry("here/below").Remove());
+	OK(BEntry("here").Remove());
+	work_in("/");
 	BEntry found;
 	NEED(kit.FindEntry("none", &found) == B_ENTRY_NOT_FOUND, 0);
 	OK(kit.FindEntry("p/q", &found));

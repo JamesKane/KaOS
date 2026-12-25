@@ -331,7 +331,8 @@ struct kaos_fs_state_session { /* 16 */
 struct kaos_fs_state_fid { /* 32 */
 	uint64_t ino;          /* 0: free */
 	uint64_t floor;
-	uint64_t txn; /* the last transaction written through it; all ones: LOST */
+	uint64_t txn; /* the last transaction written through it; all ones: LOST;
+	                 all ones but the last bit: a mapping may have stored more */
 	uint32_t rights;
 	uint16_t session, number;
 };
