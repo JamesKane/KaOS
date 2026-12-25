@@ -17,13 +17,15 @@ enum class Kind : uint8_t { // LLD-03.1 §3.5's numbers, and some that no block 
 	Directory = KAOS_FD_DIRECTORY,
 	PipeRead = KAOS_FD_PIPE_READ,
 	PipeWrite = KAOS_FD_PIPE_WRITE,
+	Terminal = KAOS_FD_TERMINAL,
 	Null = KAOS_FD_NULL,
 	Log = KAOS_FD_LOG, // the system's log: 1 and 2 of a program that was given no descriptors
 	Names = 16,        // a directory that is only above mounts
 	Device = 17,
 };
 
-class PipeEnd; // pipe.hpp
+class PipeEnd;  // pipe.hpp
+class Terminal; // terminal.hpp
 
 struct OpenFile {
 	uint32_t refs = 1; // table entries, and calls in progress
@@ -35,6 +37,7 @@ struct OpenFile {
 	fs::Fid fid;
 	char* path = nullptr; // of Names
 	PipeEnd* pipe = nullptr;
+	Terminal* terminal = nullptr;
 
 	Base base() const { return {.fid = fid, .path = path}; }
 	bool has_node() const { return fid.volume != 0; }

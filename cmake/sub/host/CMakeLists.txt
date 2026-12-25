@@ -1075,6 +1075,10 @@ kaos_add_ktest(fd_test SOURCES ${S}/tests/host/libroot/fd_test.cpp LIBS kaos_roo
 kaos_add_ktest(signal_test SOURCES ${S}/tests/host/libroot/signal_test.cpp LIBS kaos_root_sync LABELS h1)
 # Its pipes' queue (LLD-10.4 §4.1).
 kaos_add_ktest(pipe_test SOURCES ${S}/tests/host/pipe/pipe_test.cpp LIBS kaos_pipe LABELS h1)
+# A terminal's lines (LLD-10.4 §8).
+add_library(kaos_pty_line STATIC ${S}/system/libs/pty/src/line.cpp)
+target_include_directories(kaos_pty_line PUBLIC ${S}/system/libs/pty/include)
+kaos_add_ktest(pty_test SOURCES ${S}/tests/host/pty/line_test.cpp LIBS kaos_pty_line LABELS h1)
 # Its children (LLD-10.3 §8).
 kaos_add_ktest(child_test SOURCES ${S}/tests/host/libroot/child_test.cpp LIBS kaos_root_sync LABELS h1)
 

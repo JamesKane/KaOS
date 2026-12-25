@@ -19,7 +19,7 @@ namespace {
 
 constexpr int kKnown = POSIX_SPAWN_RESETIDS | POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSCHEDPARAM |
                        POSIX_SPAWN_SETSCHEDULER | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK |
-                       POSIX_SPAWN_SETSID;
+                       POSIX_SPAWN_SETSID | POSIX_SPAWN_CONTROLLER_NP;
 constexpr int kOpenMax = 4096;
 
 using What = FileAction::What;
@@ -84,6 +84,7 @@ int start(pid_t* pid, const char* path, const posix_spawn_file_actions_t* action
 		}
 		o.own_group = (f & POSIX_SPAWN_SETPGROUP) != 0;
 		o.own_session = (f & POSIX_SPAWN_SETSID) != 0;
+		o.controller = (f & POSIX_SPAWN_CONTROLLER_NP) != 0;
 		o.group = attr->__group;
 		o.mask = (f & POSIX_SPAWN_SETSIGMASK) != 0 ? attr->__mask.__signals[0] : o.mask;
 		o.defaults = (f & POSIX_SPAWN_SETSIGDEF) != 0 ? attr->__defaults.__signals[0] : 0;

@@ -218,7 +218,9 @@ void* signal_thread(void*)
 		const kaos_sysret r = call(KAOS_SYS_WAITSET_WAIT, g_set, to_word(events), 8,
 		                           next == kNever ? kForever : next);
 		for (uint64_t i = 0; r.status == KAOS_OK && i < r.r1; i++) {
-			if (events[i].cookie != 0) { // 0: the control signal
+			if (events[i].cookie == kKeyboardCookie) {
+				keyboard_signals();
+			} else if (events[i].cookie != 0) { // 0: the control signal
 				child_ended(static_cast<int64_t>(events[i].cookie), g_set);
 			}
 		}

@@ -128,6 +128,9 @@ void random_start();
 // fd/open_file.cpp: the block's mounts and descriptors.
 bool files_start();
 
+// fd/terminal.cpp: a team that was given the controller's slot becomes it, unless there is one.
+void terminal_start();
+
 // environ.cpp
 bool environ_start();
 

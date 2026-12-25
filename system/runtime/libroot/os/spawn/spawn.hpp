@@ -25,6 +25,7 @@ struct SpawnOptions {
 	bool search = false;                 // posix_spawnp()
 	bool own_group = false;              // `group`: 0 is a new one, with the child as its first
 	bool own_session = false;
+	bool controller = false; // of the terminal that it gets
 	int64_t group = 0;
 	uint64_t mask = 0;     // the child's signal mask,
 	uint64_t defaults = 0; // and what is not ignored there though it is here

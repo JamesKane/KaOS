@@ -2,14 +2,17 @@
 // Copyright (c) 2026, The KaOS Authors
 #include "open_file.hpp"
 
+#include "../signal/signal.hpp"
 #include "pipe.hpp"
 #include "table.hpp"
+#include "terminal.hpp"
 
 #include <kaos/logclient/logclient.hpp>
 #include <kaos/logclient/protocol.h>
 #include <kaos/service/shared.hpp>
 #include <limits.h>
 #include <new>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -211,6 +214,9 @@ void release(OpenFile* file)
 	}
 	if (file->pipe != nullptr) {
 		PipeEnd::close(file->pipe);
+	}
+	if (file->terminal != nullptr) {
+		Terminal::close(file->terminal);
 	}
 	free(file->path);
 	free(file);
@@ -433,8 +439,13 @@ Ref given_file(const kaos_startup_fd& f)
 {
 	const int access = static_cast<int>(f.status_flags) & (O_ACCMODE | O_EXEC);
 	const bool node = f.kind == KAOS_FD_FILE || f.kind == KAOS_FD_DIRECTORY;
-	const bool pipe = f.kind == KAOS_FD_PIPE_READ || f.kind == KAOS_FD_PIPE_WRITE;
-	if (!node && !pipe && f.kind != KAOS_FD_NULL && f.kind != KAOS_FD_LOG) {
+	// The kinds that are made of handles, and how many.
+	const uint32_t count = f.kind == KAOS_FD_PIPE_READ || f.kind == KAOS_FD_PIPE_WRITE
+	                           ? uint32_t{pty::kPipeHandles}
+	                       : f.kind == KAOS_FD_TERMINAL ? pty::kHandles
+	                                                    : 0;
+	if ((!node && count == 0 && f.kind != KAOS_FD_NULL && f.kind != KAOS_FD_LOG) ||
+	    (count != 0 && f.slots != count)) {
 		return Ref();
 	}
 	Ref file(new_file(static_cast<Kind>(f.kind)));
@@ -445,16 +456,19 @@ Ref given_file(const kaos_startup_fd& f)
 	file->writable = (access & O_ACCMODE) != O_RDONLY;
 	file->status_flags = f.status_flags & kStatusFlags;
 	file->offset = f.offset;
-	if (pipe) {
-		kaos_handle_t handles[kPipeHandles];
-		for (uint32_t i = 0; f.slots == kPipeHandles && i < kPipeHandles; i++) {
-			handles[i] = g_team.startup.slots()[f.slot + i].handle;
-		}
-		const bool writer = f.kind == KAOS_FD_PIPE_WRITE;
-		file->pipe = f.slots == kPipeHandles ? PipeEnd::open(handles, writer) : nullptr;
-		if (file->pipe == nullptr) {
-			return Ref();
-		}
+	kaos_handle_t handles[pty::kHandles]{};
+	for (uint32_t i = 0; i < count; i++) {
+		handles[i] = g_team.startup.slots()[f.slot + i].handle;
+	}
+	if (count == pty::kPipeHandles) {
+		PipeHandles four;
+		memcpy(four.at, handles, sizeof four.at);
+		file->pipe = PipeEnd::open(four, f.kind == KAOS_FD_PIPE_WRITE);
+	} else if (count != 0) {
+		file->terminal = Terminal::open(handles);
+	}
+	if (count != 0 && file->pipe == nullptr && file->terminal == nullptr) {
+		return Ref();
 	}
 	if (node) {
 		const kaos_startup_slot& s = g_team.startup.slots()[f.slot];
@@ -616,7 +630,9 @@ int64_t kaos_root_read(int fd, void* data, size_t size)
 	case Kind::Null:
 		return 0;
 	case Kind::PipeRead:
-		return read_pipe(*file, data, size, file->no_wait());
+		return read_pipe(*file, *file->pipe, data, size, {.no_wait = file->no_wait()});
+	case Kind::Terminal:
+		return read_terminal(*file, data, size);
 	default:
 		return ENXIO;
 	}
@@ -649,8 +665,15 @@ int64_t kaos_root_write(int fd, const void* data, size_t size)
 		return static_cast<int64_t>(size);
 	case Kind::Null:
 		return static_cast<int64_t>(size);
-	case Kind::PipeWrite:
-		return write_pipe(*file, data, size, file->no_wait());
+	case Kind::PipeWrite: {
+		const int64_t n = write_pipe(*file, *file->pipe, data, size, file->no_wait());
+		if (n == EPIPE) {
+			raise_here(SIGPIPE, SI_USER);
+		}
+		return n;
+	}
+	case Kind::Terminal:
+		return write_terminal(*file, data, size);
 	default:
 		return ENXIO;
 	}
@@ -662,7 +685,7 @@ int64_t kaos_root_seek(int fd, int64_t offset, int whence)
 	if (!file) {
 		return EBADF;
 	}
-	if (file->kind == Kind::Log || file->pipe != nullptr) {
+	if (file->kind == Kind::Log || file->pipe != nullptr || file->terminal != nullptr) {
 		return ESPIPE;
 	}
 	if (file->kind == Kind::Null) {
@@ -933,12 +956,6 @@ int fcntl(int fd, int command, ...) noexcept
 	default:
 		return fail(EINVAL);
 	}
-}
-
-int isatty(int fd) noexcept
-{
-	errno = fd_get(fd) ? ENOTTY : EBADF;
-	return 0;
 }
 
 } // extern "C"

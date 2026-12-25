@@ -41,6 +41,9 @@ bool signal_thread_ensure();
 // The team's control signal, and the Wait_Set of the signal thread, once there is one.
 kaos_handle_t control_signal();
 kaos_handle_t signal_set();
+inline constexpr uint64_t kKeyboardCookie = UINT64_MAX; // there: a terminal's signals
+// fd/terminal.cpp: what the keyboard said, for the group in the foreground.
+void keyboard_signals();
 // For its own work with the children (LLD-10.3 §4.4): a look now; SIGCHLD, and whoever waits.
 void look_again();
 void child_changed();

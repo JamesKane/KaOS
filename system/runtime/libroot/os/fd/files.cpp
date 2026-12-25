@@ -65,6 +65,10 @@ int info_of(const OpenFile& file, kaos_node_info& info)
 		info.mode = KAOS_MODE_DEVICE | 0666;
 		return 0;
 	}
+	if (file.terminal != nullptr) {
+		info.mode = KAOS_MODE_DEVICE | 0620;
+		return 0;
+	}
 	if (file.pipe != nullptr) {
 		info.mode = S_IFIFO | 0600;
 		return 0;

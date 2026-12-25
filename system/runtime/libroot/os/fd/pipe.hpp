@@ -9,51 +9,19 @@
 #include "asleep.hpp"
 
 #include <kaos/pipe/end.hpp>
-#include <kaos/ring/user_world.hpp>
+#include <kaos/pty/pipe_objects.hpp>
 
 namespace kaos::root {
 
-struct PipeWorld : ring::UserWorld {
-	using Order = kaos::sync::Order;
-	static uint32_t load32(const uint32_t* p, Order o) { return __atomic_load_n(p, gnu(o)); }
-	static void store32(uint32_t* p, uint32_t v, Order o) { __atomic_store_n(p, v, gnu(o)); }
-	static uint32_t fetch_add32(uint32_t* p, uint32_t v, Order o)
-	{
-		return __atomic_fetch_add(p, v, gnu(o));
-	}
-	static uint32_t fetch_or32(uint32_t* p, uint32_t v, Order o)
-	{
-		return __atomic_fetch_or(p, v, gnu(o));
-	}
-	static uint32_t exchange32(uint32_t* p, uint32_t v, Order o)
-	{
-		return __atomic_exchange_n(p, v, gnu(o));
-	}
-	static uint64_t fetch_or(void* p, uint64_t v, Order o)
-	{
-		return __atomic_fetch_or(at(p), v, gnu(o));
-	}
-	static uint64_t fetch_and(void* p, uint64_t v, Order o)
-	{
-		return __atomic_fetch_and(at(p), v, gnu(o));
-	}
-	static bool cas(void* p, uint64_t expected, uint64_t wanted, Order o)
-	{
-		return __atomic_compare_exchange_n(at(p), &expected, wanted, false, gnu(o),
-		                                   __ATOMIC_RELAXED);
-	}
-};
-using PipeQueue = pipe::Queue<PipeWorld>;
+using PipeQueue = pipe::UserQueue;
 using PipeSide = pipe::Side;
-
-inline constexpr uint32_t kPipeHandles = 4;
-inline constexpr uint64_t kPipeBit = 1; // of its signals
+using PipeHandles = pty::PipeHandles;
 
 class PipeEnd
 {
   public:
 	// The handles are the caller's until this succeeds. Null: no memory, or it is no pipe.
-	static PipeEnd* open(const kaos_handle_t (&handles)[kPipeHandles], bool writer);
+	static PipeEnd* open(const PipeHandles& handles, bool writer);
 	static void close(PipeEnd* end); // with its handles
 	PipeEnd(const PipeEnd&) = delete;
 	PipeEnd& operator=(const PipeEnd&) = delete;
@@ -61,31 +29,36 @@ class PipeEnd
 	bool is_writer() const { return writer_; }
 	PipeQueue& queue() { return queue_; }
 	// For a child; into handles that are to be closed, 0 for one that could not be made.
-	uint64_t copy_handles(kaos_handle_t (&out)[kPipeHandles]) const;
-	static uint32_t rights(bool writer, uint32_t which);
+	uint64_t copy_handles(PipeHandles& out) const;
 
 	// Heard before: nobody has the other end. It stays so.
 	bool gone() const { return __atomic_load_n(&gone_, __ATOMIC_ACQUIRE); }
 	bool peer_gone_now();
-	void ring(PipeSide side);
+	void ring(PipeSide side) { pty::ring(handles_, writer_, side); }
 	// What wakes this side; `bell_only`: just the other side's end.
 	uint32_t sources(Source (&out)[2], bool bell_only = false) const;
 
   private:
-	PipeEnd(PipeQueue queue, void* at, const kaos_handle_t (&handles)[kPipeHandles], bool writer);
+	PipeEnd(PipeQueue queue, std::byte* at, const PipeHandles& handles, bool writer);
 	~PipeEnd() = default;
 
 	PipeQueue queue_;
-	void* const at_;
-	kaos_handle_t handles_[kPipeHandles]{}; // memory, signal, manager, ringer
+	std::byte* const at_;
+	PipeHandles handles_;
 	const bool writer_;
 	bool gone_ = false;
 };
 
 // Two open files. 0, or an errno value.
 int make_pipe(Ref& reader, Ref& writer, uint32_t status_flags);
-// Bytes, or an errno value. A write that nobody will read has raised SIGPIPE.
-int64_t read_pipe(OpenFile& file, void* data, size_t size, bool no_wait);
-int64_t write_pipe(OpenFile& file, const void* data, size_t size, bool no_wait);
+// Bytes, or an errno value.
+struct ReadPipe {
+	bool no_wait = false;
+	bool one_entry = false; // a terminal's
+	Interrupt::By by = Interrupt::By::Nothing;
+	uint64_t deadline = kNoDeadline; // then there are none
+};
+int64_t read_pipe(OpenFile& file, PipeEnd& end, void* data, size_t size, const ReadPipe& how);
+int64_t write_pipe(OpenFile& file, PipeEnd& end, const void* data, size_t size, bool no_wait);
 
 } // namespace kaos::root

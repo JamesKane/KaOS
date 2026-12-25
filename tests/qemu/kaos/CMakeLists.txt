@@ -45,6 +45,11 @@ add_executable(children children.cpp ${KAOS_SRC}/system/runtime/startup/src/star
 target_include_directories(children PRIVATE ${KAOS_SRC}/system/runtime/startup/include
   ${KAOS_SRC}/lib/bootfs/include)
 add_executable(pipes pipes.cpp)
+add_executable(terminal terminal.cpp ${KAOS_SRC}/system/libs/pty/src/line.cpp ${KAOS_SRC}/system/libs/pty/src/master.cpp
+  ${KAOS_SRC}/system/runtime/startup/src/startup.cpp)
+target_include_directories(terminal PRIVATE ${KAOS_SRC}/system/libs/pty/include ${KAOS_SRC}/lib/pipe/include
+  ${KAOS_SRC}/lib/ring/include ${KAOS_SRC}/lib/sync/include ${KAOS_SRC}/system/libs/service/include
+  ${KAOS_SRC}/system/runtime/startup/include ${KAOS_SRC}/lib/bootfs/include)
 add_executable(kernelkit kernelkit.cpp)
 foreach(t bemessage bemessage-hidden)
   add_executable(${t} bemessage.cpp)

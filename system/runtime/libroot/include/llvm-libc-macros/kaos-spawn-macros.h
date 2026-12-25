@@ -11,5 +11,7 @@
 #define POSIX_SPAWN_SETSIGDEF 0x10
 #define POSIX_SPAWN_SETSIGMASK 0x20
 #define POSIX_SPAWN_SETSID 0x100
+/* KaOS: the program gets the keyboard's signals of its terminal, for the group that it says. */
+#define POSIX_SPAWN_CONTROLLER_NP 0x1000
 
 #endif /* _KAOS_SPAWN_MACROS_H */

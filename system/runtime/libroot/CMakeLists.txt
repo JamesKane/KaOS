@@ -18,6 +18,7 @@ function(root_layer name)
     ${KAOS_SRC}/lib/bootfs/include ${KAOS_SRC}/system/runtime/startup/include ${KAOS_SRC}/lib/sync/include
     ${KAOS_SRC}/system/kits/kernel/private ${KAOS_SRC}/system/libs/fs/include
     ${KAOS_SRC}/system/libs/service/include ${KAOS_SRC}/lib/ring/include ${KAOS_SRC}/lib/pipe/include
+    ${KAOS_SRC}/system/libs/pty/include
     ${KAOS_SRC}/system/libs/launch/include ${KAOS_SRC}/system/libs/imageload/include
     ${KAOS_SRC}/system/libs/logclient/include ${KAOS_SRC}/system/libs/debugclient/include)
   target_compile_options(${name} PRIVATE ${KAOS_SYSTEM_FLAGS} ${KAOS_SYSTEM_CXX_FLAGS}
@@ -36,7 +37,7 @@ root_layer(root_layer_registers KAOS_ROOT_FLAW_THIRTY_REGISTERS KAOS_ROOT_FLAW_E
 root_layer(root_layer_children KAOS_ROOT_FLAW_LIST_FORGOTTEN KAOS_ROOT_FLAW_KEEPS_GROUP
   KAOS_ROOT_FLAW_PAGE_KEPT KAOS_ROOT_FLAW_OWN_DOMAIN)
 root_layer(root_layer_pipes KAOS_ROOT_FLAW_FILES_KEPT KAOS_ROOT_FLAW_POLL_DEAF
-  KAOS_ROOT_FLAW_LIMIT_SHOWN)
+  KAOS_ROOT_FLAW_LIMIT_SHOWN KAOS_ROOT_FLAW_SHELL_TOO)
 
 # FreeBSD's files keep their own style and warnings; compat/ stands for what is around them there.
 set(B ${CMAKE_CURRENT_SOURCE_DIR}/freebsd)

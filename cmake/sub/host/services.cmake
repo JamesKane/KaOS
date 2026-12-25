@@ -31,6 +31,10 @@ kaos_h1_control(supervisor_test needs KAOS_INIT_FLAW_NEEDS init_order random_tab
 kaos_h1_control(supervisor_test count KAOS_INIT_FLAW_COUNT_STAYS init_policy three_failures "FAIL .*Phase::Running" ${sup})
 kaos_h1_control(supervisor_test stop KAOS_INIT_FLAW_STOP_ORDER init_order random_tables "FAIL .*wrong_stop" ${sup})
 
+# A terminal's lines (LLD-10.4 §8).
+kaos_h1_control(pty_test eof KAOS_PTY_FLAW_EOF_ALWAYS pty lines "FAIL .*<abc>"
+  SOURCES ${S}/tests/host/pty/line_test.cpp ${S}/system/libs/pty/src/line.cpp INCLUDES ${S}/system/libs/pty/include)
+
 # libroot's descriptors (LLD-10.1 §8) and signals (LLD-10.2 §8).
 kaos_h1_control(fd_test lowest-stays KAOS_ROOT_FLAW_LOWEST_STAYS fd table "FAIL .*got == want"
   SOURCES ${S}/tests/host/libroot/fd_test.cpp INCLUDES ${S}/system/runtime/libroot/os)

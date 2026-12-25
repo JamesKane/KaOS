@@ -271,6 +271,7 @@ void __cxa_finalize(void* dso)
 		kaos_root_log(kText, sizeof kText - 1);
 		kaos_root_exit(KAOS_EXIT_NOT_STARTED);
 	}
+	terminal_start();
 	__kaos_rld_run_init();
 	exit(main(static_cast<int>(h.argc), argv, environ));
 }

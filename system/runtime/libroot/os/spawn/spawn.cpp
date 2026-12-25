@@ -3,7 +3,7 @@
 #include "spawn.hpp"
 
 #include "../fd/open_file.hpp"
-#include "../fd/pipe.hpp"
+#include "../fd/terminal.hpp"
 #include "../signal/signal.hpp"
 #include "children.hpp"
 #include "outside.hpp"
@@ -197,7 +197,7 @@ struct Job {
 	Level levels[kLevels + 1];
 	char exe_path[PATH_MAX], cwd[PATH_MAX], tried[PATH_MAX];
 	launch::MountSpec mounts[fs::kMountsMax];
-	launch::Grant grants[4];
+	launch::Grant grants[5];
 	launch::DescriptorSpec* descriptors = nullptr;
 	uint32_t descriptor_count = 0;
 
@@ -418,19 +418,30 @@ int plan_files(Job& j, const FileAction* actions)
 	    asked([&] { return Paths(*names()).path_of(me(), j.place->base(), j.cwd, size); }));
 }
 
-// LLD-10.4 §3.3: four handles, in the order of the table there.
-int export_pipe(const PipeEnd& end, launch::DescriptorSpec& d)
+// Four handles of a pipe's end (LLD-10.4 §3.3), ten of a terminal (§3.5).
+int export_ends(const OpenFile& file, launch::DescriptorSpec& d)
 {
 	constexpr uint8_t kKinds[] = {KAOS_KIND_MEMORY, KAOS_KIND_SIGNAL, KAOS_KIND_DOORBELL,
 	                              KAOS_KIND_DOORBELL};
-	kaos_handle_t handles[kPipeHandles];
-	const uint64_t status = end.copy_handles(handles);
-	for (uint32_t i = 0; i < kPipeHandles; i++) {
+	kaos_handle_t handles[pty::kHandles]{};
+	uint64_t status = KAOS_OK;
+	if (file.terminal != nullptr) {
+		status = file.terminal->copy_handles(handles);
+	} else {
+		PipeHandles four;
+		status = file.pipe->copy_handles(four);
+		memcpy(handles, four.at, sizeof four.at);
+	}
+	for (uint32_t i = 0; i < pty::kHandles; i++) {
 		if (handles[i] != 0) {
-			d.handles[d.handle_count++] = {.name = nullptr,
-			                               .handle = handles[i],
-			                               .rights = PipeEnd::rights(end.is_writer(), i),
-			                               .kind = kKinds[i]};
+			d.handles[d.handle_count++] = {
+			    .name = nullptr,
+			    .handle = handles[i],
+			    .rights = file.terminal != nullptr ? terminal_rights(i)
+				                                   : pty::pipe_rights(file.pipe->is_writer(), i),
+			    .kind = i < pty::kPageAt    ? kKinds[i % pty::kPipeHandles]
+				        : i == pty::kPageAt ? uint8_t{KAOS_KIND_MEMORY}
+				                            : uint8_t{KAOS_KIND_BADGE}};
 		}
 	}
 	return status == KAOS_OK ? 0 : from_status(status);
@@ -499,9 +510,9 @@ int describe_files(Job& j)
 		                                   : O_EXEC;
 		d.status_flags =
 		    __atomic_load_n(&file.status_flags, __ATOMIC_RELAXED) | static_cast<uint32_t>(access);
-		if (const int r = file.pipe != nullptr ? export_pipe(*file.pipe, d)
-		                  : file.has_node()    ? export_file(file, d)
-		                                       : 0;
+		if (const int r = file.pipe != nullptr || file.terminal != nullptr ? export_ends(file, d)
+		                  : file.has_node()                                ? export_file(file, d)
+		                                                                   : 0;
 		    r != 0) {
 			return r;
 		}
@@ -718,6 +729,12 @@ int start(Job& j, const SpawnOptions& o, const char* path, char* const argv[], c
 	}
 	q.grants = j.grants;
 	q.grant_count = factory != nullptr ? 4 : 3;
+	if (o.controller) { // LLD-10.4 §4.8: that the slot is there says it all
+		j.grants[q.grant_count++] = {.name = pty::kControllerSlot,
+		                             .handle = j.page.get(),
+		                             .rights = KAOS_RIGHT_MAP_READ,
+		                             .kind = KAOS_KIND_MEMORY};
+	}
 
 	launch::Team team;
 	if (const uint64_t s = common->launcher.start(q, me(), j.program, team); s != KAOS_OK) {

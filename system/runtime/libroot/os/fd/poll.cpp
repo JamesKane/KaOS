@@ -4,7 +4,7 @@
 // poll, select and their like (LLD-10.4 §4.6).
 #include "../signal/signal.hpp"
 #include "../thread/thread.hpp"
-#include "pipe.hpp"
+#include "terminal.hpp"
 
 #include <poll.h>
 #include <stdlib.h>
@@ -24,23 +24,41 @@ bool ready(PipeEnd& p)
 	return p.is_writer() ? p.queue().writable() : p.queue().readable();
 }
 
+// What of a file can make somebody wait.
+struct Ends {
+	PipeEnd* at[2];
+	explicit Ends(OpenFile& f)
+	    : at{f.terminal != nullptr ? &f.terminal->input() : f.pipe,
+		     f.terminal != nullptr ? &f.terminal->output() : nullptr}
+	{
+	}
+	bool none() const { return at[0] == nullptr; }
+};
+
 // What is so of `events`, and what is told unasked.
-int look(OpenFile& file, int events)
+int look_at_end(PipeEnd& p, int events)
 {
-	PipeEnd* const p = file.pipe;
-	if (p == nullptr) {
-		return events & (kIn | kOut);
+	const int asked = events & (p.is_writer() ? kOut : kIn);
+	int now = asked != 0 && ready(p) ? asked : 0;
+	if (now != 0 && !p.is_writer()) {
+		return now | (p.gone() ? POLLHUP : 0);
 	}
-	const int asked = events & (p->is_writer() ? kOut : kIn);
-	int now = asked != 0 && ready(*p) ? asked : 0;
-	if (now != 0 && !p->is_writer()) {
-		return now | (p->gone() ? POLLHUP : 0);
-	}
-	if (p->peer_gone_now()) { // its last bytes may have come since the look
-		now = asked != 0 && ready(*p) ? asked : 0;
-		return now | (p->is_writer() ? POLLERR : POLLHUP);
+	if (p.peer_gone_now()) { // its last bytes may have come since the look
+		now = asked != 0 && ready(p) ? asked : 0;
+		return now | (p.is_writer() ? POLLERR : POLLHUP);
 	}
 	return now;
+}
+int look(OpenFile& file, int events)
+{
+	int now = 0;
+	const Ends ends(file);
+	for (PipeEnd* const p : ends.at) {
+		now |= p != nullptr ? look_at_end(*p, events) : 0;
+	}
+	// Whoever provided the terminal has gone.
+	now = file.terminal != nullptr && (now & POLLERR) != 0 ? (now & ~POLLERR) | POLLHUP : now;
+	return ends.none() ? events & (kIn | kOut) : now;
 }
 
 class Poll
@@ -79,7 +97,7 @@ class Poll
 		}
 		return n;
 	}
-	// Only when nothing is ready: so all of them are pipes. False: the deadline came.
+	// Only when nothing is ready: so all of them are pipes and terminals. False: the deadline came.
 	bool sleep(Asleep& asleep, uint64_t deadline)
 	{
 		Source sources[kSourcesMax];
@@ -89,25 +107,30 @@ class Poll
 			if (files_[i] == nullptr) {
 				continue;
 			}
-			if (n + 2 > kSourcesMax) {
-				all = false;
-				break;
-			}
-			PipeEnd& p = *files_[i]->pipe;
-			Source two[2];
-			const uint32_t of = p.sources(two, !asked(i));
-			for (uint32_t k = 0; k < of; k++) {
-				sources[n++] = two[k];
+			for (PipeEnd* const p : Ends(*files_[i]).at) {
+				Source two[2];
+				const uint32_t of = p != nullptr ? p->sources(two, !asked(i, *p)) : 0;
+				if (n + of > kSourcesMax) {
+					all = false;
+					break;
+				}
+				for (uint32_t k = 0; k < of; k++) {
+					sources[n++] = two[k];
+				}
 			}
 		}
 		return asleep.round(sources, n, all, deadline, [&] {
 			bool nothing = true;
 			for (uint32_t i = 0; i < count_; i++) {
-				if (files_[i] != nullptr && asked(i)) {
-					PipeEnd& p = *files_[i]->pipe;
-					nothing = p.queue().prepare_wait(p.is_writer() ? PipeSide::Writers
-					                                               : PipeSide::Readers) &&
-					          nothing;
+				if (files_[i] == nullptr) {
+					continue;
+				}
+				for (PipeEnd* const p : Ends(*files_[i]).at) {
+					if (p != nullptr && asked(i, *p)) {
+						const PipeSide side =
+						    p->is_writer() ? PipeSide::Writers : PipeSide::Readers;
+						nothing = p->queue().prepare_wait(side) && nothing;
+					}
 				}
 			}
 			return nothing;
@@ -115,9 +138,9 @@ class Poll
 	}
 
   private:
-	bool asked(uint32_t i) const
+	bool asked(uint32_t i, const PipeEnd& p) const
 	{
-		return (fds_[i].events & (files_[i]->pipe->is_writer() ? kOut : kIn)) != 0;
+		return (fds_[i].events & (p.is_writer() ? kOut : kIn)) != 0;
 	}
 
 	struct pollfd* const fds_;

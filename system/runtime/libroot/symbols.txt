@@ -303,7 +303,6 @@ getpgid getpgrp getsid setpgid setsid wait wait3 wait4 waitpid
 [kaos poll]
 poll ppoll pselect select
 
-# P2.libroot replaces the skeleton: today each answers ENOSYS.
-[kaos terminal skeleton]
-cfgetispeed cfgetospeed cfmakeraw cfsetispeed cfsetospeed cfsetspeed ioctl tcdrain tcflow tcflush
+[kaos terminal]
+__kaos_terminal_fd cfgetispeed cfgetospeed cfmakeraw cfsetispeed cfsetospeed cfsetspeed ioctl tcdrain tcflow tcflush
 tcgetattr tcgetpgrp tcgetsid tcsendbreak tcsetattr tcsetpgrp ttyname ttyname_r
