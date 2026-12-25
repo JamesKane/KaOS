@@ -479,7 +479,8 @@ void Vfs::answer(Ask& ask)
 	case KAOS_VFS_CROSS:
 		return words == 1 && ask.caps == 1 ? cross(ask) : ask.answer(KAOS_FS_BAD_REQUEST);
 	case KAOS_VFS_UP:
-		return words == 1 ? up(ask, *c) : ask.answer(KAOS_FS_BAD_REQUEST);
+		return words == 1 || words == 2 ? up(ask, *c, words == 2 ? ask.words[1] : 0)
+		                                : ask.answer(KAOS_FS_BAD_REQUEST);
 	case KAOS_VFS_VOLUMES:
 		return words == 1 ? volumes(ask) : ask.answer(KAOS_FS_BAD_REQUEST);
 	case KAOS_VFS_NOTICES:
@@ -594,13 +595,14 @@ void Vfs::cross(Ask& ask)
 }
 
 // From a mounted directory to the one that it covers.
-void Vfs::up(Ask& ask, const Client& c)
+// `nth`: a volume may cover several directories, as the one with the system does.
+void Vfs::up(Ask& ask, const Client& c, uint64_t nth)
 {
 	if ((c.flags & KAOS_VFS_SYSTEM) == 0) {
 		return ask.answer(KAOS_FS_NOT_ALLOWED);
 	}
 	for (const Mount& m : mounts_) {
-		if (m.volume != ask.words[0]) {
+		if (m.volume != ask.words[0] || nth-- != 0) {
 			continue;
 		}
 		const Own& o = own_[m.cover_volume];

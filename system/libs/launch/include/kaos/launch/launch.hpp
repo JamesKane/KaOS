@@ -89,6 +89,7 @@ struct Request {
 	kaos_handle_t sched = 0;      // with BIND, INSPECT and GRANT: the team's own
 	kaos_handle_t boot_image = 0; // for KAOS_STARTUP_BOOT
 	DomainMaker domains;
+	// The slots are counted before `domains` is asked: it may fill a row in, and add none.
 	const Grant* grants = nullptr; // slots from 16 on
 	const MountSpec* mounts = nullptr;
 	const DescriptorSpec* descriptors = nullptr;

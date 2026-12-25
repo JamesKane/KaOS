@@ -15,3 +15,4 @@ int team_main(
 [[noreturn]] void end_team(int code);
 void write_log(const char* text); // a line
 uint64 frames_charged();
+kaos_handle_t thread_proof(thread_id thread); // a copy that can be sent, and only looked at

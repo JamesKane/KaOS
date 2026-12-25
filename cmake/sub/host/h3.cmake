@@ -263,12 +263,13 @@ kaos_host_server(storagekit ${storagekit})
 set(R ${S}/system/servers/registrar)
 set(kit_sources ${P}/kernel_kit.cpp ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT_SOURCES}
     ${KAOS_BE_LOOPER_SOURCES} ${KAOS_BE_TRANSPORT_SOURCES} ${S}/system/kits/app/message/handles.cpp
-    ${KAOS_SERVICE_SOURCES} ${L}/lookup/src/lookup.cpp)
-set(registrar_includes ${KAOS_KIT_HEADERS} ${S}/system/kits/app/transport ${S}/system/kits/app/private
+    ${KAOS_SERVICE_SOURCES} ${L}/lookup/src/lookup.cpp
+    ${L}/fs/src/namespace.cpp ${L}/fs/src/session.cpp ${L}/logclient/src/logclient.cpp)
+set(registrar_includes ${KAOS_KIT_HEADERS} ${S}/lib/sync/include ${S}/system/kits/app/transport ${S}/system/kits/app/private
     ${L}/policy/include ${L}/lookup/include ${KAOS_SERVICE_INCLUDES} ${P})
-set(registrar SOURCES ${R}/main.cpp ${R}/lookup.cpp ${R}/desk.cpp ${R}/lookups.cpp ${R}/requests.cpp
-    ${R}/roster.cpp ${L}/policy/src/policy.cpp ${L}/logclient/src/logclient.cpp
-    ${L}/debugclient/src/debugclient.cpp ${L}/imageload/src/client.cpp ${L}/imageload/src/error_text.cpp
+set(registrar SOURCES ${R}/main.cpp ${R}/lookup.cpp ${R}/desk.cpp ${R}/files.cpp ${R}/launch.cpp ${R}/lookups.cpp
+    ${R}/mime.cpp ${R}/mounts.cpp ${R}/programs.cpp ${R}/requests.cpp ${R}/roster.cpp ${L}/launch/src/launch.cpp
+    ${L}/policy/src/policy.cpp    ${L}/debugclient/src/debugclient.cpp ${L}/imageload/src/client.cpp ${L}/imageload/src/error_text.cpp
     ${kit_sources}
   INCLUDES ${registrar_includes} LIBS kaos_bootfs kaos_ring DEFINES KAOS_KIT_IN_SERVICE)
 kaos_host_server(registrar ${registrar} KAOS_REGISTRAR_TEST_ORDERS)
@@ -283,6 +284,20 @@ foreach(c IN ITEMS "one-worker|ONE_WORKER|hanging" "old-badge|OLD_BADGE|renewed"
   kaos_host_server(registrar-${name} ${registrar} KAOS_REGISTRAR_FLAW_${flaw})
   add_dependencies(h3_registrar prog_registrar-${name})
   kaos_h3_control(h3_registrar ${name} reg ${case} "asker: FAIL ")
+endforeach()
+# It starts programs from a volume: app.cpp, as files with different manifests.
+foreach(p IN ITEMS app launcher)
+  set(sources ${kit_sources})
+  if(p STREQUAL "launcher")
+    list(APPEND sources ${R}/files.cpp)
+  else()
+    list(REMOVE_ITEM sources ${L}/service/src/service.cpp)
+  endif()
+  kaos_host_server(${p} SOURCES ${P}/${p}.cpp ${sources} INCLUDES ${registrar_includes}
+    LIBS kaos_bootfs kaos_ring DEFINES KAOS_KIT_IN_SERVICE)
+endforeach()
+foreach(p IN ITEMS single many exclusive home tool)
+  kaos_host_stub(app-${p} app ${S}/tests/data/policy/app-${p}.manifest)
 endforeach()
 set(storagekit_controls "")
 foreach(c IN ITEMS "one-page|ONE_PAGE" "all-rights|ALL_RIGHTS" "no-bound|NO_BOUND" "stop-late|STOP_LATE"
@@ -305,6 +320,20 @@ kaos_add_h3(h3_kfs SOURCES ${S}/tests/h3/kfs_test.cpp ${L}/drivertable/src/table
 target_include_directories(h3_kfs PRIVATE ${L}/servicetable/include ${L}/devices/include ${L}/drivertable/include
   ${S}/tests/host ${S}/tests/host/storage ${L}/partition/include ${KAOS_SERVICE_INCLUDES})
 add_dependencies(h3_kfs stub_runtime_loader)
+kaos_add_h3(h3_launch SOURCES ${S}/tests/h3/launch_test.cpp ${L}/drivertable/src/table.cpp
+    ${L}/drivertable/src/parse.cpp ${L}/partition/src/partition.cpp
+  PROGRAMS init ${KAOS_SERVERS} service fake virtio_block kfs-real registrar app launcher LIBS kaos_blocksim
+  DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
+target_include_directories(h3_launch PRIVATE ${L}/servicetable/include ${L}/devices/include ${L}/drivertable/include
+  ${S}/tests/host ${S}/tests/host/storage ${L}/partition/include ${KAOS_SERVICE_INCLUDES})
+add_dependencies(h3_launch stub_runtime_loader)
+foreach(c IN ITEMS "own-exe|OWN_EXE|own_exe" "wide-mount|WIDE_MOUNT|names" "no-entry|NO_ENTRY|single")
+  string(REPLACE "|" ";" c "${c}")
+  list(POP_FRONT c name flaw case)
+  kaos_host_server(registrar-${name} ${registrar} KAOS_REGISTRAR_TEST_ORDERS KAOS_REGISTRAR_FLAW_${flaw})
+  add_dependencies(h3_launch prog_registrar-${name})
+  kaos_h3_control(h3_launch ${name} launch ${case} "launcher: FAIL ")
+endforeach()
 kaos_h3_control(h3_kfs trust-kernel kfs pressure "FAIL |no end after")
 foreach(c IN ITEMS "one-page|storage_kit|FAIL |no end after|ended by itself"
     "all-rights|storage_kit|FAIL line [0-9]+: reader.IsReadable"
@@ -444,7 +473,7 @@ get_property(programs GLOBAL PROPERTY KAOS_HOST_PROGRAM_LIST)
 set(objects "")
 set(kit_objects "") # of programs with libbe, which has libroot under it on KaOS
 foreach(p IN LISTS programs)
-  if(p MATCHES "^prog_(messages|storagekit)")
+  if(p MATCHES "^prog_(messages|storagekit|registrar|asker|app|launcher)")
     list(APPEND kit_objects $<TARGET_OBJECTS:${p}>)
   else()
     list(APPEND objects $<TARGET_OBJECTS:${p}>)

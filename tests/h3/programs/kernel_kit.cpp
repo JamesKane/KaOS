@@ -133,6 +133,13 @@ void write_log(const char* text)
 	const std::string line = std::string(text) + "\n";
 	(void)sys(KAOS_SYS_LOG_WRITE, address(line.data()), line.size());
 }
+kaos_handle_t thread_proof(thread_id thread)
+{
+	Lock::lock(&threads().lock);
+	const kaos_handle_t handle = threads().all.at(thread)->handle;
+	Lock::unlock(&threads().lock);
+	return sys(KAOS_SYS_CAP_COPY, handle, uint32{KAOS_RIGHT_INSPECT} | KAOS_RIGHT_GRANT).r1;
+}
 uint64 frames_charged()
 {
 	kaos_domain_info info{};

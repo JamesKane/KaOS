@@ -57,6 +57,17 @@ function(kaos_host_program name)
   set_property(GLOBAL APPEND PROPERTY KAOS_HOST_PROGRAM_LIST prog_${name})
 endfunction()
 
+# Another stub of `program`, with what `text` asks for: a file of that program under another name.
+function(kaos_host_stub name program text)
+  set(rsrc ${CMAKE_CURRENT_BINARY_DIR}/${name}.rsrc)
+  add_custom_command(OUTPUT ${KAOS_HOST_STUBS}/${name}
+    COMMAND ${Python3_EXECUTABLE} ${KAOS_SRC}/tools/mkmanifest ${text} ${rsrc}
+    COMMAND ${Python3_EXECUTABLE} ${KAOS_SRC}/tools/mkhoststub ${program} pie ${KAOS_HOST_STUBS}/${name} ${rsrc}
+    DEPENDS ${KAOS_SRC}/tools/mkhoststub ${KAOS_SRC}/tools/mkmanifest ${text} VERBATIM)
+  add_custom_target(stub_${name} DEPENDS ${KAOS_HOST_STUBS}/${name})
+  add_dependencies(prog_${program} stub_${name})
+endfunction()
+
 function(kaos_host_server name)
   kaos_host_program(${name} PIE ${ARGN})
 endfunction()

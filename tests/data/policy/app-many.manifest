@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
+signature application/x-vnd.test-many
+name      many
+flags     multiple

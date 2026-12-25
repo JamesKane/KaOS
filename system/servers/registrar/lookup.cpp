@@ -6,6 +6,7 @@
 // that hangs holds up nobody who wants another.
 #include "server.hpp"
 
+#include <cstring>
 #include <kaos/abi/ipc.h>
 #include <kaos/abi/kinds.h>
 #include <kaos/abi/rights.h>
@@ -23,6 +24,7 @@ namespace {
 
 constexpr uint64_t kSecond = 1'000'000'000, kMs = 1'000'000;
 constexpr uint64_t kSessionWait = 5 * kSecond; // for one call; the worker then tries another team
+constexpr const char* kLoader = "application/x-vnd.kaos-loader";
 constexpr int32 kLookupPriority = 24, kWorkerPriority = 20;
 
 kstd::StrView view(const std::string& s)
@@ -262,8 +264,10 @@ void Server::gone(kaos_koid_t team)
 	{
 		const Hold hold(lock);
 		badges = lookups.forget(team, tokens);
-		roster.forget(team);
-		if (const auto known = teams.find(team); known != teams.end()) {
+		if (const auto known = teams.find(team);
+		    known != teams.end() && known->second.domain != 0) {
+			known->second.badge_gone = true; // it is the last of it that is seen, but for its end
+		} else if (roster.forget(team); known != teams.end()) {
 			domain = known->second.domain;
 			teams.erase(known);
 		}
@@ -347,7 +351,7 @@ Server::Session Server::session(const Caller& c, int number, kaos_handle_t serve
 	} else if (signature == "application/x-vnd.kaos-debug_server") {
 		tag = debug::open_session(server, c, who.flags, who.team, view(name), view(path), domain,
 		                          until, badge);
-	} else if (signature == "application/x-vnd.kaos-loader") {
+	} else if (signature == kLoader) {
 		tag = loader::open_session(server, c, 0, who.team, exe, badge);
 		tag = tag == KAOS_LOADER_IO ? kNotReady : tag;
 	} else {
@@ -367,12 +371,52 @@ Server::Session Server::session(const Caller& c, int number, kaos_handle_t serve
 	return tag == kNotReady ? Session::Later : Session::Refused;
 }
 
+std::shared_ptr<const Server::Badge> Server::loader(const Caller& c, uint64_t until)
+{
+	const Hold hold(loader_lock_);
+	constexpr std::string_view kName = "loader";
+	for (uint64_t i = 0; loader_ != nullptr; i++) {
+		c.words[0] = i;
+		const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_CALL, service::self().init,
+		                                         KAOS_INIT_SERVICE, kaos_meta(1, 0), 0, 0);
+		if (r.status != KAOS_OK || r.r1 != KAOS_INIT_DONE) {
+			break;
+		}
+		if (c.words[5] == kName.size() &&
+		    std::memcmp(&c.words[6], kName.data(), kName.size()) == 0) {
+			if (c.words[0] == KAOS_SERVICE_READY && c.words[3] == loader_->generation) {
+				return loader_;
+			}
+			break;
+		}
+	}
+	auto fresh = std::make_shared<Badge>();
+	if (service::lookup(c, kLoader, until, fresh->handle) != KAOS_INIT_DONE) {
+		return nullptr;
+	}
+	fresh->generation = c.words[0];
+	loader_ = fresh;
+	return loader_;
+}
+
 // The place of a service that ended is another's: `init` is asked each time, which is one call.
 uint32_t Server::find(const Caller& c, int number, kaos_handle_t& server, uint64_t& generation)
 {
 	kaos_handle_t there = 0;
-	const uint32_t tag = service::lookup(c, services()[size_t(number)].signature, 0, there);
-	const uint64_t is = tag == KAOS_INIT_DONE ? c.words[0] : 0;
+	uint32_t tag = KAOS_INIT_NOT_READY;
+	uint64_t is = 0;
+	if (services()[size_t(number)].signature == kLoader) {
+		if (const auto l = loader(c, service::now(*c.support) + 1); l != nullptr) {
+			there =
+			    kcall(KAOS_SYS_CAP_COPY, l->handle, uint32_t{KAOS_RIGHT_CALL} | KAOS_RIGHT_GRANT)
+			        .r1;
+			is = l->generation;
+			tag = KAOS_INIT_DONE;
+		}
+	} else {
+		tag = service::lookup(c, services()[size_t(number)].signature, 0, there);
+		is = tag == KAOS_INIT_DONE ? c.words[0] : 0;
+	}
 	close(server);
 	server = there;
 	if (is != generation) { // 0: it has ended, and what was kept is void already

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 #include "desk.hpp"
+#include "launch.hpp"
 
 #include <OS.h>
 #include <cstdlib>
@@ -56,6 +57,10 @@ void log(const std::string& text)
 {
 	const kaos_handle_t slot = service::self().startup.slot(KAOS_SLOT_SYSLOG);
 	log::Writer(slot).write(me(), kDaemon | 5, {text.data(), text.size()});
+#ifdef KAOS_REGISTRAR_TEST_ORDERS
+	const std::string line = "registrar: " + text + "\n"; // where a test sees it
+	(void)kcall(KAOS_SYS_LOG_WRITE, reinterpret_cast<uint64_t>(line.data()), line.size());
+#endif
 }
 
 bool Server::open()
@@ -69,6 +74,13 @@ bool Server::open()
 	safe = c.words[1] == KAOS_INIT_PROFILE_SAFE;
 	std::memcpy(boot, &c.words[2], sizeof boot);
 	desk = new RosterDesk(*this);
+	if (files.open(service::self().startup.slot(KAOS_SLOT_VFS))) {
+		auto* const l = new Launches(*this); // for good, as its threads are
+		if (l->open()) {
+			launches = l;
+			l->take_over();
+		}
+	}
 	return desk->Run() >= 0;
 }
 
@@ -86,6 +98,9 @@ int kaos::service::service_main()
 		return 1;
 	}
 	g_server->run();
+	if (g_server->launches != nullptr) {
+		g_server->launches->run();
+	}
 	ready();
 	wait_for_stop([] { g_server->services_changed(); });
 	return 0;

@@ -22,7 +22,7 @@ namespace {
 
 // What the volume with the system gives to `/`, where it has them (HLD-06 §4.2). The first
 // must be there.
-constexpr const char* kSystemDirs[] = {"system", "home", "apps", "var"};
+constexpr const char* kSystemDirs[] = {"system", "home", "apps", "var", "tmp"};
 
 uint64_t now()
 {

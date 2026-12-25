@@ -354,6 +354,16 @@ std::vector<const Entry*> Roster::all() const
 	}
 	return out;
 }
+std::vector<kaos_koid_t> Roster::kept() const
+{
+	std::vector<kaos_koid_t> out;
+	for (const Entry& e : entries_) {
+		if (e.team != 0) {
+			out.push_back(e.team);
+		}
+	}
+	return out;
+}
 int32 Roster::rt_given() const
 {
 	int32 sum = 0;

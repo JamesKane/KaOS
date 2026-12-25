@@ -133,7 +133,11 @@ class Namespace
 	                  uint32_t& count, uint32_t& got) const;
 	status_t cross(const Caller& me, Fid covered, uint32_t mount, bool can_export,
 	               std::string_view again, Fid from, uint32_t links, Fid& out);
-	status_t above(const Caller& me, uint32_t of, Fid& out);
+	static constexpr uint32_t kAbove = uint32_t{1} << 31; // of Crossed::mount: no volume has such
+	status_t above(const Caller& me, uint32_t of, Fid& out, uint32_t nth = 0);
+	// path_of()'s work: `at` is above the node, whose path from there is behind `begin`.
+	struct Climb;
+	status_t climb(const Caller& me, Climb& c, Fid at, size_t begin, uint32_t hop);
 	const Crossed* crossed(uint32_t from, uint32_t mount) const;
 
 	kaos_handle_t vfs_;

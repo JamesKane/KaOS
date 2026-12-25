@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+signature application/x-vnd.test-single
+name      single
+flags     single
+need      files:documents  To show your letters.

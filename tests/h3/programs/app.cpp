@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026, The KaOS Authors
+//
+// An application that the registrar starts (LLD-03.4 §8). It registers, and does what the test asks
+// it by message: the words are app.hpp's.
+#include "app.hpp"
+
+#include "../../../system/kits/app/message/caps.hpp"
+#include "../../../system/kits/app/transport/kernel.hpp"
+#include "../../../system/servers/registrar/requests.hpp"
+#include "kernel_kit.hpp"
+
+#include <AppDefs.h>
+#include <Entry.h>
+#include <Looper.h>
+#include <cstdlib>
+#include <cstring>
+#include <kaos/abi/ipc.h>
+#include <kaos/abi/kinds.h>
+#include <kaos/fs/namespace.hpp>
+#include <kaos/logclient/logclient.hpp>
+#include <kaos/messenger.h>
+#include <kaos/service/service.hpp>
+#include <string>
+
+namespace {
+
+using namespace kaos;
+using service::self;
+
+fs::Namespace* g_names;
+
+Caller me()
+{
+	return {.words = BPrivate::message_words(), .support = self().support};
+}
+BMessenger registrar_desk()
+{
+	kaos_handle_t copy = 0;
+	(void)BPrivate::copy_handle(self().startup.slot(KAOS_SLOT_REGISTRAR), copy);
+	return BPrivate::messenger_over(copy);
+}
+
+class App : public BLooper
+{
+  public:
+	explicit App(std::string signature) : BLooper("app"), signature_(std::move(signature)) {}
+
+	status_t enroll(uint32 flags)
+	{
+		BMessage m(registrar::kRegister), reply;
+		(void)m.AddString("signature", signature_.c_str());
+		(void)m.AddUInt32("flags", flags);
+		(void)m.AddMessenger("messenger", BMessenger(this).ForScripting()); // LLD-03.4 §3.2
+		// Its first thread's: the handle has no GRANT, so a copy cannot be sent. A new one has it.
+		(void)m.AddHandle("thread", thread_);
+		const status_t s = registrar_desk().SendMessage(&m, &reply);
+		return s != B_OK ? s : reply.GetInt32("error", B_ERROR);
+	}
+
+	void MessageReceived(BMessage* m) override
+	{
+		BMessage reply(B_REPLY);
+		status_t status = B_OK;
+		switch (m->what) {
+		case kAppGot:
+			for (const std::string& s : got_) {
+				(void)reply.AddString("got", s.c_str());
+			}
+			for (uint32_t i = 0; i < self().startup.header().argc; i++) {
+				(void)reply.AddString("argv", self().startup.argument(i));
+			}
+			break;
+		case kAppOpen:
+			status = open(m->GetString("path", ""), m->GetUInt32("rights", 0));
+			break;
+		case kAppMake: {
+			fs::Fid f;
+			status = g_names->open(me(), m->GetString("path", ""),
+			                       uint32_t{KAOS_FS_WALK_CREATE} | KAOS_FS_WALK_EXCL, KAOS_FS_WRITE,
+			                       0755, f);
+			if (status == B_OK) {
+				(void)g_names->close(me(), f);
+			}
+			break;
+		}
+		case kAppLaunch: { // it asks for a launch itself, and gives the registrar's answer on
+			BMessage ask(registrar::kLaunch), answer;
+			if (const char* const path = m->GetString("path", nullptr); path != nullptr) {
+				entry_ref ref;
+				status = ref_of(path, ref);
+				(void)ask.AddRef("ref", &ref);
+			} else {
+				(void)ask.AddString("type", m->GetString("type", ""));
+			}
+			if (m->HasString("argv")) {
+				(void)ask.AddString("argv", m->GetString("argv", ""));
+			}
+			if (status == B_OK) {
+				status = registrar_desk().SendMessage(&ask, &answer);
+				(void)reply.AddInt32("answer", answer.GetInt32("error", B_ERROR));
+				(void)reply.AddInt64("team", answer.GetInt64("team", -2));
+			}
+			break;
+		}
+		case kAppSlot: {
+			bool there = false;
+			for (uint32_t i = KAOS_STARTUP_SLOTS_FIXED; i < self().startup.header().slot_count;
+			     i++) {
+				const kaos_startup_slot& s = self().startup.slots()[i];
+				there = there || (s.name != 0 && std::strcmp(self().startup.string(s.name),
+				                                             m->GetString("name", "")) == 0);
+			}
+			status = there ? B_OK : B_NAME_NOT_FOUND;
+			break;
+		}
+		case kAppEnd:
+			(void)m->SendReply(&reply);
+			(void)snooze(20'000); // the reply goes out
+			end_team(m->GetInt32("code", 0));
+		case B_ARGV_RECEIVED: {
+			std::string all = "argv";
+			const char* text = nullptr;
+			for (int32 i = 1; m->FindString("argv", i, &text) == B_OK; i++) {
+				all += std::string(" ") + text;
+			}
+			got_.push_back(all);
+			return;
+		}
+		case B_REFS_RECEIVED: {
+			entry_ref ref;
+			status = m->FindRef("refs", &ref);
+			got_.push_back(std::string("refs ") + (ref.name == nullptr ? "" : ref.name) +
+			               (status == B_OK && read(ref) == B_OK ? " open" : " shut"));
+			return;
+		}
+		case kAppNote:
+			got_.push_back("note " + std::to_string(m->GetInt32("n", -1)));
+			return;
+		default:
+			BLooper::MessageReceived(m);
+			return;
+		}
+		(void)reply.AddInt32("status", status);
+		(void)m->SendReply(&reply);
+	}
+	kaos_handle_t thread_ = 0;
+
+  private:
+	static status_t open(const char* path, uint32 rights)
+	{
+		fs::Fid f;
+		const status_t s = g_names->open(me(), path, 0, rights, 0, f);
+		if (s == B_OK) {
+			(void)g_names->close(me(), f);
+		}
+		return s;
+	}
+	static status_t ref_of(const char* path, entry_ref& ref)
+	{
+		fs::Fid f;
+		kaos_node_info info{};
+		const status_t s =
+		    g_names->open(me(), path, 0,
+			              uint32_t{KAOS_FS_READ} | KAOS_FS_READ_ATTR | KAOS_FS_EXPORT, 0, f, &info);
+		if (s != B_OK) {
+			return s;
+		}
+		kaos_handle_t badge = 0;
+		const status_t given =
+		    g_names->session(me(), f.volume)->export_node(me(), f.number, info.rights, badge);
+		(void)g_names->close(me(), f);
+		ref = entry_ref(dev_t(f.volume), 1, std::strrchr(path, '/') + 1);
+		ref.cap = given == B_OK ? new BPrivate::SharedHandle(badge) : nullptr;
+		return given;
+	}
+	static status_t read(const entry_ref& ref)
+	{
+		uint32_t number = 0;
+		status_t s = ref.cap == nullptr ? status_t{B_NOT_ALLOWED}
+		                                : g_names->take_number(me(), uint32_t(ref.device), number);
+		if (s == B_OK) {
+			s = g_names->session(me(), uint32_t(ref.device))
+			        ->redeem(me(), ref.cap->handle(), number, KAOS_FS_READ, false, nullptr);
+		}
+		return s;
+	}
+	std::string signature_;
+	std::vector<std::string> got_;
+};
+
+int32 first(void* app)
+{
+	auto* const a = static_cast<App*>(app);
+	const status_t s = a->enroll(0);
+	if (s != B_OK) {
+		const std::string text = "app: REGISTER answers " + std::to_string(s);
+		log::Writer(self().startup.slot(KAOS_SLOT_SYSLOG))
+		    .write(me(), 5, {text.data(), text.size()});
+		end_team(s == B_ALREADY_RUNNING ? 4 : 5);
+	}
+	return 0;
+}
+
+} // namespace
+
+// It is no service, so it has not their main().
+namespace kaos::service {
+namespace {
+Self g_self;
+}
+const Self& self()
+{
+	return g_self;
+}
+Caller me() // the first thread's; the others are the kit's
+{
+	return {.words = reinterpret_cast<uint64_t*>(g_self.startup.header().msg_page),
+	        .support = g_self.support};
+}
+kaos_handle_t own_domain()
+{
+	return g_self.startup.slot(KAOS_SLOT_DOMAIN);
+}
+} // namespace kaos::service
+
+extern "C" void kaos_host_main(uint64_t block, uint64_t support)
+{
+	using kaos::service::g_self;
+	if (startup_open(reinterpret_cast<const void*>(block), g_self.startup) != StartupError::Ok) {
+		std::abort();
+	}
+	g_self.support = reinterpret_cast<const kaos_support_page*>(support);
+	auto* const status = reinterpret_cast<kaos_status_page*>(g_self.startup.header().status_page);
+	if (status != nullptr) { // or the registrar says that it did not start
+		__atomic_store_n(&status->state, uint32_t{KAOS_STATE_ENTERED}, __ATOMIC_RELEASE);
+	}
+	kernel_kit_begin(reinterpret_cast<uint64>(service::me().words),
+	                 self().startup.slot(KAOS_SLOT_DOMAIN), self().support);
+	g_names = new fs::Namespace(self().startup.slot(KAOS_SLOT_VFS));
+	for (uint32_t i = 0; i < self().startup.header().mount_count; i++) {
+		const kaos_startup_mount& m = self().startup.mounts()[i];
+		(void)g_names->add_mount(self().startup.string(m.path), uint32_t(m.volume),
+		                         self().startup.slots()[m.slot].handle, m.rights);
+	}
+	auto* const app = new App(self().startup.string(self().startup.header().signature));
+	(void)app->Run();
+	const thread_id t = spawn_thread(first, "first", B_NORMAL_PRIORITY, app);
+	app->thread_ = thread_proof(t);
+	(void)resume_thread(t);
+	for (;;) {
+		(void)snooze(1'000'000'000);
+	}
+}

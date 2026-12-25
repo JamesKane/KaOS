@@ -132,7 +132,12 @@ class Boot : public SysHost
 		Options o = more; // whose files come after these
 		o.echo = env("KAOS_H3_ECHO") != nullptr;
 		if (o.wall_limit == Options{}.wall_limit) { // the test has none of its own
-			o.wall_limit = env("KAOS_H3_FLAW") != nullptr ? 10'000'000'000 : 60'000'000'000;
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
+			constexpr uint64_t kFlawed = 40'000'000'000;
+#else
+			constexpr uint64_t kFlawed = 10'000'000'000;
+#endif
+			o.wall_limit = env("KAOS_H3_FLAW") != nullptr ? kFlawed : 60'000'000'000;
 		}
 		o.bootfs = {"file system/init " + name("system/", "init") + " exec init",
 		            "file system/boot/services " + table_file().filename().string() + " config",

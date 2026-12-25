@@ -302,16 +302,19 @@ status_t Namespace::cross(const Caller& me, Fid covered, uint32_t mount, bool ca
 	return s;
 }
 
-// The directory that volume `of` covers. kEntryNotFound: nothing is above it.
-status_t Namespace::above(const Caller& me, uint32_t of, Fid& out)
+// The directory that volume `of` covers, or one more of them. kEntryNotFound: nothing is above it,
+// or not so many.
+status_t Namespace::above(const Caller& me, uint32_t of, Fid& out, uint32_t nth)
 {
-	if (const Crossed* known = crossed(of, 0); known != nullptr) {
+	const uint32_t mount = nth == 0 ? 0 : kAbove | nth;
+	if (const Crossed* known = crossed(of, mount); known != nullptr) {
 		out = known->to;
 		return out ? 0 : kEntryNotFound;
 	}
 	uint32_t count = 0, got = 0;
 	me.words[0] = of;
-	status_t s = vfs_call(me, KAOS_VFS_UP, 1, 0, count, got);
+	me.words[1] = nth;
+	status_t s = vfs_call(me, KAOS_VFS_UP, nth == 0 ? 1 : 2, 0, count, got);
 	out = {};
 	if (s == 0) {
 		if (got != 1 || count < 1) {
@@ -325,8 +328,8 @@ status_t Namespace::above(const Caller& me, uint32_t of, Fid& out)
 	if (s == kNotAllowed) {
 		s = kEntryNotFound; // a confined program's: above its mounts there is only its namespace
 	}
-	if ((s == 0 || s == kEntryNotFound) && crossed_count_ < kCrossedMax) {
-		crossed_[crossed_count_++] = {.from = of, .mount = 0, .to = out};
+	if ((s == 0 || (s == kEntryNotFound && nth == 0)) && crossed_count_ < kCrossedMax) {
+		crossed_[crossed_count_++] = {.from = of, .mount = mount, .to = out};
 	}
 	return s;
 }
@@ -555,22 +558,21 @@ bool Namespace::mount_path(uint32_t volume, uint32_t n, std::string_view& path) 
 	return false;
 }
 
-status_t Namespace::path_of(const Caller& me, Fid fid, std::span<char> to, size_t& size)
+struct Namespace::Climb {
+	Fid node;
+	uint64_t ino;
+	std::span<char> to;
+	size_t size;
+	char tail[KAOS_FS_PATH_MAX + 1]; // the path's end, which grows to the left
+};
+
+status_t Namespace::climb(const Caller& me, Climb& c, Fid at, size_t begin, uint32_t hop)
 {
-	Session* s = session(me, fid.volume);
-	kaos_node_info info{};
-	if (s == nullptr || to.size() < 2) {
-		return s == nullptr ? kBadValue : kNameTooLong;
+	Session* const s = session(me, at.volume);
+	if (s == nullptr || hop == kHopsMax) {
+		return s == nullptr ? kBadValue : kEntryNotFound;
 	}
-	if (const status_t st = s->stat(me, fid.number, info); st != 0) {
-		return st;
-	}
-	// The path's end, which grows to the left: beneath the volume's floor first, then what is
-	// above each volume that covers a directory of another.
-	char tail[KAOS_FS_PATH_MAX + 1];
-	size_t begin = sizeof tail;
-	Fid at = fid;
-	for (uint32_t hop = 0; hop < kHopsMax; hop++) {
+	{ // beneath the volume's floor
 		char below[KAOS_FS_PATH_MAX + 1];
 		size_t n = 0;
 		bool cut = false;
@@ -582,55 +584,73 @@ status_t Namespace::path_of(const Caller& me, Fid fid, std::span<char> to, size_
 				return kNameTooLong;
 			}
 			begin -= n;
-			__builtin_memcpy(tail + begin, below, n);
-			tail[--begin] = '/';
+			__builtin_memcpy(c.tail + begin, below, n);
+			c.tail[--begin] = '/';
 		}
-		const size_t rest = sizeof tail - begin;
-		// A mount of this team through which the same node is found.
-		for (uint32_t i = 0;; i++) {
-			std::string_view mount;
-			if (!mount_path(at.volume, i, mount)) {
-				break;
-			}
-			size = mount.size() + rest;
-			if (size + (size == 0 ? 2 : 1) > to.size() || size > KAOS_FS_PATH_MAX) {
-				return kNameTooLong;
-			}
-			if (!mount.empty()) {
-				__builtin_memcpy(to.data(), mount.data(), mount.size());
-			}
-			if (rest != 0) {
-				__builtin_memcpy(to.data() + mount.size(), tail + begin, rest);
-			}
-			if (size == 0) {
-				to[size++] = '/';
-			}
-			to[size] = 0;
-			Fid found;
-			kaos_node_info there{};
-			if (open(me, {to.data(), size}, KAOS_FS_WALK_NO_FOLLOW, 0, 0, found, &there) != 0) {
-				continue;
-			}
-			(void)close(me, found);
-			if (found.volume == fid.volume && there.ino == info.ino) {
-				return 0;
-			}
+	}
+	const size_t rest = sizeof c.tail - begin;
+	// A mount of this team through which the same node is found.
+	for (uint32_t i = 0;; i++) {
+		std::string_view mount;
+		if (!mount_path(at.volume, i, mount)) {
+			break;
 		}
-		// The directory that the volume covers, which stays the namespace's.
+		size_t size = mount.size() + rest;
+		if (size + (size == 0 ? 2 : 1) > c.to.size() || size > KAOS_FS_PATH_MAX) {
+			return kNameTooLong;
+		}
+		if (!mount.empty()) {
+			__builtin_memcpy(c.to.data(), mount.data(), mount.size());
+		}
+		if (rest != 0) {
+			__builtin_memcpy(c.to.data() + mount.size(), c.tail + begin, rest);
+		}
+		if (size == 0) {
+			c.to[size++] = '/';
+		}
+		c.to[size] = 0;
+		Fid found;
+		kaos_node_info there{};
+		if (open(me, {c.to.data(), size}, KAOS_FS_WALK_NO_FOLLOW, 0, 0, found, &there) != 0) {
+			continue;
+		}
+		(void)close(me, found);
+		if (found.volume == c.node.volume && there.ino == c.ino) {
+			c.size = size;
+			return 0;
+		}
+	}
+	// The directories that the volume covers, which stay the namespace's.
+	status_t last = kEntryNotFound;
+	for (uint32_t nth = 0;; nth++) {
 		Fid up;
 		{
 			const Hold hold(lock_);
-			if (const status_t st = above(me, at.volume, up); st != 0) {
-				return st;
+			if (above(me, at.volume, up, nth) != 0) {
+				return last;
 			}
 		}
-		at = up;
-		s = session(me, at.volume);
-		if (s == nullptr) {
-			return kBadValue;
+		last = climb(me, c, up, begin, hop + 1);
+		if (last == 0) {
+			return 0;
 		}
 	}
-	return kEntryNotFound;
+}
+
+status_t Namespace::path_of(const Caller& me, Fid fid, std::span<char> to, size_t& size)
+{
+	Session* const s = session(me, fid.volume);
+	kaos_node_info info{};
+	if (s == nullptr || to.size() < 2) {
+		return s == nullptr ? kBadValue : kNameTooLong;
+	}
+	if (const status_t st = s->stat(me, fid.number, info); st != 0) {
+		return st;
+	}
+	Climb c{.node = fid, .ino = info.ino, .to = to, .size = 0, .tail = {}};
+	const status_t r = climb(me, c, fid, sizeof c.tail, 0);
+	size = c.size;
+	return r;
 }
 
 status_t Namespace::volume_root(const Caller& me, uint32_t id, Fid& out)

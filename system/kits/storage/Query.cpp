@@ -102,7 +102,7 @@ status_t build(QueryData& d)
 
 void end(QueryData& d)
 {
-	if (d.fetched && !d.ended && d.number != 0) {
+	if (d.fetched && d.number != 0) { // at its end too: the server keeps it for its tokens
 		if (kaos::fs::Session* const s = session(d.directory.volume); s != nullptr) {
 			(void)s->query_close(me(), d.number);
 		}
@@ -468,7 +468,7 @@ status_t BQuery::GetNextRef(entry_ref* ref)
 				return got;
 			}
 			if (last) {
-				d.ended = true; // the server has closed it
+				d.ended = true;
 				if (d.live != nullptr) {
 					BPrivate::Monitor::end_of_answer(d.live);
 				}

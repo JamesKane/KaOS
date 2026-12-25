@@ -990,6 +990,15 @@ void queries(Catcher& catcher)
 	OK(later.Fetch());
 	entry_ref nothing;
 	NEED(later.GetNextRef(&nothing) == B_ENTRY_NOT_FOUND, 0);
+	// One that was read to its end gives its place back: a session has 32.
+	for (int32 i = 0; i < 40; i++) {
+		BQuery again;
+		OK(again.SetDirectory(&asked));
+		OK(again.SetPredicate("last_modified >= %2040-01-01 12:00%"));
+		const status_t fetched = again.Fetch();
+		NEED(fetched == B_OK, i);
+		NEED(again.GetNextRef(&nothing) == B_ENTRY_NOT_FOUND, i);
+	}
 	// No index has the attribute: the query walks, and says so before it does.
 	BQuery scan;
 	OK(scan.SetDirectory(&asked));

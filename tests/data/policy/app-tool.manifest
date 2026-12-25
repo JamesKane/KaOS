@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+signature application/x-vnd.test-tool
+name      tool
+flags     single
+need      trusted-tool  It is a shell.

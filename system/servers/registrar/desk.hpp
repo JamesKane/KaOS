@@ -14,6 +14,9 @@
 
 namespace kaos::registrar {
 
+// What watchers get about one that started, ended or became active (§3.3).
+BMessage notice_of(uint32 what, const Entry& about);
+
 class RosterDesk : public BLooper
 {
   public:
@@ -21,12 +24,6 @@ class RosterDesk : public BLooper
 	void DispatchMessage(BMessage* message, BHandler* handler) override;
 
   private:
-	struct Asking { // whose badge the message came on
-		uint64_t door = 0;
-		kaos_koid_t team = 0;
-		bool service = false;
-		policy::Grants grants;
-	};
 	struct Watcher {
 		kaos_koid_t team;
 		BMessenger target;
@@ -59,7 +56,7 @@ class RosterDesk : public BLooper
 	void give(const std::string& name, BMessage& reply) const;
 	void pastes(bool all);
 
-	void tell(uint32 what, const Entry& about);
+	void tell(uint32 event, const BMessage& notice);
 	bool is_app_server(const Asking& who);
 
 	Server& s_;

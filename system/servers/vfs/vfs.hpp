@@ -205,7 +205,7 @@ class Vfs
 	void connect(service::Ask& ask, Client& c);
 	void name_space(service::Ask& ask) const;
 	void cross(service::Ask& ask);
-	void up(service::Ask& ask, const Client& c);
+	void up(service::Ask& ask, const Client& c, uint64_t nth);
 	void volumes(service::Ask& ask);
 	static bool device(void* self_, service::Ask& ask);
 	void say(uint32_t level, std::string_view text);

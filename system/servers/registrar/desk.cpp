@@ -2,6 +2,8 @@
 // Copyright (c) 2026, The KaOS Authors
 #include "desk.hpp"
 
+#include "launch.hpp"
+
 #include <AppDefs.h>
 #include <StorageDefs.h>
 #include <algorithm>
@@ -66,6 +68,7 @@ bool RosterDesk::who(const BMessage& message, Asking& out)
 		return false;
 	}
 	out.door = from.cookie;
+	out.badge = door->second.badge;
 	out.team = door->second.team;
 	if (const auto t = s_.teams.find(door->second.badge); t != s_.teams.end()) {
 		out.service = t->second.service;
@@ -85,6 +88,10 @@ void RosterDesk::DispatchMessage(BMessage* message, BHandler* handler)
 	if (from.origin == BPrivate::Origin::local) {
 		if (message->what == kTick) {
 			pastes(false);
+			return;
+		}
+		if (message->what == kSomeAppQuit) { // the launches saw it end
+			tell(kWatchQuit, *message);
 			return;
 		}
 		BLooper::DispatchMessage(message, handler);
@@ -165,9 +172,16 @@ void RosterDesk::serve(BMessage& message, const Asking& who)
 			return;
 		}
 		break;
+	case kLaunch:
+		if (s_.launches == nullptr) {
+			status = B_NOT_SUPPORTED; // there are no files, or no loader
+			break;
+		}
+		s_.launches->launch(std::unique_ptr<BMessage>(DetachCurrentMessage()), who);
+		return;
 	default:
-		// Launch, the MIME database, recent documents, the policy and the shutdown have desks of
-		// their own, which this registrar does not have yet.
+		// The MIME database, recent documents, the policy and the shutdown have desks of their own,
+		// which this registrar does not have yet.
 		status = B_NOT_SUPPORTED;
 		break;
 	}
@@ -217,7 +231,7 @@ status_t RosterDesk::enroll(const BMessage& message, const Asking& who, BMessage
 	}
 	(void)reply.AddInt64("team", int64(team));
 	if (done.fresh) {
-		tell(kSomeAppLaunched, copy);
+		tell(kWatchLaunched, notice_of(kSomeAppLaunched, copy));
 	}
 	for (BMessage& m : done.queue) {
 		(void)send(to, m);
@@ -253,7 +267,7 @@ void RosterDesk::door_gone(uint64_t cookie)
 		}
 	}
 	if (ended) {
-		tell(kSomeAppQuit, over);
+		tell(kWatchQuit, notice_of(kSomeAppQuit, over));
 	}
 	std::erase_if(watchers_,
 	              [&](const Watcher& w) { return w.team == team && !w.target.IsValid(); });
@@ -270,7 +284,14 @@ status_t RosterDesk::info(const BMessage& message, BMessage& reply)
 	} else if (message.HasBool("active")) {
 		e = s_.roster.by_team(active_);
 	} else {
-		return B_NOT_SUPPORTED; // by a ref: with the launches, which know the files
+		entry_ref ref;
+		(void)message.FindRef("ref", &ref);
+		for (const Entry* const each : s_.roster.all()) {
+			if (each->ref == ref) {
+				e = each;
+				break;
+			}
+		}
 	}
 	if (e == nullptr || !e->alive()) {
 		return message.HasInt64("team") ? B_BAD_TEAM_ID : B_ERROR;
@@ -321,19 +342,22 @@ status_t RosterDesk::broadcast(const BMessage& message, const Asking& who)
 	return B_OK;
 }
 
-void RosterDesk::tell(uint32 what, const Entry& about)
+BMessage notice_of(uint32 what, const Entry& about)
 {
-	const uint32 event = what == kSomeAppLaunched ? kWatchLaunched
-	                     : what == kSomeAppQuit   ? kWatchQuit
-	                                              : kWatchActivated;
 	BMessage notice(what);
 	(void)notice.AddString("mime_sig", about.signature.c_str());
 	(void)notice.AddInt64("team", int64(about.team));
 	(void)notice.AddInt64("thread", int64(about.thread));
 	(void)notice.AddUInt32("flags", about.flags);
 	(void)notice.AddRef("ref", &about.ref);
+	return notice;
+}
+
+void RosterDesk::tell(uint32 event, const BMessage& notice)
+{
+	BMessage copy(notice);
 	std::erase_if(watchers_, [&](const Watcher& w) {
-		return (w.events & event) != 0 && !send(w.target, notice);
+		return (w.events & event) != 0 && !send(w.target, copy);
 	});
 }
 
@@ -367,7 +391,7 @@ status_t RosterDesk::active(const BMessage& message, const Asking& who)
 		}
 	}
 	if (now.team != 0) {
-		tell(kSomeAppActivated, now);
+		tell(kWatchActivated, notice_of(kSomeAppActivated, now));
 	}
 	pastes(true);
 	return B_OK;
