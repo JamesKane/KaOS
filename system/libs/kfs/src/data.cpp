@@ -21,18 +21,17 @@ bool Engine::cover(const KeyBuf& stream, u64 block, u64& first, Extent& x, std::
 	return block < first + x.blocks;
 }
 
-// The block at `at` with the right checksum, or nullptr: a miss, or it cannot be read (noted).
-Error Engine::block_of(u64 ino, u64 block, u64 at, [[maybe_unused]] const u8* want,
-                       const std::vector<u8>*& data)
+// The block at `at` with the right checksum, or nothing: a miss, or it cannot be read (noted).
+Error Engine::block_of(u64 ino, u64 block, u64 at, [[maybe_unused]] const u8* want, Bytes& data)
 {
-	data = fetch(at, false);
+	data = fetch(at);
 #if !defined(KAOS_KFS_FLAW_NO_DATA_SUM)
-	if (data != nullptr) {
+	if (!data.empty()) {
 		u8 sum[kSumSize];
-		sum_of(vol_.sb.checksum, *data, sum);
+		sum_of(vol_.sb.checksum, data, sum);
 		if (std::memcmp(sum, want, vol_.sb.sum_size()) != 0) {
 			data_.erase(at);
-			data = nullptr;
+			data = {};
 			events_.log("kfs: node " + std::to_string(ino) + ", block " + std::to_string(block) +
 			            ": the checksum is wrong");
 			return Error::Io; // never the bytes
@@ -59,12 +58,12 @@ Error Engine::block_for_change(u64 ino, u64 block)
 	}
 	const u64 at = x.at + (block - first);
 	const u8* const sum = K(sums).data() + (block - first) * vol_.sb.sum_size();
-	const std::vector<u8>* data = nullptr;
+	Bytes data;
 	if (const Error error = block_of(ino, block, at, sum, data); error != Error::None) {
 		return error;
 	}
-	if (data != nullptr) {
-		pages_.fill(ino, block, *data);
+	if (!data.empty()) {
+		pages_.fill(ino, block, data);
 		data_.erase(at);
 	}
 	return Error::None;
@@ -753,15 +752,6 @@ Step Engine::preallocate(u64 ino, u64 offset, u64 length)
 		op.finish();
 		return Error::None;
 	});
-}
-
-bool Engine::reserve_mapped(u64 blocks)
-{
-	if (!room(0, blocks, false)) {
-		return false;
-	}
-	mapped_blocks_ += blocks;
-	return true;
 }
 
 // LLD-06.4 §4.10: a step of what waits in Orphans. A node without a name and without anybody who

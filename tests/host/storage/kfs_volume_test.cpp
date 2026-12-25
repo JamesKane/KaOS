@@ -796,6 +796,59 @@ KTEST_CASE(kfs_volume, full_cache)
 
 // `cache.fault-storm`: 500 threads fault on one page that is not in the cache. The disk is
 // asked once for each block, and every thread gets the page.
+// LLD-06.8 §4.7: a mapping for writing keeps room for its pages that are there, not for the whole
+// file; a page for which there is no room is a bus error and never a commit without a place.
+KTEST_CASE(kfs_volume, mapped_room)
+{
+	World w(kt_.seed + 15);
+	KfsServer s(w.host(), fss::CacheOptions{.generation = 4});
+	REQUIRE(s.volume.mount(false));
+	fss::Ino sparse = 0, filler = 0;
+	u32 count = 0;
+	REQUIRE(s.volume.create(1, "sparse", kModeFile | 0644, {}, sparse).done());
+	fss::Change size{};
+	size.mask = KAOS_FS_SET_SIZE;
+	size.size = u64{1} << 40; // far more than the disk has
+	REQUIRE(s.volume.set_stat(sparse, size).done());
+	uint64_t first = 0, bytes = 0, memory = 0;
+	REQUIRE(s.volume.map(sparse, 0, true, first, bytes, memory).done());
+	FakePages::Memory& m = w.kernel.at(memory);
+
+	// The rest of the volume, until it is full.
+	REQUIRE(s.volume.create(1, "filler", kModeFile | 0644, {}, filler).done());
+	const std::string piece = pattern(std::size_t{64} * 1024, 3);
+	u64 at = 0;
+	for (;; at += piece.size()) {
+		REQUIRE(at < u64{1} << 30);
+		const fss::Step step = s.volume.write(
+		    filler, at, {reinterpret_cast<const u8*>(piece.data()), piece.size()}, count);
+		if (!step.done()) {
+			REQUIRE(step.status == fss::kDeviceFull);
+			break;
+		}
+	}
+	// Faults one after the other, and every page is stored into. They end with a refusal, and
+	// each store before that gets its place.
+	u64 stored = 0;
+	bool refused = false;
+	for (; stored < 512 && !refused; stored++) {
+		refused = s.volume.fault(m.value, stored) != Served::Fault::Done;
+		if (!refused) {
+			REQUIRE(FakePages::store(m, stored, 0, 0x55));
+		}
+	}
+	CHECK_MSG(refused, "a page of a mapping came without room for it");
+	CHECK_MSG(s.volume.sync(sparse, false).done(),
+	          "a commit had no place for what a mapping stored");
+	CHECK(!s.volume.engine().read_only());
+	// A volume that is full says so at MAP.
+	uint64_t other = 0;
+	const fss::Step full = s.volume.map(filler, 0, true, first, bytes, other);
+	CHECK_MSG(!full.done() && full.status == fss::kDeviceFull,
+	          "MAP promises room that is not there");
+	REQUIRE(s.volume.unmount());
+}
+
 KTEST_CASE(kfs_volume, fault_storm)
 {
 	World w(kt_.seed + 14);
@@ -831,7 +884,7 @@ KTEST_CASE(kfs_volume, fault_storm)
 		CHECK(fault(call) == Served::Fault::Later);
 		waiting.push_back(call);
 	}
-	CHECK_MSG(t.gate.reads == 16, "the disk is asked again for what is on its way");
+	CHECK_MSG(t.gate.reads == 1, "the disk is asked again for what is on its way");
 	u64 rounds = 0, served = 0;
 	while (!waiting.empty()) {
 		REQUIRE(++rounds < 100);
@@ -846,7 +899,7 @@ KTEST_CASE(kfs_volume, fault_storm)
 		(void)t.volume.turn(false);
 	}
 	CHECK(served == 500);
-	CHECK_MSG(t.gate.reads == 16, "the disk is asked again for what is on its way");
+	CHECK_MSG(t.gate.reads == 1, "the disk is asked again for what is on its way");
 	t.gate.open = ~u64{0};
 	REQUIRE(t.volume.unmount());
 }

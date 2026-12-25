@@ -72,6 +72,7 @@ struct PageRun {
 
 struct CacheOptions {
 	uint64_t budget = 16384;     // pages; beyond it clean ones go
+	bool fixed = false;          // set_budget() does nothing (tests)
 	uint32_t windows = 4096;     // kWindows
 	uint32_t files_kept = 16384; // kFilesKept
 	uint32_t generation = 1;     // of the server's start: in each pager badge
@@ -118,7 +119,16 @@ class PageCache
 	uint64_t trim(uint64_t pages, bool all = false);
 	// Between operations: back to the budget, and 1 MiB more.
 	void balance();
-	void set_budget(uint64_t pages) { options_.budget = pages; }
+	void set_budget(uint64_t pages) { options_.budget = options_.fixed ? options_.budget : pages; }
+	// Pages that a mapping may store into at any time: those that are there of files that are
+	// mapped for writing. The volume keeps room for them.
+	uint64_t exposed() const { return exposed_; }
+	uint64_t there(uint64_t ino) const
+	{
+		const File* const f = get(ino);
+		return f != nullptr ? f->used : 0;
+	}
+	void shed(); // those of them that are clean go: a fault brings them back
 	uint64_t budget() const { return options_.budget; }
 	uint64_t pages() const { return there_; }
 	uint64_t dirty() const { return dirty_; } // dirty or held: they cannot go
@@ -148,6 +158,7 @@ class PageCache
 		bool mapped = false, write_mapped = false;
 		uint64_t bytes = 0;           // of a mapped file
 		uint64_t dirty = 0, held = 0; // pages
+		uint64_t used = 0;            // pages that are there
 		std::vector<Segment> segments;
 		std::map<uint64_t, Chunk> chunks;
 	};
@@ -169,6 +180,7 @@ class PageCache
 	uint64_t discard(File& f, uint64_t number, bool all);
 	uint64_t trim_now(uint64_t pages, bool all);
 	void forget(uint64_t ino);
+	void tally(File& f, uint64_t come, uint64_t gone);
 	void pin(File& f, Chunk& c, uint64_t bit, bool dirty);
 
 	PageKernel& kernel_;
@@ -177,23 +189,30 @@ class PageCache
 	std::unordered_map<uint64_t, std::pair<uint64_t, uint32_t>> badges_; // value: ino, segment
 	std::vector<Window> windows_;
 	std::set<uint64_t> mapped_, holding_; // inos
-	uint64_t there_ = 0, dirty_ = 0, tick_ = 0, guard_ = 0;
+	uint64_t there_ = 0, dirty_ = 0, exposed_ = 0, tick_ = 0, guard_ = 0;
 	uint32_t next_number_ = 1;
 	bool broken_ = false;
 	Counters counters_;
 };
 
-// §4.3: reading ahead, for one reader of one file.
+// §4.3: reading ahead in one file, for up to kReaders that go through it at the same time. Who
+// they are does not matter: a reader is where the next read is expected.
 class ReadAhead
 {
   public:
+	static constexpr unsigned kReaders = 4;
 	// A read of [offset, offset + length). The pages to ask for beyond it: none if `pages` is 0.
 	void read(uint64_t offset, uint64_t length, uint64_t& first, uint64_t& pages);
 
   private:
-	uint64_t next_ = ~uint64_t{0}; // where the last read ended
-	uint64_t ahead_ = 0;           // the page up to which was asked
-	uint64_t size_ = 0;            // pages of the step
+	struct Reader {
+		uint64_t next = ~uint64_t{0}; // where the last read ended
+		uint64_t ahead = 0;           // the page up to which was asked
+		uint64_t size = 0;            // pages of the step
+		uint64_t used = 0;
+	};
+	Reader readers_[kReaders];
+	uint64_t tick_ = 0;
 };
 
 } // namespace kaos::fsserver

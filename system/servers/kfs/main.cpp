@@ -35,12 +35,14 @@ constexpr uint64_t kSecond = 1'000'000'000;
 constexpr uint64_t kFilesCookie = 1, kPagerCookie = 3, kDiskCookie = 4, kDriverCookie = 5;
 // Numbers of faults for the volume, apart from those of the files' calls.
 constexpr uint64_t kFaultCalls = uint64_t{1} << 63;
-// Pages of the cache. The vfs will divide half of the machine's memory among its servers
-// (LLD-06.8 §2); until it does, each has this much. A test's build has little, so that pages go.
+// Pages of the cache until the vfs says how many (LLD-06.8 §2). A test's build has little, and
+// keeps to it, so that pages go.
 #if defined(KAOS_KFS_TEST_ORDERS)
 constexpr uint64_t kBudget = 256;
+constexpr bool kBudgetFixed = true;
 #else
 constexpr uint64_t kBudget = 16384;
+constexpr bool kBudgetFixed = false;
 #endif
 
 // LLD-06.8's calls to the kernel (LLD-02.4 §4.11, §4.18, §4.19).
@@ -159,8 +161,9 @@ struct WallClock final : kfs::Clock {
 };
 
 // PROBED and SERVING have the same words. 0: status; 1: flags; 2, 3: the UUID; 4: the name's
-// length, and the name.
-uint64_t report(const Caller& me, uint64_t tag, const kfs::Superblock* sb)
+// length, and the name. `share`: how many pages the vfs lets the cache have.
+uint64_t report(const Caller& me, uint64_t tag, const kfs::Superblock* sb,
+                uint64_t* share = nullptr)
 {
 	uint32_t words = 2;
 	me.words[0] = sb != nullptr ? 0 : 1;
@@ -176,7 +179,17 @@ uint64_t report(const Caller& me, uint64_t tag, const kfs::Superblock* sb)
 	const kaos_sysret r =
 	    kaos_syscall_short(KAOS_SYS_IPC_CALL, self().named("vfs"), tag, kaos_meta(words, 0),
 		                   service::now(*me.support) + 4 * kSecond, 0);
+	if (share != nullptr && r.status == KAOS_OK && kaos_meta_words(r.r2) >= 1) {
+		*share = me.words[0];
+	}
 	return r.status == KAOS_OK ? r.r1 : uint64_t{KAOS_FS_NOT_READY};
+}
+
+void say(uint32_t level, const std::string& text)
+{
+	static log::Writer log(self().startup.slot(KAOS_SLOT_SYSLOG));
+	(void)log.write(service::me(), 3U << KAOS_LOG_FACILITY_SHIFT | level,
+	                {text.data(), text.size()});
 }
 
 bool orders(void* /*self*/, service::Ask& ask)
@@ -270,19 +283,15 @@ int kaos::service::service_main()
 	static KernelPages kernel(pager);
 	static WallClock clock;
 	clock.support = me.support;
-	static log::Writer log(s.startup.slot(KAOS_SLOT_SYSLOG));
 	const uint64_t up = service::now(*me.support);
 	static kfs::Served volume({.device = &device,
 	                           .kernel = &kernel,
 	                           .clock = &clock,
 	                           .wait = [] { return device.wait(service::me()); },
-	                           .log =
-	                               [](const std::string& text) {
-		                               (void)log.write(service::me(),
-									                   3U << KAOS_LOG_FACILITY_SHIFT | 3U,
-									                   {text.data(), text.size()});
-	                               }},
+	                           .log = [](const std::string& text) { say(3, text); },
+	                           .note = [](const std::string& text) { say(5, text); }},
 	                          {.budget = kBudget,
+	                           .fixed = kBudgetFixed,
 	                           .windows = 4096,
 	                           .files_kept = 16384,
 	                           .generation = uint32_t(up >> 16) | 1});
@@ -293,10 +302,7 @@ int kaos::service::service_main()
 		return 0;
 	}
 	device.expect(sb.uuid);
-	device.log = [](const std::string& text) {
-		(void)log.write(service::me(), 3U << KAOS_LOG_FACILITY_SHIFT | 5U,
-		                {text.data(), text.size()});
-	};
+	device.log = [](const std::string& text) { say(5, text); };
 	service::Mapped state;
 	if (!mine || number == 0 || s.endpoint == 0) {
 		return !mine ? 20 : number == 0 ? 21 : 22;
@@ -321,8 +327,13 @@ int kaos::service::service_main()
 	}
 	device.watch(set, kDiskCookie);
 	static Faults faults;
-	if (report(me, KAOS_VFS_SERVING, &sb) != KAOS_FS_DONE) {
+	uint64_t share = 0;
+	if (report(me, KAOS_VFS_SERVING, &sb, &share) != KAOS_FS_DONE) {
 		return 3;
+	}
+	if (share != 0) {
+		volume.memory_share(share);
+		say(5, "kfs: a cache of " + std::to_string(volume.cache().budget() / 256) + " MiB");
 	}
 	bool idle = false;
 	for (;;) {

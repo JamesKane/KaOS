@@ -290,6 +290,16 @@ KTEST_CASE(kfs, notices_restart)
 	CHECK(kfs_run(disk, "kfs-notices-restart"));
 }
 
+// `cache.unmapped` with a program that ends without a word.
+KTEST_CASE(kfs, mapped_dies)
+{
+	const std::shared_ptr<VirtioDisk> disk = made();
+	REQUIRE(disk != nullptr);
+	CHECK(kfs_run(disk, "kfs-mapped", nullptr, false,
+	              service("u", "run=kfs-mapped-dies", once_long() + "\tneeds vfs\n")));
+	CHECK(checked(*disk).ok());
+}
+
 // `kfs.stall` with the real server: while a sync waits for a disk that takes its time, others are
 // served.
 KTEST_CASE(kfs, stall)

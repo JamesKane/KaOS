@@ -180,6 +180,7 @@ kaos_cache_control(scan-late KAOS_CACHE_FLAW_SCAN_LATE store_during_copy "FAIL .
 kaos_cache_control(trust-kernel KAOS_CACHE_FLAW_TRUST_KERNEL supplied_dirty "FAIL .*trim.1000, true. == 0")
 kaos_cache_control(refs-ignored KAOS_CACHE_FLAW_REFS_IGNORED unmapped "FAIL .*a mapping is there, and the file counts as stable")
 kaos_cache_control(no-zeros KAOS_CACHE_FLAW_NO_ZEROS tail "FAIL .*bytes from behind the old end are in the file")
+kaos_cache_control(one-reader KAOS_CACHE_FLAW_ONE_READER read_ahead "FAIL .*several readers spoil it")
 if(NOT KAOS_HOST_SANITIZE)
   add_test(NAME cache_test.full COMMAND ${CMAKE_COMMAND} -E env KAOS_CACHE_FULL=1 $<TARGET_FILE:cache_test>)
   set_tests_properties(cache_test.full PROPERTIES LABELS "ktest;fuzz-full" TIMEOUT 3600)
@@ -199,6 +200,8 @@ function(kaos_volume_control name define case says)
 endfunction()
 kaos_volume_control(one-go KAOS_KFS_FLAW_ONE_GO stall "FAIL .*copies more than 1 MiB")
 kaos_volume_control(ask-again KAOS_KFS_FLAW_ASK_AGAIN fault_storm "FAIL .*asked again")
+kaos_volume_control(one-by-one KAOS_KFS_FLAW_ONE_BY_ONE fault_storm "FAIL .*asked again")
+kaos_volume_control(no-room-asked KAOS_KFS_FLAW_NO_ROOM_ASKED mapped_room "FAIL .*without room for it")
 # Queries on it (LLD-06.5 §8).
 set(kfs_query_sources ${storage_tests}/kfs_query_test.cpp ${S}/system/servers/kfs/volume.cpp)
 kaos_add_ktest(kfs_query_test SOURCES ${kfs_query_sources}

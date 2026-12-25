@@ -47,6 +47,9 @@ inline constexpr uint64_t kBootWait = 30 * kSecond; // for the disk with the sys
 inline constexpr uint64_t kDiskAway = 30 * kSecond;
 // By flag: when one is there, others whose drivers started with it have so long to come too.
 inline constexpr uint64_t kRootSettle = 300'000'000;
+// One part in so many of the memory is for the servers' caches. It becomes a half when they hear
+// that memory is short (D-171); until then what they have is lost for programs.
+inline constexpr uint64_t kCachePart = 8;
 inline constexpr uint32_t kWorkers = 4, kProbeMisses = 3, kEndsMax = 3;
 
 // One of the vfs's own volumes: the library's core and transport over it, on an endpoint of its
@@ -246,6 +249,7 @@ class Vfs
 	// root.cpp
 	enum class RootWant : uint8_t { None, Flag, Uuid };
 	void root_wanted();
+	uint64_t share() const;
 	bool is_root(const Remote& r) const;
 	Remote* first_root(bool late);
 	void root_look(uint64_t now, bool late);
@@ -293,6 +297,7 @@ class Vfs
 	std::unordered_set<uint32_t> looking_; // whose table is being read
 	std::vector<Away> away_;
 	std::vector<Part> parts_;
+	uint64_t memory_ = 0;                          // of the machine, in pages
 	std::vector<std::unique_ptr<Remote>> remotes_; // volume kOwn is the first
 	kaos_handle_t stop_ = 0, stopped_ = 0;
 	bool stopping_ = false;

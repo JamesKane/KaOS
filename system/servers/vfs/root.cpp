@@ -72,6 +72,26 @@ std::string_view value_of(std::string_view line, std::string_view key, bool& fou
 	return {};
 }
 
+// The bytes of all memory that the devicetree names.
+uint64_t memory_of(const fdt::Blob& blob)
+{
+	uint64_t all = 0;
+	(void)blob.walk([&](uint32_t node, uint32_t depth) {
+		fdt::Prop reg;
+		uint32_t at = 0, size = 0;
+		if (depth == 1 && blob.prop_is(node, "device_type", "memory") && blob.okay(node) &&
+		    blob.prop(node, "reg", reg) == fdt::Error::Ok &&
+		    blob.parent_cells(node, at, size) == fdt::Error::Ok) {
+			uint64_t bytes = 0;
+			for (uint32_t i = at; fdt::cells(reg, i, size, bytes); i += at + size) {
+				all += bytes;
+			}
+		}
+		return depth == 0;
+	});
+	return all;
+}
+
 } // namespace
 
 // `root=` of the vfs's own arguments, else `kaos.root=` of the kernel's command line, which a
@@ -92,7 +112,7 @@ void Vfs::root_wanted()
 	}
 	const kaos_handle_t tree = self().named("devicetree");
 	kaos_cap_info i{};
-	if (!told && tree != 0 &&
+	if (tree != 0 &&
 	    kcall(KAOS_SYS_CAP_INFO, tree, reinterpret_cast<uint64_t>(&i)).status == KAOS_OK) {
 		const kaos_handle_t domain = startup.slot(KAOS_SLOT_DOMAIN);
 		const uint64_t at = kcall(KAOS_SYS_VM_MAP, domain, tree, 0, i.aux0, 0, KAOS_PROT_READ).r1;
@@ -101,8 +121,9 @@ void Vfs::root_wanted()
 		fdt::Prop args;
 		if (at != 0 && fdt::Blob::open({reinterpret_cast<const uint8_t*>(at), i.aux0 * 4096},
 		                               blob) == fdt::Error::Ok) {
-			line_seen = true;
-			if (blob.by_path("/chosen", chosen) == fdt::Error::Ok &&
+			memory_ = memory_of(blob) / 4096;
+			line_seen = !told;
+			if (!told && blob.by_path("/chosen", chosen) == fdt::Error::Ok &&
 			    blob.prop(chosen, "bootargs", args) == fdt::Error::Ok && args.len != 0) {
 				word = value_of({reinterpret_cast<const char*>(args.data), args.len - 1},
 				                "kaos.root=", told);

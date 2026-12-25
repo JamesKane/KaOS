@@ -26,6 +26,7 @@ u32 Engine::send(BlockRequest::Op op, u64 block, u64 blocks, Io&& io, bool fua)
 
 bool Engine::pump()
 {
+	ask();
 	BlockCompletion c;
 	bool any = false;
 	while (dev_.next(c)) {
@@ -46,8 +47,8 @@ void Engine::completed(const BlockCompletion& c)
 	}
 	Io io = std::move(it->second);
 	io_.erase(it);
-	if ((io.kind == Io::NodeRead || io.kind == Io::DataRead) && !passed_.empty()) {
-		const u64 at = io.kind == Io::NodeRead ? io.ptr.at[0] : io.at;
+	if (io.kind == Io::NodeRead && !passed_.empty()) {
+		const u64 at = io.ptr.at[0];
 		if (passed_.erase(at) != 0) {
 			reading_.erase(at); // the block is somebody else's by now: who wants it asks again
 			return;
@@ -84,14 +85,24 @@ void Engine::completed(const BlockCompletion& c)
 		}
 		break;
 	}
-	case Io::DataRead:
-		reading_.erase(io.at);
-		if (c.ok) {
-			data_[io.at] = std::move(io.buffer);
-		} else {
-			bad_.insert(io.at);
+	case Io::DataRead: {
+		const u64 blocks = io.buffer.size() / kBlock;
+		const auto all = std::make_shared<const std::vector<u8>>(std::move(io.buffer));
+		for (u64 b = io.at; b < io.at + blocks; b++) {
+			if (passed_.erase(b) != 0) {
+				reading_.erase(b); // it is somebody else's by now: who wants it asks again
+			} else if (c.ok) {
+				reading_.erase(b);
+				data_[b] = {.of = all, .from = (b - io.at) * kBlock};
+			} else if (blocks == 1) {
+				reading_.erase(b);
+				bad_.insert(b);
+			} else {
+				read_run(b, 1); // which of them is it?
+			}
 		}
 		break;
+	}
 	case Io::SlotRead: {
 		Superblock sb{};
 		if (c.ok) {
@@ -130,31 +141,66 @@ void Engine::completed(const BlockCompletion& c)
 	}
 }
 
-// One block of a file from the disk. nullptr: it is on its way (a miss), or it cannot be read.
-const std::vector<u8>* Engine::fetch(u64 at, bool /*take*/)
+void Engine::read_run(u64 at, u64 blocks)
 {
+	Io io{.kind = Io::DataRead,
+	      .buffer = std::vector<u8>(blocks * kBlock),
+	      .ptr = {},
+	      .tree = 0,
+	      .at = at,
+	      .low = {},
+	      .high = {},
+	      .copy = 0};
+	send(BlockRequest::Read, at, blocks, std::move(io));
+}
+
+// What fetch() wanted, as few requests: blocks that are neighbours on the disk go together.
+void Engine::ask()
+{
+	for (auto it = asked_.begin(); it != asked_.end();) {
+		const u64 at = *it;
+		u64 n = 1;
+#if defined(KAOS_KFS_FLAW_ONE_BY_ONE)
+		++it; // the control: a request for each block
+#else
+		for (++it; it != asked_.end() && *it == at + n && n < kReadBlocks; ++it) {
+			n++;
+		}
+#endif
+		read_run(at, n);
+	}
+	asked_.clear();
+}
+
+// One block of a file from the disk. Empty: it is on its way (a miss), or it cannot be read.
+Bytes Engine::fetch(u64 at)
+{
+	const auto there = [](const Arrived& a) { return Bytes(a.of->data() + a.from, kBlock); };
 	if (const auto it = data_.find(at); it != data_.end()) {
-		return &it->second;
+		return there(it->second);
 	}
 	if (bad_.contains(at)) {
 		failed_ = true;
-		return nullptr;
+		return {};
 	}
 	// A block that is on its way to the disk: a read could pass it.
-	const auto copy = [&](const Io& io) -> const std::vector<u8>* {
+	const auto copy = [&](const Io& io) -> Bytes {
 		if (at < io.at || at >= io.at + io.buffer.size() / kBlock || io.stream.empty()) {
-			return nullptr;
+			return {};
 		}
 		const auto from = io.buffer.begin() + std::ptrdiff_t((at - io.at) * kBlock);
-		return &(data_[at] = std::vector<u8>(from, from + std::ptrdiff_t(kBlock)));
+		Arrived& a = data_[at];
+		a = {.of = std::make_shared<const std::vector<u8>>(from, from + std::ptrdiff_t(kBlock)),
+		     .from = 0};
+		return there(a);
 	};
 	if (const auto w = data_writes_.upper_bound(at); w != data_writes_.begin()) {
-		if (const auto* data = copy(io_.at(std::prev(w)->second)); data != nullptr) {
+		if (const Bytes data = copy(io_.at(std::prev(w)->second)); !data.empty()) {
 			return data;
 		}
 	}
 	for (const Io& io : lost_) { // it never got there
-		if (const auto* data = copy(io); data != nullptr) {
+		if (const Bytes data = copy(io); !data.empty()) {
 			return data;
 		}
 	}
@@ -162,18 +208,10 @@ const std::vector<u8>* Engine::fetch(u64 at, bool /*take*/)
 	reading_.erase(at); // the control: whoever misses asks the disk, also for what is on its way
 #endif
 	if (reading_.insert(at).second) {
-		Io io{.kind = Io::DataRead,
-		      .buffer = std::vector<u8>(kBlock),
-		      .ptr = {},
-		      .tree = 0,
-		      .at = at,
-		      .low = {},
-		      .high = {},
-		      .copy = 0};
-		send(BlockRequest::Read, at, 1, std::move(io));
+		asked_.insert(at);
 	}
 	miss_ = true;
-	return nullptr;
+	return {};
 }
 
 // Contents, of a file at its commit or of an attribute at once (LLD-06.4 §4.3).

@@ -62,7 +62,8 @@ class Events
 	} // this transaction has the first `ops` operations
 	virtual void durable(u64 /*txn*/) {}
 	virtual void changed(u64 /*txn*/, const std::vector<u64>& /*inos*/) {}
-	virtual void log(const std::string& /*text*/) {}
+	virtual void log(const std::string& /*text*/) {}          // something is wrong
+	virtual void note(const std::string& text) { log(text); } // nothing is
 };
 
 struct PageRun {
@@ -89,6 +90,9 @@ class PageStore
 	virtual void resized(u64 /*ino*/, u64 /*old_bytes*/, u64 /*new_bytes*/) {}
 	// Somebody may have the file's pages mapped: its contents must stay in pages.
 	virtual bool mapped(u64 /*ino*/) { return false; }
+	// Pages that a mapping may have stored into, or may store into at any time: every
+	// transaction keeps room for them.
+	virtual u64 exposed() { return 0; }
 };
 
 struct Node;
@@ -234,13 +238,9 @@ class Engine
 	Step stored(u64 ino);
 	// A file that is kept in the tree gets pages: a mapping needs them.
 	Step outline(u64 ino);
-	// Blocks that a mapping may store into without a call: room is kept for each of them in
-	// every transaction.
-	bool reserve_mapped(u64 blocks);
-	void release_mapped(u64 blocks)
-	{
-		mapped_blocks_ -= blocks < mapped_blocks_ ? blocks : mapped_blocks_;
-	}
+	// Is there room for so many more pages that a mapping may store into without a call
+	// (PageStore::exposed())?
+	bool room_for_mapped(u64 blocks) { return room(0, blocks, false); }
 	Step set_stat(u64 ino, const StatChange& change);
 	Step set_attr(u64 ino, std::string_view name, u32 type, Bytes value);
 	// A part of the value, which grows to it if it is shorter. `truncate`: nothing is kept of
@@ -311,7 +311,13 @@ class Engine
 	bool crowded() const { return copying_ && copied_ >= found_; }
 	// Completions from the device, to whoever waits for them. False: there was none.
 	bool pump();
-	bool waiting() const { return !io_.empty(); }
+	// The disk has something to do for somebody. To be asked after each miss: it also sends what
+	// the operation wanted, all of it together.
+	bool waiting()
+	{
+		ask();
+		return !io_.empty();
+	}
 
 	u64 open_txn() const { return open_; }
 	u64 durable_txn() const { return durable_; }
@@ -386,7 +392,9 @@ class Engine
 	// io.cpp
 	u32 send(BlockRequest::Op op, u64 block, u64 blocks, Io&& io, bool fua = false);
 	void completed(const BlockCompletion& c);
-	const std::vector<u8>* fetch(u64 at, bool take);
+	Bytes fetch(u64 at);
+	void read_run(u64 at, u64 blocks);
+	void ask();
 	void give_up(const std::string& why);
 	void fold();
 	Step move_lost();
@@ -439,7 +447,7 @@ class Engine
 	u64 goal_of(u64 ino, u64 first);
 	Error block_for_change(u64 ino, u64 block);
 	Error attr_block(const KeyBuf& stream, u64 block, std::span<u8> out, std::vector<u64>& used);
-	Error block_of(u64 ino, u64 block, u64 at, const u8* sum, const std::vector<u8>*& data);
+	Error block_of(u64 ino, u64 block, u64 at, const u8* sum, Bytes& data);
 	Step outline(u64 ino, bool counted);
 	void send_data(u64 at, std::vector<u8>&& bytes, const KeyBuf& stream, u64 first);
 	Error bury(u64 ino);
@@ -469,7 +477,6 @@ class Engine
 	std::set<u64> changed_;
 	std::size_t dirty_nodes_ = 0, live_nodes_ = 0;
 	u64 unplaced_ = 0; // blocks of dirty pages that have no place yet
-	u64 mapped_blocks_ = 0;
 	bool changed_any_ = false;
 
 	RunSet tree_free_, usable_;
@@ -483,7 +490,12 @@ class Engine
 	std::unordered_map<u32, Io> io_;
 	std::deque<BlockRequest> outgoing_;
 	std::unordered_map<u64, Ref> arrived_;
-	std::unordered_map<u64, std::vector<u8>> data_;
+	struct Arrived { // a block of a read of several
+		std::shared_ptr<const std::vector<u8>> of;
+		u64 from = 0;
+	};
+	std::unordered_map<u64, Arrived> data_;
+	std::set<u64> asked_;            // blocks that are wanted, and of which no request is made yet
 	std::map<u64, u32> data_writes_; // the first block of each that is on its way; its request
 	// LLD-06.4 §4.9: writes that the medium did not take, and where; nobody writes there again
 	// until the next mount.

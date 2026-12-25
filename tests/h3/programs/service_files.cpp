@@ -2139,6 +2139,9 @@ void log_early()
 	NEED(count_of(text, "init: syslog_daemon is ready after ") == 1, 0);
 	NEED(count_of(text, "init: loader is ready after ") == 1, 0);
 	NEED(text.find("init: syslog_daemon is ready") < text.find("line 0."), 0);
+	// The vfs's share for the only server: an eighth of the machine's 1 or 2 GiB (LLD-06.8 §2).
+	NEED(count_of(text, "kfs: a cache of 128 MiB") + count_of(text, "kfs: a cache of 256 MiB") == 1,
+	     0);
 }
 
 // `log.restart`: the daemon ends, and then the volume's server, with lines that no sync has seen.
@@ -2373,6 +2376,34 @@ void crash_vfs()
 	(void)r.crash();
 	// The one of between has a file only if the vfs was back in time; else the log has it.
 	until_done([&] { return reports(s) >= 2; });
+}
+
+// `cache.unmapped` for a program that is killed: it stored into a mapping and never unmapped it.
+void kfs_mapped_dies()
+{
+	Space s;
+	wait_top(s, {"work"});
+	const fs::Fid f = s.open("/work/left", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(f, uint64_t(uint32_t(s.last)));
+	write_all(*s.ns.session(s.me, f.volume), f.number, kfs_pattern(size_t{3} * 4096, 2));
+	const Mapping m = map_of(s, f, kReadWrite, 0);
+	NEED(s.open("/work/mapped", kReadWrite, KAOS_FS_WALK_CREATE), 0);
+	until_done([&] { return bool(s.open("/work/die")); });
+	m.at[4096 + 3] = '!';
+	(void)kcall(KAOS_SYS_DOMAIN_KILL, self().startup.slot(KAOS_SLOT_DOMAIN), 9);
+}
+void kfs_mapped()
+{
+	Space s;
+	wait_top(s, {"work"});
+	until_done([&] { return bool(s.open("/work/mapped")); });
+	uint64_t before = 0, after = 0;
+	NEED((flags_of(s, "/work/left", &before) & KAOS_NODE_UNSTABLE) != 0, 0);
+	NEED(s.open("/work/die", kReadWrite, KAOS_FS_WALK_CREATE), 0);
+	until_done([&] { return (flags_of(s, "/work/left", &after) & KAOS_NODE_UNSTABLE) == 0; });
+	std::string all = kfs_pattern(size_t{3} * 4096, 2);
+	all[4096 + 3] = '!';
+	NEED(after > before && text_of(s, "/work/left") == all, after);
 }
 
 void kfs_files()
@@ -2795,6 +2826,8 @@ const Scenario kFileScenarios[] = {
     {"kfs-restart", kfs_restart},
     {"kfs-driver-death", kfs_driver_death},
     {"kfs-stall", kfs_stall},
+    {"kfs-mapped", kfs_mapped},
+    {"kfs-mapped-dies", kfs_mapped_dies},
     {"kfs-stall-sync", kfs_stall_sync},
     {"kfs-mounted", kfs_mounted},
     {"kfs-root", kfs_root},

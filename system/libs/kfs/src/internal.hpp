@@ -69,6 +69,7 @@ inline constexpr u64 kFreeStep = 1024;   // extents that one step of a truncatio
 inline constexpr u64 kCloseBlocks = 256; // that one step of a commit copies: 1 to 2 ms
 inline constexpr unsigned kWriteTries = 8; // times that a commit is written, if the medium fails
 inline constexpr u64 kWornStep = 256;      // blocks: near a bad place there are more
+inline constexpr u64 kReadBlocks = 64;     // of contents in one request
 inline constexpr u64 kScrubBatch = 64;     // blocks of data in one step of the scrub
 inline constexpr u64 kAttrChunksMax = u64{64} * 1024; // a longer attribute is in extents
 inline constexpr u64 kAttrMax = u64{64} * kMiB;

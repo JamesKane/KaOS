@@ -88,6 +88,13 @@ PageCache::File& PageCache::make(uint64_t ino)
 	return f;
 }
 
+void PageCache::tally(File& f, uint64_t come, uint64_t gone)
+{
+	there_ += come - gone;
+	f.used += come - gone;
+	exposed_ += f.write_mapped ? come - gone : 0;
+}
+
 PageCache::Segment* PageCache::segment(File& f, uint32_t number, bool create)
 {
 	if (f.segments.size() <= number) {
@@ -230,7 +237,7 @@ bool PageCache::supply(File& f, uint64_t page)
 	set(c.there, page % kChunkPages);
 	c.used++;
 	c.lru = ++tick_;
-	there_++;
+	tally(f, 1, 0);
 	counters_.supplies++;
 	return true;
 }
@@ -501,7 +508,7 @@ void PageCache::drop_from(uint64_t ino, uint64_t page)
 			if (bit(c.there, i)) {
 				clear(c.there, i);
 				c.used--;
-				there_--;
+				tally(*f, 0, 1);
 			}
 		}
 		if (c.used == 0) {
@@ -568,7 +575,10 @@ uint64_t PageCache::memory(uint64_t ino, uint64_t page, uint64_t bytes, bool wri
 		return 0;
 	}
 	f.mapped = true;
-	f.write_mapped = f.write_mapped || write;
+	if (write && !f.write_mapped) {
+		f.write_mapped = true;
+		exposed_ += f.used;
+	}
 	f.bytes = bytes;
 	mapped_.insert(ino);
 	fit(f);
@@ -629,6 +639,7 @@ void PageCache::collect(std::vector<uint64_t>& stored, std::vector<uint64_t>& en
 		if (f.write_mapped) {
 			ended.push_back(ino);
 		}
+		exposed_ -= f.write_mapped ? f.used : 0;
 		f.mapped = f.write_mapped = false;
 		it = mapped_.erase(it);
 		if (f.chunks.empty()) {
@@ -731,7 +742,7 @@ uint64_t PageCache::discard(File& f, uint64_t number, bool all)
 		i += n;
 	}
 	c.used -= uint32_t(gone);
-	there_ -= gone;
+	tally(f, 0, gone);
 	if (c.used == 0) {
 		unwindow(f, number, c);
 		f.chunks.erase(number);
@@ -784,6 +795,25 @@ uint64_t PageCache::trim(uint64_t pages, bool all)
 	return trim_now(pages, all);
 }
 
+void PageCache::shed()
+{
+	const std::vector<uint64_t> inos(mapped_.begin(), mapped_.end());
+	for (const uint64_t ino : inos) {
+		File& f = files_.at(ino);
+		if (!f.write_mapped) {
+			continue;
+		}
+		std::vector<uint64_t> chunks;
+		chunks.reserve(f.chunks.size());
+		for (const auto& [number, c] : f.chunks) {
+			chunks.push_back(number);
+		}
+		for (const uint64_t number : chunks) {
+			(void)discard(f, number, true);
+		}
+	}
+}
+
 void PageCache::balance()
 {
 	guard_ = tick_;
@@ -812,6 +842,7 @@ void PageCache::forget(uint64_t ino)
 		}
 	}
 	std::erase_if(badges_, [ino](const auto& b) { return b.second.first == ino; });
+	tally(*f, 0, f->used);
 	holding_.erase(ino);
 	mapped_.erase(ino);
 	files_.erase(ino);
@@ -821,21 +852,33 @@ void ReadAhead::read(uint64_t offset, uint64_t length, uint64_t& first, uint64_t
 {
 	constexpr uint64_t kFirst = 32, kMost = 256; // 128 KiB, 1 MiB
 	const uint64_t end = offset + length, end_page = pages_of(end);
-	pages = 0;
-	if (offset != next_) {
-		size_ = 0; // any other offset: none
-	} else if (size_ == 0) {
-		size_ = kFirst;
-		first = end_page;
-		pages = size_;
-		ahead_ = first + pages;
-	} else if (end_page + size_ / 2 >= ahead_) { // half of what is ahead has been read
-		size_ = std::min(size_ * 2, kMost);
-		first = std::max(ahead_, end_page);
-		pages = size_;
-		ahead_ = first + pages;
+	Reader* r = std::begin(readers_);
+	for (Reader& each : readers_) {
+#if defined(KAOS_CACHE_FLAW_ONE_READER)
+		break; // the control: all of them are one, which goes to and fro
+#endif
+		if (each.next == offset) {
+			r = &each;
+			break;
+		}
+		r = each.used < r->used ? &each : r; // the one that read longest ago makes room
 	}
-	next_ = end;
+	r->used = ++tick_;
+	pages = 0;
+	if (offset != r->next) {
+		r->size = 0; // any other offset: none
+	} else if (r->size == 0) {
+		r->size = kFirst;
+		first = end_page;
+		pages = r->size;
+		r->ahead = first + pages;
+	} else if (end_page + r->size / 2 >= r->ahead) { // half of what is ahead has been read
+		r->size = std::min(r->size * 2, kMost);
+		first = std::max(r->ahead, end_page);
+		pages = r->size;
+		r->ahead = first + pages;
+	}
+	r->next = end;
 }
 
 } // namespace kaos::fsserver

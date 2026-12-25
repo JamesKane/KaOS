@@ -199,6 +199,9 @@ class Volume
 		return Step::fail(kNotSupported);
 	}
 
+	// How many pages the vfs lets this server's cache have (LLD-06.8 §2).
+	virtual void memory_share(uint64_t /*pages*/) {}
+
 	// After a Miss: until something that was asked for may have come.
 	virtual void pump() {}
 	// A server that has other work while a call waits says which call it is about to ask, for the

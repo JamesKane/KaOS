@@ -441,6 +441,9 @@ Answer Core::call(const Request& r)
 	uint32_t session = 0;
 	fault_ = {};
 	if (r.tag == KAOS_FS_PROBE) {
+		if (r.badge == KAOS_FS_BADGE_MASTER && r.word(0) != 0) {
+			volume_.memory_share(r.word(0));
+		}
 		a.words[0] = KAOS_FS_VERSION;
 		a.words[1] = volume_id_;
 		a.count = 3;

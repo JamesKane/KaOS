@@ -50,6 +50,7 @@ void Engine::reset()
 	touched_.clear();
 	hint_.clear();
 	data_.clear();
+	asked_.clear();
 	data_writes_.clear();
 	lost_.clear();
 	passed_.clear();

@@ -418,6 +418,9 @@ Step Engine::rename(u64 from, std::string_view name, u64 to, std::string_view ne
 // A mapping has stored into the file: no call said so, and the commit that found it does.
 Step Engine::stored(u64 ino)
 {
+	// Its mapping may have ended: then nobody else keeps room for what it has stored.
+	std::vector<PageRun> runs;
+	pages_.dirty_runs(ino, runs);
 	if (read_only_) {
 		return Step::fail(Error::ReadOnly);
 	}
@@ -434,6 +437,9 @@ Step Engine::stored(u64 ino)
 		n->modified = now;
 		op.changed(*n);
 		op.finish();
+		for (const PageRun& run : runs) {
+			unplaced_ += dry_ ? 0 : run.blocks;
+		}
 		return Error::None;
 	});
 }
@@ -497,11 +503,11 @@ Error Engine::attr_block(const KeyBuf& stream, u64 block, std::span<u8> out, std
 		return Error::None;
 	}
 	const u64 at = x.at + (block - first);
-	const std::vector<u8>* data = nullptr;
+	Bytes data;
 	const Error error = block_of(be64_at(stream.key(), 0), block, at,
 	                             K(sums).data() + (block - first) * vol_.sb.sum_size(), data);
-	if (data != nullptr) {
-		std::memcpy(out.data(), data->data(), out.size());
+	if (!data.empty()) {
+		std::memcpy(out.data(), data.data(), out.size());
 		used.push_back(at);
 	}
 	return error;

@@ -750,15 +750,28 @@ uint64_t Vfs::next_timer() const
 }
 
 // PROBE, which a server's endpoint thread answers at once whatever its disk does (§4.13).
+// LLD-06.8 §2: the servers' caches together may have a part of the machine's memory. Each hears
+// of its share when it begins to serve, and with each PROBE. 0: the machine did not say.
+uint64_t Vfs::share() const
+{
+	uint64_t servers = 0;
+	for (const auto& each : remotes_) {
+		servers += each->state != Remote::State::Gone ? 1 : 0;
+	}
+	return memory_ / kCachePart / std::max<uint64_t>(servers, 1);
+}
+
 void Vfs::ask(Remote& r)
 {
 	r.asked = true;
 	const uint32_t id = r.id, number = r.start_number;
 	const kaos_handle_t master = copy_of(r.master);
-	post([this, id, number, master](const Caller& /*me*/) {
+	const uint64_t pages = share();
+	post([this, id, number, master, pages](const Caller& me) {
 		kaos_handle_t to = master;
+		me.words[0] = pages;
 		const kaos_sysret s = kaos_syscall_short(KAOS_SYS_IPC_CALL, to, KAOS_FS_PROBE,
-		                                         kaos_meta(0, 0), now() + kProbeTime, 0);
+		                                         kaos_meta(1, 0), now() + kProbeTime, 0);
 		service::close(to);
 		const bool answered = s.status == KAOS_OK;
 		result([this, id, number, answered] {
@@ -805,7 +818,8 @@ void Vfs::report(Ask& ask)
 	if (ask.tag == KAOS_VFS_SERVING && r != nullptr && r->start_number == number &&
 	    r->state == Remote::State::Starting && good) {
 		serving(*r, label);
-		return ask.answer(r->state == Remote::State::Serving ? KAOS_FS_DONE : KAOS_FS_NO_MEMORY);
+		ask.words[0] = share(); // of the memory, for its cache
+		return ask.answer(r->state == Remote::State::Serving ? KAOS_FS_DONE : KAOS_FS_NO_MEMORY, 1);
 	}
 	ask.answer(KAOS_FS_NOT_ALLOWED);
 }

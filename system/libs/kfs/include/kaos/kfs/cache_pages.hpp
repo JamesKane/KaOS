@@ -44,6 +44,7 @@ class CachePages final : public PageStore
 		cache_.resized(ino, old_bytes, new_bytes);
 	}
 	bool mapped(u64 ino) override { return cache_.mapped(ino); }
+	u64 exposed() override { return cache_.exposed(); }
 
   private:
 	fsserver::PageCache& cache_;

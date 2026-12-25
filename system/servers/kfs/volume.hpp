@@ -36,6 +36,7 @@ class Served final : public fsserver::Volume, public Events
 		// Until a completion of the disk may be there. False: the disk is gone.
 		std::function<bool()> wait;
 		std::function<void(const std::string&)> log;
+		std::function<void(const std::string&)> note{}; // of what is as it should be; else `log`
 	};
 	Served(const Host& host, const fsserver::CacheOptions& cache);
 
@@ -74,6 +75,7 @@ class Served final : public fsserver::Volume, public Events
 	bool arrived();
 	bool turn(bool idle);
 	// §4.6.
+	void memory_share(uint64_t pages) override;
 	void pressure(bool critical);
 	bool failed() const { return dead_ || cache_.broken(); }
 	Engine& engine() { return engine_; }
@@ -139,9 +141,11 @@ class Served final : public fsserver::Volume, public Events
 	uint64_t durable_txn() const override { return engine_.durable_txn(); }
 
 	void log(const std::string& text) override;
+	void note(const std::string& text) override;
 
   private:
 	template <class F> fsserver::Step drive(F&& step);
+	bool room_to_expose(u64 pages);
 	bool commit();
 	void commit_wanted() { wanted_ = true; }
 	void commit_turn();
@@ -169,7 +173,6 @@ class Served final : public fsserver::Volume, public Events
 	std::unordered_map<u64, Waits> waits_;
 	u64 call_ = 0; // the one that is asked now; 0: whoever misses waits here
 	u64 ops_before_ = 0;
-	std::map<u64, u64> reserved_; // ino: blocks kept for a mapping's stores
 	std::unordered_map<u64, fsserver::ReadAhead> readers_;
 };
 

@@ -67,10 +67,15 @@ void Engine::scrub_next_tree()
 	s.tree = kTreeNodes;
 	nodes().scrub = u64(std::max<i64>(clock_.now(), 0)) / kSecond & ~kScrubWhat;
 	changed_any_ = changed_any_ || !read_only_; // so that the place is written
-	events_.log("kfs: scrub: " + std::to_string(s.stat.nodes) + " nodes, " +
-	            std::to_string(s.stat.healed) + " written again, " + std::to_string(s.stat.lost) +
-	            " lost; " + std::to_string(s.stat.blocks) + " blocks of data, " +
-	            std::to_string(s.stat.bad) + " bad");
+	const std::string text =
+	    "kfs: scrub: " + std::to_string(s.stat.nodes) + " nodes, " + std::to_string(s.stat.healed) +
+	    " written again, " + std::to_string(s.stat.lost) + " lost; " +
+	    std::to_string(s.stat.blocks) + " blocks of data, " + std::to_string(s.stat.bad) + " bad";
+	if (s.stat.healed + s.stat.lost + s.stat.bad != 0) {
+		events_.log(text);
+	} else {
+		events_.note(text);
+	}
 }
 
 void Engine::scrub_start()

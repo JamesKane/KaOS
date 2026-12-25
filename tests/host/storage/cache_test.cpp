@@ -46,10 +46,6 @@ struct Cached {
 	{
 		std::vector<u64> stored, ended;
 		cache.collect(stored, ended);
-		for (const u64 ino : ended) {
-			engine.release_mapped(reserved[ino]);
-			reserved.erase(ino);
-		}
 		engine.request_commit();
 		return run([&] { return engine.commit_step(); });
 	}
@@ -96,10 +92,9 @@ struct Cached {
 		}
 		const u64 bytes = size(ino), blocks = (bytes + kBlock - 1) / kBlock;
 		if (!cache.unstable(ino)) {
-			if (!engine.reserve_mapped(blocks)) {
+			if (!engine.room_for_mapped(blocks)) {
 				return nullptr;
 			}
-			reserved[ino] = blocks;
 		}
 		u64 first = 0, pages_there = 0;
 		const u64 memory = cache.memory(ino, page, bytes, true, first, pages_there);
@@ -111,7 +106,6 @@ struct Cached {
 		const Step s = run([&] { return engine.page_in(ino, page & ~u64{15}, 16); });
 		return s.done();
 	}
-	std::map<u64, u64> reserved;
 };
 
 std::string pattern(std::size_t n, u64 seed)
@@ -457,6 +451,19 @@ KTEST_CASE(cache, read_ahead)
 		none += pages;
 	}
 	CHECK(none == 0);
+
+	// Readers that take turns in one file each go on where they stopped.
+	fss::ReadAhead several;
+	u64 sent = 0;
+	for (u64 at = 0; at < 2 * kMiB; at += u64{64} * 1024) {
+		for (u64 reader = 0; reader < fss::ReadAhead::kReaders; reader++) {
+			u64 first = 0, pages = 0;
+			several.read(reader * 100 * kMiB + at, u64{64} * 1024, first, pages);
+			CHECK(pages == 0 || first >= (reader * 100 * kMiB + at) / kBlock);
+			sent += pages;
+		}
+	}
+	CHECK_MSG(sent * kBlock >= fss::ReadAhead::kReaders * kMiB, "several readers spoil it");
 
 	// What was asked for ahead is there when the reader comes to it.
 	BlockSim disk({.units = kUnits, .seed = kt_.seed + 14});

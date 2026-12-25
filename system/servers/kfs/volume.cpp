@@ -18,6 +18,8 @@ constexpr u64 kPage = fsserver::kPageBytes;
 // A call that has missed so often waits where it is: others may take away again and again what
 // was read for it.
 constexpr u32 kMissesMax = 1000;
+constexpr u64 kShareLeast = 1024; // pages; with less a server only waits for its disk
+constexpr u64 kMapRoom = 256;     // pages that must have room before a file is mapped for writing
 
 int32_t status_of(Error e)
 {
@@ -68,6 +70,15 @@ Served::Served(const Host& host, const fsserver::CacheOptions& cache)
 	last_commit_ = host_.clock->now();
 }
 
+void Served::note(const std::string& text)
+{
+	if (host_.note) {
+		host_.note(text);
+	} else {
+		log(text);
+	}
+}
+
 void Served::log(const std::string& text)
 {
 	if (host_.log) {
@@ -79,8 +90,13 @@ void Served::log(const std::string& text)
 // that has changed something already goes on to its end, or it would do that twice.
 template <class F> FsStep Served::drive(F&& step)
 {
-	for (;;) {
+	for (bool shed = false;;) {
 		const kfs::Step s = step(); // K
+		if (s.error == Error::Full && !shed && cache_.exposed() != 0) {
+			shed = true; // pages of mappings keep room that others need more
+			cache_.shed();
+			continue;
+		}
 		if (!s.miss()) {
 			return s.done() ? FsStep{} : FsStep::fail(status_of(s.error));
 		}
@@ -192,10 +208,6 @@ void Served::commit_turn()
 		stored_.clear();
 		cache_.collect(stored_, ended);
 		for (const u64 ino : ended) {
-			if (const auto it = reserved_.find(ino); it != reserved_.end()) {
-				engine_.release_mapped(it->second);
-				reserved_.erase(it);
-			}
 			if (std::find(stored_.begin(), stored_.end(), ino) == stored_.end()) {
 				stored_.push_back(ino);
 			}
@@ -271,7 +283,7 @@ void Served::scrub_piece(bool wait)
 		if (engine_.read_only() || start - engine_.scrub_last() < kScrubEvery) {
 			return;
 		}
-		log("kfs: scrub: begins");
+		note("kfs: scrub: begins");
 		engine_.scrub_start();
 	}
 	// The clock may have been set: a pause is never longer than its longest.
@@ -391,6 +403,25 @@ void Served::pressure(bool critical)
 	}
 }
 
+void Served::memory_share(uint64_t pages)
+{
+	cache_.set_budget(std::max<u64>(pages, kShareLeast));
+}
+
+bool Served::room_to_expose(u64 pages)
+{
+#if defined(KAOS_KFS_FLAW_NO_ROOM_ASKED)
+	(void)pages;
+	return true; // the control: a mapping takes what it likes, and the commit finds no place
+#else
+	if (engine_.room_for_mapped(pages)) {
+		return true;
+	}
+	cache_.shed();
+	return engine_.room_for_mapped(pages);
+#endif
+}
+
 Served::Fault Served::fault(u64 value, u64 page)
 {
 	u64 ino = 0, first = 0;
@@ -409,8 +440,18 @@ Served::Fault Served::fault(u64 value, u64 page)
 		return Fault::Done; // two threads faulted
 	}
 	cache_.balance(); // before the page comes, not after: it is clean, and would go again
+	bool around = true;
+	if (cache_.unstable(ino) && !engine_.read_only()) {
+		// §4.7: it may be stored into as soon as it is there, so it needs its room now.
+		around = room_to_expose(16);
+		if (!around && !room_to_expose(1)) {
+			return Fault::Refused;
+		}
+	}
 	// The 16 around it; if one of them cannot be read, only a fault on that one fails.
-	FsStep s = drive([&] { return engine_.page_in(ino, page & ~u64{15}, 16); });
+	FsStep s = drive([&] {
+		return around ? engine_.page_in(ino, page & ~u64{15}, 16) : engine_.page_in(ino, page, 1);
+	});
 	if (!s.done() && !s.miss()) {
 		s = drive([&] { return engine_.page_in(ino, page, 1); });
 	}
@@ -628,8 +669,9 @@ FsStep Served::read(fsserver::Ino node, uint64_t offset, std::span<uint8_t> to, 
 		// nobody waits for them.
 		u64 first = 0, pages = 0;
 		readers_[node].read(offset, got, first, pages);
-		if (pages != 0) {
+		if (pages != 0 && (!cache_.unstable(node) || engine_.room_for_mapped(pages))) {
 			(void)engine_.page_in(node, first, pages);
+			(void)engine_.waiting(); // it sends them
 		}
 	}
 	return s;
@@ -811,17 +853,16 @@ FsStep Served::map(fsserver::Ino node, uint64_t offset, bool write, uint64_t& fi
 		if (engine_.read_only()) {
 			return FsStep::fail(fsserver::kReadOnlyDevice);
 		}
-		// Its bytes must be in pages, and there must be room for whatever is stored into them:
-		// a store cannot be refused.
+		// Its bytes must be in pages.
 		if (const FsStep s = drive([&] { return engine_.outline(node); }); !s.done()) {
 			return s;
 		}
-		const u64 blocks = (n.size + kPage - 1) / kPage;
-		if (!reserved_.contains(node)) {
-			if (!engine_.reserve_mapped(blocks)) {
-				return FsStep::fail(fsserver::kDeviceFull);
-			}
-			reserved_[node] = blocks;
+		// There must be room for whatever is stored into them, for a store cannot be refused. It
+		// is asked for the pages that are there, here, and for
+		// each other one at its fault. A volume without any room says so at once.
+		const u64 blocks = std::min((n.size + kPage - 1) / kPage, kMapRoom);
+		if (!cache_.unstable(node) && !room_to_expose(std::max(blocks, cache_.there(node)))) {
+			return FsStep::fail(fsserver::kDeviceFull);
 		}
 	}
 	u64 first_page = 0, pages = 0;

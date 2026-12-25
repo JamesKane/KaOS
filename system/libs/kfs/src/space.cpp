@@ -298,7 +298,7 @@ bool Engine::room(std::size_t puts, u64 data, bool freeing)
 	}
 	const u64 count = dirty_nodes_ + puts * (height(nodes()) + 2);
 	const u64 need =
-	    count * vol_.sb.node_blocks() * vol_.sb.copies + unplaced_ + mapped_blocks_ + data;
+	    count * vol_.sb.node_blocks() * vol_.sb.copies + unplaced_ + pages_.exposed() + data;
 #if defined(KAOS_KFS_FLAW_NO_RESERVE)
 	(void)freeing;
 	return need <= usable_.blocks();
