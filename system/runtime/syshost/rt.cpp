@@ -215,7 +215,8 @@ KAOS_RT void hand_over(Slot* s)
 // A key for each koid: addresses of the program's own that nothing else uses.
 constexpr u64 kKeyBytes = u64{64} << 20;
 constinit u64 g_keys = 0;
-constexpr u32 kKnown = 1 << 17; // a handle that is closed keeps its place
+constexpr u64 kPageKeyBytes = u64{64} << 20; // behind them, for the pages of the window
+constexpr u32 kKnown = 1 << 17;              // a handle that is closed keeps its place
 struct Known {
 	u64 handle, key;
 };
@@ -236,6 +237,8 @@ enum Row : u32 { // of §4.10's table: Header::edges_off
 	kStarted = 1 << 8,
 	kExiting = 1 << 9,
 	kSeenExited = 1 << 10,
+	kUnmapping = 1 << 11,
+	kMapped = 1 << 12,
 };
 KAOS_RT void release(u32 row, u64 key)
 {
@@ -247,6 +250,18 @@ KAOS_RT void acquire(u32 row, u64 key)
 {
 	if (key != 0 && (g_area->header.edges_off & row) == 0) {
 		__tsan_acquire(reinterpret_cast<void*>(g_keys + key * 8 % kKeyBytes));
+	}
+}
+// Pages of this domain's own that one thread unmaps, and another then has with other memory.
+KAOS_RT void each_page(u32 row, u64 va, u64 pages, void (*edge)(void*))
+{
+	if ((g_area->header.edges_off & row) != 0 || !in_window(va) ||
+	    pages > kWindowBytes / kPageBytes) {
+		return;
+	}
+	for (u64 i = 0; i < pages; i++) {
+		const u64 page = (va - kWindowBase) / kPageBytes + i;
+		edge(reinterpret_cast<void*>(g_keys + kKeyBytes + page * 8 % kPageKeyBytes));
 	}
 }
 KAOS_RT Known* known(u64 handle)
@@ -312,6 +327,10 @@ KAOS_RT u64 key_of(Slot* s, u64 handle)
 	}
 	return key;
 }
+KAOS_RT bool own_domain(Slot* s, u64 handle)
+{
+	return key_of(s, handle) == __atomic_load_n(&g_area->header.domain, __ATOMIC_RELAXED);
+}
 KAOS_RT void edges_before(Slot* s, u64 num, const u64* a)
 {
 	switch (num) {
@@ -334,6 +353,11 @@ KAOS_RT void edges_before(Slot* s, u64 num, const u64* a)
 		break;
 	case KAOS_SYS_THREAD_START:
 		release(kStarting, key_of(s, a[0]));
+		break;
+	case KAOS_SYS_VM_UNMAP:
+		if (own_domain(s, a[0])) {
+			each_page(kUnmapping, a[1], a[2], __tsan_release);
+		}
 		break;
 	case KAOS_SYS_THREAD_EXIT:
 		release(kExiting, s->koid);
@@ -392,6 +416,11 @@ KAOS_RT void edges_after(Slot* s, u64 num, const u64* a, const kaos_sysret& r)
 		}
 		break;
 	}
+	case KAOS_SYS_VM_MAP:
+		if (own_domain(s, a[0])) {
+			each_page(kMapped, r.r1, a[3], __tsan_acquire);
+		}
+		break;
 	case KAOS_SYS_THREAD_INFO:
 		if (reinterpret_cast<const kaos_thread_info*>(a[1])->state == KAOS_THREAD_EXITED) {
 			acquire(kSeenExited, key_of(s, a[0]));
@@ -698,13 +727,13 @@ KAOS_RT const char* attach(Area* area, int ram_fd)
 		constexpr u64 kTables = (kKnown + kWatches) * sizeof(Known);
 		// The C library's: it is where TSan expects a program's memory to be.
 		if (g_keys == 0) {
-			void* p = ::mmap(nullptr, kKeyBytes + kTables, PROT_READ | PROT_WRITE,
+			void* p = ::mmap(nullptr, kKeyBytes + kPageKeyBytes + kTables, PROT_READ | PROT_WRITE,
 			                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
 			if (p == MAP_FAILED) {
 				return "no memory for TSan's edges";
 			}
 			g_keys = at(static_cast<char*>(p));
-			g_known = reinterpret_cast<Known*>(g_keys + kKeyBytes);
+			g_known = reinterpret_cast<Known*>(g_keys + kKeyBytes + kPageKeyBytes);
 			g_watches = g_known + kKnown;
 		} else { // another domain: its handles are other handles
 			(void)raw(__NR_madvise, at(g_known), kTables, MADV_DONTNEED);

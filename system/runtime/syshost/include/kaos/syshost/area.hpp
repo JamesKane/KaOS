@@ -89,9 +89,11 @@ struct Header {
 	u32 parent;     // the kernel's process
 	u32 max_maps;   // 0: the host's own limit; or the agent says ENOMEM after so many
 	u32 stop_first; // SIGSTOP before the first thread, for a debugger
-	u8 reserved[256 - 80];
+	u64 domain;     // its koid
+	u8 reserved[256 - 88];
 };
-static_assert(sizeof(Header) == 256 && offsetof(Header, dead) == 48);
+static_assert(sizeof(Header) == 256 && offsetof(Header, dead) == 48 &&
+              offsetof(Header, domain) == 80);
 
 // One at a time, under the domain's fill lock.
 struct Request {

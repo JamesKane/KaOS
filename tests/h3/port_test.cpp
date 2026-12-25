@@ -377,8 +377,8 @@ KTEST_CASE(tsan, edges)
 		return;
 	}
 	// Each scene's two rows, as rt.cpp numbers them.
-	constexpr uint32_t kRows[6][2] = {{0, 1}, {0, 2}, {3, 6}, {5, 4}, {7, 8}, {9, 10}};
-	for (uint64_t scene = 0; scene < 6; scene++) {
+	constexpr uint32_t kRows[7][2] = {{0, 1}, {0, 2}, {3, 6}, {5, 4}, {7, 8}, {11, 12}, {9, 10}};
+	for (uint64_t scene = 0; scene < 7; scene++) {
 		CHECK_MSG(!races(probe::kEdges, scene), "a correct program is reported");
 		for (const uint32_t row : kRows[scene]) {
 			CHECK_MSG(races(probe::kEdges, scene, 1U << row), "a row is not needed");

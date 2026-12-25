@@ -27,9 +27,10 @@ target_link_libraries(p1_host PUBLIC kaos_syshost_rt kaos_bootfs kaos_ring)
 foreach(p IN ITEMS waits addr addrpeer ipc ipcpeer statuses ring ringpeer deaths deathspeer pager pagepeer tree treepeer)
   kaos_host_program(${p} SOURCES ${Q}/${p}.cpp LIBS p1_host)
 endforeach()
-kaos_add_h3(h3_calls SOURCES ${S}/tests/h3/calls_test.cpp
+kaos_add_h3(h3_calls ALONE SOURCES ${S}/tests/h3/calls_test.cpp
   PROGRAMS waits addr addrpeer ipc ipcpeer statuses ring ringpeer deaths deathspeer pager pagepeer tree treepeer
-  DEFINES KAOS_ABI_TESTS="${S}/tests/abi" KAOS_MANIFESTS="${S}/tests/qemu/manifests")
+  DEFINES # `deaths` has 10 ms to be told
+    KAOS_ABI_TESTS="${S}/tests/abi" KAOS_MANIFESTS="${S}/tests/qemu/manifests")
 
 # ---- What libsys-host itself promises ----
 kaos_host_program(probe SOURCES ${S}/tests/h3/programs/probe.cpp LIBS p1_host)

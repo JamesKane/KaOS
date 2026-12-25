@@ -503,6 +503,20 @@ void gathered(u64)
 	(void)made(call(KAOS_SYS_WAITSET_WAIT, g_b, at(&e), 1), "waitset_wait");
 	sees("a set's data");
 }
+// The one thread's memory is gone, and other memory is in its place.
+void maps_there(u64)
+{
+	const kaos_handle_t m = made(call(KAOS_SYS_MEM_CREATE, 1), "a memory");
+	u64 status = KAOS_CONFLICT;
+	do { // until the other one has unmapped its own
+		sleep_until(now_ns() + 1'000'000);
+		status =
+		    call(KAOS_SYS_VM_MAP, g_start->domain, m, 0, 1, kHere, u64{kReadWrite} | KAOS_MAP_FIXED)
+		        .status;
+	} while (status == KAOS_CONFLICT);
+	check(status == KAOS_OK, "vm_map");
+	*reinterpret_cast<volatile u64*>(kHere) = 2;
+}
 void called(u64)
 {
 	const kaos_sysret r = call_short(KAOS_SYS_IPC_RECV, g_a);
@@ -553,6 +567,17 @@ void edges()
 		    thread([](u64) { sees("a start's data"); }, 0, KAOS_INIT_PRIORITY, false).h;
 		g_data = 1;
 		(void)call(KAOS_SYS_THREAD_START, t);
+		break;
+	}
+	case 5: {
+		const kaos_handle_t m = made(call(KAOS_SYS_MEM_CREATE, 1), "a memory");
+		check(
+		    call(KAOS_SYS_VM_MAP, g_start->domain, m, 0, 1, kHere, u64{kReadWrite} | KAOS_MAP_FIXED)
+		            .status == KAOS_OK,
+		    "vm_map");
+		(void)thread(maps_there, 0);
+		*reinterpret_cast<volatile u64*>(kHere) = 1;
+		unmap(kHere, 1);
 		break;
 	}
 	default:

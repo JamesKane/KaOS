@@ -766,8 +766,14 @@ KTEST_CASE(kfs_query, time)
 	const double none = took("name == *nowhere*", 0, 5);
 	std::printf("query.time: one name %.3f ms, a part of the name %.1f ms, no hit %.1f ms\n", one,
 	            part, none);
-	CHECK_MSG(one < 1, "a name takes more than 1 ms");
-	CHECK_MSG(part < 100 && none < 100, "a part of a name takes more than 100 ms");
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
+	constexpr double kSlower = 10;
+#else
+	constexpr double kSlower = 1;
+#endif
+	CHECK_MSG(one < 1 * kSlower, "a name takes more than 1 ms");
+	CHECK_MSG(part < 100 * kSlower && none < 100 * kSlower,
+	          "a part of a name takes more than 100 ms");
 }
 
 // The calls for indexes, an index that is built from what is there, and the text's errors.

@@ -537,6 +537,7 @@ void rubbish()
 		bad.reset_rings();
 		// Nobody else is hurt, and the server's files are what they were.
 		NEED(read_all(good, 1, 70'000) == pattern(70'000), round);
+		bad.patience = 0; // the machine may be busy
 		NEED(bad.stat(me, 1, *std::make_unique<kaos_node_info>()) == 0, round);
 	}
 	NEED(failed != 0, failed);

@@ -1297,6 +1297,7 @@ class SysHost::Impl final : public host::UserPort, public UserSide
 		s.start_a0 = f.x[reg(10)];
 		s.start_a1 = f.x[reg(11)];
 		s.start_tp = f.x[reg(4)];
+		__atomic_store_n(&p->area->header.domain, p->d->header.koid, __ATOMIC_RELAXED);
 		s.koid = me.header.koid;
 		s.exit_word = me.exit_word;
 		s.resume = Resume::Return;
