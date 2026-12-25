@@ -131,6 +131,7 @@ Step Engine::format(const FormatOptions& options)
 		trees_[kTreeCreated] = make_tree(kTreeCreated, kTypeTime, "created");
 		Inode root{};
 		root.mode = kModeDir | 0755;
+		root.uid = root.gid = kUser;
 		root.links = 1;
 		root.created = root.modified = root.changed = root.accessed = options.time;
 		root.txn = 1;

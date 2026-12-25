@@ -22,6 +22,12 @@ constexpr status_t kNoMemory = kGeneral + 0, kIoError = kGeneral + 1, kBadValue 
                    kBufferOverflow = kPosix + 41, kNotSupported = kPosix + 43,
                    kDeviceGone = kDevice + 10;
 
+uint32_t g_ends = 0;
+void ended()
+{
+	__atomic_fetch_add(&g_ends, 1, __ATOMIC_RELAXED);
+}
+
 constexpr uint64_t two(uint32_t low, uint32_t high)
 {
 	return low | uint64_t{high} << 32;
@@ -38,6 +44,11 @@ kaos_handle_t copy_of(kaos_handle_t h)
 }
 
 } // namespace
+
+uint32_t server_ends()
+{
+	return __atomic_load_n(&g_ends, __ATOMIC_RELAXED);
+}
 
 status_t status_of_reply(uint64_t tag, uint64_t word)
 {
@@ -109,6 +120,9 @@ status_t Session::call(const Caller& me, uint64_t tag, uint32_t words, uint32_t 
 	count = got = 0;
 	if (r.status == KAOS_TIMED_OUT) {
 		return kTimedOut;
+	}
+	if (r.status == KAOS_CANCELED || (r.status == KAOS_OK && r.r1 == KAOS_FS_NOT_READY)) {
+		ended();
 	}
 	if (r.status != KAOS_OK) {
 		// REVOKED: the volume was given up. CANCELED: the server ended with the call (§4.12).
@@ -962,6 +976,7 @@ status_t Session::ring(const Caller& me, kaos_fs_request& q, kaos_fs_completion&
 		if (gone_) {
 			// The server has ended (§4.12): the rings are opened again by the next request, and
 			// this one is the caller's to repeat.
+			ended();
 			end_rings();
 			return kBusy;
 		}

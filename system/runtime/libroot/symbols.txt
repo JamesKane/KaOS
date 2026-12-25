@@ -189,7 +189,7 @@ abort at_quick_exit atexit exit quick_exit _Exit
 clearenv environ getenv putenv setenv unsetenv
 
 [kaos start]
-__kaos_startup
+__kaos_namespace __kaos_startup
 __cxa_atexit __cxa_finalize __cxa_thread_atexit_impl __libroot_start_main __stack_chk_fail
 
 # Scudo, through its C wrappers.
@@ -200,7 +200,7 @@ aligned_alloc calloc free malloc malloc_usable_size memalign posix_memalign real
 arc4random arc4random_buf arc4random_uniform getentropy getrandom
 
 [kaos stdio]
-dprintf vdprintf fgetpos fsetpos fmemopen getdelim getline open_memstream
+dprintf vdprintf fgetpos fsetpos fmemopen freopen getdelim getline open_memstream
 
 [kaos wchar]
 fwprintf fwscanf swprintf swscanf vfwprintf vfwscanf vswprintf vswscanf vwprintf vwscanf wprintf
@@ -264,29 +264,22 @@ getrlimit getrusage setrlimit uname
 [kaos users]
 getgrgid getgrgid_r getgrnam getgrnam_r getpwnam getpwnam_r getpwuid getpwuid_r
 
-# P2.libroot replaces the skeletons: today each answers ENOSYS, but for writing to 1 and 2.
-[kaos stdlib skeleton]
-mkdtemp mkostemp mkstemp pclose popen realpath system tmpfile tmpnam
+[kaos files]
+access chdir chmod chown close creat dup dup2 faccessat fchdir fchmod fchmodat fchown fcntl
+fdatasync fstat fstatat fstatvfs fsync ftruncate futimens getcwd isatty link linkat lseek lstat
+mkdir mkdirat open openat posix_fallocate pread pwrite read readlink readlinkat readv realpath
+remove rename renameat rmdir stat statvfs symlink symlinkat truncate umask unlink unlinkat utimensat
+utimes write writev
 
-[kaos fcntl skeleton]
-creat open openat
-
-[kaos unistd skeleton]
-access chdir chown dup dup2 faccessat fchdir fchown fdatasync fsync ftruncate getcwd link linkat
-pipe pipe2 pread pwrite readlink readlinkat rmdir symlink symlinkat truncate ttyname ttyname_r
-unlink unlinkat umask
-
-[kaos stat skeleton]
-chmod fchmod fchmodat fstat fstatat futimens lstat mkdir mkdirat stat utimensat utimes
-
-[kaos stdio skeleton]
-freopen remove rename renameat
-
-[kaos dirent skeleton]
+[kaos dirent]
 alphasort closedir dirfd fdopendir opendir readdir rewinddir scandir seekdir telldir
 
-[kaos statvfs skeleton]
-fstatvfs statvfs
+[kaos temporary]
+mkdtemp mkostemp mkstemp tmpfile tmpnam
+
+# P2.libroot replaces the skeletons: today each answers ENOSYS.
+[kaos pipe skeleton]
+pclose pipe pipe2 popen system ttyname ttyname_r
 
 [kaos signal skeleton]
 alarm kill killpg pause pthread_kill pthread_sigmask raise setitimer getitimer sigaction sigaddset
@@ -311,6 +304,3 @@ poll ppoll pselect select
 [kaos terminal skeleton]
 cfgetispeed cfgetospeed cfmakeraw cfsetispeed cfsetospeed cfsetspeed ioctl tcdrain tcflow tcflush
 tcgetattr tcgetpgrp tcgetsid tcsendbreak tcsetattr tcsetpgrp
-
-[kaos descriptors skeleton]
-close fcntl isatty read readv write writev lseek

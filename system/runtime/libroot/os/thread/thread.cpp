@@ -35,6 +35,7 @@ struct ExitCallback {
 namespace {
 
 constexpr size_t kStackDefault = size_t{1024} * 1024;
+constexpr size_t kStackLeast = 64 * 1024; // of one that is not the program's own
 constexpr size_t kGuardDefault = size_t{64} * 1024;
 
 constinit ThreadTable g_threads;
@@ -274,7 +275,8 @@ int make_stack(Thread* t, const pthread_attr_t* attr)
 		t->stack_size = size;
 		return 0;
 	}
-	size = round_pages(size) * kPage;
+	// A path is walked with some 40 KiB of buffers, and frames come only when they are touched.
+	size = size < kStackLeast ? kStackLeast : round_pages(size) * kPage;
 	guard = round_pages(guard) * kPage;
 	void* at = nullptr;
 	if (size + guard < size || map_anonymous(guard + size, PROT_READ | PROT_WRITE, at) != 0) {

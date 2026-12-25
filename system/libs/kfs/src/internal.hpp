@@ -9,6 +9,9 @@
 
 namespace kaos::kfs {
 
+// Who has every new node: the one user (HLD-10 §4.2).
+inline constexpr u32 kUser = 1000;
+
 inline Key K(const std::string& s)
 {
 	return {reinterpret_cast<const u8*>(s.data()), s.size()};

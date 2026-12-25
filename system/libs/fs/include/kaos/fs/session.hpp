@@ -235,4 +235,9 @@ class Session
 // A reply's tag as a status_t; `word` is word 0 of an ERROR.
 status_t status_of_reply(uint64_t tag, uint64_t word);
 
+// How often this program saw that a server had ended under a call or a request of its own. B_BUSY
+// with a higher number than before the call means that, and what only asks may be repeated; with
+// the same number it is the server's answer.
+uint32_t server_ends();
+
 } // namespace kaos::fs

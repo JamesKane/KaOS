@@ -232,6 +232,7 @@ Step Engine::create(u64 dir, std::string_view name, u32 mode, std::string_view t
 		made = std::max<u64>(nodes().cursor, 2);
 		Inode& n = *op.make(made);
 		n.mode = mode;
+		n.uid = n.gid = kUser;
 		n.links = 1;
 		n.size = text.size();
 		n.created = n.modified = n.changed = n.accessed = now;

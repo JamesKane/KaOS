@@ -12,8 +12,8 @@
 
 namespace BPrivate {
 
-// The team's badge of the vfs (slot 4), and the support page. 0 or null: there is no file system.
-kaos_handle_t storage_vfs();
+// The team's one namespace, and the support page. Null: there is no file system.
+kaos::fs::Namespace* storage_names();
 const kaos_support_page* storage_support();
 
 // What the classes have behind their one pointer (LLD-11.1 §4.2).

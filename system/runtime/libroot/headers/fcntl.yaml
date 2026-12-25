@@ -5,4 +5,5 @@
 types:
   - {type_name: struct_flock}
   - {type_name: pid_t}
-functions: []
+functions:
+  - {name: posix_fallocate, standards: [posix], return_type: int, arguments: [{type: int}, {type: off_t}, {type: off_t}]}

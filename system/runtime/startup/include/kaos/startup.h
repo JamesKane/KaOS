@@ -8,6 +8,7 @@
 #define KAOS_STARTUP_H
 
 #include <kaos/abi/types.h>
+#include <stddef.h>
 
 enum {
 	KAOS_STARTUP_MAGIC = 0x4254534B, /* "KSTB" in memory order */
@@ -181,10 +182,16 @@ KAOS_ABI_SIZE(struct kaos_status_page, 1040);
 
 #if defined(__KAOS__)
 #ifdef __cplusplus
-extern "C"
+extern "C" {
 #endif
-    /* libroot's, for the system's servers and libraries: the block this team was started with */
-    const void* __kaos_startup(void);
+/* libroot's, for the system's servers and libraries: the block this team was started with */
+const void* __kaos_startup(void);
+/* And the team's one kaos::fs::Namespace, whose size says that both know the same one. Null: there
+ * is no file system. */
+void* __kaos_namespace(size_t size);
+#ifdef __cplusplus
+}
+#endif
 #endif
 
 #endif /* KAOS_STARTUP_H */

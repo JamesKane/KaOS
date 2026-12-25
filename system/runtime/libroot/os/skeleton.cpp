@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// The functions that P2.libroot replaces (LLD-10.1 §4.2, "The skeleton"): files, signals, children
-// and terminals. Each is `skeleton` in symbols.txt and answers ENOSYS, but that descriptors 1 and 2
-// go to the kernel's log, 0 is at its end, and what needs no server is done.
+// The functions that P2.libroot replaces (LLD-10.1 §4.2, "The skeleton"): signals, children, pipes
+// and terminals. Each is `skeleton` in symbols.txt and answers ENOSYS, but that what needs no
+// server is done.
 #include "thread/thread.hpp"
 
-#include <dirent.h>
-#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
-#include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <sys/time.h>
-#include <sys/uio.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
@@ -27,13 +21,6 @@
 using namespace kaos::root;
 
 namespace {
-
-constexpr size_t kLogMax = 4096; // KAOS_LOG_WRITE_MAX
-
-bool standard(int fd)
-{
-	return fd >= 0 && fd <= 2;
-}
 
 template <class T> T not_yet()
 {
@@ -43,11 +30,6 @@ template <class T> T not_yet()
 	} else {
 		return static_cast<T>(-1);
 	}
-}
-
-int64_t answer(int64_t r)
-{
-	return r >= 0 ? r : fail(static_cast<int>(r));
 }
 
 bool valid_signal(int n)
@@ -71,194 +53,14 @@ bool valid_signal(int n)
 
 extern "C" {
 
-// ---- Descriptors --------------------------------------------------------------------------------
-
-void kaos_root_log(const char* text, size_t size)
-{
-	while (size != 0) {
-		const size_t n = size < kLogMax ? size : kLogMax;
-		(void)call(KAOS_SYS_LOG_WRITE, to_word(text), n);
-		text += n;
-		size -= n;
-	}
-}
-
-int64_t kaos_root_read(int fd, void*, size_t)
-{
-	return fd == 0 ? 0 : EBADF;
-}
-
-int64_t kaos_root_write(int fd, const void* data, size_t size)
-{
-	if (fd != 1 && fd != 2) {
-		return EBADF;
-	}
-	kaos_root_log(static_cast<const char*>(data), size);
-	return static_cast<int64_t>(size);
-}
-
-int64_t kaos_root_seek(int fd, int64_t, int)
-{
-	return standard(fd) ? ESPIPE : EBADF;
-}
-
-int kaos_root_open(const char*, int, unsigned)
-{
-	return ENOSYS;
-}
-
-int kaos_root_close(int fd)
-{
-	return standard(fd) ? 0 : EBADF;
-}
-
-int kaos_root_get_flags(int fd)
-{
-	return !standard(fd) ? EBADF : fd == 0 ? O_RDONLY : O_WRONLY;
-}
-
-int kaos_root_set_flags(int fd, int)
-{
-	return standard(fd) ? 0 : EBADF;
-}
-
-ssize_t read(int fd, void* data, size_t size) noexcept
-{
-	return answer(kaos_root_read(fd, data, size));
-}
-
-ssize_t write(int fd, const void* data, size_t size) noexcept
-{
-	return answer(kaos_root_write(fd, data, size));
-}
-
-ssize_t readv(int fd, const struct iovec* parts, int count) noexcept
-{
-	return count > 0 ? read(fd, parts->iov_base, parts->iov_len) : fail(EINVAL);
-}
-
-ssize_t writev(int fd, const struct iovec* parts, int count) noexcept
-{
-	ssize_t total = 0;
-	for (int i = 0; i < count; i++) {
-		const ssize_t n = write(fd, parts[i].iov_base, parts[i].iov_len);
-		if (n < 0) {
-			return total != 0 ? total : n;
-		}
-		total += n;
-	}
-	return total;
-}
-
-off_t lseek(int fd, off_t offset, int whence) noexcept
-{
-	return answer(kaos_root_seek(fd, offset, whence));
-}
-
-int close(int fd) noexcept
-{
-	return static_cast<int>(answer(kaos_root_close(fd)));
-}
-
-int fcntl(int fd, int command, ...) noexcept
-{
-	return command == F_GETFL ? static_cast<int>(answer(kaos_root_get_flags(fd))) : not_yet<int>();
-}
-
-int isatty(int fd) noexcept
-{
-	errno = standard(fd) ? ENOTTY : EBADF;
-	return 0;
-}
-
-// ---- Files --------------------------------------------------------------------------------------
-
-NOT_YET(int, creat, const char*, mode_t)
-NOT_YET(int, open, const char*, int, ...)
-NOT_YET(int, openat, int, const char*, int, ...)
-NOT_YET(int, access, const char*, int)
-NOT_YET(int, chdir, const char*)
-NOT_YET(int, chown, const char*, uid_t, gid_t)
-NOT_YET(int, dup, int)
-NOT_YET(int, dup2, int, int)
-NOT_YET(int, faccessat, int, const char*, int, int)
-NOT_YET(int, fchdir, int)
-NOT_YET(int, fchown, int, uid_t, gid_t)
-NOT_YET(int, fdatasync, int)
-NOT_YET(int, fsync, int)
-NOT_YET(int, ftruncate, int, off_t)
-NOT_YET(char*, getcwd, char*, size_t)
-NOT_YET(int, link, const char*, const char*)
-NOT_YET(int, linkat, int, const char*, int, const char*, int)
 NOT_YET(int, pipe, int*)
 NOT_YET(int, pipe2, int*, int)
-NOT_YET(ssize_t, pread, int, void*, size_t, off_t)
-NOT_YET(ssize_t, pwrite, int, const void*, size_t, off_t)
-NOT_YET(ssize_t, readlink, const char* __restrict, char* __restrict, size_t)
-NOT_YET(ssize_t, readlinkat, int, const char* __restrict, char* __restrict, size_t)
-NOT_YET(int, rmdir, const char*)
-NOT_YET(int, symlink, const char*, const char*)
-NOT_YET(int, symlinkat, const char*, int, const char*)
-NOT_YET(int, truncate, const char*, off_t)
-NOT_YET(int, unlink, const char*)
-NOT_YET(int, unlinkat, int, const char*, int)
-
-mode_t umask(mode_t mask) noexcept
-{
-	static mode_t now = 022;
-	return __atomic_exchange_n(&now, mask & 0777, __ATOMIC_RELAXED);
-}
-
-NOT_YET(int, chmod, const char*, mode_t)
-NOT_YET(int, fchmod, int, mode_t)
-NOT_YET(int, fchmodat, int, const char*, mode_t, int)
-NOT_YET(int, fstat, int, struct stat*)
-NOT_YET(int, fstatat, int, const char* __restrict, struct stat* __restrict, int)
-NOT_YET(int, futimens, int, const struct timespec*)
-NOT_YET(int, lstat, const char* __restrict, struct stat* __restrict)
-NOT_YET(int, mkdir, const char*, mode_t)
-NOT_YET(int, mkdirat, int, const char*, mode_t)
-NOT_YET(int, stat, const char* __restrict, struct stat* __restrict)
-NOT_YET(int, utimensat, int, const char*, const struct timespec*, int)
-NOT_YET(int, utimes, const char*, const struct timeval*)
-NOT_YET(int, fstatvfs, int, struct statvfs*)
-NOT_YET(int, statvfs, const char* __restrict, struct statvfs* __restrict)
-
-NOT_YET(FILE*, freopen, const char* __restrict, const char* __restrict, FILE* __restrict)
-NOT_YET(int, remove, const char*)
-NOT_YET(int, rename, const char*, const char*)
-NOT_YET(int, renameat, int, const char*, int, const char*)
-NOT_YET(FILE*, tmpfile, void)
-NOT_YET(char*, tmpnam, char*)
 NOT_YET(FILE*, popen, const char*, const char*)
 NOT_YET(int, pclose, FILE*)
-NOT_YET(char*, mkdtemp, char*)
-NOT_YET(int, mkostemp, char*, int)
-NOT_YET(int, mkstemp, char*)
-NOT_YET(char*, realpath, const char* __restrict, char* __restrict)
 
 int system(const char* command) noexcept
 {
 	return command == nullptr ? 0 : not_yet<int>(); // null asks whether there is a shell
-}
-
-NOT_YET(int, closedir, DIR*)
-NOT_YET(int, dirfd, DIR*)
-NOT_YET(DIR*, fdopendir, int)
-NOT_YET(DIR*, opendir, const char*)
-NOT_YET(struct dirent*, readdir, DIR*)
-NOT_YET(int, scandir, const char*, struct dirent***, int (*)(const struct dirent*),
-        int (*)(const struct dirent**, const struct dirent**))
-NOT_YET(long, telldir, DIR*)
-void rewinddir(DIR*) noexcept
-{
-}
-void seekdir(DIR*, long) noexcept
-{
-}
-int alphasort(const struct dirent** a, const struct dirent** b) noexcept
-{
-	return strcoll((*a)->d_name, (*b)->d_name);
 }
 
 // ---- Signals ------------------------------------------------------------------------------------

@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 
-GOLDEN = "453506bbd4d4156345b752ad48267b4a63e79eb917797b920003d06929503c96"
+GOLDEN = "a34821711f4f16b384236c6ee42d625fbd7f9319a3c3e3599852deda2fa4da50"
 
 def digest(path: Path) -> str:
     h = hashlib.sha256()

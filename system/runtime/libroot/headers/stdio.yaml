@@ -4,6 +4,10 @@
 # What <stdio.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in.
 types:
   - {type_name: fpos_t}
+macros:
+  - {macro_name: L_tmpnam, standards: [stdc], macro_value: '20'}
+  - {macro_name: TMP_MAX, standards: [stdc], macro_value: '308915776'}
+  - {macro_name: P_tmpdir, standards: [bsd], macro_value: '"/tmp"'}
 functions:
   - {name: dprintf, standards: [posix], return_type: int, arguments: [{type: int}, {type: 'const char *__restrict'}, {type: '...'}]}
   - {name: vdprintf, standards: [posix], return_type: int, arguments: [{type: int}, {type: 'const char *__restrict'}, {type: va_list}]}

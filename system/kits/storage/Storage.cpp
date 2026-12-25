@@ -11,18 +11,7 @@ namespace BPrivate::Storage {
 
 kaos::fs::Namespace* names()
 {
-	struct Team {
-		kaos::fs::Namespace ns{storage_vfs()};
-		status_t loaded = B_NO_INIT;
-		Team()
-		{
-			if (storage_vfs() != 0) {
-				loaded = ns.load(me());
-			}
-		}
-	};
-	static Team team;
-	return team.loaded == B_OK ? &team.ns : nullptr;
+	return storage_names();
 }
 
 kaos::Caller me()

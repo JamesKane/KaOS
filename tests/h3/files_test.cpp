@@ -128,8 +128,8 @@ bool mounted_run(const std::string& scenario, const char* control = nullptr, boo
 	const std::shared_ptr<VirtioDisk> disk = labelled();
 	const std::string vfs =
 	    control != nullptr && flaw(control) ? "vfs-" + std::string(control) : "vfs";
-	o.bootfs = {"file system/servers/" + vfs + " " + vfs + " exec",
-	            "file system/servers/kfs kfs exec"};
+	o.bootfs.push_back("file system/servers/" + vfs + " " + vfs + " exec");
+	o.bootfs.emplace_back("file system/servers/kfs kfs exec");
 	std::string table =
 	    vfs_block("\tneeds syslog_daemon device_manager loader\n") +
 	    service("t", "run=" + scenario, once_long() + "\tneeds vfs device_manager loader\n");
@@ -144,7 +144,7 @@ bool mounted_run(const std::string& scenario, const char* control = nullptr, boo
 	               .line = true,
 	               .program = "virtio_block",
 	               .virtio = disk}},
-	             table, {}, o);
+	             table, {{"service", "up-stays"}}, o);
 	if (!off) {
 		return b.passes(scenario);
 	}
@@ -165,6 +165,11 @@ bool mounted_run(const std::string& scenario, const char* control = nullptr, boo
 KTEST_CASE(vfs, cross)
 {
 	CHECK(mounted_run("vfs-mount"));
+}
+// `path.walk` (LLD-10.1 §8): libroot's paths in a confined program's namespace.
+KTEST_CASE(vfs, paths)
+{
+	CHECK(mounted_run("path-walk"));
 }
 // §4.12: a server that ends is started again, and the fids go on; the third end in a minute
 // is the volume's.

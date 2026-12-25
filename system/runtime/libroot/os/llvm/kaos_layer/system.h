@@ -20,6 +20,8 @@ int64_t kaos_root_write(int fd, const void* data, size_t size);
 int64_t kaos_root_seek(int fd, int64_t offset, int whence);
 int kaos_root_open(const char* path, int flags, unsigned mode);
 int kaos_root_close(int fd);
+// The file of `fd` at the number `at`, and `fd` is free: `at`, or an error.
+int kaos_root_replace(int fd, int at);
 int kaos_root_get_flags(int fd); // F_GETFL
 int kaos_root_set_flags(int fd, int flags);
 
@@ -37,6 +39,8 @@ void kaos_root_log(const char* text, size_t size);
 
 // file.cpp's, for exit(): writes out what every open FILE still holds.
 void kaos_root_flush_files(void);
+// freopen() on a FILE: 0, or an errno value. It is closed after an error.
+int kaos_root_reopen(void* file, const char* path, const char* mode);
 }
 
 #endif // KAOS_LAYER_SYSTEM_H

@@ -4,6 +4,9 @@
 // The file protocol between teams (LLD-06.2 §8): a server over a file system in memory, with the
 // library's transport, and clients with the library's session. The client stands in for the vfs:
 // it keeps the server's state memory and has the master badge.
+#if !defined(__KAOS__)
+#include "../../../system/runtime/libroot/os/fd/paths.hpp"
+#endif
 #include "launches.hpp"
 #include "memvolume.hpp"
 #include "service_devices.hpp"
@@ -2838,6 +2841,167 @@ void kfs_noroot()
 	NEED(text_of(s, "/work/system/marker") == "the system of the volume", 0);
 }
 
+#if !defined(__KAOS__)
+// `path.walk` (LLD-10.1 §8): the paths of a confined program. Its mounts are a directory of one
+// volume, the root of the other, and a directory further down; nobody serves what is above them.
+void path_walk()
+{
+	using kaos::root::Base;
+	Space s;
+	wait_top(s, {"one", "one 1"});
+	const uint64_t first = volume_of(s, "/one/hello"), second = volume_of(s, "/one 1/hello");
+	const auto exported = [&](const char* path) {
+		const fs::Fid f = s.open(path, kaos::root::kAllRights);
+		NEED(f, uint64_t(uint32_t(s.last)));
+		kaos_handle_t badge = 0;
+		NEED(s.ns.session(s.me, f.volume)
+		             ->export_node(s.me, f.number, kaos::root::kAllRights, badge) == 0,
+		     0);
+		s.close(f);
+		return badge;
+	};
+	const kaos_handle_t home = exported("/one"), deep = exported("/one/dir/deep"),
+	                    apps = exported("/one 1");
+	words()[0] = 0; // no flag: the vfs says nothing of what is above
+	words()[1] = 79;
+	const kaos_sysret r = vfs(KAOS_VFS_SESSION, 2);
+	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_DONE && kaos_meta_recv_caps(r.r2) == 1, r.r1);
+	static fs::Namespace own(words()[0]);
+	NEED(own.add_mount("/home", uint32_t(first), home) == 0, 0);
+	NEED(own.add_mount("/opt/apps/one", uint32_t(second), apps) == 0, 0);
+	NEED(own.add_mount("/opt/deep", uint32_t(first), deep) == 0, 0);
+	static kaos::root::Paths paths(own);
+
+	// Links to follow: absolute ones mean this program's namespace.
+	const auto link = [&](const char* directory, const char* name, const char* target) {
+		const fs::Fid d = s.open(directory, kaos::root::kAllRights);
+		NEED(d && s.ns.session(s.me, d.volume)->symlink(s.me, d.number, name, target) == 0, 0);
+		s.close(d);
+	};
+	link("/one", "abs", "/opt/deep/file");
+	link("/one", "up", "/opt/../home");
+	link("/one", "loop", "/home/loop");
+	link("/one", "top", "/");
+	link("/one/dir/deep", "out", "../../hello"); // above what `deep` is of
+
+	constexpr int32_t kNone = INT32_MIN + 0x6003, kNotDir = INT32_MIN + 0x6005,
+	                  kLoops = INT32_MIN + 0x600C, kDenied = INT32_MIN + 2,
+	                  kThere = INT32_MIN + 0x6002;
+	struct Case {
+		const char* from; // where a relative path begins; null: it is absolute
+		const char* path;
+		uint32_t flags;
+		int32_t status;
+		const char* is; // its path without links, if it is a directory
+	};
+	constexpr uint32_t kMake = uint32_t{KAOS_FS_WALK_CREATE} | KAOS_FS_WALK_MAKE_DIR;
+	static constexpr Case kCases[] = {
+	    {nullptr, "/", 0, 0, "/"},
+	    {nullptr, "/..", 0, 0, "/"},
+	    {nullptr, "//.//", 0, 0, "/"},
+	    {nullptr, "/home", 0, 0, "/home"},
+	    {nullptr, "/home/..", 0, 0, "/"},
+	    {nullptr, "/home/../home/dir", 0, 0, "/home/dir"},
+	    {nullptr, "/home/dir/../../opt", 0, 0, "/opt"},
+	    {nullptr, "/opt/apps", 0, 0, "/opt/apps"},
+	    {nullptr, "/opt/apps/", 0, 0, "/opt/apps"},
+	    {nullptr, "/opt/apps/one", 0, 0, "/opt/apps/one"},
+	    {nullptr, "/opt/apps/one/../../..", 0, 0, "/"},
+	    {nullptr, "/opt/apps/one/dir/../../../deep", 0, 0, "/opt/deep"},
+	    {nullptr, "/./opt//apps/../apps/one/dir/deep", 0, 0, "/opt/apps/one/dir/deep"},
+	    {nullptr, "/home/hello", 0, 0, nullptr},
+	    {nullptr, "/home/abs", 0, 0, nullptr},
+	    {nullptr, "/home/abs", KAOS_FS_WALK_DIRECTORY, kNotDir, nullptr},
+	    {nullptr, "/home/abs/", KAOS_FS_WALK_NO_FOLLOW, kNotDir, nullptr},
+	    {nullptr, "/home/up/up/dir", 0, 0, "/home/dir"},
+	    {nullptr, "/home/top", 0, 0, "/"},
+	    {nullptr, "/home/top/opt", 0, 0, "/opt"},
+	    {nullptr, "/home/loop", 0, kLoops, nullptr},
+	    {nullptr, "/opt/deep/file", 0, 0, nullptr},
+	    {nullptr, "/opt/deep/..", 0, 0, "/opt"},
+	    {nullptr, "/opt/deep/out", 0, kNone, nullptr}, // `../../hello` is /hello here
+	    {nullptr, "/one", 0, kNone, nullptr},
+	    {nullptr, "/homes", 0, kNone, nullptr},
+	    {nullptr, "/hom", 0, kNone, nullptr},
+	    {nullptr, "/opt/nothing/..", 0, kNone, nullptr},
+	    {nullptr, "/new", kMake, kDenied, nullptr},
+	    {nullptr, "/new/deeper", kMake, kNone, nullptr},
+	    {nullptr, "/opt/apps", kMake, kThere, nullptr},
+	    {nullptr, "/home/dir", kMake | KAOS_FS_WALK_EXCL, kThere, nullptr},
+	    {nullptr, "", 0, kNone, nullptr},
+	    {"/", "home/dir", 0, 0, "/home/dir"},
+	    {"/", ".", 0, 0, "/"},
+	    {"/", "../../opt/..", 0, 0, "/"},
+	    {"/opt", "deep", 0, 0, "/opt/deep"},
+	    {"/opt/apps", "../../home", 0, 0, "/home"},
+	    {"/home", "..", 0, 0, "/"},
+	    {"/home/dir", "../..", 0, 0, "/"},
+	    {"/home/dir", "../../opt/apps/one/dir", 0, 0, "/opt/apps/one/dir"},
+	    {"/home/dir", "deep/../../../home/dir/deep", 0, 0, "/home/dir/deep"},
+	    {"/opt/deep", "../..", 0, 0, "/"},
+	    {"/opt/deep", "file", 0, 0, nullptr},
+	};
+	const auto base = [](const kaos::root::Node& n) {
+		return Base{.fid = n.fid, .path = n.is_names() ? n.path : nullptr};
+	};
+	const auto drop = [&](const kaos::root::Node& n) {
+		if (n.fid) {
+			NEED(own.close(s.me, n.fid) == 0, 0);
+		}
+	};
+	static kaos::root::Node from, found;
+	static char text[KAOS_FS_PATH_MAX + 1];
+	for (uint64_t i = 0; i < std::size(kCases); i++) {
+		const Case& c = kCases[i];
+		from = {};
+		if (c.from != nullptr) {
+			NEED(paths.open(s.me, {}, c.from, 0, 0, from) == 0, i);
+		}
+		const int32_t st = paths.open(s.me, base(from), c.path, c.flags, 0755, found);
+		NEED(st == c.status, i);
+		if (st != 0) {
+			drop(from);
+			continue;
+		}
+		NEED(found.is_dir() == (c.is != nullptr), i);
+		size_t size = 0;
+		if (c.is != nullptr) {
+			NEED(paths.path_of(s.me, base(found), text, size) == 0 && text == std::string(c.is), i);
+			// And as realpath() has it.
+			NEED(paths.real(s.me, base(from), c.path, text, size) == 0 && text == std::string(c.is),
+			     i);
+		}
+		drop(found);
+		drop(from);
+	}
+	size_t size = 0;
+	NEED(paths.real(s.me, {}, "/home/up/abs", text, size) == 0 &&
+	         text == std::string("/opt/deep/file"),
+	     0);
+	// What a listing of the directories above the mounts has.
+	const auto names = [&](const char* directory) {
+		std::string all;
+		char name[KAOS_FS_NAME_MAX + 1];
+		for (uint32_t i = 0; paths.name_in(directory, i, name); i++) {
+			all.append(name).append(" ");
+		}
+		return all;
+	};
+	NEED(names("/") == "home opt " && names("/opt") == "apps deep " && names("/opt/apps") == "one ",
+	     0);
+	// A name and its directory.
+	char name[KAOS_FS_NAME_MAX + 1];
+	bool slash = false;
+	NEED(paths.split(s.me, {}, "/home/dir/new//", found, name, slash) == 0 &&
+	         name == std::string("new") && slash && found.fid,
+	     0);
+	drop(found);
+	NEED(paths.split(s.me, {}, "/opt/x", found, name, slash) == 0 && !slash && found.is_names(), 0);
+	NEED(paths.split(s.me, {}, "///", found, name, slash) == INT32_MIN + 14, 0);
+	NEED(paths.split(s.me, {}, "/home/..", found, name, slash) == INT32_MIN + 5, 0);
+}
+#endif
+
 const Scenario kFileScenarios[] = {
     {"files-serve", serve},
     {"files-rings", rings},
@@ -2848,6 +3012,9 @@ const Scenario kFileScenarios[] = {
     {"vfs-disk", vfs_any_disk},
     {"vfs-mount", vfs_mount},
     {"vfs-ends", vfs_ends},
+#if !defined(__KAOS__)
+    {"path-walk", path_walk},
+#endif
     {"vfs-mounted", vfs_mounted},
     {"vfs-hang", vfs_hang},
     {"loader-hang", loader_hang},

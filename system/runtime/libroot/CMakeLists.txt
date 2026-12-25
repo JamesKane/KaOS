@@ -7,11 +7,13 @@ set(headers ${KAOS_SYSROOT}/headers/posix)
 file(GLOB_RECURSE layer CONFIGURE_DEPENDS os/*.cpp)
 list(FILTER layer EXCLUDE REGEX "/os/llvm/") # compiled within LLVM libc
 function(root_layer name)
-  add_library(${name} OBJECT ${layer} ${KAOS_SRC}/system/runtime/startup/src/startup.cpp)
+  add_library(${name} OBJECT ${layer} ${KAOS_SRC}/system/runtime/startup/src/startup.cpp
+    ${KAOS_SRC}/system/libs/fs/src/namespace.cpp ${KAOS_SRC}/system/libs/fs/src/session.cpp)
   target_compile_definitions(${name} PRIVATE _KAOS_SOURCE ${ARGN})
   target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/os ${KAOS_SRC}/kernel/include
     ${KAOS_SRC}/lib/bootfs/include ${KAOS_SRC}/system/runtime/startup/include ${KAOS_SRC}/lib/sync/include
-    ${KAOS_SRC}/system/kits/kernel/private)
+    ${KAOS_SRC}/system/kits/kernel/private ${KAOS_SRC}/system/libs/fs/include
+    ${KAOS_SRC}/system/libs/service/include ${KAOS_SRC}/lib/ring/include)
   target_compile_options(${name} PRIVATE ${KAOS_SYSTEM_FLAGS} ${KAOS_SYSTEM_CXX_FLAGS}
     -ftls-model=initial-exec -fstack-protector-strong -nostdinc
     "SHELL:-isystem ${KERNEL_CXX_HEADERS}/include/c++/v1" "SHELL:-isystem ${headers}"

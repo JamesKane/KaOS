@@ -11,9 +11,9 @@ namespace {
 
 constexpr status_t kGeneral = INT32_MIN, kStorage = kGeneral + 0x6000;
 constexpr status_t kNoMemory = kGeneral + 0, kIoError = kGeneral + 1, kBadValue = kGeneral + 5,
-                   kBusy = kGeneral + 14, kEntryNotFound = kStorage + 3,
-                   kNameTooLong = kStorage + 4, kLinkLimit = kStorage + 12,
-                   kNoMoreFds = kStorage + 10;
+                   kBusy = kGeneral + 14, kNotAllowed = kGeneral + 15,
+                   kEntryNotFound = kStorage + 3, kNameTooLong = kStorage + 4,
+                   kLinkLimit = kStorage + 12, kNoMoreFds = kStorage + 10;
 constexpr uint32_t kCrossRights = uint32_t{KAOS_FS_READ} | KAOS_FS_EXPORT;
 
 } // namespace
@@ -305,6 +305,9 @@ status_t Namespace::above(const Caller& me, uint32_t of, Fid& out)
 		s = redeem(me, exported, cover, out);
 		service::close(exported);
 	}
+	if (s == kNotAllowed) {
+		s = kEntryNotFound; // a confined program's: above its mounts there is only its namespace
+	}
 	if ((s == 0 || s == kEntryNotFound) && crossed_count_ < kCrossedMax) {
 		crossed_[crossed_count_++] = {.from = of, .mount = 0, .to = out};
 	}
@@ -321,10 +324,47 @@ status_t Namespace::open(const Caller& me, std::string_view path, uint32_t flags
 	return open_at(me, {}, path, flags, rights, mode, out, info);
 }
 
+bool Namespace::mount_path(uint32_t n, std::string_view& path) const
+{
+	if (n >= mount_count_) {
+		return false;
+	}
+	path = {mounts_[n].path, mounts_[n].path_size};
+	return true;
+}
+
 status_t Namespace::open_at(const Caller& me, Fid from, std::string_view path, uint32_t flags,
-                            uint32_t rights, uint32_t mode, Fid& out, kaos_node_info* info)
+                            uint32_t rights, uint32_t mode, Fid& out, kaos_node_info* info,
+                            Unmounted* unmounted)
+{
+	if (unmounted != nullptr) {
+		unmounted->size = 0;
+	}
+	bool up = false;
+	const status_t s = walk(me, from, path, flags, rights, mode, out, info, unmounted, up);
+	if (!up) {
+		return s;
+	}
+	// Above the mount through which `from` is reached there is only the namespace.
+	char whole[KAOS_FS_PATH_MAX + 1];
+	size_t size = 0;
+	if (const status_t st = path_of(me, from, whole, size); st != 0) {
+		return st;
+	}
+	if (size + 1 + path.size() > KAOS_FS_PATH_MAX) {
+		return kNameTooLong;
+	}
+	whole[size++] = '/';
+	__builtin_memcpy(whole + size, path.data(), path.size());
+	return walk(me, {}, {whole, size + path.size()}, flags, rights, mode, out, info, unmounted, up);
+}
+
+status_t Namespace::walk(const Caller& me, Fid from, std::string_view path, uint32_t flags,
+                         uint32_t rights, uint32_t mode, Fid& out, kaos_node_info* info,
+                         Unmounted* unmounted, bool& up)
 {
 	out = {};
+	up = false;
 	const bool absolute = !path.empty() && path[0] == '/';
 	if ((!absolute && !from) || path.size() > KAOS_FS_PATH_MAX) {
 		return path.size() > KAOS_FS_PATH_MAX ? kNameTooLong : kBadValue;
@@ -339,7 +379,8 @@ status_t Namespace::open_at(const Caller& me, Fid from, std::string_view path, u
 	size_t size = path.size();
 	uint32_t links = 0;
 	Walked w;
-	for (uint32_t restart = 0; restart <= KAOS_FS_LINKS_MAX; restart++) {
+	// The servers count the links. A path has no more `..` than this.
+	for (uint32_t restart = 0; restart <= KAOS_FS_PATH_MAX; restart++) {
 		// From the directory that was given, the first time. After a link the text is absolute.
 		const bool relative = restart == 0 && !absolute;
 		// The mount with the longest path that begins this one.
@@ -355,6 +396,10 @@ status_t Namespace::open_at(const Caller& me, Fid from, std::string_view path, u
 			}
 		}
 		if (m == nullptr && !relative) {
+			if (unmounted != nullptr) {
+				unmounted->size = uint32_t(size);
+				__builtin_memcpy(unmounted->text, text, size);
+			}
 			return kEntryNotFound;
 		}
 		if (!relative && !m->root) {
@@ -432,6 +477,27 @@ status_t Namespace::open_at(const Caller& me, Fid from, std::string_view path, u
 				if (u != 0 && u != kEntryNotFound) {
 					return u;
 				}
+#if !defined(KAOS_FS_FLAW_UP_STAYS)
+				if (u != 0 && relative) {
+					up = true;
+					return u;
+				}
+				if (u != 0 && m->path_size != 0) {
+					// The mount covers no directory: its own path has the one above.
+					size_t n = m->path_size;
+					while (m->path[n - 1] != '/') {
+						n--;
+					}
+					if (w.text_size + n > KAOS_FS_PATH_MAX) {
+						return kNameTooLong;
+					}
+					__builtin_memcpy(text, m->path, n);
+					__builtin_memcpy(text + n, w.text, w.text_size);
+					size = n + w.text_size;
+					again = true;
+					break;
+				}
+#endif
 				// Above the root there is the root. Else `..` is asked of the directory that
 				// this volume covers.
 				size_t n = 0;

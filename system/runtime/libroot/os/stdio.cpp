@@ -277,4 +277,16 @@ FILE* open_memstream(char** data, size_t* size) noexcept
 	return f;
 }
 
+FILE* freopen(const char* __restrict path, const char* __restrict mode,
+              FILE* __restrict file) noexcept
+{
+	const int r = kaos_root_reopen(file, path, mode);
+	if (r != 0) {
+		(void)fclose(file);
+		errno = r;
+		return nullptr;
+	}
+	return file;
+}
+
 } // extern "C"

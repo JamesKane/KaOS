@@ -48,9 +48,14 @@
 #if !defined(__KAOS__)
 namespace BPrivate {
 
-kaos_handle_t storage_vfs()
+kaos::fs::Namespace* storage_names()
 {
-	return kaos::service::self().startup.slot(KAOS_SLOT_VFS);
+	struct Team {
+		kaos::fs::Namespace ns{kaos::service::self().startup.slot(KAOS_SLOT_VFS)};
+		status_t loaded = ns.load(Storage::me());
+	};
+	static Team team;
+	return team.loaded == B_OK ? &team.ns : nullptr;
 }
 const kaos_support_page* storage_support()
 {

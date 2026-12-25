@@ -21,6 +21,14 @@ struct Fid {
 	explicit operator bool() const { return volume != 0; }
 };
 
+// What open_at() found that no mount has: an absolute path, after the links on the way. It may be a
+// directory above mounts, which only the namespace knows of (LLD-10.1 §4.3).
+struct Unmounted {
+	uint32_t size = 0; // 0: there was no such path
+	char text[KAOS_FS_PATH_MAX + 4]{};
+	std::string_view view() const { return {text, size}; }
+};
+
 // A team has one session with each volume, whoever in it asks: so its fid numbers are divided.
 enum class Numbers : uint8_t { Program, RuntimeLoader };
 
@@ -49,11 +57,14 @@ class Namespace
 	// The same from a directory that is open: `path` is relative, and may be empty for the
 	// directory itself with other rights. An absolute path is open()'s.
 	status_t open_at(const Caller& me, Fid from, std::string_view path, uint32_t flags,
-	                 uint32_t rights, uint32_t mode, Fid& out, kaos_node_info* info = nullptr);
+	                 uint32_t rights, uint32_t mode, Fid& out, kaos_node_info* info = nullptr,
+	                 Unmounted* unmounted = nullptr);
 	status_t close(const Caller& me, Fid fid);
 	// The path of the n-th mount of a volume in this namespace, empty for `/`; false: there are
 	// fewer.
 	bool mount_path(uint32_t volume, uint32_t n, std::string_view& path) const;
+	// The path of the n-th of all mounts.
+	bool mount_path(uint32_t n, std::string_view& path) const;
 	// A fid's path in this namespace, with a NUL: the mount through which the node is found,
 	// and its path below that. B_ENTRY_NOT_FOUND: it has no name any more, or none here.
 	status_t path_of(const Caller& me, Fid fid, std::span<char> to, size_t& size);
@@ -100,6 +111,11 @@ class Namespace
 		Fid to;
 	};
 
+	// open_at()'s work. `up`: a relative path left what `from` can reach, and it is to be walked
+	// from the mount.
+	status_t walk(const Caller& me, Fid from, std::string_view path, uint32_t flags,
+	              uint32_t rights, uint32_t mode, Fid& out, kaos_node_info* info,
+	              Unmounted* unmounted, bool& up);
 	Volume* volume(const Caller& me, uint32_t id);
 	bool take(Volume& v, uint32_t& number) const;
 	status_t vfs_call(const Caller& me, uint64_t tag, uint32_t words, uint32_t caps,

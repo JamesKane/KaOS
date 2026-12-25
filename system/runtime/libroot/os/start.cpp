@@ -256,7 +256,7 @@ void __cxa_finalize(void* dso)
 	random_start();
 	threads_start();
 	auto** const argv = static_cast<char**>(calloc(size_t{h.argc} + 1, sizeof(char*)));
-	bool ok = argv != nullptr && environ_start();
+	bool ok = argv != nullptr && files_start() && environ_start();
 	for (uint32_t i = 0; ok && i < h.argc; i++) {
 		argv[i] = strdup(g_team.startup.argument(i));
 		ok = argv[i] != nullptr;

@@ -123,6 +123,9 @@ void sleep_until(uint64_t deadline_ns);
 // random.cpp: before anything asks for a number.
 void random_start();
 
+// fd/open_file.cpp: the block's mounts and descriptors.
+bool files_start();
+
 // environ.cpp
 bool environ_start();
 

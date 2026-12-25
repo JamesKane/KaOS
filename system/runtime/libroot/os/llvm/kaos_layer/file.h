@@ -30,6 +30,10 @@ class DescriptorFile : public File
 
 	int descriptor() const { return fDescriptor; }
 
+	// Another file, or null for another mode, in the same object and at the same descriptor. An
+	// errno value, or 0; after an error it is as it was.
+	int reopen(const char* path, const char* mode);
+
   private:
 	static FileIOResult write_to(File* file, const void* data, size_t size);
 	static FileIOResult read_from(File* file, void* data, size_t size);

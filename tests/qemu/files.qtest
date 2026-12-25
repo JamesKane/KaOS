@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# libroot's files (LLD-10.1 §4.3 to §4.5) on the target: a program that uses the POSIX functions,
+# stdio and libc++'s streams on a KFS volume, against models where there is one.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/files.manifest
+disk-image kfs-disk.img
+cmdline   kaos.test.only=init
+timeout   240
+expect    ^init: vfs is ready after
+expect    ^files: selftest=ok$
+expect    ^init: files ended with code 0$
+expect    ^init: the system turns off$
+off
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time

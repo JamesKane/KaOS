@@ -87,7 +87,7 @@ set(service SOURCES ${P}/service.cpp ${P}/service_init.cpp ${P}/service_launch.c
     ${L}/imageload/src/error_text.cpp ${L}/logclient/src/logclient.cpp
     ${L}/debugclient/src/debugclient.cpp ${P}/service_devices.cpp ${P}/service_virtio.cpp ${P}/service_generic.cpp ${P}/service_block.cpp ${P}/service_net.cpp
     ${L}/deviceclient/src/deviceclient.cpp ${L}/deviceclient/src/device.cpp ${L}/deviceclient/src/disk.cpp ${L}/deviceclient/src/network.cpp ${KAOS_SERVICE_SOURCES}
-    ${P}/service_files.cpp ${L}/fs/src/session.cpp ${L}/fs/src/namespace.cpp ${KAOS_FSCORE} ${KAOS_FSCORE_KEYS} ${L}/fsserver/src/service.cpp
+    ${P}/service_files.cpp ${S}/system/runtime/libroot/os/fd/paths.cpp ${L}/fs/src/session.cpp ${L}/fs/src/namespace.cpp ${KAOS_FSCORE} ${KAOS_FSCORE_KEYS} ${L}/fsserver/src/service.cpp
   INCLUDES ${KAOS_SERVICE_INCLUDES} ${KAOS_FSCORE_INCLUDES} ${L}/deviceclient/include ${S}/lib/sync/include
     ${L}/fs/include ${L}/fsserver/include ${S}/tests/libs/fstest ${S}/system/kits/support/headers LIBS kaos_bootfs kaos_ring
   DEFINES KAOS_DIES=40)
@@ -334,6 +334,9 @@ target_include_directories(h3_files PRIVATE ${L}/servicetable/include ${L}/devic
   ${S}/tests/host ${S}/tests/host/storage ${L}/partition/include ${KAOS_SERVICE_INCLUDES})
 kaos_host_server(service-slot-twice ${service} KAOS_FS_FLAW_SLOT_TWICE)
 add_dependencies(h3_files prog_service-slot-twice stub_runtime_loader)
+kaos_host_server(service-up-stays ${service} KAOS_FS_FLAW_UP_STAYS)
+add_dependencies(h3_files prog_service-up-stays)
+kaos_h3_control(h3_files up-stays vfs paths "FAIL |no end after")
 kaos_h3_control(h3_files slot-twice fs rubbish "FAIL |no end after|the server ended")
 foreach(c IN ITEMS "dir-twice|KAOS_BOOTFS_FLAW_DIR_TWICE|files" "device-rights|KAOS_VFS_FLAW_DEVICE_RIGHTS|dev"
     "no-probe|KAOS_VFS_FLAW_NO_PROBE|hang")

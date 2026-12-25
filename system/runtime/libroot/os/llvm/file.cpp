@@ -111,6 +111,42 @@ ErrorOr<File*> DescriptorFile::make(int fd, ModeFlags mode)
 	return file;
 }
 
+int DescriptorFile::reopen(const char* path, const char* mode_text)
+{
+	const ModeFlags mode = File::mode_flags(mode_text);
+	if (mode == 0) {
+		return EINVAL;
+	}
+	flush(); // what cannot be written is lost, as in fclose()
+	int fd = fDescriptor;
+	if (path != nullptr) {
+		const int opened = kaos_root_open(path, open_flags(mode), 0666);
+		if (opened < 0) {
+			return opened;
+		}
+		fd = kaos_root_replace(opened, fd);
+		if (fd < 0) {
+			(void)kaos_root_close(opened);
+			return fd;
+		}
+	} else if (const int have = kaos_root_get_flags(fd); have < 0) {
+		return have;
+	} else if ((have & O_ACCMODE) != O_RDWR &&
+	           (have & O_ACCMODE) != (open_flags(mode) & O_ACCMODE)) {
+		return EBADF;
+	}
+	AllocChecker checker;
+	auto* buffer = new (checker) uint8_t[kBufferSize];
+	if (!checker) {
+		return ENOMEM;
+	}
+	(void)set_buffer(nullptr, 0, _IONBF); // frees the old one if it was the file's own
+	File::remove_file(this);
+	new (this) DescriptorFile(fd, buffer, kBufferSize, _IOFBF, true, mode);
+	File::add_file(this);
+	return 0;
+}
+
 ErrorOr<File*> openfile(const char* path, const char* mode_text)
 {
 	File::ModeFlags mode = File::mode_flags(mode_text);
@@ -158,6 +194,12 @@ int get_fileno(File* file)
 }
 
 } // namespace LIBC_NAMESPACE_DECL
+
+extern "C" int kaos_root_reopen(void* file, const char* path, const char* mode)
+{
+	return static_cast<LIBC_NAMESPACE::DescriptorFile*>(static_cast<LIBC_NAMESPACE::File*>(file))
+	    ->reopen(path, mode);
+}
 
 extern "C" void kaos_root_flush_files(void)
 {
