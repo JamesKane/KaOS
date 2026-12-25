@@ -43,6 +43,17 @@ enum : uint32 {
 	kPolicy = 'rgps',
 };
 
+// What watchers are told, and which of it they ask for. The BeBook's values.
+enum : uint32 {
+	kSomeAppLaunched = 'BRAS',
+	kSomeAppQuit = 'BRAQ',
+	kSomeAppActivated = 'BRAW',
+	kClipboardChanged = 'CLCH',
+	kWatchLaunched = 1 << 0,
+	kWatchQuit = 1 << 1,
+	kWatchActivated = 1 << 2,
+};
+
 // Which looper serves it (§4.1).
 enum class Desk : uint8 { Roster, Launch, Mime, Shutdown };
 

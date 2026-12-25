@@ -259,6 +259,31 @@ set(storagekit SOURCES ${P}/storage_kit.cpp ${P}/kernel_kit.cpp ${S}/system/tool
   INCLUDES ${KAOS_KIT_HEADERS} ${KAOS_BE_STORAGE_INCLUDES} ${KAOS_SERVICE_INCLUDES} LIBS kaos_bootfs kaos_ring
   DEFINES KAOS_KIT_IN_SERVICE)
 kaos_host_server(storagekit ${storagekit})
+# The registrar (LLD-03.4), and a client of it.
+set(R ${S}/system/servers/registrar)
+set(kit_sources ${P}/kernel_kit.cpp ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT_SOURCES}
+    ${KAOS_BE_LOOPER_SOURCES} ${KAOS_BE_TRANSPORT_SOURCES} ${S}/system/kits/app/message/handles.cpp
+    ${KAOS_SERVICE_SOURCES} ${L}/lookup/src/lookup.cpp)
+set(registrar_includes ${KAOS_KIT_HEADERS} ${S}/system/kits/app/transport ${S}/system/kits/app/private
+    ${L}/policy/include ${L}/lookup/include ${KAOS_SERVICE_INCLUDES} ${P})
+set(registrar SOURCES ${R}/main.cpp ${R}/lookup.cpp ${R}/desk.cpp ${R}/lookups.cpp ${R}/requests.cpp
+    ${R}/roster.cpp ${L}/policy/src/policy.cpp ${L}/logclient/src/logclient.cpp
+    ${L}/debugclient/src/debugclient.cpp ${L}/imageload/src/client.cpp ${L}/imageload/src/error_text.cpp
+    ${kit_sources}
+  INCLUDES ${registrar_includes} LIBS kaos_bootfs kaos_ring DEFINES KAOS_KIT_IN_SERVICE)
+kaos_host_server(registrar ${registrar} KAOS_REGISTRAR_TEST_ORDERS)
+kaos_host_server(asker SOURCES ${P}/asker.cpp ${kit_sources} INCLUDES ${registrar_includes}
+  LIBS kaos_bootfs kaos_ring DEFINES KAOS_KIT_IN_SERVICE)
+kaos_add_h3(h3_registrar SOURCES ${S}/tests/h3/registrar_test.cpp
+  PROGRAMS init ${KAOS_SERVERS} service registrar asker
+  DEFINES KAOS_HOST_STUBS="${KAOS_HOST_STUBS}")
+foreach(c IN ITEMS "one-worker|ONE_WORKER|hanging" "old-badge|OLD_BADGE|renewed")
+  string(REPLACE "|" ";" c "${c}")
+  list(POP_FRONT c name flaw case)
+  kaos_host_server(registrar-${name} ${registrar} KAOS_REGISTRAR_FLAW_${flaw})
+  add_dependencies(h3_registrar prog_registrar-${name})
+  kaos_h3_control(h3_registrar ${name} reg ${case} "asker: FAIL ")
+endforeach()
 set(storagekit_controls "")
 foreach(c IN ITEMS "one-page|ONE_PAGE" "all-rights|ALL_RIGHTS" "no-bound|NO_BOUND" "stop-late|STOP_LATE"
     "no-rewatch|NO_REWATCH" "type-counts|TYPE_COUNTS")
