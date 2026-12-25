@@ -37,3 +37,27 @@ if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
     SOURCES ${S}/tests/host/policy/policy_fuzz.cpp ${policy_sources} ${KAOS_BE_MESSAGE_SOURCES}
     INCLUDES ${policy_includes} ${KAOS_KIT_HEADERS} ${S}/kernel/include)
 endif()
+
+# ---- The registrar without its threads and messages ----
+set(R ${S}/system/servers/registrar)
+set(registrar_parts ${S}/tests/host/registrar/registrar_test.cpp ${R}/mime.cpp ${R}/programs.cpp
+  ${R}/requests.cpp ${R}/roster.cpp ${policy_sources} ${KAOS_BE_SUPPORT_SOURCES})
+kaos_add_ktest(registrar_test SOURCES ${registrar_parts} LIBS looper_kit LABELS h1)
+target_include_directories(registrar_test PRIVATE ${policy_includes})
+foreach(c IN ITEMS
+    "any-thread|ANY_THREAD|reg|fields|a field of the wrong type is taken"
+    "dots|DOTS|reg_mime|names|a name that is no type is a path"
+    "place|PLACE|reg_mime|claims|a program outside /apps has the documents of one inside"
+    "version|VERSION|reg|resolve|a copy in /home takes a program's place"
+    "believed|BELIEVED|reg_roster|identity|a confined program's child is Mail"
+    "any-boot|ANY_BOOT|reg_roster|file|a koid of another boot is taken for a team")
+  string(REPLACE "|" ";" c "${c}")
+  list(POP_FRONT c name flaw suite case regex)
+  add_executable(registrar_test_flaw_${name} ${registrar_parts} $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_include_directories(registrar_test_flaw_${name} PRIVATE ${policy_includes})
+  target_link_libraries(registrar_test_flaw_${name} PRIVATE kaos_ktest looper_kit)
+  target_compile_definitions(registrar_test_flaw_${name} PRIVATE KAOS_REGISTRAR_FLAW_${flaw}=1)
+  add_test(NAME registrar_test.control-${name}
+    COMMAND $<TARGET_FILE:registrar_test_flaw_${name}> --suite ${suite} --case ${case})
+  set_tests_properties(registrar_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()

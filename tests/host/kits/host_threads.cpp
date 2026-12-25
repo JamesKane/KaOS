@@ -162,7 +162,7 @@ uint64 signal_wait(kaos_handle_t signal, Deadline deadline)
 	}
 	return std::exchange(s.bits, 0);
 }
-status_t copy_handle(kaos_handle_t, kaos_handle_t&)
+[[gnu::weak]] status_t copy_handle(kaos_handle_t, kaos_handle_t&) // a test may have its own
 {
 	return B_NOT_SUPPORTED;
 }
