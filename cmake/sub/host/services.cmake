@@ -120,6 +120,10 @@ if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
     INCLUDES ${ST}/include ${S}/kernel/include)
   kaos_fuzz(crash KAOS_CRASH_FLAW_NO_LIMIT "ERROR: libFuzzer: timeout"
     SOURCES ${service_tests}/crash_fuzz.cpp ${CR}/src/crash.cpp INCLUDES ${crash_includes})
+  # LLD-10.4 §8's pipe.hostile.
+  kaos_fuzz(pipe KAOS_PIPE_FLAW_LENGTH "ERROR: AddressSanitizer|runtime error"
+    SOURCES ${S}/tests/host/pipe/pipe_fuzz.cpp
+    INCLUDES ${S}/lib/pipe/include ${S}/lib/sync/include ${S}/lib/sync/host/include)
 endif()
 
 # The loader without a kernel: images out of files, and the cache (LLD-03.3 §8).

@@ -45,6 +45,9 @@ target_include_directories(kaos_sync INTERFACE ${S}/lib/sync/include ${S}/lib/sy
 add_library(kaos_ring INTERFACE)
 target_include_directories(kaos_ring INTERFACE ${S}/lib/ring/include)
 target_link_libraries(kaos_ring INTERFACE kaos_sync kaos_abi)
+add_library(kaos_pipe INTERFACE)
+target_include_directories(kaos_pipe INTERFACE ${S}/lib/pipe/include)
+target_link_libraries(kaos_pipe INTERFACE kaos_sync)
 add_library(kaos_object INTERFACE)
 target_include_directories(kaos_object INTERFACE ${S}/lib/object/include)
 target_link_libraries(kaos_object INTERFACE kaos_sync kaos_abi)
@@ -120,6 +123,12 @@ kaos_add_model(model_sync SOURCES ${S}/tests/model/sync/sync.cpp LIBS kaos_sync
         spawn.wait.flaw.looks-late sig.child-vs-wait.flaw.told-first sig.kill-vs-listen.flaw.asks-early
   TIMEOUT 300)
 target_include_directories(model_sync PRIVATE ${S}/system/runtime/libroot/os)
+
+# LLD-10.4 §8's models of a pipe.
+kaos_add_model(model_pipe SOURCES ${S}/tests/model/pipe/pipe.cpp LIBS kaos_pipe
+  FLAWS pipe.order.flaw.copy-unproved pipe.laps.flaw.no-lap-test pipe.sleep.flaw.no-fence
+        pipe.two-halves.flaw.gives-back-dumb pipe.eof.flaw.gone-late pipe.kill.flaw.tail-waits
+        pipe.kill-unrung.flaw.sleeps-for-ever TIMEOUT 300)
 
 # LLD-04.3 §8's looper.sleep and wait.walk on libbe's loopers.
 kaos_add_model(model_loopers SOURCES ${S}/tests/model/kits/loopers.cpp LIBS kaos_sync
@@ -1063,6 +1072,8 @@ endforeach()
 # libroot's descriptors (LLD-10.1 §8).
 kaos_add_ktest(fd_test SOURCES ${S}/tests/host/libroot/fd_test.cpp LIBS kaos_root_sync LABELS h1)
 kaos_add_ktest(signal_test SOURCES ${S}/tests/host/libroot/signal_test.cpp LIBS kaos_root_sync LABELS h1)
+# Its pipes' queue (LLD-10.4 §4.1).
+kaos_add_ktest(pipe_test SOURCES ${S}/tests/host/pipe/pipe_test.cpp LIBS kaos_pipe LABELS h1)
 # Its children (LLD-10.3 §8).
 kaos_add_ktest(child_test SOURCES ${S}/tests/host/libroot/child_test.cpp LIBS kaos_root_sync LABELS h1)
 
