@@ -60,6 +60,18 @@ inline constexpr uint16_t kMasterSession = 0xFFFF;
 inline constexpr Ino kDead = ~Ino{0}; // a fid or export whose node was not there after a restart
 
 // What the core keeps for notices (LLD-06.6): in memory alone.
+// What live queries had of a node at the last commit, found out before its first change since then.
+struct Core::Changed {
+	struct Was {
+		uint64_t query = 0;
+		Ino directory = 0;
+		std::string name;
+	};
+	std::vector<Was> was;
+	std::vector<uint64_t> known; // the queries that `was` is about
+	std::vector<uint64_t> loose; // of these, the ones whose first answer was not read to its end
+};
+
 struct Core::Notices {
 	struct Watch {
 		uint32_t session = 0, flags = 0;
@@ -77,6 +89,22 @@ struct Core::Notices {
 	std::vector<uint32_t> bells; // sessions
 	uint64_t now = 0;
 	uint32_t live = 0; // queries
+	// LLD-06.5 §4.7: what the open transaction has changed, and what the one before it had, whose
+	// commit is under way or done.
+	struct Later {
+		uint64_t query = 0;
+		kaos_fs_notice notice{};
+		std::string name;
+	};
+	struct Transaction {
+		std::unordered_map<Ino, Changed> nodes;
+		std::vector<Later> after; // that a directory has moved or is gone: behind all the rest
+		uint64_t lost = 0;        // queries up to this one ask again: too much has changed
+	};
+	Transaction open, closed;
+	uint64_t open_txn = 0, closed_txn = 0;
+	std::vector<Later> held; // of `closed`: known already, and to be sent when it is durable
+	bool waits = false;      // for the disk
 };
 
 } // namespace kaos::fsserver

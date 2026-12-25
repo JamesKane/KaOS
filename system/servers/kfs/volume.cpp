@@ -194,6 +194,25 @@ bool Served::unmount()
 	return drive([&] { return engine_.unmount(); }).done();
 }
 
+// The time of what a mapping has stored: who watches the volume is asked before and told after.
+FsStep Served::store(u64 ino)
+{
+	const auto change = [&] {
+		const kfs::Step s = engine_.stored(ino);
+		return s.miss() ? FsStep::missed() : s.done() ? FsStep{} : FsStep::fail(status_of(s.error));
+	};
+	if (observer == nullptr) {
+		return change();
+	}
+	const u64 call = call_, ops = ops_before_;
+	(void)begin(kStoreCall);
+	const FsStep s = observer->storing(ino, change);
+	end(kStoreCall, !s.miss());
+	call_ = call;
+	ops_before_ = ops;
+	return s;
+}
+
 // What mappings have stored gets a time and a new data_version; mappings that are gone give
 // their room back; then the engine's commit. As far as it comes without waiting.
 void Served::commit_turn()
@@ -217,7 +236,7 @@ void Served::commit_turn()
 	}
 	if (commit_ == Commit::Stored) {
 		while (!stored_.empty() && !engine_.read_only()) {
-			if (engine_.stored(stored_.back()).miss()) {
+			if (store(stored_.back()).miss()) {
 				dead_ = dead_ || !engine_.waiting();
 				return;
 			}
@@ -266,7 +285,7 @@ bool Served::commit()
 
 bool Served::commit_due() const
 {
-	return cache_.dirty() > kDirtyMax || host_.clock->now() >= last_commit_ + kCommitEvery;
+	return cache_.dirty() > kDirtyMax || host_.clock->now() >= last_commit_ + commit_every();
 }
 
 // LLD-06.4 §4.11: every 30 days, and when asked. One step, and then a pause of seven times as

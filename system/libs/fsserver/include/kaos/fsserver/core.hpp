@@ -55,7 +55,7 @@ struct Done { // of a ring's request
 	bool miss = false;
 };
 
-class Core
+class Core final : private Volume::Observer
 {
   public:
 	// `state`: kStateBytes that outlive this server; all 0 the first time.
@@ -124,16 +124,9 @@ class Core
 		Ino node = 0;                 // a scan's last one
 		std::vector<uint8_t> pending; // records that were made and not taken yet
 	};
-	// What live queries had of a node before a change (LLD-06.5 §4.7).
-	struct Live {
-		struct Was {
-			uint64_t query = 0;
-			Ino directory = 0;
-			std::string name;
-		};
-		std::vector<Was> was;
-		std::vector<std::pair<uint64_t, bool>> below; // a moved directory: beneath the query's?
-	};
+	struct Changed;
+	using Entries = std::vector<std::pair<Ino, std::string>>; // directories and names
+	using Edges = std::vector<std::pair<uint64_t, bool>>;     // was it beneath the query's?
 	struct Notices;
 	using Fid = kaos_fs_state_fid;
 	using Export = kaos_fs_state_export;
@@ -201,16 +194,21 @@ class Core
 	void send_stats(Ino only, uint64_t until);
 	bool notices_ready(uint32_t session) const;
 	void live_count(int by);
+	Query* live_query(uint64_t id);
 	Step live_judge(const Query& q, Ino node, Ino directory, const std::string& name, bool& yes);
-	Step live_names(Ino node, std::vector<std::pair<Ino, std::string>>& out);
-	Step live_before(Live& l, Ino node);
-	Step live_before(Live& l, Ino directory, std::string_view name, Ino node);
-	void live_after(Live& l, Ino node, const std::vector<std::pair<Ino, std::string>>& now);
-	void live_after(Live& l, Ino node);
-	void live_after(Live& l, Ino directory, std::string_view name, Ino node);
-	Step live_edge_before(Live& l, Ino node, Ino from);
-	void live_edge_after(const Live& l, Ino to);
+	Step live_names(Ino node, Entries& out);
+	Step live_before(Ino node);
+	void live_new(Ino node);
+	void live_roll();
+	void live_drop();
+	void live_tell(Ino node, const Changed& c,
+	               const std::vector<std::pair<uint64_t, Entries>>& has);
+	void live_send();
+	Step live_step(bool& more);
+	Step live_edge_before(Edges& below, Ino node, Ino from);
+	void live_edge_after(const Edges& below, Ino to);
 	void live_removed(Ino node);
+	Step storing(Ino node, const std::function<Step()>& change) override;
 	int32_t lost(Fid& f);
 	void wrote(Fid& f);
 

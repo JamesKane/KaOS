@@ -314,6 +314,66 @@ KTEST_CASE(kfs_notice, stat)
 	CHECK(s.core->next_tick() == 0);
 }
 
+// §4.1: what a program writes through a mapping is told when the commit finds it, to who watches
+// the file or its directory, and to a live query that asks for the time.
+KTEST_CASE(kfs_notice, mapped)
+{
+	World w(kt_.seed + 5);
+	KfsServer s(w.host(), fss::CacheOptions{});
+	REQUIRE(s.volume.mount(false));
+	KfsClient c(s);
+	NoticeEnd ring;
+	REQUIRE(ring.open(*s.core, c.badge()));
+	REQUIRE(c.walk(0, "mapped", 1, kAll, KAOS_FS_WALK_CREATE).status == 0);
+	REQUIRE(c.write(1, 0, std::string(8192, 'a')) == 0);
+	const Answer map =
+	    c.ask(KAOS_FS_MAP, {KfsClient::two(1, uint32_t{KAOS_FS_READ} | KAOS_FS_WRITE), 0});
+	REQUIRE(map.tag == KAOS_FS_DONE && map.give != 0);
+	FakePages::Memory& memory = w.kernel.at(map.give);
+	REQUIRE(s.volume.fault(memory.value, 0) == Served::Fault::Done);
+	(void)s.volume.tend(true);
+	const uint64_t node = ino_of(c, 1);
+	REQUIRE(watch(c, 1, KAOS_FS_WATCH_STAT, 1) == 0);
+	REQUIRE(watch(c, 0, KAOS_FS_WATCH_CHILDREN, 2) == 0);
+	w.clock.time += 100'000'000'000;
+	const uint64_t second = uint64_t(w.clock.time / 1'000'000'000);
+	const Answer q = c.ask(KAOS_FS_QUERY_CALL, {0, KAOS_FS_QUERY_LIVE, 3},
+	                       "last_modified >= " + std::to_string(second));
+	REQUIRE(q.tag == KAOS_FS_DONE);
+	const Answer first =
+	    c.ask(KAOS_FS_QUERY_NEXT, {q.words[0], uint64_t{KAOS_FS_PLACE_IN_AREA} | 4096});
+	REQUIRE(first.tag == KAOS_FS_DONE && first.bytes.empty() && (first.words[1] & 1) != 0);
+	uint64_t now = 1'000 * kMs;
+	const auto told = [&] {
+		for (unsigned i = 0; i < 10; i++) {
+			s.core->tick(now += 200 * kMs);
+		}
+		std::vector<Told> got;
+		CHECK(ring.drain(got));
+		return got;
+	};
+	(void)told();
+	REQUIRE(FakePages::store(memory, 0, 1, '#'));
+	CHECK(told().empty()); // nobody knows it yet
+	w.clock.time += 1'000'000'000;
+	(void)s.volume.tend(true);
+	const std::vector<Told> got = told();
+	unsigned file = 0, directory = 0, query = 0;
+	for (const Told& t : got) {
+		CHECK(t.ino == node);
+		const bool stat = t.opcode == KAOS_FS_NOTE_STAT && t.kind == KAOS_FS_NOTE_MONITOR &&
+		                  (t.fields & KAOS_FS_STAT_MODIFICATION_TIME) != 0;
+		file += stat && t.cookie == 1 ? 1 : 0;
+		directory += stat && t.cookie == 2 ? 1 : 0;
+		query += t.opcode == KAOS_FS_NOTE_CREATED && t.kind == KAOS_FS_NOTE_QUERY &&
+		                 t.cookie == 3 && t.name == "mapped"
+		             ? 1
+					 : 0;
+	}
+	CHECK_MSG(file == 1 && directory == 1 && query == 1,
+	          say("a write by a mapping is told so:" + shown(got)));
+}
+
 namespace {
 
 // A picture of a tree that is kept from notices alone (`notice.replay`).

@@ -20,6 +20,8 @@
 namespace kaos::kfs {
 
 inline constexpr i64 kCommitEvery = 5'000'000'000; // LLD-06.4 §2
+inline constexpr i64 kCommitLive = 2'000'000'000;  // with live queries: LLD-06.5 §4.7
+inline constexpr u64 kStoreCall = ~u64{0} - 1;     // whose misses a mapping's stores are
 inline constexpr u64 kDirtyMax = 16384;            // pages: 64 MiB
 inline constexpr i64 kScrubEvery = i64{30} * 24 * 3600 * 1'000'000'000;
 inline constexpr i64 kScrubShare = 8;               // one part in so many of the time
@@ -54,7 +56,7 @@ class Served final : public fsserver::Volume, public Events
 	// scrub from its turns.
 	i64 next_tend(bool nobody = true) const
 	{
-		const i64 commit = last_commit_ + kCommitEvery;
+		const i64 commit = last_commit_ + commit_every();
 		return nobody && commit_ == Commit::None && scrub_began_ == 0 &&
 		               engine_.scrub_stat().running && (automatic_ || asked_) &&
 		               next_scrub_ < commit
@@ -91,6 +93,7 @@ class Served final : public fsserver::Volume, public Events
 	fsserver::Step index_create(std::string_view name, uint32_t type) override;
 	fsserver::Step index_remove(std::string_view name) override;
 	void behind(bool on) override { behind_ = on; }
+	void live(bool on) override { live_ = on; }
 	fsserver::Step index_list(uint64_t cookie, fsserver::IndexEntry& out) override;
 	bool index_info(std::string_view name, uint32_t& type, bool& ready) override;
 	fsserver::Step index_next(std::string_view name, std::span<const uint8_t> after,
@@ -150,13 +153,15 @@ class Served final : public fsserver::Volume, public Events
 	bool commit();
 	void commit_wanted() { wanted_ = true; }
 	void commit_turn();
+	fsserver::Step store(u64 ino);
 	bool commit_due() const;
+	i64 commit_every() const { return live_ ? kCommitLive : kCommitEvery; }
 
 	Host host_;
 	fsserver::PageCache cache_;
 	CachePages pages_;
 	Engine engine_;
-	bool dead_ = false, more_ = false, behind_ = false;
+	bool dead_ = false, more_ = false, behind_ = false, live_ = false;
 	void scrub_piece(bool wait);
 	i64 scrub_began_ = 0; // the step that waits for the disk; 0: none
 	i64 last_commit_ = 0, next_scrub_ = 0;

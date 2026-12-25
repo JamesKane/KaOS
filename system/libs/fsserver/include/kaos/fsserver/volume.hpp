@@ -225,6 +225,19 @@ class Volume
 	// The transaction that is open, and the last that is durable: for writes that were lost.
 	virtual uint64_t open_txn() const { return 0; }
 	virtual uint64_t durable_txn() const { return 0; }
+	// Somebody waits for what a commit brings (LLD-06.5 §4.7): commits come more often.
+	virtual void live(bool /*on*/) {}
+	// Who is asked about a change that no call made: what a mapping has stored gives the file a
+	// new time. `change` makes it; it is not called if the answer is a miss.
+	class Observer
+	{
+	  public:
+		virtual Step storing(Ino node, const std::function<Step()>& change) = 0;
+
+	  protected:
+		~Observer() = default;
+	};
+	Observer* observer = nullptr;
 };
 
 } // namespace kaos::fsserver

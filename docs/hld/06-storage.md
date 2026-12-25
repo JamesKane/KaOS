@@ -545,8 +545,8 @@ predicate and, after each **commit**, tests every node the commit changed agains
 live query on that volume, sending `B_QUERY_UPDATE` with `B_ENTRY_CREATED` (now matches)
 or `B_ENTRY_REMOVED` (no longer matches). Matching at commit, not at every write, bounds
 the work to one test per changed node per query per commit, and means a subscriber never
-sees a state that a crash could take back. The state before the commit is still on the disk, so no list
-of matches is kept. Opening a live query commits first, and while one is open commits come every 2 s
+sees a state that a crash could take back. What a query had of a node is found out before the node's first
+change in a transaction, so no list of matches is kept. While a live query is open commits come every 2 s
 (LLD-06.5 §4.7). Delivery is by §4.10's bounded queues.
 
 ### 4.10 Node monitoring

@@ -314,8 +314,7 @@ Step Core::walk(uint32_t session, const Request& r, Answer& a)
 			if (node_locked(node, from)) {
 				return Step::fail(kBusy);
 			}
-			Live live;
-			if (const Step before = live_before(live, node); !before.done()) {
+			if (const Step before = live_before(node); !before.done()) {
 				return before;
 			}
 			s = volume_.set_stat(node, {.mask = KAOS_FS_SET_SIZE});
@@ -323,7 +322,6 @@ Step Core::walk(uint32_t session, const Request& r, Answer& a)
 				return s;
 			}
 			note_stat(node, KAOS_FS_STAT_SIZE | KAOS_FS_STAT_MODIFICATION_TIME, false);
-			live_after(live, node);
 		}
 	}
 	if (w.result == KAOS_FS_WALKED_DONE) {
@@ -425,18 +423,18 @@ Step Core::rename(uint32_t session, const Request& r)
 		return s;
 	}
 	// What live queries have of the entry, and of one that it replaces.
-	Live live, replaced;
+	Edges below;
 	const bool replaces = there != 0;
-	if (const Step before = live_before(live, from->ino, old_name, node); !before.done()) {
+	if (const Step before = live_before(node); !before.done()) {
 		return before;
 	}
 	if (replaces) {
-		if (const Step before = live_before(replaced, to->ino, new_name, there); !before.done()) {
+		if (const Step before = live_before(there); !before.done()) {
 			return before;
 		}
 	}
 	if (is_dir(info.mode) && from->ino != to->ino) {
-		if (const Step before = live_edge_before(live, node, from->ino); !before.done()) {
+		if (const Step before = live_edge_before(below, node, from->ino); !before.done()) {
 			return before;
 		}
 	}
@@ -448,7 +446,6 @@ Step Core::rename(uint32_t session, const Request& r)
 		if (replaces) {
 			note_entry(KAOS_FS_NOTE_REMOVED, to_dir, new_name, there);
 			note_gone(there);
-			live_after(replaced, there, {});
 		}
 #if defined(KAOS_NOTICE_FLAW_MOVE_AS_TWO)
 		note_entry(KAOS_FS_NOTE_REMOVED, from_dir, old_name, node); // the control
@@ -456,8 +453,7 @@ Step Core::rename(uint32_t session, const Request& r)
 #else
 		note_entry(KAOS_FS_NOTE_MOVED, from_dir, new_name, node, to_dir);
 #endif
-		live_after(live, to_dir, new_name, node);
-		live_edge_after(live, to_dir);
+		live_edge_after(below, to_dir);
 	}
 	return s;
 }
@@ -509,8 +505,7 @@ Step Core::remove(uint32_t session, const Request& r)
 			return Step::fail(kIsADirectory);
 		}
 	}
-	Live live;
-	if (const Step before = live_before(live, dir->ino, name, node); !before.done()) {
+	if (const Step before = live_before(node); !before.done()) {
 		return before;
 	}
 	const Ino in = dir->ino;
@@ -519,7 +514,6 @@ Step Core::remove(uint32_t session, const Request& r)
 		wrote(*dir);
 		note_entry(KAOS_FS_NOTE_REMOVED, in, name, node);
 		note_gone(node);
-		live_after(live, node, {});
 		live_removed(node);
 	}
 	return s;
@@ -557,10 +551,13 @@ Step Core::link(uint32_t session, const Request& r)
 	if (is_dir(info.mode)) {
 		return Step::fail(kIsADirectory);
 	}
+	if (const Step before = live_before(file->ino); !before.done()) {
+		return before;
+	}
 	s = volume_.link(dir->ino, name, file->ino);
 	if (s.done()) {
 		wrote(*dir);
-		made_entry(dir->ino, name, file->ino);
+		note_entry(KAOS_FS_NOTE_CREATED, dir->ino, name, file->ino);
 	}
 	return s;
 }

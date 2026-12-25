@@ -18,6 +18,7 @@ Core::Core(Volume& volume, std::span<uint8_t> state, uint32_t volume_id)
       names_(reinterpret_cast<uint8_t*>(exports_ + KAOS_FS_EXPORTS)), live_(KAOS_FS_SESSIONS)
 {
 	make_notices();
+	volume_.observer = this;
 }
 
 void Core::adopt()
@@ -766,8 +767,7 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 				return Step::fail(kBusy);
 			}
 		}
-		Live live;
-		if (const Step before = live_before(live, f->ino); !before.done()) {
+		if (const Step before = live_before(f->ino); !before.done()) {
 			return before;
 		}
 		const Step s = volume_.set_stat(f->ino, c);
@@ -783,7 +783,6 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 					                                      : 0) |
 			        ((c.mask & KAOS_FS_SET_ACCESSED) != 0 ? uint32_t{KAOS_FS_STAT_ACCESS_TIME} : 0),
 			    false);
-			live_after(live, f->ino);
 		}
 		return s;
 	}
@@ -797,15 +796,13 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 		if (node_locked(f->ino, *f)) {
 			return Step::fail(kBusy);
 		}
-		Live live;
-		if (const Step before = live_before(live, f->ino); !before.done()) {
+		if (const Step before = live_before(f->ino); !before.done()) {
 			return before;
 		}
 		const Step s = volume_.preallocate(f->ino, r.word(1), r.word(2));
 		if (s.done()) {
 			wrote(*f);
 			note_stat(f->ino, KAOS_FS_STAT_SIZE | KAOS_FS_STAT_MODIFICATION_TIME, false);
-			live_after(live, f->ino);
 		}
 		return s;
 	}
@@ -881,8 +878,7 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 			return Step::fail(kBusy);
 		}
 		uint32_t count = 0;
-		Live live;
-		if (const Step before = live_before(live, f->ino); !before.done()) {
+		if (const Step before = live_before(f->ino); !before.done()) {
 			return before;
 		}
 		bool there = false;
@@ -898,7 +894,6 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 			a.count = 1;
 			note_attr(f->ino, text.substr(0, n),
 			          there ? KAOS_FS_ATTR_CHANGED : KAOS_FS_ATTR_CREATED, high(r.word(0)));
-			live_after(live, f->ino);
 		}
 		return s;
 	}
@@ -914,8 +909,7 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 		if (node_locked(f->ino, *f)) {
 			return Step::fail(kBusy);
 		}
-		Live live;
-		if (const Step before = live_before(live, f->ino); !before.done()) {
+		if (const Step before = live_before(f->ino); !before.done()) {
 			return before;
 		}
 		const Step s = r.tag == KAOS_FS_ATTR_REMOVE
@@ -927,7 +921,6 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 			if (r.tag == KAOS_FS_ATTR_RENAME) {
 				note_attr(f->ino, text.substr(n), KAOS_FS_ATTR_CREATED, 0);
 			}
-			live_after(live, f->ino);
 		}
 		return s;
 	}
@@ -1024,15 +1017,13 @@ Done Core::ring(uint64_t badge, const kaos_fs_request& q, std::span<const uint8_
 			}
 			offset = info.size;
 		}
-		Live live;
-		if (const Step before = live_before(live, f->ino); !before.done()) {
+		if (const Step before = live_before(f->ino); !before.done()) {
 			return end(before);
 		}
 		s = volume_.write(f->ino, offset, from.subspan(q.area, q.length), count);
 		if (s.done()) {
 			wrote(*f);
 			note_stat(f->ino, KAOS_FS_STAT_SIZE | KAOS_FS_STAT_MODIFICATION_TIME, true);
-			live_after(live, f->ino);
 			if (count == 0 && q.length != 0) {
 				s = Step::fail(kDeviceFull);
 			}
@@ -1107,8 +1098,7 @@ Done Core::ring(uint64_t badge, const kaos_fs_request& q, std::span<const uint8_
 		if (node_locked(f->ino, *f)) {
 			return end(Step::fail(kBusy));
 		}
-		Live live;
-		if (const Step before = live_before(live, f->ino); !before.done()) {
+		if (const Step before = live_before(f->ino); !before.done()) {
 			return end(before);
 		}
 		bool there = false;
@@ -1122,7 +1112,6 @@ Done Core::ring(uint64_t badge, const kaos_fs_request& q, std::span<const uint8_
 			wrote(*f);
 			note_attr(f->ino, name, there ? KAOS_FS_ATTR_CHANGED : KAOS_FS_ATTR_CREATED,
 			          uint32_t(q.reserved[0]));
-			live_after(live, f->ino);
 		}
 		break;
 	}

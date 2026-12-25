@@ -665,6 +665,69 @@ KTEST_CASE(kfs_query, cold)
 	}
 }
 
+// HLD-06-D11: a live query is judged at the commit. What a power cut could undo is told to nobody,
+// and what changed there and back in one transaction neither.
+KTEST_CASE(kfs_query, live_commit)
+{
+	World w(kt_.seed + 10);
+	KfsServer s(w.host(), fss::CacheOptions{});
+	REQUIRE(s.volume.mount(false));
+	KfsClient c(s);
+	REQUIRE(make_index(c, s, "rank", kTypeInt32) == 0);
+	NoticeEnd ring;
+	REQUIRE(ring.open(*s.core, c.badge()));
+	const Asked q = open(c, 0, "rank == 1", KAOS_FS_QUERY_LIVE);
+	REQUIRE(q.status == 0);
+	std::vector<Hit> hits;
+	for (bool end = false; !end;) {
+		REQUIRE(step(c, q.number, hits, end) == 0);
+	}
+	u64 now = 1;
+	const auto told = [&] {
+		for (unsigned i = 0; i < 100; i++) {
+			s.core->tick(++now);
+		}
+		std::vector<Told> got;
+		CHECK(ring.drain(got));
+		return got;
+	};
+	const auto rank = [&](int32_t to) { return set_attr(c, 10, "rank", kTypeInt32, raw(to)) == 0; };
+	REQUIRE(c.walk(0, "one", 10, kAll, KAOS_FS_WALK_CREATE).status == 0 && rank(1));
+	CHECK_MSG(told().empty(), "a live query is told of what a power cut can undo");
+	(void)s.volume.tend(true);
+	std::vector<Told> got = told();
+	CHECK(got.size() == 1 && got[0].opcode == KAOS_FS_NOTE_CREATED && got[0].name == "one");
+	REQUIRE(rank(2) && rank(1));
+	(void)s.volume.tend(true);
+	CHECK_MSG(told().empty(), "a live query is told of a state between two commits");
+	// It changes again before anybody has looked at the commit: both are told, in their order.
+	REQUIRE(rank(2));
+	(void)s.volume.tend(true);
+	REQUIRE(rank(1));
+	got = told();
+	CHECK(got.size() == 1 && got[0].opcode == KAOS_FS_NOTE_REMOVED);
+	(void)s.volume.tend(true);
+	got = told();
+	CHECK(got.size() == 1 && got[0].opcode == KAOS_FS_NOTE_CREATED);
+	// Another name of the same node, and one of its two names less.
+	REQUIRE(c.link(10, 0, "two") == 0);
+	(void)s.volume.tend(true);
+	got = told();
+	CHECK(got.size() == 1 && got[0].opcode == KAOS_FS_NOTE_CREATED && got[0].name == "two");
+	REQUIRE(c.remove(0, "one") == 0);
+	(void)s.volume.tend(true);
+	got = told();
+	CHECK(got.size() == 1 && got[0].opcode == KAOS_FS_NOTE_REMOVED && got[0].name == "one");
+	// More nodes than are remembered: the query is told to ask again, once.
+	for (unsigned i = 0; i < 17'000; i++) {
+		REQUIRE(c.walk(0, "m" + std::to_string(i), 11, kAll, KAOS_FS_WALK_CREATE).status == 0);
+		REQUIRE(c.close(11) == 0);
+	}
+	(void)s.volume.tend(true);
+	got = told();
+	CHECK(got.size() == 1 && got[0].opcode == KAOS_FS_NOTE_OVERFLOW);
+}
+
 // `query.time` on the host: 100,000 files, and everything that the query needs in memory.
 KTEST_CASE(kfs_query, time)
 {
@@ -829,7 +892,15 @@ KTEST_CASE(kfs_query, live)
 		return opened && !q.scan;
 	};
 	bool ok = true;
+	u64 now = 1;
+	const auto tick = [&] { // until nothing is left to be told
+		s.core->tick(++now);
+		for (unsigned i = 0; i < 10'000 && s.core->next_tick() != 0; i++) {
+			s.core->tick(++now);
+		}
+	};
 	const auto take = [&] {
+		tick();
 		std::vector<Told> got;
 		ok = ok && ring.drain(got);
 		for (const Told& t : got) {
@@ -894,6 +965,14 @@ KTEST_CASE(kfs_query, live)
 				have.insert({h.directory, h.name, h.ino});
 			}
 		}
+		// What is told is what a commit has brought; the query may then have to ask again.
+		if (i % 20 == 0) {
+			(void)s.volume.tend(true);
+			take();
+		} else if (pick(40) == 0) {
+			(void)s.volume.tend(true); // and so the nodes change again that are not judged yet
+			continue;
+		}
 		if (end && i % 20 == 0) {
 			std::vector<Hit> fresh;
 			REQUIRE(ask_all(c, 1, kText, 0, fresh) == 0);
@@ -925,8 +1004,14 @@ KTEST_CASE(kfs_query, live)
 	REQUIRE(c.walk(0, "brief", 30, kAll, kMakeDir).status == 0);
 	const Asked brief = open(c, 30, kText, KAOS_FS_QUERY_LIVE);
 	REQUIRE(brief.status == 0);
+	(void)s.volume.tend(true);
+	take();
 	REQUIRE(c.remove(0, "brief") == 0);
 	std::vector<Told> last;
+	tick();
+	CHECK(ring.drain(last) && last.empty()); // a power cut could still undo it
+	(void)s.volume.tend(true);
+	tick();
 	CHECK(ring.drain(last));
 	CHECK(last.size() == 1 && last[0].opcode == KAOS_FS_NOTE_QUERY_END &&
 	      last[0].kind == KAOS_FS_NOTE_QUERY);

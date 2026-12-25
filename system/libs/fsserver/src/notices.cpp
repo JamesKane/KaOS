@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 
 namespace kaos::fsserver {
 
@@ -15,9 +16,15 @@ namespace {
 constexpr uint64_t kStatEvery = 100'000'000;  // ns, for each node and watch
 constexpr uint64_t kStatLate = 2'000'000'000; // a file that is being written, for those who
                                               // did not ask for more
+constexpr size_t kLiveNodes = 16384; // changed in one transaction: more, and the queries ask again
+constexpr uint32_t kLiveStep = 256;  // nodes that are judged before other work has its turn
+constexpr uint64_t kLiveCall = ~uint64_t{0}; // whose misses these are
 } // namespace
 
-Core::~Core() = default;
+Core::~Core()
+{
+	volume_.observer = nullptr;
+}
 
 void Core::make_notices()
 {
@@ -54,6 +61,7 @@ void Core::end_notices(uint32_t session)
 		n.live -= goes ? 1 : 0;
 		return goes;
 	});
+	live_drop();
 }
 
 uint32_t Core::watches() const
@@ -174,8 +182,7 @@ void Core::note_entry(uint8_t opcode, Ino directory, std::string_view name, Ino 
 void Core::made_entry(Ino directory, std::string_view name, Ino node)
 {
 	note_entry(KAOS_FS_NOTE_CREATED, directory, name, node);
-	Live nothing;
-	live_after(nothing, directory, name, node);
+	live_new(node);
 }
 
 // The node has no name any more: its watches end, after they have heard of it.
@@ -318,6 +325,9 @@ void Core::tick(uint64_t now)
 {
 	Notices& n = *notices_;
 	n.now = now;
+	if (n.live != 0) {
+		live_send();
+	}
 	if (!n.stats.empty()) {
 		send_stats(0, now);
 		std::erase_if(n.stats, [&](const auto& s) {
@@ -335,8 +345,13 @@ void Core::tick(uint64_t now)
 
 uint64_t Core::next_tick() const
 {
+	const Notices& n = *notices_;
+	if (!n.waits && n.closed_txn <= volume_.durable_txn() &&
+	    (!n.closed.nodes.empty() || !n.closed.after.empty() || !n.held.empty())) {
+		return n.now + 1; // more of the last transaction's changes are to be judged
+	}
 	uint64_t next = 0;
-	for (const auto& [key, st] : notices_->stats) {
+	for (const auto& [key, st] : n.stats) {
 		next = st.due != 0 && (next == 0 || st.due < next) ? st.due : next;
 	}
 	return next;
@@ -351,22 +366,38 @@ bool Core::notices_ready(uint32_t session) const
 
 void Core::live_count(int by)
 {
-	notices_->live = uint32_t(int(notices_->live) + by);
+	Notices& n = *notices_;
+	const bool was = n.live != 0;
+	n.live = uint32_t(int(n.live) + by);
+	if (!was && n.live != 0) {
+		n.open_txn = volume_.open_txn();
+		volume_.live(true);
+	}
+	live_drop();
+}
+
+// Nobody is left to be told.
+void Core::live_drop()
+{
+	Notices& n = *notices_;
+	if (n.live == 0) {
+		n.open = n.closed = {};
+		n.held.clear();
+		n.waits = false;
+		volume_.live(false);
+	}
 }
 
 // Does the query's answer have the entry now? What is not beneath is not evaluated.
 Step Core::live_judge(const Query& q, Ino node, Ino directory, const std::string& name, bool& yes)
 {
 	yes = false;
-	bool below = false;
-	if (const Step s = beneath(directory, q.directory, below); !s.done()) {
-		return s.miss() ? s : Step{};
-	}
 	uint8_t type = 0;
-	return below ? query_judge(q, 0, node, directory, name, yes, type) : Step{};
+	beneath_memory_.clear(); // it is one query's, for one step
+	return query_judge(q, 0, node, directory, name, yes, type);
 }
 
-Step Core::live_names(Ino node, std::vector<std::pair<Ino, std::string>>& out)
+Step Core::live_names(Ino node, Entries& out)
 {
 	uint64_t cookie[2] = {0, 0};
 	for (;;) {
@@ -386,132 +417,281 @@ Step Core::live_names(Ino node, std::vector<std::pair<Ino, std::string>>& out)
 	}
 }
 
-// Before a change of the node itself: what each live query has of it, under each of its names.
-Step Core::live_before(Live& l, Ino node)
+// Has the open transaction closed since the last look? Then what was noted belongs to it.
+void Core::live_roll()
 {
-	if (notices_->live == 0) {
+	Notices& n = *notices_;
+	const uint64_t txn = volume_.open_txn();
+#if !defined(KAOS_QUERY_FLAW_LIVE_EARLY) // the control: told before the commit
+	if (txn == n.open_txn && txn != 0) { // 0: a volume without transactions
+		return;
+	}
+#endif
+	if (n.open.nodes.empty() && n.open.after.empty()) {
+		n.open_txn = txn;
+		n.open.lost = 0;
+		return;
+	}
+	// A transaction closes only when the one before it is durable.
+	for (const Notices::Later& l : n.held) {
+		if (Query* const q = live_query(l.query); q != nullptr) {
+			put(q->session, l.notice, l.name);
+		}
+	}
+	n.held.clear();
+	// What is left there has not changed since, so it is not in the other.
+	n.closed.nodes.merge(n.open.nodes);
+	std::move(n.open.after.begin(), n.open.after.end(), std::back_inserter(n.closed.after));
+	n.open = {};
+	n.closed_txn = n.open_txn;
+	n.open_txn = txn;
+	n.waits = false;
+}
+
+Core::Query* Core::live_query(uint64_t id)
+{
+	for (const auto& q : queries_) {
+		if (q->id == id && q->live) {
+			return q.get();
+		}
+	}
+	return nullptr;
+}
+
+// Before a change of a node, of its names or of its attributes: what does each live query have of
+// it? At its first change in a transaction that is the state of the last commit; a query that has
+// not read its first answer to the end may have seen each state between, so it is asked each time.
+Step Core::live_before(Ino node)
+{
+	Notices& n = *notices_;
+	if (n.live == 0) {
 		return {};
 	}
-	std::vector<std::pair<Ino, std::string>> names;
-	if (const Step s = live_names(node, names); !s.done()) {
+	live_roll();
+	const auto has_id = [](const std::vector<uint64_t>& ids, uint64_t id) {
+		return std::find(ids.begin(), ids.end(), id) != ids.end();
+	};
+	const auto old = n.closed.nodes.find(node);
+	const auto mine = n.open.nodes.find(node);
+	std::vector<const Query*> asked;
+	for (const auto& q : queries_) {
+		const bool settled = q->id <= n.open.lost ||
+		                     (mine != n.open.nodes.end() && has_id(mine->second.known, q->id) &&
+		                      !has_id(mine->second.loose, q->id));
+		if (q->live && (old != n.closed.nodes.end() || !settled)) {
+			asked.push_back(q.get());
+		}
+	}
+	if (asked.empty()) {
+		return {};
+	}
+	Entries names;
+	if (const Step s = live_names(node, names); s.miss()) {
 		return s;
 	}
-	for (const auto& [directory, name] : names) {
-		if (const Step s = live_before(l, directory, name, node); !s.done()) {
-			return s;
-		}
-	}
-	return {};
-}
-
-// Before a change of one entry.
-Step Core::live_before(Live& l, Ino directory, std::string_view name, Ino node)
-{
-	if (notices_->live == 0) {
-		return {};
-	}
-	const std::string text(name);
-	for (const auto& q : queries_) {
-		bool yes = false;
-		if (!q->live) {
-			continue;
-		}
-		if (const Step s = live_judge(*q, node, directory, text, yes); !s.done()) {
-			return s;
-		}
-		if (yes) {
-			l.was.push_back({q->id, directory, text});
-		}
-	}
-	return {};
-}
-
-// After the change: the node's entries are `now`. CREATED for what a query has now and had not,
-// REMOVED for what it had and has not.
-void Core::live_after(Live& l, Ino node, const std::vector<std::pair<Ino, std::string>>& now)
-{
-	if (notices_->live == 0) {
-		return;
-	}
-	kaos_fs_notice notice{};
-	notice.kind = KAOS_FS_NOTE_QUERY;
-	notice.ino = node;
-	for (const auto& q : queries_) {
-		if (!q->live) {
-			continue;
-		}
-		notice.cookie = q->cookie;
-		const auto had = [&](Ino directory, const std::string& name) {
-			return std::any_of(l.was.begin(), l.was.end(), [&](const Live::Was& w) {
-				return w.query == q->id && w.directory == directory && w.name == name;
-			});
-		};
-		std::vector<const std::pair<Ino, std::string>*> has;
-		bool unknown = false;
-		for (const auto& entry : now) {
+	std::vector<std::pair<uint64_t, Entries>> has;
+	for (const Query* const q : asked) {
+		Entries& of = has.emplace_back(q->id, Entries{}).second;
+		for (const auto& [directory, name] : names) {
 			bool yes = false;
-			if (!live_judge(*q, node, entry.first, entry.second, yes).done()) {
-				unknown = true; // the change is made, and cannot be asked again
+			if (const Step s = live_judge(*q, node, directory, name, yes); s.miss()) {
+				return s;
 			}
 			if (yes) {
-				has.push_back(&entry);
+				of.emplace_back(directory, name);
 			}
 		}
-		if (unknown) {
-			notice.opcode = KAOS_FS_NOTE_OVERFLOW;
-			notice.directory = notice.to = 0;
-			put(q->session, notice, {});
+	}
+	// All of it is known, and nothing below asks the volume.
+	if (old != n.closed.nodes.end()) {
+		live_tell(node, old->second, has);
+		n.closed.nodes.erase(old);
+	}
+	if (mine == n.open.nodes.end() && n.open.nodes.size() >= kLiveNodes) {
+		for (const auto& q : queries_) {
+			if (q->live && q->id > n.open.lost) {
+				kaos_fs_notice notice{};
+				notice.opcode = KAOS_FS_NOTE_OVERFLOW;
+				notice.kind = KAOS_FS_NOTE_QUERY;
+				notice.cookie = q->cookie;
+				n.open.after.push_back({.query = q->id, .notice = notice, .name = {}});
+			}
+		}
+		n.open.nodes.clear();
+		n.open.lost = query_serial_;
+		return {};
+	}
+	Changed& c = n.open.nodes[node];
+	for (const Query* const q : asked) {
+		if (q->id <= n.open.lost) {
 			continue;
 		}
-		for (const Live::Was& w : l.was) {
-			const bool still = std::any_of(has.begin(), has.end(), [&](const auto* e) {
-				return e->first == w.directory && e->second == w.name;
+		const auto& of = std::find_if(has.begin(), has.end(), [&](const auto& h) {
+			                 return h.first == q->id;
+		                 })->second;
+		const bool again = has_id(c.known, q->id);
+		if (again && !has_id(c.loose, q->id)) {
+			continue; // it was asked for the other transaction's sake
+		}
+		for (const auto& [directory, name] : of) {
+			const bool there = std::any_of(c.was.begin(), c.was.end(), [&](const Changed::Was& w) {
+				return w.query == q->id && w.directory == directory && w.name == name;
 			});
-			if (w.query == q->id && !still) {
-				notice.opcode = KAOS_FS_NOTE_REMOVED;
-				notice.directory = w.directory;
-				notice.to = 0;
-				put(q->session, notice, w.name);
+			if (!there) {
+				c.was.push_back({.query = q->id, .directory = directory, .name = name});
 			}
 		}
-		for (const auto* e : has) {
-			// A program that has not read to the end yet is told in any case: the entry may
-			// have moved over the place where it reads (§4.7).
-#if defined(KAOS_QUERY_FLAW_LIVE_ONLY_NEW)
-			const bool tell = !had(e->first, e->second);
-#else
-			const bool tell = !had(e->first, e->second) || !q->end;
-#endif
-			if (tell) {
-				notice.opcode = KAOS_FS_NOTE_CREATED;
-				notice.directory = e->first;
-				notice.to = token(*q, node);
-				put(q->session, notice, e->second);
+		if (!again) {
+			c.known.push_back(q->id);
+			if (!q->end) {
+				c.loose.push_back(q->id);
 			}
 		}
 	}
+	return {};
 }
 
-void Core::live_after(Live& l, Ino node)
+// A node that was not there: no query had it.
+void Core::live_new(Ino node)
 {
-	if (notices_->live == 0) {
+	Notices& n = *notices_;
+	if (n.live == 0) {
 		return;
 	}
-	std::vector<std::pair<Ino, std::string>> names;
-	if (!live_names(node, names).done()) {
-		names.clear(); // told as removed; a new query has it right
+	live_roll();
+	if (n.open.nodes.size() >= kLiveNodes) {
+		(void)live_before(node); // it says so, or asks
+		return;
 	}
-	live_after(l, node, names);
+	Changed& c = n.open.nodes[node];
+	for (const auto& q : queries_) {
+		if (q->live && q->id > n.open.lost) {
+			c.known.push_back(q->id);
+			if (!q->end) {
+				c.loose.push_back(q->id);
+			}
+		}
+	}
 }
 
-void Core::live_after(Live& l, Ino directory, std::string_view name, Ino node)
+// What a transaction changed for the queries that knew of the node: CREATED for what one has now
+// and had not, REMOVED for what it had and has not.
+void Core::live_tell(Ino node, const Changed& c,
+                     const std::vector<std::pair<uint64_t, Entries>>& has)
 {
-	live_after(l, node, {{directory, std::string(name)}});
+	Notices& n = *notices_;
+	for (const uint64_t id : c.known) {
+		const Query* const q = live_query(id);
+		const auto now =
+		    std::find_if(has.begin(), has.end(), [&](const auto& h) { return h.first == id; });
+		if (q == nullptr || now == has.end()) {
+			continue;
+		}
+		kaos_fs_notice notice{};
+		notice.kind = KAOS_FS_NOTE_QUERY;
+		notice.ino = node;
+		notice.cookie = q->cookie;
+		for (const Changed::Was& w : c.was) {
+			if (w.query == id && std::find(now->second.begin(), now->second.end(),
+			                               std::pair(w.directory, w.name)) == now->second.end()) {
+				notice.opcode = KAOS_FS_NOTE_REMOVED;
+				notice.directory = w.directory;
+				n.held.push_back({.query = id, .notice = notice, .name = w.name});
+			}
+		}
+		// A program that had not read to the end is told in any case: the entry may have moved
+		// over the place where it reads (§4.7).
+#if defined(KAOS_QUERY_FLAW_LIVE_ONLY_NEW)
+		const bool any = false;
+#else
+		const bool any = std::find(c.loose.begin(), c.loose.end(), id) != c.loose.end();
+#endif
+		for (const auto& [directory, name] : now->second) {
+			const bool had = std::any_of(c.was.begin(), c.was.end(), [&](const Changed::Was& w) {
+				return w.query == id && w.directory == directory && w.name == name;
+			});
+			if (!had || any) {
+				notice.opcode = KAOS_FS_NOTE_CREATED;
+				notice.directory = directory;
+				notice.to = token(*q, node);
+				n.held.push_back({.query = id, .notice = notice, .name = name});
+				notice.to = 0;
+			}
+		}
+	}
+}
+
+// The next nodes of the closed transaction. They have not changed since: what a query has of them
+// now is what it had at the commit.
+Step Core::live_step(bool& more)
+{
+	Notices& n = *notices_;
+	for (uint32_t i = 0; i < kLiveStep && !n.closed.nodes.empty(); i++) {
+		const auto it = n.closed.nodes.begin();
+		Entries names;
+		if (const Step s = live_names(it->first, names); s.miss()) {
+			return s; // another status: it has no name any more
+		}
+		std::vector<std::pair<uint64_t, Entries>> has;
+		for (const uint64_t id : it->second.known) {
+			const Query* const q = live_query(id);
+			if (q == nullptr) {
+				continue;
+			}
+			Entries& of = has.emplace_back(id, Entries{}).second;
+			for (const auto& [directory, name] : names) {
+				bool yes = false;
+				if (const Step s = live_judge(*q, it->first, directory, name, yes); s.miss()) {
+					return s;
+				}
+				if (yes) {
+					of.emplace_back(directory, name);
+				}
+			}
+		}
+		live_tell(it->first, it->second, has);
+		n.closed.nodes.erase(it);
+	}
+	more = !n.closed.nodes.empty();
+	return {};
+}
+
+// After a commit: what it changed is sent, a piece at a time.
+void Core::live_send()
+{
+	Notices& n = *notices_;
+	live_roll();
+#if !defined(KAOS_QUERY_FLAW_LIVE_EARLY)
+	if (n.closed_txn > volume_.durable_txn()) {
+		return;
+	}
+#endif
+	bool more = false;
+	for (;;) {
+		const bool parks = volume_.begin(kLiveCall);
+		const Step s = live_step(more);
+		volume_.end(kLiveCall, !s.miss());
+		n.waits = s.miss();
+		if (!s.miss() || parks) {
+			break;
+		}
+		volume_.pump();
+	}
+	if (!n.waits && !more) {
+		std::move(n.closed.after.begin(), n.closed.after.end(), std::back_inserter(n.held));
+		n.closed.after.clear();
+	}
+	for (const Notices::Later& l : n.held) {
+		if (const Query* const q = live_query(l.query); q != nullptr) {
+			put(q->session, l.notice, l.name);
+		}
+	}
+	n.held.clear();
 }
 
 // A directory that moves takes all below it along, and none of that is changed itself: a query
 // for which it changes sides is told to ask again.
-Step Core::live_edge_before(Live& l, Ino node, Ino from)
+Step Core::live_edge_before(Edges& edges, Ino node, Ino from)
 {
 	for (const auto& q : queries_) {
 		bool below = false;
@@ -529,26 +709,22 @@ Step Core::live_edge_before(Live& l, Ino node, Ino from)
 		if (const Step s = beneath(from, q->directory, below); s.miss()) {
 			return s;
 		}
-		l.below.emplace_back(q->id, below);
+		edges.emplace_back(q->id, below);
 	}
 	return {};
 }
 
-void Core::live_edge_after(const Live& l, Ino to)
+void Core::live_edge_after(const Edges& edges, Ino to)
 {
-	for (const auto& q : queries_) {
-		for (const auto& [id, was] : l.below) {
-			bool below = false;
-			if (id != q->id || !q->live) {
-				continue;
-			}
-			if (!beneath(to, q->directory, below).done() || below != was) {
-				kaos_fs_notice notice{};
-				notice.opcode = KAOS_FS_NOTE_OVERFLOW;
-				notice.kind = KAOS_FS_NOTE_QUERY;
-				notice.cookie = q->cookie;
-				put(q->session, notice, {});
-			}
+	for (const auto& [id, was] : edges) {
+		const Query* const q = live_query(id);
+		bool below = false;
+		if (q != nullptr && (!beneath(to, q->directory, below).done() || below != was)) {
+			kaos_fs_notice notice{};
+			notice.opcode = KAOS_FS_NOTE_OVERFLOW;
+			notice.kind = KAOS_FS_NOTE_QUERY;
+			notice.cookie = q->cookie;
+			notices_->open.after.push_back({.query = id, .notice = notice, .name = {}});
 		}
 	}
 }
@@ -563,9 +739,24 @@ void Core::live_removed(Ino node)
 			notice.kind = KAOS_FS_NOTE_QUERY;
 			notice.cookie = q->cookie;
 			notice.ino = node;
-			put(q->session, notice, {});
+			notices_->open.after.push_back({.query = q->id, .notice = notice, .name = {}});
 		}
 	}
+}
+
+// What a mapping has stored: the commit found it, and gives the file its new time.
+Step Core::storing(Ino node, const std::function<Step()>& change)
+{
+	if (const Step s = live_before(node); s.miss()) {
+		return s;
+	}
+	const Step s = change();
+#if !defined(KAOS_NOTICE_FLAW_MAPPED_SILENT)
+	if (s.done()) {
+		note_stat(node, KAOS_FS_STAT_MODIFICATION_TIME | KAOS_FS_STAT_CHANGE_TIME, false);
+	}
+#endif
+	return s;
 }
 
 } // namespace kaos::fsserver
