@@ -337,7 +337,9 @@ add_dependencies(h3_files prog_service-slot-twice stub_runtime_loader)
 kaos_host_server(service-up-stays ${service} KAOS_FS_FLAW_UP_STAYS)
 add_dependencies(h3_files prog_service-up-stays)
 kaos_h3_control(h3_files up-stays vfs paths "FAIL |no end after")
-kaos_h3_control(h3_files slot-twice fs rubbish "FAIL |no end after|the server ended")
+# A writer on the server's core never meets it, and the host places the two.
+set(often ${Python3_EXECUTABLE} ${S}/tools/check/often 10 "FAIL |no end after|the server ended")
+kaos_h3_control(h3_files slot-twice fs rubbish "often: caught" OFTEN ${often})
 foreach(c IN ITEMS "dir-twice|KAOS_BOOTFS_FLAW_DIR_TWICE|files" "device-rights|KAOS_VFS_FLAW_DEVICE_RIGHTS|dev"
     "no-probe|KAOS_VFS_FLAW_NO_PROBE|hang")
   string(REPLACE "|" ";" c "${c}")

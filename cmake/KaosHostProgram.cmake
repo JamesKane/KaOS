@@ -63,8 +63,9 @@ function(kaos_add_h3 exe)
   endforeach()
 endfunction()
 
-function(kaos_h3_control exe name suite case regex)
-  add_test(NAME ${exe}.control-${name} COMMAND $<TARGET_FILE:${exe}> --suite ${suite} --case ${case})
+function(kaos_h3_control exe name suite case regex) # OFTEN: a command that repeats it
+  cmake_parse_arguments(C "" "" "OFTEN" ${ARGN})
+  add_test(NAME ${exe}.control-${name} COMMAND ${C_OFTEN} $<TARGET_FILE:${exe}> --suite ${suite} --case ${case})
   set_tests_properties(${exe}.control-${name} PROPERTIES LABELS "ktest;h3"
     ENVIRONMENT "KAOS_H3_FLAW=${name}" PASS_REGULAR_EXPRESSION "${regex}")
 endfunction()

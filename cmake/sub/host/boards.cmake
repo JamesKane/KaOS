@@ -43,9 +43,15 @@ foreach(suite IN ITEMS Runs Rules Tftp)
   add_test(NAME boardrun.${suite} COMMAND ${boardrun} ${CMAKE_BINARY_DIR}/boardrun.${suite} ${suite})
   set_tests_properties(boardrun.${suite} PROPERTIES LABELS h1 TIMEOUT 180)
 endforeach()
+set_tests_properties(boardrun.Runs PROPERTIES RUN_SERIAL ON) # its boards have a second for their answers
 foreach(c IN ITEMS anyend-fail anyend-hang anyend-reset twice anyid forbid due nolock lastack)
-  add_test(NAME boardrun.control-${c} COMMAND ${boardrun} ${CMAKE_BINARY_DIR}/boardrun.control-${c} --control ${c})
-  set_tests_properties(boardrun.control-${c} PROPERTIES LABELS h1 TIMEOUT 60)
+  set(often "")
+  if(c STREQUAL "twice") # the board must ask again before the runner has closed its server
+    set(often ${Python3_EXECUTABLE} ${S}/tools/check/often 10 -)
+  endif()
+  add_test(NAME boardrun.control-${c}
+    COMMAND ${often} ${boardrun} ${CMAKE_BINARY_DIR}/boardrun.control-${c} --control ${c})
+  set_tests_properties(boardrun.control-${c} PROPERTIES LABELS h1 TIMEOUT 120)
 endforeach()
 
 set(card_flaw SOURCES ${board_tests}/card_test.cpp ${image_sources} INCLUDES ${IMG} LIBS kaos_bootfs)

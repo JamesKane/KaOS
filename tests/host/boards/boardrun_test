@@ -423,7 +423,7 @@ class Runs(unittest.TestCase):
 
     def test_bad_tests(self):
         self.fake([])
-        for old, new, why in (("expect ^KTEST-END a\nexpect ^it: works$\nforbid ^PANIC\ndone 0", "forbid ^PANIC", "needs `done`"), ("timeout 1", "timeout 500", "255 s at most"),
+        for old, new, why in (("expect ^KTEST-END a\nexpect ^it: works$\nforbid ^PANIC\ndone 0", "expect ^it: works$", "needs `done`"), ("timeout 1", "timeout 500", "255 s at most"),
                               ("timeout 1", "timeout 1\ncount 1 ^x", "count in a test on a board"),
                               ("timeout 1", "timeout 1\ndisk 64", "disk, which only QEMU has"),
                               ("boards opi-rv2", "boards other", "is not in its boards")):
@@ -441,7 +441,7 @@ class Rules(unittest.TestCase):
         q.write_text(QTEST)
         check = kaos_console.check_board_test
         if CONTROL == "forbid":                         # judged by what must not be said alone
-            q.write_text("boards opi-rv2\ntimeout 1\nforbid ^PANIC\nforbid ^KTEST \\S+ FAIL\n")
+            q.write_text("boards opi-rv2\ntimeout 1\nexpect ^KTEST\nforbid ^PANIC\nforbid ^KTEST \\S+ FAIL\n")
             kaos_console.check_board_test = lambda q: None
         good = [b[1] for b in GOOD[:4]]
         failed = [

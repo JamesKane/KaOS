@@ -3,7 +3,7 @@
 # Copyright (c) 2026, The KaOS Authors
 #
 # The local CI run (HLD-12 §4.12, LLD-12.6 §4.16; regime H, Python standard library only).
-# Builds the trees, then runs the stages in order, stopping at the first that fails:
+# Builds the trees, then runs the stages in order, all of them even if one fails:
 #
 #   check   the source checks and their controls                  qemu tree
 #   h1      host unit tests, the checker's own tests               qemu, host-asan, host-tsan
@@ -175,7 +175,7 @@ def main():
                 print(f"unstaged: {t}")
             return fail("coverage: tests no stage runs")
 
-    summary = []
+    summary, failed = [], []
     for s in STAGES:
         if s.name not in chosen:
             continue
@@ -193,9 +193,10 @@ def main():
             rc = run(cmd, a.plan, env)
             summary.append((s.name, t, "ok" if rc == 0 else "FAIL", time.monotonic() - start))
             if rc != 0:
-                report(summary)
-                return fail(f"stage {s.name} on {t}")
+                failed.append(f"stage {s.name} on {t}")
     report(summary)
+    if failed:
+        return fail(", ".join(failed))
     print("ci: OK" + (" (plan only)" if a.plan else ""))
     return 0
 

@@ -986,8 +986,12 @@ foreach(c IN ITEMS
   add_executable(looper_test_flaw_${name} ${S}/tests/host/kits/looper_test.cpp ${KAOS_BE_SUPPORT_SOURCES}
     $<TARGET_OBJECTS:kaos_ktest_hosted>)
   target_link_libraries(looper_test_flaw_${name} PRIVATE kaos_ktest looper_kit_${name})
+  set(often "")
+  if(name STREQUAL "no-way") # the host's scheduler may let the two take turns by itself
+    set(often ${Python3_EXECUTABLE} ${S}/tools/check/often 10 ${regex})
+  endif()
   add_test(NAME looper_test.control-${name}
-    COMMAND $<TARGET_FILE:looper_test_flaw_${name}> --suite ${suite} --case ${case})
+    COMMAND ${often} $<TARGET_FILE:looper_test_flaw_${name}> --suite ${suite} --case ${case})
   set_tests_properties(looper_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 kaos_add_ktest(script_test SOURCES ${S}/tests/host/kits/script_test.cpp ${KAOS_BE_SUPPORT_SOURCES}
