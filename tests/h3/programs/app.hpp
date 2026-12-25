@@ -17,6 +17,7 @@ enum : uint32 {
 	kAppAsk = 'aAsk',   // `ask`: a message for the registrar; `path` of its `ref` -> `answer`,
 	                    // `whole`; for each `ref`: `name`, `opens`
 	kAppClip = 'aClp',  // -> `text`: what the clipboard has for it; `text`: what it then puts there
+	kAppType = 'aTyp',  // `type` -> `app`, the preferred one; `path` of a file -> `is`, its type
 	kAppQuits = 'aQui', // `how`: what it does when it is asked to end (kQuits...)
 	kAppNote = 'aNot',  // `n`: no reply
 	kAppEnd = 'aEnd',   // `code`

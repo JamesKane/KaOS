@@ -294,9 +294,9 @@ foreach(p IN ITEMS app launcher)
   else()
     list(REMOVE_ITEM sources ${L}/service/src/service.cpp)
   endif()
-  list(APPEND sources ${P}/launch_facts.cpp ${KAOS_BE_ROSTER_SOURCES})
+  list(APPEND sources ${P}/launch_facts.cpp ${P}/storage_hooks.cpp ${KAOS_BE_ROSTER_SOURCES} ${KAOS_BE_STORAGE_SOURCES})
   list(REMOVE_DUPLICATES sources)
-  kaos_host_server(${p} SOURCES ${P}/${p}.cpp ${sources} INCLUDES ${registrar_includes}
+  kaos_host_server(${p} SOURCES ${P}/${p}.cpp ${sources} INCLUDES ${registrar_includes} ${KAOS_BE_ROSTER_INCLUDES}
     LIBS kaos_bootfs kaos_ring DEFINES KAOS_KIT_IN_SERVICE)
 endforeach()
 foreach(p IN ITEMS serves dies)

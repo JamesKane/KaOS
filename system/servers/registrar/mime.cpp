@@ -43,6 +43,8 @@ bool good_part(std::string_view part)
 
 } // namespace
 
+Store::~Store() = default;
+
 bool check_type(std::string_view type, std::string& out)
 {
 	out.assign(type);
@@ -116,7 +118,7 @@ std::string guess(std::span<const Kind> kinds, std::string_view name,
 	const Kind* k = by_rule(false);
 	k = k != nullptr ? k : by_name(false);
 	k = k != nullptr ? k : by_name(true);
-	if (k == nullptr && sniff::is_text(start)) {
+	if (k == nullptr && start.data() != nullptr && sniff::is_text(start)) {
 		return "text/plain";
 	}
 	k = k != nullptr ? k : by_rule(true);

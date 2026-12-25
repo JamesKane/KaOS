@@ -200,6 +200,10 @@ KTEST_CASE(launch, kit)
 {
 	CHECK(launch_run("kit"));
 }
+KTEST_CASE(launch, mime_classes)
+{
+	CHECK(launch_run("mime-classes"));
+}
 KTEST_CASE(launch, papers)
 {
 	CHECK(launch_run("papers"));

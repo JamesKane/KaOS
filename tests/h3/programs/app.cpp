@@ -7,6 +7,7 @@
 
 #include "../../../system/kits/app/message/caps.hpp"
 #include "../../../system/kits/app/transport/kernel.hpp"
+#include "../../../system/kits/storage/private/storage.hpp"
 #include "../../../system/servers/registrar/requests.hpp"
 #include "kernel_kit.hpp"
 
@@ -14,6 +15,7 @@
 #include <Application.h>
 #include <Clipboard.h>
 #include <Entry.h>
+#include <MimeType.h>
 #include <cstdlib>
 #include <cstring>
 #include <kaos/abi/ipc.h>
@@ -130,6 +132,17 @@ class App : public BApplication
 				status = be_clipboard->Commit();
 			}
 			be_clipboard->Unlock();
+			break;
+		}
+		case kAppType: {
+			char preferred[B_MIME_TYPE_LENGTH] = "";
+			(void)BMimeType(m->GetString("type", "")).GetPreferredApp(preferred);
+			(void)reply.AddString("app", preferred);
+			entry_ref ref;
+			BMimeType is;
+			status = BEntry(m->GetString("path", "")).GetRef(&ref);
+			status = status == B_OK ? BMimeType::GuessMimeType(&ref, &is) : status;
+			(void)reply.AddString("is", is.IsValid() ? is.Type() : "");
 			break;
 		}
 		case kAppSlot: {
@@ -287,12 +300,7 @@ extern "C" void kaos_host_main(uint64_t block, uint64_t support)
 	}
 	kernel_kit_begin(reinterpret_cast<uint64>(service::me().words),
 	                 self().startup.slot(KAOS_SLOT_DOMAIN), self().support);
-	g_names = new fs::Namespace(self().startup.slot(KAOS_SLOT_VFS));
-	for (uint32_t i = 0; i < self().startup.header().mount_count; i++) {
-		const kaos_startup_mount& m = self().startup.mounts()[i];
-		(void)g_names->add_mount(self().startup.string(m.path), uint32_t(m.volume),
-		                         self().startup.slots()[m.slot].handle, m.rights);
-	}
+	g_names = BPrivate::storage_names();
 	auto* const app = new App(self().startup.string(self().startup.header().signature));
 	if (const status_t s = app->InitCheck(); s != B_OK) {
 		const std::string text = "app: REGISTER answers " + std::to_string(s);

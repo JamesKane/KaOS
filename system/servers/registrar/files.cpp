@@ -46,16 +46,21 @@ void OpenFile::close()
 
 bool Files::open(kaos_handle_t vfs)
 {
-	names_.set_vfs(vfs);
-	there_ = vfs != 0 && names_.load(me()) == B_OK;
+	own_.set_vfs(vfs);
+	there_ = vfs != 0 && own_.load(me()) == B_OK;
 	return there_;
+}
+void Files::share(fs::Namespace& names)
+{
+	names_ = &names;
+	there_ = true;
 }
 
 status_t Files::open(std::string_view path, uint32_t rights, OpenFile& out, uint32_t flags)
 {
 	out.close();
-	out.names_ = &names_;
-	return there_ ? names_.open(me(), path, flags, rights, 0644, out.fid, &out.info)
+	out.names_ = names_;
+	return there_ ? names_->open(me(), path, flags, rights, 0644, out.fid, &out.info)
 	              : status_t{B_ENTRY_NOT_FOUND};
 }
 
@@ -72,19 +77,19 @@ status_t Files::open_whole(const entry_ref& ref, OpenFile& out)
 status_t Files::redeem(const entry_ref& ref, uint32_t rights, OpenFile& out)
 {
 	out.close();
-	out.names_ = &names_;
+	out.names_ = names_;
 	const Caller c = me();
-	fs::Session* const s = there_ ? names_.session(c, uint32_t(ref.device)) : nullptr;
+	fs::Session* const s = there_ ? names_->session(c, uint32_t(ref.device)) : nullptr;
 	if (s == nullptr || ref.cap == nullptr || ref.cap->handle() == 0) {
 		return s == nullptr ? B_ENTRY_NOT_FOUND : B_NOT_ALLOWED;
 	}
 	fs::Fid fid{.volume = uint32_t(ref.device), .number = 0};
-	if (const status_t r = names_.take_number(c, fid.volume, fid.number); r != B_OK) {
+	if (const status_t r = names_->take_number(c, fid.volume, fid.number); r != B_OK) {
 		return r;
 	}
 	const status_t r = s->redeem(c, ref.cap->handle(), fid.number, rights, false, &out.info);
 	if (r != B_OK) {
-		names_.give_number(fid.volume, fid.number);
+		names_->give_number(fid.volume, fid.number);
 		return r;
 	}
 	out.fid = fid;
@@ -94,25 +99,25 @@ status_t Files::redeem(const entry_ref& ref, uint32_t rights, OpenFile& out)
 status_t Files::open_by_numbers(const entry_ref& ref, uint32_t rights, OpenFile& out)
 {
 	out.close();
-	out.names_ = &names_;
+	out.names_ = names_;
 	const Caller c = me();
-	fs::Session* const s = there_ ? names_.session(c, uint32_t(ref.device)) : nullptr;
+	fs::Session* const s = there_ ? names_->session(c, uint32_t(ref.device)) : nullptr;
 	if (s == nullptr || ref.name == nullptr) {
 		return B_ENTRY_NOT_FOUND;
 	}
 	OpenFile directory;
-	directory.names_ = &names_;
+	directory.names_ = names_;
 	fs::Fid fid{.volume = uint32_t(ref.device), .number = 0};
-	if (const status_t r = names_.take_number(c, fid.volume, fid.number); r != B_OK) {
+	if (const status_t r = names_->take_number(c, fid.volume, fid.number); r != B_OK) {
 		return r;
 	}
 	if (const status_t r = s->by_id(c, uint64_t(ref.directory), fid.number, KAOS_FS_READ | rights);
 	    r != B_OK) {
-		names_.give_number(fid.volume, fid.number);
+		names_->give_number(fid.volume, fid.number);
 		return r;
 	}
 	directory.fid = fid;
-	return names_.open_at(c, directory.fid, ref.name, 0, rights, 0, out.fid, &out.info);
+	return names_->open_at(c, directory.fid, ref.name, 0, rights, 0, out.fid, &out.info);
 }
 
 status_t Files::path_of(const OpenFile& file, std::string& out)
@@ -120,19 +125,19 @@ status_t Files::path_of(const OpenFile& file, std::string& out)
 	const Caller c = me();
 	char text[KAOS_FS_PATH_MAX + 1];
 	size_t size = 0;
-	status_t r = names_.path_of(c, file.fid, text, size);
+	status_t r = names_->path_of(c, file.fid, text, size);
 	if (r != B_OK) {
 		// From a ref: what opened it leads no further up. The registrar may look by the number.
-		fs::Session* const s = names_.session(c, file.fid.volume);
+		fs::Session* const s = names_->session(c, file.fid.volume);
 		OpenFile same;
-		same.names_ = &names_;
+		same.names_ = names_;
 		fs::Fid fid{.volume = file.fid.volume, .number = 0};
-		if (s == nullptr || names_.take_number(c, fid.volume, fid.number) != B_OK) {
+		if (s == nullptr || names_->take_number(c, fid.volume, fid.number) != B_OK) {
 			return r;
 		}
 		r = s->by_id(c, file.info.ino, fid.number, KAOS_FS_READ);
 		if (r != B_OK) {
-			names_.give_number(fid.volume, fid.number);
+			names_->give_number(fid.volume, fid.number);
 			return r;
 		}
 		same.fid = fid;
@@ -147,7 +152,7 @@ status_t Files::path_of(const OpenFile& file, std::string& out)
 				return B_OK;
 			}
 		}
-		r = names_.path_of(c, same.fid, text, size);
+		r = names_->path_of(c, same.fid, text, size);
 	}
 	if (r == B_OK) {
 		out.assign(text, size);
@@ -159,7 +164,7 @@ status_t Files::attribute(const OpenFile& file, const char* name, size_t most, s
                           uint32_t* is)
 {
 	const Caller c = me();
-	fs::Session* const s = names_.session(c, file.fid.volume);
+	fs::Session* const s = names_->session(c, file.fid.volume);
 	out.clear();
 	uint32_t type = 0;
 	uint64_t size = 0;
@@ -187,7 +192,7 @@ status_t Files::set_attribute(const OpenFile& file, const char* name, uint32_t t
                               std::string_view value)
 {
 	const Caller c = me();
-	fs::Session* const s = names_.session(c, file.fid.volume);
+	fs::Session* const s = names_->session(c, file.fid.volume);
 	return s != nullptr ? s->attr_write(c, file.fid.number, name, type, 0,
 	                                    std::as_bytes(std::span(value)), true)
 	                    : status_t{B_ENTRY_NOT_FOUND};
@@ -196,7 +201,7 @@ status_t Files::set_attribute(const OpenFile& file, const char* name, uint32_t t
 status_t Files::remove_attribute(const OpenFile& file, const char* name)
 {
 	const Caller c = me();
-	fs::Session* const s = names_.session(c, file.fid.volume);
+	fs::Session* const s = names_->session(c, file.fid.volume);
 	return s != nullptr ? s->attr_remove(c, file.fid.number, name) : status_t{B_ENTRY_NOT_FOUND};
 }
 
@@ -204,12 +209,12 @@ status_t Files::open_in(const OpenFile& directory, std::string_view name, uint32
                         OpenFile& out)
 {
 	out.close();
-	out.names_ = &names_;
+	out.names_ = names_;
 	if (name.empty() || name == ".." || name.find('/') != std::string_view::npos) {
 		return B_BAD_VALUE;
 	}
-	return names_.open_at(me(), directory.fid, name, KAOS_FS_WALK_NO_FOLLOW, rights, 0, out.fid,
-	                      &out.info);
+	return names_->open_at(me(), directory.fid, name, KAOS_FS_WALK_NO_FOLLOW, rights, 0, out.fid,
+	                       &out.info);
 }
 
 status_t Files::remove(std::string_view path)
@@ -222,7 +227,7 @@ status_t Files::remove(std::string_view path)
 	    r != B_OK) {
 		return r;
 	}
-	fs::Session* const s = names_.session(c, above.fid.volume);
+	fs::Session* const s = names_->session(c, above.fid.volume);
 	return s != nullptr ? s->remove(c, above.fid.number, path.substr(slash + 1), 0, 0)
 	                    : status_t{B_ENTRY_NOT_FOUND};
 }
@@ -236,7 +241,7 @@ bool Files::has_name(std::string_view path)
 status_t Files::read(const OpenFile& file, uint64_t offset, size_t most, std::string& out)
 {
 	const Caller c = me();
-	fs::Session* const s = names_.session(c, file.fid.volume);
+	fs::Session* const s = names_->session(c, file.fid.volume);
 	out.resize(most);
 	size_t have = 0;
 	while (s != nullptr && have < most) {
@@ -280,15 +285,15 @@ status_t Files::replace(std::string_view path, std::string_view data, bool synce
 	    r != B_OK) {
 		return r;
 	}
-	file.names_ = &names_;
-	status_t r = names_.open_at(c, directory.fid, fresh,
-	                            uint32_t{KAOS_FS_WALK_CREATE} | KAOS_FS_WALK_TRUNCATE |
-	                                KAOS_FS_WALK_NO_FOLLOW,
-	                            uint32_t{KAOS_FS_READ} | KAOS_FS_WRITE, 0600, file.fid, nullptr);
+	file.names_ = names_;
+	status_t r = names_->open_at(c, directory.fid, fresh,
+	                             uint32_t{KAOS_FS_WALK_CREATE} | KAOS_FS_WALK_TRUNCATE |
+	                                 KAOS_FS_WALK_NO_FOLLOW,
+	                             uint32_t{KAOS_FS_READ} | KAOS_FS_WRITE, 0600, file.fid, nullptr);
 	if (r != B_OK) {
 		return r;
 	}
-	fs::Session* const s = names_.session(c, file.fid.volume);
+	fs::Session* const s = names_->session(c, file.fid.volume);
 	for (size_t at = 0; r == B_OK && at < data.size();) {
 		size_t done = 0;
 		r = s->write(c, file.fid.number, at, std::as_bytes(std::span(data)).subspan(at), done);
@@ -347,7 +352,7 @@ std::vector<std::string> Files::names(const OpenFile& f, uint8_t type)
 {
 	std::vector<std::string> out;
 	const Caller c = me();
-	fs::Session* const s = names_.session(c, f.fid.volume);
+	fs::Session* const s = names_->session(c, f.fid.volume);
 	std::vector<std::byte> piece(kPiece);
 	uint64_t cookie = 0;
 	do {
@@ -367,7 +372,7 @@ std::vector<std::string> Files::names(const OpenFile& f, uint8_t type)
 
 void Files::remove_all(const Caller& c, fs::Fid directory, uint32_t depth)
 {
-	fs::Session* const s = names_.session(c, directory.volume);
+	fs::Session* const s = names_->session(c, directory.volume);
 	std::vector<std::byte> piece(kPiece);
 	bool removed = true;
 	while (s != nullptr && removed && depth != 0) { // the names move up as others go
@@ -385,10 +390,10 @@ void Files::remove_all(const Caller& c, fs::Fid directory, uint32_t depth)
 			    status_t r = s->remove(c, directory.number, name, 0, 0);
 			    if (r != B_OK) {
 				    OpenFile below;
-				    below.names_ = &names_;
-				    if (names_.open_at(c, directory, name,
-					                   uint32_t{KAOS_FS_WALK_DIRECTORY} | KAOS_FS_WALK_NO_FOLLOW,
-					                   kOwn, 0, below.fid) == B_OK) {
+				    below.names_ = names_;
+				    if (names_->open_at(c, directory, name,
+					                    uint32_t{KAOS_FS_WALK_DIRECTORY} | KAOS_FS_WALK_NO_FOLLOW,
+					                    kOwn, 0, below.fid) == B_OK) {
 					    remove_all(c, below.fid, depth - 1);
 					    below.close();
 					    r = s->remove(c, directory.number, name, 0, 0);
@@ -410,7 +415,7 @@ void Files::remove_tree(std::string_view path)
 	}
 	remove_all(c, f.fid, kDepthMax);
 	f.close();
-	if (fs::Session* const s = names_.session(c, above.fid.volume); s != nullptr) {
+	if (fs::Session* const s = names_->session(c, above.fid.volume); s != nullptr) {
 		(void)s->remove(c, above.fid.number, path.substr(slash + 1), KAOS_FS_REMOVE_ONLY_DIR, 0);
 	}
 }
@@ -418,7 +423,7 @@ void Files::remove_tree(std::string_view path)
 status_t Files::give(const OpenFile& file, uint32_t rights, Exported& out)
 {
 	const Caller c = me();
-	fs::Session* const s = names_.session(c, file.fid.volume);
+	fs::Session* const s = names_->session(c, file.fid.volume);
 	out.volume = file.fid.volume;
 	return s != nullptr ? s->export_node(c, file.fid.number, rights, out.badge)
 	                    : status_t{B_ENTRY_NOT_FOUND};
@@ -444,7 +449,7 @@ std::vector<std::string> Files::with_attribute(std::string_view directory, const
 	    B_OK) {
 		return out;
 	}
-	fs::Session* const s = names_.session(c, f.fid.volume);
+	fs::Session* const s = names_->session(c, f.fid.volume);
 	const std::string text = std::string(name) + "==\"" + std::string(value) + "\"";
 	fs::Query q;
 	if (s == nullptr) {
@@ -466,14 +471,14 @@ std::vector<std::string> Files::with_attribute(std::string_view directory, const
 			            uint64_t token = 0;
 			            std::memcpy(&token, behind - 8, 8);
 			            OpenFile found;
-			            found.names_ = &names_;
+			            found.names_ = names_;
 			            fs::Fid fid{.volume = f.fid.volume, .number = 0};
-			            if (names_.take_number(c, fid.volume, fid.number) != B_OK) {
+			            if (names_->take_number(c, fid.volume, fid.number) != B_OK) {
 				            return;
 			            }
 			            if (s->redeem_token(c, q.number, e.ino, token, fid.number, KAOS_FS_READ,
 						                    &found.info) != B_OK) {
-				            names_.give_number(fid.volume, fid.number);
+				            names_->give_number(fid.volume, fid.number);
 				            return;
 			            }
 			            found.fid = fid;

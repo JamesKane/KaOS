@@ -2,16 +2,22 @@
 // Copyright (c) 2026, The KaOS Authors
 //
 // BNodeInfo: a node's type and preferred application, which are attributes (HLD-06 §5.2).
+#include <Entry.h>
 #include <Node.h>
 #include <NodeInfo.h>
+#include <Path.h>
 #include <TypeConstants.h>
+#include <climits>
 #include <cstring>
 #include <fs_attr.h>
+#include <string>
 
 namespace {
 
 constexpr const char* kType = "BEOS:TYPE";
 constexpr const char* kPreferred = "BEOS:PREF_APP";
+constexpr const char* kHint = "BEOS:PPATH";
+constexpr type_code kHintType = 'MPTH';
 
 // A media type as RFC 2045 writes it: one or two tokens, with a slash between them.
 bool is_type(const char* text)
@@ -112,4 +118,42 @@ status_t BNodeInfo::GetPreferredApp(char* signature, app_verb) const
 status_t BNodeInfo::SetPreferredApp(const char* signature, app_verb)
 {
 	return set(fNode, kPreferred, signature);
+}
+
+status_t BNodeInfo::GetAppHint(entry_ref* app) const
+{
+	if (fNode == nullptr || app == nullptr) {
+		return fNode == nullptr ? B_NO_INIT : B_BAD_VALUE;
+	}
+	attr_info info{};
+	if (const status_t s = fNode->GetAttrInfo(kHint, &info); s != B_OK) {
+		return s;
+	}
+	if (info.type != kHintType || info.size <= 0 || info.size > PATH_MAX) {
+		return B_BAD_VALUE;
+	}
+	std::string path(size_t(info.size), '\0');
+	const ssize_t got = fNode->ReadAttr(kHint, kHintType, 0, path.data(), path.size());
+	if (got < 0) {
+		return status_t(got);
+	}
+	const BEntry entry(path.c_str());
+	return entry.InitCheck() == B_OK ? entry.GetRef(app) : entry.InitCheck();
+}
+status_t BNodeInfo::SetAppHint(const entry_ref* app)
+{
+	if (fNode == nullptr) {
+		return B_NO_INIT;
+	}
+	if (app == nullptr) {
+		const status_t s = fNode->RemoveAttr(kHint);
+		return s == B_ENTRY_NOT_FOUND ? B_OK : s;
+	}
+	BPath path;
+	if (const status_t s = BEntry(app).GetPath(&path); s != B_OK) {
+		return s;
+	}
+	const size_t size = std::strlen(path.Path()) + 1;
+	const ssize_t put = fNode->WriteAttr(kHint, kHintType, 0, path.Path(), size);
+	return put < 0 ? status_t(put) : size_t(put) == size ? B_OK : B_IO_ERROR;
 }

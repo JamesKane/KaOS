@@ -48,6 +48,9 @@ class Files
   public:
 	// `vfs`: slot 4. False: there is no file system, and every call says so.
 	bool open(kaos_handle_t vfs);
+	// The team's one namespace, if something else in it opens files too: a second one would give
+	// out the same numbers.
+	void share(fs::Namespace& names);
 	bool there() const { return there_; }
 
 	status_t open(std::string_view path, uint32_t rights, OpenFile& out, uint32_t flags = 0);
@@ -94,7 +97,8 @@ class Files
 	std::vector<std::string> names(const OpenFile& directory, uint8_t type);
 	void remove_all(const Caller& c, fs::Fid directory, uint32_t depth);
 
-	fs::Namespace names_;
+	fs::Namespace own_;
+	fs::Namespace* names_ = &own_;
 	bool there_ = false;
 };
 

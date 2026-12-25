@@ -39,7 +39,7 @@ enum class Layer : uint8 { User, System, Claims };
 class Store
 {
   public:
-	virtual ~Store() = default;
+	virtual ~Store();
 	// B_ENTRY_NOT_FOUND: there is no such file, or not this attribute. `type` is checked.
 	virtual status_t read(Layer layer, const std::string& type, const char* which,
 	                      Value& out) const = 0;
@@ -70,7 +70,8 @@ struct Kind {
 };
 // The type of a file by its first bytes and its name. What a confined program claims never takes a
 // file that the system or the user has a type for, and its rule only decides about what else would
-// be a row of bytes: it could write one that matches everything.
+// be a row of bytes: it could write one that matches everything. Without `start` (null) only the
+// name counts.
 std::string guess(std::span<const Kind> kinds, std::string_view name,
                   std::span<const std::byte> start);
 

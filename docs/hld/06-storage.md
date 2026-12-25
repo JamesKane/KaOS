@@ -710,9 +710,18 @@ does not say:
 - **`<fs_index.h>`**: `fs_create_index()`, `fs_remove_index()`, `fs_stat_index()` and, in place of the `DIR`
   functions, which need libroot, `fs_next_index()`. They answer the status itself, not −1 with `errno`. A query
   that needs an index that is still being built answers `B_BUSY`.
-- **`BNodeInfo`** has the type and the preferred application, which are attributes; a value that is no media
-  type is not taken for one. Icons, the hint of an application, `BMimeType`, `BAppFileInfo` and `BResources`
-  are not built yet (D-185).
+- **`BNodeInfo`** has the type, the preferred application and the program's place, which are attributes; a value
+  that is no media type is not taken for one. Icons as bitmaps are not built yet (D-185).
+- **`BMimeType`** reads the database's three directories itself, by the registrar's own rules
+  (`servers/registrar/mime.cpp` is linked into libbe), and sends changes as messages. `B_OK` for a change by a confined
+  program does not say that it counts (LLD-03.4 §4.8). A guess at a type uses rules and extensions that are at most 3 s
+  old. `GetAppHint()` asks the registrar (`FIND_APP`); nobody can set it.
+- **`BAppFileInfo`** shows a program's resources before its attributes, which is what the registrar goes by. What the
+  program's own resources say cannot be set (`B_NOT_ALLOWED`); BeOS changed them.
+- **`BResources`** reads the section of a program or library, and never writes one: that is the build's, and the
+  registrar knows a program by its digest. A file that has only resources can be made and changed.
+- **One namespace in a team.** Two would give out the same fid numbers on one session. A server that opens files
+  by the client library and uses these classes gives the library the kit's (`Files::share()` in the registrar).
 
 Tests: `h3_kfs` case `storage_kit` (libbe's sources in a service of `init`, against the vfs and KFS's server,
 with the controls *one message page for all threads* and *`B_READ_ONLY` takes nothing away*, and those of

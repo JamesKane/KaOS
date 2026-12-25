@@ -5,6 +5,7 @@
 // got. The scenarios are its arguments; launch_test.cpp has the files.
 #include "../../../system/kits/app/message/caps.hpp"
 #include "../../../system/kits/app/transport/kernel.hpp"
+#include "../../../system/kits/storage/private/storage.hpp"
 #include "../../../system/servers/registrar/files.hpp"
 #include "../../../system/servers/registrar/requests.hpp"
 #include "../../../system/servers/registrar/server.hpp"
@@ -12,11 +13,16 @@
 #include "kernel_kit.hpp"
 
 #include <AppDefs.h>
+#include <AppFileInfo.h>
 #include <Clipboard.h>
 #include <Entry.h>
 #include <List.h>
 #include <Looper.h>
+#include <Mime.h>
+#include <Resources.h>
 #include <Roster.h>
+#include <algorithm>
+#include <cstring>
 #include <kaos/abi/ipc.h>
 #include <kaos/abi/structs.h>
 #include <kaos/fs/namespace.hpp>
@@ -814,6 +820,142 @@ void kit()
 	NEED(be_clipboard->StopWatching(here) == B_OK, 0);
 }
 
+// BMimeType, and what a file says of a program (HLD-06 §5.2).
+class TypeWatcher : public BLooper
+{
+  public:
+	TypeWatcher() : BLooper("types") {}
+	void MessageReceived(BMessage* m) override
+	{
+		if (m->what == B_META_MIME_CHANGED &&
+		    BMimeType(m->GetString("be:type", "")) == "text/x-kit") {
+			(void)__atomic_fetch_or(&which, uint32(m->GetInt32("be:which", 0)), __ATOMIC_RELEASE);
+		}
+	}
+	uint32 which = 0;
+};
+std::string guessed(const char* path)
+{
+	entry_ref ref;
+	BMimeType type;
+	status_t s = BEntry(path).GetRef(&ref);
+	NEED(s == B_OK, s);
+	s = BMimeType::GuessMimeType(&ref, &type);
+	NEED(s == B_OK, s);
+	return type.Type();
+}
+void mime_classes()
+{
+	auto* const watcher = new TypeWatcher;
+	NEED(watcher->Run() >= 0, 0);
+	NEED(BMimeType::StartWatching(BMessenger(watcher)) == B_OK, 0);
+	BMimeType type("Text/X-Kit"), other;
+	char text[B_MIME_TYPE_LENGTH];
+	NEED(type.IsValid() && !type.IsSupertypeOnly() && std::string(type.Type()) == "Text/X-Kit", 0);
+	NEED(type == "text/x-kit" && type.GetSupertype(&other) == B_OK && other == "text", 0);
+	NEED(other.IsSupertypeOnly() && other.Contains(&type) && !type.Contains(&other), 0);
+	NEED(!BMimeType::IsValid("../x") && !BMimeType::IsValid("a/b/c") && !BMimeType::IsValid(""), 0);
+	NEED(!type.IsInstalled() && type.GetPreferredApp(text) == B_ENTRY_NOT_FOUND, 0);
+
+	NEED(type.Install() == B_OK && type.IsInstalled(), 0);
+	status_t s = type.SetPreferredApp(kHomeApp);
+	NEED(s == B_OK, s);
+	s = type.GetPreferredApp(text);
+	NEED(s == B_OK && std::string(text) == kHomeApp, s);
+	NEED(type.SetShortDescription("Kit's words") == B_OK, 0);
+	NEED(type.GetShortDescription(text) == B_OK && std::string(text) == "Kit's words", 0);
+	BMessage extensions, back;
+	(void)extensions.AddString("extensions", "kit");
+	NEED(type.SetFileExtensions(&extensions) == B_OK, 0);
+	NEED(type.GetFileExtensions(&back) == B_OK &&
+	         std::string(back.GetString("extensions", "")) == "kit",
+	     0);
+	BString rule;
+	NEED(type.SetSnifferRule("0.9 (\"KIT!\"") == B_BAD_MIME_SNIFFER_RULE, 0);
+	NEED(BMimeType::CheckSnifferRule("0.9 (\"KIT!\"", &rule) == B_BAD_MIME_SNIFFER_RULE &&
+	         rule.FindFirst("^") > 0,
+	     0);
+	NEED(type.SetSnifferRule("0.9 (\"KIT!\")") == B_OK, 0);
+	NEED(type.GetSnifferRule(&rule) == B_OK && rule == "0.9 (\"KIT!\")", 0);
+	soon(__LINE__, [&] {
+		return __atomic_load_n(&watcher->which, __ATOMIC_ACQUIRE) ==
+		       (uint32{B_MIME_TYPE_CREATED} | B_PREFERRED_APP_CHANGED |
+		        B_SHORT_DESCRIPTION_CHANGED | B_FILE_EXTENSIONS_CHANGED | B_SNIFFER_RULE_CHANGED);
+	});
+	NEED(BMimeType::GetInstalledTypes("text", &back) == B_OK, 0);
+	const std::vector<std::string> all = strings(back, "types");
+	NEED(std::ranges::find(all, "text/x-kit") != all.end(), all.size());
+
+	// Its files, by their bytes and by their name.
+	NEED(g_files.replace("/home/Documents/bytes", "KIT! and more", false) == B_OK, 0);
+	NEED(g_files.replace("/home/Documents/name.KIT", "only words", false) == B_OK, 0);
+	NEED(guessed("/home/Documents/bytes") == "text/x-kit", 0);
+	NEED(guessed("/home/Documents/name.KIT") == "text/x-kit", 0);
+	NEED(guessed("/home/Documents") == "application/x-vnd.be-directory", 0);
+	NEED(BMimeType::GuessMimeType("a.kit", &other) == B_OK && other == type, 0);
+	NEED(BMimeType::GuessMimeType("a.unknown", &other) == B_OK && other == B_FILE_MIME_TYPE, 0);
+	NEED(BMimeType::GuessMimeType("KIT!", 4, &other) == B_OK && other == type, 0);
+	NEED(update_mime_info("/home/Documents/bytes", 0, 1, 0) == B_OK, 0);
+	BNode bytes("/home/Documents/bytes");
+	BNodeInfo node(&bytes);
+	NEED(node.GetType(text) == B_OK && std::string(text) == "text/x-kit", 0);
+
+	// A program: its own word is in its resources, and nobody changes it.
+	BFile file("/apps/single/app", B_READ_ONLY);
+	BAppFileInfo info(&file);
+	uint32 flags = 77;
+	BMessage types;
+	s = info.GetSignature(text);
+	NEED(s == B_OK && std::string(text) == kSingleApp, s);
+	NEED(info.IsUsingResources() && info.GetAppFlags(&flags) == B_OK && flags == B_SINGLE_LAUNCH,
+	     flags);
+	NEED(info.GetSupportedTypes(&types) == B_OK && info.IsSupportedType("text/x-own"), 0);
+	NEED(!info.IsSupportedType("image/gif"), 0);
+	version_info version{};
+	NEED(info.GetVersionInfo(&version, B_APP_VERSION_KIND) == B_ENTRY_NOT_FOUND, 0);
+	s = info.SetSignature(kManyApp);
+	NEED(s == B_NOT_ALLOWED, s);
+	NEED(info.GetSignature(text) == B_OK && std::string(text) == kSingleApp, 0);
+	entry_ref hint;
+	s = BMimeType(kSingleApp).GetAppHint(&hint);
+	NEED(s == B_OK && std::string(hint.name) == "app", s);
+
+	// A file of resources is anybody's to write, and says the same when it is read again.
+	{
+		BFile fresh("/home/Documents/mine.rsrc",
+		            uint32{B_READ_WRITE} | B_CREATE_FILE | B_ERASE_FILE);
+		BResources r(&fresh);
+		NEED(r.InitCheck() == B_OK, r.InitCheck());
+		NEED(r.AddResource('MINE', 7, "seven", 5, "lucky") == B_OK, 0);
+		NEED(r.AddResource('MINE', -2, "", 0) == B_OK, 0);
+		NEED(r.AddResource('AAAA', 1, "gone", 4) == B_OK, 0);
+		NEED(r.RemoveResource('AAAA', 1) == B_OK && r.Sync() == B_OK, 0);
+	}
+	BResources r("/home/Documents/mine.rsrc");
+	size_t size = 0;
+	int32 id = 0;
+	const char* name = nullptr;
+	const void* const data = r.LoadResource('MINE', "lucky", &size);
+	NEED(data != nullptr && size == 5 && std::memcmp(data, "seven", 5) == 0, size);
+	NEED(r.GetResourceInfo('MINE', int32{0}, &id, &name, &size) && id == -2 && size == 0, id);
+	NEED(r.GetResourceInfo('MINE', 1, &id, &name, &size) && id == 7, id);
+	NEED(!r.HasResource('AAAA', 1) && !r.GetResourceInfo('MINE', 2, &id, &name, &size), 0);
+	NEED(BResources("/home/Documents/bytes").InitCheck() == B_BAD_TYPE, 0);
+	BResources program("/apps/single/app");
+	NEED(program.InitCheck() == B_OK && program.HasResource('KMAN', 1), program.InitCheck());
+	NEED(program.AddResource('MINE', 1, "x", 1) == B_OK && program.Sync() == B_NOT_ALLOWED, 0);
+
+	// A confined program reads the database too.
+	const BMessenger to = app(started(launch_of(kSingleApp)));
+	BMessage ask(kAppType);
+	(void)ask.AddString("type", "text/x-kit");
+	(void)ask.AddString("path", "/apps/single/app");
+	s = tell(to, ask, &back);
+	NEED(s == B_OK && std::string(back.GetString("app", "")) == kHomeApp, s);
+	NEED(std::string(back.GetString("is", "")) == B_APP_MIME_TYPE, 0);
+	NEED(type.Delete() == B_OK && !type.IsInstalled(), 0);
+}
+
 void papers()
 {
 	int64 team = started(launch_of(kSingleApp));
@@ -1108,10 +1250,18 @@ void services()
 constexpr struct {
 	const char* name;
 	void (*run)();
-} kScenarios[] = {{"one", one},           {"queue", queue},     {"single", single},
-                  {"names", name_space},  {"own-exe", own_exe}, {"restart", restart},
-                  {"services", services}, {"mime", types},      {"papers", papers},
-                  {"kit", kit},           {"shutdown", ending}};
+} kScenarios[] = {{"one", one},
+                  {"queue", queue},
+                  {"single", single},
+                  {"names", name_space},
+                  {"own-exe", own_exe},
+                  {"restart", restart},
+                  {"services", services},
+                  {"mime", types},
+                  {"papers", papers},
+                  {"kit", kit},
+                  {"mime-classes", mime_classes},
+                  {"shutdown", ending}};
 
 } // namespace
 
@@ -1129,7 +1279,8 @@ int kaos::service::service_main()
 		wait_for_stop(nullptr);
 		return 0;
 	}
-	NEED(g_files.open(self().startup.slot(KAOS_SLOT_VFS)), 0);
+	NEED(BPrivate::storage_names() != nullptr, 0);
+	g_files.share(*BPrivate::storage_names());
 	for (uint32_t i = 1; i < self().startup.header().argc; i++) {
 		const std::string a(self().startup.argument(i));
 		for (const auto& s : kScenarios) {

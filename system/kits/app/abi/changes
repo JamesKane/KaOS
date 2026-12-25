@@ -3,3 +3,6 @@
 #
 # What changed in libbe's ABI since the last release, and why it may (LLD-11.1 §4.4). A line:
 #   break|inline  <the dump's line, or its beginning>  <date>  <reason>
+break  class BNodeInfo  2026-12-25  BAppFileInfo derives from it, as in BeOS; there has been no release
+break  field BNodeInfo 0 8 fNode  2026-12-25  the same
+break  vtable BNodeInfo  2026-12-25  the same

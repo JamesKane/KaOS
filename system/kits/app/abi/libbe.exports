@@ -4,6 +4,10 @@
 # What libbe.so.1 exports (LLD-11.1 §3.1). Written by `tools/kit-abi exports --update`.
 
 [KAOS_1.0]
+B_APP_MIME_TYPE                                               B_APP_MIME_TYPE
+B_ELF_APP_MIME_TYPE                                           B_ELF_APP_MIME_TYPE
+B_FILE_MIME_TYPE                                              B_FILE_MIME_TYPE
+B_RESOURCE_MIME_TYPE                                          B_RESOURCE_MIME_TYPE
 _Z10watch_nodePK8node_refj10BMessenger                        watch_node(node_ref const*, unsigned int, BMessenger)
 _Z10watch_nodePK8node_refjPK8BHandlerPK7BLooper               watch_node(node_ref const*, unsigned int, BHandler const*, BLooper const*)
 _Z11fs_stat_deviP7fs_info                                     fs_stat_dev(int, fs_info*)
@@ -79,6 +83,37 @@ _ZN10BMessengerD1Ev                                           BMessenger::~BMess
 _ZN10BMessengerD2Ev                                           BMessenger::~BMessenger()
 _ZN10BMessengeraSEOS_                                         BMessenger::operator=(BMessenger&&)
 _ZN10BMessengeraSERKS_                                        BMessenger::operator=(BMessenger const&)
+_ZN10BResources11AddResourceEjiPKvmPKc                        BResources::AddResource(unsigned int, int, void const*, unsigned long, char const*)
+_ZN10BResources11HasResourceEjPKc                             BResources::HasResource(unsigned int, char const*)
+_ZN10BResources11HasResourceEji                               BResources::HasResource(unsigned int, int)
+_ZN10BResources12LoadResourceEjPKcPm                          BResources::LoadResource(unsigned int, char const*, unsigned long*)
+_ZN10BResources12LoadResourceEjiPm                            BResources::LoadResource(unsigned int, int, unsigned long*)
+_ZN10BResources14RemoveResourceEPKv                           BResources::RemoveResource(void const*)
+_ZN10BResources14RemoveResourceEji                            BResources::RemoveResource(unsigned int, int)
+_ZN10BResources15GetResourceInfoEPKvPjPiPmPPKc                BResources::GetResourceInfo(void const*, unsigned int*, int*, unsigned long*, char const**)
+_ZN10BResources15GetResourceInfoEiPjPiPPKcPm                  BResources::GetResourceInfo(int, unsigned int*, int*, char const**, unsigned long*)
+_ZN10BResources15GetResourceInfoEjPKcPiPm                     BResources::GetResourceInfo(unsigned int, char const*, int*, unsigned long*)
+_ZN10BResources15GetResourceInfoEjiPPKcPm                     BResources::GetResourceInfo(unsigned int, int, char const**, unsigned long*)
+_ZN10BResources15GetResourceInfoEjiPiPPKcPm                   BResources::GetResourceInfo(unsigned int, int, int*, char const**, unsigned long*)
+_ZN10BResources19PreloadResourceTypeEj                        BResources::PreloadResourceType(unsigned int)
+_ZN10BResources4SyncEv                                        BResources::Sync()
+_ZN10BResources5SetToEPK5BFileb                               BResources::SetTo(BFile const*, bool)
+_ZN10BResources5SetToEPK9entry_refb                           BResources::SetTo(entry_ref const*, bool)
+_ZN10BResources5SetToEPKcb                                    BResources::SetTo(char const*, bool)
+_ZN10BResources5UnsetEv                                       BResources::Unset()
+_ZN10BResources7WriteToEP5BFile                               BResources::WriteTo(BFile*)
+_ZN10BResources9MergeFromEP5BFile                             BResources::MergeFrom(BFile*)
+_ZN10BResourcesC1EPK5BFileb                                   BResources::BResources(BFile const*, bool)
+_ZN10BResourcesC1EPK9entry_refb                               BResources::BResources(entry_ref const*, bool)
+_ZN10BResourcesC1EPKcb                                        BResources::BResources(char const*, bool)
+_ZN10BResourcesC1Ev                                           BResources::BResources()
+_ZN10BResourcesC2EPK5BFileb                                   BResources::BResources(BFile const*, bool)
+_ZN10BResourcesC2EPK9entry_refb                               BResources::BResources(entry_ref const*, bool)
+_ZN10BResourcesC2EPKcb                                        BResources::BResources(char const*, bool)
+_ZN10BResourcesC2Ev                                           BResources::BResources()
+_ZN10BResourcesD0Ev                                           BResources::~BResources()
+_ZN10BResourcesD1Ev                                           BResources::~BResources()
+_ZN10BResourcesD2Ev                                           BResources::~BResources()
 _ZN11BArchivable11InstantiateEP8BMessage                      BArchivable::Instantiate(BMessage*)
 _ZN11BArchivable7PerformEjPv                                  BArchivable::Perform(unsigned int, void*)
 _ZN11BArchivableC1EP8BMessage                                 BArchivable::BArchivable(BMessage*)
@@ -125,6 +160,21 @@ _ZN11BStringListD1Ev                                          BStringList::~BStr
 _ZN11BStringListD2Ev                                          BStringList::~BStringList()
 _ZN11BStringListaSEOS_                                        BStringList::operator=(BStringList&&)
 _ZN11BStringListaSERKS_                                       BStringList::operator=(BStringList const&)
+_ZN12BAppFileInfo11SetAppFlagsEj                              BAppFileInfo::SetAppFlags(unsigned int)
+_ZN12BAppFileInfo12SetSignatureEPKc                           BAppFileInfo::SetSignature(char const*)
+_ZN12BAppFileInfo14RemoveAppFlagsEv                           BAppFileInfo::RemoveAppFlags()
+_ZN12BAppFileInfo14SetVersionInfoEPK12version_info12version_kind  BAppFileInfo::SetVersionInfo(version_info const*, version_kind)
+_ZN12BAppFileInfo15SetInfoLocationE13info_location            BAppFileInfo::SetInfoLocation(info_location)
+_ZN12BAppFileInfo17SetSupportedTypesEPK8BMessageb             BAppFileInfo::SetSupportedTypes(BMessage const*, bool)
+_ZN12BAppFileInfo5SetToEP5BFile                               BAppFileInfo::SetTo(BFile*)
+_ZN12BAppFileInfo7SetIconEPKhmb                               BAppFileInfo::SetIcon(unsigned char const*, unsigned long, bool)
+_ZN12BAppFileInfoC1EP5BFile                                   BAppFileInfo::BAppFileInfo(BFile*)
+_ZN12BAppFileInfoC1Ev                                         BAppFileInfo::BAppFileInfo()
+_ZN12BAppFileInfoC2EP5BFile                                   BAppFileInfo::BAppFileInfo(BFile*)
+_ZN12BAppFileInfoC2Ev                                         BAppFileInfo::BAppFileInfo()
+_ZN12BAppFileInfoD0Ev                                         BAppFileInfo::~BAppFileInfo()
+_ZN12BAppFileInfoD1Ev                                         BAppFileInfo::~BAppFileInfo()
+_ZN12BAppFileInfoD2Ev                                         BAppFileInfo::~BAppFileInfo()
 _ZN12BApplication10ReadyToRunEv                               BApplication::ReadyToRun()
 _ZN12BApplication11InstantiateEP8BMessage                     BApplication::Instantiate(BMessage*)
 _ZN12BApplication12AppActivatedEb                             BApplication::AppActivated(bool)
@@ -752,6 +802,36 @@ _ZN9BMemoryIOC2EPvm                                           BMemoryIO::BMemory
 _ZN9BMemoryIOD0Ev                                             BMemoryIO::~BMemoryIO()
 _ZN9BMemoryIOD1Ev                                             BMemoryIO::~BMemoryIO()
 _ZN9BMemoryIOD2Ev                                             BMemoryIO::~BMemoryIO()
+_ZN9BMimeType11SetAttrInfoEPK8BMessage                        BMimeType::SetAttrInfo(BMessage const*)
+_ZN9BMimeType12StopWatchingERK10BMessenger                    BMimeType::StopWatching(BMessenger const&)
+_ZN9BMimeType13GuessMimeTypeEPK9entry_refPS_                  BMimeType::GuessMimeType(entry_ref const*, BMimeType*)
+_ZN9BMimeType13GuessMimeTypeEPKcPS_                           BMimeType::GuessMimeType(char const*, BMimeType*)
+_ZN9BMimeType13GuessMimeTypeEPKviPS_                          BMimeType::GuessMimeType(void const*, int, BMimeType*)
+_ZN9BMimeType13StartWatchingERK10BMessenger                   BMimeType::StartWatching(BMessenger const&)
+_ZN9BMimeType14SetSnifferRuleEPKc                             BMimeType::SetSnifferRule(char const*)
+_ZN9BMimeType15SetPreferredAppEPKc8app_verb                   BMimeType::SetPreferredApp(char const*, app_verb)
+_ZN9BMimeType16CheckSnifferRuleEPKcP7BString                  BMimeType::CheckSnifferRule(char const*, BString*)
+_ZN9BMimeType17GetInstalledTypesEP8BMessage                   BMimeType::GetInstalledTypes(BMessage*)
+_ZN9BMimeType17GetInstalledTypesEPKcP8BMessage                BMimeType::GetInstalledTypes(char const*, BMessage*)
+_ZN9BMimeType17SetFileExtensionsEPK8BMessage                  BMimeType::SetFileExtensions(BMessage const*)
+_ZN9BMimeType17SetSupportedTypesEPK8BMessage                  BMimeType::SetSupportedTypes(BMessage const*)
+_ZN9BMimeType18SetLongDescriptionEPKc                         BMimeType::SetLongDescription(char const*)
+_ZN9BMimeType19SetShortDescriptionEPKc                        BMimeType::SetShortDescription(char const*)
+_ZN9BMimeType22GetInstalledSupertypesEP8BMessage              BMimeType::GetInstalledSupertypes(BMessage*)
+_ZN9BMimeType5SetToEPKc                                       BMimeType::SetTo(char const*)
+_ZN9BMimeType5UnsetEv                                         BMimeType::Unset()
+_ZN9BMimeType6DeleteEv                                        BMimeType::Delete()
+_ZN9BMimeType7InstallEv                                       BMimeType::Install()
+_ZN9BMimeType7IsValidEPKc                                     BMimeType::IsValid(char const*)
+_ZN9BMimeType7SetIconEPKhm                                    BMimeType::SetIcon(unsigned char const*, unsigned long)
+_ZN9BMimeTypeC1EPKc                                           BMimeType::BMimeType(char const*)
+_ZN9BMimeTypeC1Ev                                             BMimeType::BMimeType()
+_ZN9BMimeTypeC2EPKc                                           BMimeType::BMimeType(char const*)
+_ZN9BMimeTypeC2Ev                                             BMimeType::BMimeType()
+_ZN9BMimeTypeD0Ev                                             BMimeType::~BMimeType()
+_ZN9BMimeTypeD1Ev                                             BMimeType::~BMimeType()
+_ZN9BMimeTypeD2Ev                                             BMimeType::~BMimeType()
+_ZN9BNodeInfo10SetAppHintEPK9entry_ref                        BNodeInfo::SetAppHint(entry_ref const*)
 _ZN9BNodeInfo15SetPreferredAppEPKc8app_verb                   BNodeInfo::SetPreferredApp(char const*, app_verb)
 _ZN9BNodeInfo5SetToEP5BNode                                   BNodeInfo::SetTo(BNode*)
 _ZN9BNodeInfo7SetTypeEPKc                                     BNodeInfo::SetType(char const*)
@@ -759,6 +839,7 @@ _ZN9BNodeInfoC1EP5BNode                                       BNodeInfo::BNodeIn
 _ZN9BNodeInfoC1Ev                                             BNodeInfo::BNodeInfo()
 _ZN9BNodeInfoC2EP5BNode                                       BNodeInfo::BNodeInfo(BNode*)
 _ZN9BNodeInfoC2Ev                                             BNodeInfo::BNodeInfo()
+_ZN9BNodeInfoD0Ev                                             BNodeInfo::~BNodeInfo()
 _ZN9BNodeInfoD1Ev                                             BNodeInfo::~BNodeInfo()
 _ZN9BNodeInfoD2Ev                                             BNodeInfo::~BNodeInfo()
 _ZN9BStatable13SetAccessTimeEl                                BStatable::SetAccessTime(long)
@@ -812,6 +893,8 @@ _ZNK10BMessenger6TargetEPP7BLooper                            BMessenger::Target
 _ZNK10BMessenger7IsValidEv                                    BMessenger::IsValid() const
 _ZNK10BMessenger9HashValueEv                                  BMessenger::HashValue() const
 _ZNK10BMessengereqERKS_                                       BMessenger::operator==(BMessenger const&) const
+_ZNK10BResources4FileEv                                       BResources::File() const
+_ZNK10BResources9InitCheckEv                                  BResources::InitCheck() const
 _ZNK11BArchivable7ArchiveEP8BMessageb                         BArchivable::Archive(BMessage*, bool) const
 _ZNK11BPositionIO7GetSizeEPl                                  BPositionIO::GetSize(long*) const
 _ZNK11BStringList11IsFixedSizeEv                              BStringList::IsFixedSize() const
@@ -826,6 +909,15 @@ _ZNK11BStringList9DoForEachEPFbRK7BStringE                    BStringList::DoFor
 _ZNK11BStringList9DoForEachEPFbRK7BStringPvES3_               BStringList::DoForEach(bool (*)(BString const&, void*), void*) const
 _ZNK11BStringList9HasStringERK7BStringb                       BStringList::HasString(BString const&, bool) const
 _ZNK11BStringListeqERKS_                                      BStringList::operator==(BStringList const&) const
+_ZNK12BAppFileInfo11GetAppFlagsEPj                            BAppFileInfo::GetAppFlags(unsigned int*) const
+_ZNK12BAppFileInfo12GetSignatureEPc                           BAppFileInfo::GetSignature(char*) const
+_ZNK12BAppFileInfo14GetVersionInfoEP12version_info12version_kind  BAppFileInfo::GetVersionInfo(version_info*, version_kind) const
+_ZNK12BAppFileInfo15IsSupportedTypeEPKc                       BAppFileInfo::IsSupportedType(char const*) const
+_ZNK12BAppFileInfo16IsUsingResourcesEv                        BAppFileInfo::IsUsingResources() const
+_ZNK12BAppFileInfo17GetSupportedTypesEP8BMessage              BAppFileInfo::GetSupportedTypes(BMessage*) const
+_ZNK12BAppFileInfo17IsUsingAttributesEv                       BAppFileInfo::IsUsingAttributes() const
+_ZNK12BAppFileInfo7GetIconEPPhPm                              BAppFileInfo::GetIcon(unsigned char**, unsigned long*) const
+_ZNK12BAppFileInfo8SupportsEP9BMimeType                       BAppFileInfo::Supports(BMimeType*) const
 _ZNK12BApplication11IsLaunchingEv                             BApplication::IsLaunching() const
 _ZNK12BApplication12CountLoopersEv                            BApplication::CountLoopers() const
 _ZNK12BApplication7ArchiveEP8BMessageb                        BApplication::Archive(BMessage*, bool) const
@@ -1159,6 +1251,26 @@ _ZNK9BMallocIO12BufferLengthEv                                BMallocIO::BufferL
 _ZNK9BMallocIO6BufferEv                                       BMallocIO::Buffer() const
 _ZNK9BMallocIO8PositionEv                                     BMallocIO::Position() const
 _ZNK9BMemoryIO8PositionEv                                     BMemoryIO::Position() const
+_ZNK9BMimeType10GetAppHintEP9entry_ref                        BMimeType::GetAppHint(entry_ref*) const
+_ZNK9BMimeType11GetAttrInfoEP8BMessage                        BMimeType::GetAttrInfo(BMessage*) const
+_ZNK9BMimeType11IsInstalledEv                                 BMimeType::IsInstalled() const
+_ZNK9BMimeType12GetSupertypeEPS_                              BMimeType::GetSupertype(BMimeType*) const
+_ZNK9BMimeType14GetSnifferRuleEP7BString                      BMimeType::GetSnifferRule(BString*) const
+_ZNK9BMimeType15GetPreferredAppEPc8app_verb                   BMimeType::GetPreferredApp(char*, app_verb) const
+_ZNK9BMimeType15IsSupertypeOnlyEv                             BMimeType::IsSupertypeOnly() const
+_ZNK9BMimeType17GetFileExtensionsEP8BMessage                  BMimeType::GetFileExtensions(BMessage*) const
+_ZNK9BMimeType17GetSupportedTypesEP8BMessage                  BMimeType::GetSupportedTypes(BMessage*) const
+_ZNK9BMimeType17GetSupportingAppsEP8BMessage                  BMimeType::GetSupportingApps(BMessage*) const
+_ZNK9BMimeType18GetLongDescriptionEPc                         BMimeType::GetLongDescription(char*) const
+_ZNK9BMimeType19GetShortDescriptionEPc                        BMimeType::GetShortDescription(char*) const
+_ZNK9BMimeType4TypeEv                                         BMimeType::Type() const
+_ZNK9BMimeType7GetIconEPPhPm                                  BMimeType::GetIcon(unsigned char**, unsigned long*) const
+_ZNK9BMimeType7IsValidEv                                      BMimeType::IsValid() const
+_ZNK9BMimeType8ContainsEPKS_                                  BMimeType::Contains(BMimeType const*) const
+_ZNK9BMimeType9InitCheckEv                                    BMimeType::InitCheck() const
+_ZNK9BMimeTypeeqEPKc                                          BMimeType::operator==(char const*) const
+_ZNK9BMimeTypeeqERKS_                                         BMimeType::operator==(BMimeType const&) const
+_ZNK9BNodeInfo10GetAppHintEP9entry_ref                        BNodeInfo::GetAppHint(entry_ref*) const
 _ZNK9BNodeInfo15GetPreferredAppEPc8app_verb                   BNodeInfo::GetPreferredApp(char*, app_verb) const
 _ZNK9BNodeInfo7GetTypeEPc                                     BNodeInfo::GetType(char*) const
 _ZNK9BNodeInfo9InitCheckEv                                    BNodeInfo::InitCheck() const
@@ -1178,9 +1290,11 @@ _ZNK9entry_refeqERKS_                                         entry_ref::operato
 _ZTI10BClipboard                                              typeinfo for BClipboard
 _ZTI10BDirectory                                              typeinfo for BDirectory
 _ZTI10BEntryList                                              typeinfo for BEntryList
+_ZTI10BResources                                              typeinfo for BResources
 _ZTI11BArchivable                                             typeinfo for BArchivable
 _ZTI11BPositionIO                                             typeinfo for BPositionIO
 _ZTI11BStringList                                             typeinfo for BStringList
+_ZTI12BAppFileInfo                                            typeinfo for BAppFileInfo
 _ZTI12BApplication                                            typeinfo for BApplication
 _ZTI12BFlattenable                                            typeinfo for BFlattenable
 _ZTI13BMessageQueue                                           typeinfo for BMessageQueue
@@ -1201,13 +1315,17 @@ _ZTI8BMessage                                                 typeinfo for BMess
 _ZTI8BSymLink                                                 typeinfo for BSymLink
 _ZTI9BMallocIO                                                typeinfo for BMallocIO
 _ZTI9BMemoryIO                                                typeinfo for BMemoryIO
+_ZTI9BMimeType                                                typeinfo for BMimeType
+_ZTI9BNodeInfo                                                typeinfo for BNodeInfo
 _ZTI9BStatable                                                typeinfo for BStatable
 _ZTS10BClipboard                                              typeinfo name for BClipboard
 _ZTS10BDirectory                                              typeinfo name for BDirectory
 _ZTS10BEntryList                                              typeinfo name for BEntryList
+_ZTS10BResources                                              typeinfo name for BResources
 _ZTS11BArchivable                                             typeinfo name for BArchivable
 _ZTS11BPositionIO                                             typeinfo name for BPositionIO
 _ZTS11BStringList                                             typeinfo name for BStringList
+_ZTS12BAppFileInfo                                            typeinfo name for BAppFileInfo
 _ZTS12BApplication                                            typeinfo name for BApplication
 _ZTS12BFlattenable                                            typeinfo name for BFlattenable
 _ZTS13BMessageQueue                                           typeinfo name for BMessageQueue
@@ -1228,13 +1346,17 @@ _ZTS8BMessage                                                 typeinfo name for 
 _ZTS8BSymLink                                                 typeinfo name for BSymLink
 _ZTS9BMallocIO                                                typeinfo name for BMallocIO
 _ZTS9BMemoryIO                                                typeinfo name for BMemoryIO
+_ZTS9BMimeType                                                typeinfo name for BMimeType
+_ZTS9BNodeInfo                                                typeinfo name for BNodeInfo
 _ZTS9BStatable                                                typeinfo name for BStatable
 _ZTV10BClipboard                                              vtable for BClipboard
 _ZTV10BDirectory                                              vtable for BDirectory
 _ZTV10BEntryList                                              vtable for BEntryList
+_ZTV10BResources                                              vtable for BResources
 _ZTV11BArchivable                                             vtable for BArchivable
 _ZTV11BPositionIO                                             vtable for BPositionIO
 _ZTV11BStringList                                             vtable for BStringList
+_ZTV12BAppFileInfo                                            vtable for BAppFileInfo
 _ZTV12BApplication                                            vtable for BApplication
 _ZTV12BFlattenable                                            vtable for BFlattenable
 _ZTV13BMessageQueue                                           vtable for BMessageQueue
@@ -1255,6 +1377,8 @@ _ZTV8BMessage                                                 vtable for BMessag
 _ZTV8BSymLink                                                 vtable for BSymLink
 _ZTV9BMallocIO                                                vtable for BMallocIO
 _ZTV9BMemoryIO                                                vtable for BMemoryIO
+_ZTV9BMimeType                                                vtable for BMimeType
+_ZTV9BNodeInfo                                                vtable for BNodeInfo
 _ZTV9BStatable                                                vtable for BStatable
 _ZThn16_N10BDirectory10GetNextRefEP9entry_ref                 non-virtual thunk to BDirectory::GetNextRef(entry_ref*)
 _ZThn16_N10BDirectory12CountEntriesEv                         non-virtual thunk to BDirectory::CountEntries()
@@ -1276,6 +1400,7 @@ be_app                                                        be_app
 be_app_messenger                                              be_app_messenger
 be_clipboard                                                  be_clipboard
 be_roster                                                     be_roster
+update_mime_info                                              update_mime_info
 
 [private]
 _ZN8BPrivate13messenger_forEP8BHandlermb  BPrivate::messenger_for(BHandler*, unsigned long, bool)

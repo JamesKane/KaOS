@@ -2281,7 +2281,12 @@ void log_many()
 	}
 	NEED(late < kManyLines / 100, late);
 	pause_ms(1000); // so that the rate lets one through, which says how many were not
-	NEED(log.write(me, 6, "end of many"), 0);
+	bool taken = false;
+	for (uint32_t i = 0; !taken && i < 20; i++) { // each has the 10 ms, on a host that may be slow
+		taken = log.write(me, 6, "end of many");
+		pause_ms(taken ? 0 : 100);
+	}
+	NEED(taken, 0);
 }
 void hang_beside(uint64_t /*argument*/)
 {

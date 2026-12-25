@@ -5,6 +5,13 @@
 class BAlignment size=8 align=4 plain
 field BAlignment 0 4 horizontal alignment
 field BAlignment 4 4 vertical vertical_alignment
+class BAppFileInfo size=24 align=8
+base BAppFileInfo 0 BNodeInfo
+field BAppFileInfo 16 8 fData BPrivate::AppFileData *
+vtable BAppFileInfo 0 0 ~() [complete]
+vtable BAppFileInfo 0 1 ~() [deleting]
+vtable BAppFileInfo 0 2 status_t GetType(char *) const
+vtable BAppFileInfo 0 3 status_t SetType(const char *)
 class BApplication size=32 align=8
 base BApplication 0 BLooper
 field BApplication 24 8 fApp BPrivate::AppData *
@@ -230,6 +237,10 @@ vtable BMessageRunner 0 0 ~() [complete]
 vtable BMessageRunner 0 1 ~() [deleting]
 class BMessenger size=8 align=8 plain
 field BMessenger 0 8 fTarget BPrivate::Target *
+class BMimeType size=16 align=8
+field BMimeType 8 8 fData BPrivate::MimeTypeData *
+vtable BMimeType 0 0 ~() [complete]
+vtable BMimeType 0 1 ~() [deleting]
 class BNode size=16 align=8
 base BNode 0 BStatable
 field BNode 8 8 fData BPrivate::NodeData *
@@ -240,8 +251,12 @@ vtable BNode 0 3 status_t node_of(uint32 *, uint32 *, bool *) const
 vtable BNode 0 4 status_t opened()
 vtable BNode 0 5 uint32 rights_wanted() const
 vtable BNode 0 6 uint32 walk_flags() const
-class BNodeInfo size=8 align=8
-field BNodeInfo 0 8 fNode BNode *
+class BNodeInfo size=16 align=8
+field BNodeInfo 8 8 fNode BNode *
+vtable BNodeInfo 0 0 ~() [complete]
+vtable BNodeInfo 0 1 ~() [deleting]
+vtable BNodeInfo 0 2 status_t GetType(char *) const
+vtable BNodeInfo 0 3 status_t SetType(const char *)
 class BPath size=8 align=8
 field BPath 0 8 fData BPrivate::PathData *
 class BPoint size=8 align=4 plain
@@ -286,6 +301,10 @@ field BRect 0 4 left float
 field BRect 4 4 top float
 field BRect 8 4 right float
 field BRect 12 4 bottom float
+class BResources size=16 align=8
+field BResources 8 8 fData BPrivate::ResourcesData *
+vtable BResources 0 0 ~() [complete]
+vtable BResources 0 1 ~() [deleting]
 class BRoster size=1 align=1 plain
 class BSize size=8 align=4 plain
 field BSize 0 4 width float
@@ -386,6 +405,14 @@ field value_info 12 4 kind value_kind
 field value_info 16 8 usage const char *
 field value_info 24 4 extra_data uint32
 field value_info 28 40 _reserved uint32[10]
+class version_info size=340 align=4 plain
+field version_info 0 4 major uint32
+field version_info 4 4 middle uint32
+field version_info 8 4 minor uint32
+field version_info 12 4 variety uint32
+field version_info 16 4 internal uint32
+field version_info 20 64 short_info char[64]
+field version_info 84 256 long_info char[256]
 const B_ABI_OPEN [ [ clang : : annotate ( "kaos::abi_open" ) ] ]
 const B_ABI_PLAIN [ [ clang : : annotate ( "kaos::abi_plain" ) ] ]
 const B_ALREADY_RUNNING ( B_APP_ERROR_BASE + 4 )
@@ -515,16 +542,29 @@ const B_WOULD_BLOCK ( B_GENERAL_ERROR_BASE + 11 )
 const B_WOULD_DEADLOCK ( B_POSIX_ERROR_BASE + 3 )
 const max_c(a,b) ( ( a ) > ( b ) ? ( a ) : ( b ) )
 const min_c(a,b) ( ( a ) > ( b ) ? ( b ) : ( a ) )
+enum - i32 B_APP_HINT_CHANGED 128
 enum - i32 B_ATTR_CHANGED 5
 enum - i32 B_ATTR_CREATED 1
+enum - i32 B_ATTR_INFO_CHANGED 4
 enum - i32 B_ATTR_REMOVED 2
 enum - i32 B_DEVICE_MOUNTED 6
 enum - i32 B_DEVICE_UNMOUNTED 7
 enum - i32 B_ENTRY_CREATED 1
 enum - i32 B_ENTRY_MOVED 3
 enum - i32 B_ENTRY_REMOVED 2
+enum - i32 B_EVERYTHING_CHANGED -1
+enum - i32 B_FILE_EXTENSIONS_CHANGED 8
+enum - i32 B_ICON_CHANGED 1
+enum - i32 B_ICON_FOR_TYPE_CHANGED 64
+enum - i32 B_LONG_DESCRIPTION_CHANGED 32
+enum - i32 B_MIME_TYPE_CREATED 256
+enum - i32 B_MIME_TYPE_DELETED 512
+enum - i32 B_PREFERRED_APP_CHANGED 2
 enum - i32 B_QUERY_ENDED 17
+enum - i32 B_SHORT_DESCRIPTION_CHANGED 16
+enum - i32 B_SNIFFER_RULE_CHANGED 1024
 enum - i32 B_STAT_CHANGED 4
+enum - i32 B_SUPPORTED_TYPES_CHANGED 2048
 enum - i32 B_WATCH_OVERFLOW 16
 enum - u32 B_AFFINE_TRANSFORM_TYPE 1095586904
 enum - u32 B_ALIGNMENT_TYPE 1095518030
@@ -574,6 +614,7 @@ enum - u32 B_MEDIA_PARAMETER_TYPE 1112359764
 enum - u32 B_MEDIA_PARAMETER_WEB_TYPE 1112359767
 enum - u32 B_MESSAGE_TYPE 1297303367
 enum - u32 B_MESSENGER_TYPE 1297305159
+enum - u32 B_META_MIME_CHANGED 1296909128
 enum - u32 B_MIME_STRING_TYPE 1296649555
 enum - u32 B_MIME_TYPE 1296649541
 enum - u32 B_MINI_ICON_TYPE 1296646990
@@ -627,6 +668,9 @@ enum - u32 B_UINT16_TYPE 1431521364
 enum - u32 B_UINT32_TYPE 1431064135
 enum - u32 B_UINT64_TYPE 1431063623
 enum - u32 B_UINT8_TYPE 1430411604
+enum - u32 B_UPDATE_MIME_INFO_FORCE_KEEP_TYPE 1
+enum - u32 B_UPDATE_MIME_INFO_FORCE_UPDATE_ALL 2
+enum - u32 B_UPDATE_MIME_INFO_NO_FORCE 0
 enum - u32 B_VECTOR_ICON_TYPE 1447641934
 enum - u32 B_WATCH_ALL 15
 enum - u32 B_WATCH_ATTR 4
@@ -684,6 +728,15 @@ enum command_code u32 B_WINDOW_MOVE_BY 1464094018
 enum command_code u32 B_WINDOW_MOVE_TO 1464094036
 enum filter_result u32 B_DISPATCH_MESSAGE 1
 enum filter_result u32 B_SKIP_MESSAGE 0
+enum info_location u32 B_USE_ATTRIBUTES 1
+enum info_location u32 B_USE_BOTH_LOCATIONS 3
+enum info_location u32 B_USE_RESOURCES 2
+enum info_variety u32 B_ALPHA_VERSION 1
+enum info_variety u32 B_BETA_VERSION 2
+enum info_variety u32 B_DEVELOPMENT_VERSION 0
+enum info_variety u32 B_FINAL_VERSION 5
+enum info_variety u32 B_GAMMA_VERSION 3
+enum info_variety u32 B_GOLDEN_MASTER_VERSION 4
 enum message_delivery u32 B_ANY_DELIVERY 0
 enum message_delivery u32 B_DROPPED_DELIVERY 1
 enum message_delivery u32 B_PROGRAMMED_DELIVERY 2
@@ -759,6 +812,8 @@ enum system_message_code u32 _VOLUME_MOUNTED_ 1598969420
 enum system_message_code u32 _VOLUME_UNMOUNTED_ 1599492685
 enum value_kind u32 B_COMMAND_KIND 0
 enum value_kind u32 B_TYPE_CODE_KIND 1
+enum version_kind u32 B_APP_VERSION_KIND 0
+enum version_kind u32 B_SYSTEM_VERSION_KIND 1
 enum vertical_alignment i32 B_ALIGN_BOTTOM 48
 enum vertical_alignment i32 B_ALIGN_MIDDLE 32
 enum vertical_alignment i32 B_ALIGN_NO_VERTICAL -1
@@ -829,6 +884,31 @@ func _ZN10BMessengerC1ERKS_ void (const BMessenger &) noexcept
 func _ZN10BMessengerD1Ev void () noexcept
 func _ZN10BMessengeraSEOS_ BMessenger &(BMessenger &&) noexcept
 func _ZN10BMessengeraSERKS_ BMessenger &(const BMessenger &) noexcept
+func _ZN10BResources11AddResourceEjiPKvmPKc status_t (type_code, int32, const void *, size_t, const char *)
+func _ZN10BResources11HasResourceEjPKc bool (type_code, const char *)
+func _ZN10BResources11HasResourceEji bool (type_code, int32)
+func _ZN10BResources12LoadResourceEjPKcPm const void *(type_code, const char *, size_t *)
+func _ZN10BResources12LoadResourceEjiPm const void *(type_code, int32, size_t *)
+func _ZN10BResources14RemoveResourceEPKv status_t (const void *)
+func _ZN10BResources14RemoveResourceEji status_t (type_code, int32)
+func _ZN10BResources15GetResourceInfoEPKvPjPiPmPPKc bool (const void *, type_code *, int32 *, size_t *, const char **)
+func _ZN10BResources15GetResourceInfoEiPjPiPPKcPm bool (int32, type_code *, int32 *, const char **, size_t *)
+func _ZN10BResources15GetResourceInfoEjPKcPiPm bool (type_code, const char *, int32 *, size_t *)
+func _ZN10BResources15GetResourceInfoEjiPPKcPm bool (type_code, int32, const char **, size_t *)
+func _ZN10BResources15GetResourceInfoEjiPiPPKcPm bool (type_code, int32, int32 *, const char **, size_t *)
+func _ZN10BResources19PreloadResourceTypeEj status_t (type_code)
+func _ZN10BResources4SyncEv status_t ()
+func _ZN10BResources5SetToEPK5BFileb status_t (const BFile *, bool)
+func _ZN10BResources5SetToEPK9entry_refb status_t (const entry_ref *, bool)
+func _ZN10BResources5SetToEPKcb status_t (const char *, bool)
+func _ZN10BResources5UnsetEv void ()
+func _ZN10BResources7WriteToEP5BFile status_t (BFile *)
+func _ZN10BResources9MergeFromEP5BFile status_t (BFile *)
+func _ZN10BResourcesC1EPK5BFileb void (const BFile *, bool)
+func _ZN10BResourcesC1EPK9entry_refb void (const entry_ref *, bool)
+func _ZN10BResourcesC1EPKcb void (const char *, bool)
+func _ZN10BResourcesC1Ev void ()
+func _ZN10BResourcesD1Ev void () noexcept
 func _ZN11BArchivable11InstantiateEP8BMessage BArchivable *(BMessage *)
 func _ZN11BArchivable7PerformEjPv status_t (perform_code, void *)
 func _ZN11BArchivableC1EP8BMessage void (BMessage *)
@@ -866,6 +946,17 @@ func _ZN11BStringListC1Ei void (int32)
 func _ZN11BStringListD1Ev void () noexcept
 func _ZN11BStringListaSEOS_ BStringList &(BStringList &&) noexcept
 func _ZN11BStringListaSERKS_ BStringList &(const BStringList &)
+func _ZN12BAppFileInfo11SetAppFlagsEj status_t (uint32)
+func _ZN12BAppFileInfo12SetSignatureEPKc status_t (const char *)
+func _ZN12BAppFileInfo14RemoveAppFlagsEv status_t ()
+func _ZN12BAppFileInfo14SetVersionInfoEPK12version_info12version_kind status_t (const version_info *, version_kind)
+func _ZN12BAppFileInfo15SetInfoLocationE13info_location void (info_location)
+func _ZN12BAppFileInfo17SetSupportedTypesEPK8BMessageb status_t (const BMessage *, bool)
+func _ZN12BAppFileInfo5SetToEP5BFile status_t (BFile *)
+func _ZN12BAppFileInfo7SetIconEPKhmb status_t (const uint8 *, size_t, bool)
+func _ZN12BAppFileInfoC1EP5BFile void (BFile *)
+func _ZN12BAppFileInfoC1Ev void ()
+func _ZN12BAppFileInfoD1Ev void () noexcept
 func _ZN12BApplication10ReadyToRunEv void ()
 func _ZN12BApplication11InstantiateEP8BMessage BArchivable *(BMessage *)
 func _ZN12BApplication12AppActivatedEb void (bool)
@@ -1372,6 +1463,32 @@ func _ZN9BMemoryIO7WriteAtElPKvm ssize_t (off_t, const void *, size_t)
 func _ZN9BMemoryIOC1EPKvm void (const void *, size_t)
 func _ZN9BMemoryIOC1EPvm void (void *, size_t)
 func _ZN9BMemoryIOD1Ev void () noexcept
+func _ZN9BMimeType11SetAttrInfoEPK8BMessage status_t (const BMessage *)
+func _ZN9BMimeType12StopWatchingERK10BMessenger status_t (const BMessenger &)
+func _ZN9BMimeType13GuessMimeTypeEPK9entry_refPS_ status_t (const entry_ref *, BMimeType *)
+func _ZN9BMimeType13GuessMimeTypeEPKcPS_ status_t (const char *, BMimeType *)
+func _ZN9BMimeType13GuessMimeTypeEPKviPS_ status_t (const void *, int32, BMimeType *)
+func _ZN9BMimeType13StartWatchingERK10BMessenger status_t (const BMessenger &)
+func _ZN9BMimeType14SetSnifferRuleEPKc status_t (const char *)
+func _ZN9BMimeType15SetPreferredAppEPKc8app_verb status_t (const char *, app_verb)
+func _ZN9BMimeType16CheckSnifferRuleEPKcP7BString status_t (const char *, BString *)
+func _ZN9BMimeType17GetInstalledTypesEP8BMessage status_t (BMessage *)
+func _ZN9BMimeType17GetInstalledTypesEPKcP8BMessage status_t (const char *, BMessage *)
+func _ZN9BMimeType17SetFileExtensionsEPK8BMessage status_t (const BMessage *)
+func _ZN9BMimeType17SetSupportedTypesEPK8BMessage status_t (const BMessage *)
+func _ZN9BMimeType18SetLongDescriptionEPKc status_t (const char *)
+func _ZN9BMimeType19SetShortDescriptionEPKc status_t (const char *)
+func _ZN9BMimeType22GetInstalledSupertypesEP8BMessage status_t (BMessage *)
+func _ZN9BMimeType5SetToEPKc status_t (const char *)
+func _ZN9BMimeType5UnsetEv void ()
+func _ZN9BMimeType6DeleteEv status_t ()
+func _ZN9BMimeType7InstallEv status_t ()
+func _ZN9BMimeType7IsValidEPKc bool (const char *)
+func _ZN9BMimeType7SetIconEPKhm status_t (const uint8 *, size_t)
+func _ZN9BMimeTypeC1EPKc void (const char *)
+func _ZN9BMimeTypeC1Ev void ()
+func _ZN9BMimeTypeD1Ev void () noexcept
+func _ZN9BNodeInfo10SetAppHintEPK9entry_ref status_t (const entry_ref *)
 func _ZN9BNodeInfo15SetPreferredAppEPKc8app_verb status_t (const char *, app_verb)
 func _ZN9BNodeInfo5SetToEP5BNode status_t (BNode *)
 func _ZN9BNodeInfo7SetTypeEPKc status_t (const char *)
@@ -1423,6 +1540,8 @@ func _ZNK10BMessenger6TargetEPP7BLooper BHandler *(BLooper **) const
 func _ZNK10BMessenger7IsValidEv bool () const
 func _ZNK10BMessenger9HashValueEv uint32 () const
 func _ZNK10BMessengereqERKS_ bool (const BMessenger &) const
+func _ZNK10BResources4FileEv const BFile &() const
+func _ZNK10BResources9InitCheckEv status_t () const
 func _ZNK11BArchivable7ArchiveEP8BMessageb status_t (BMessage *, bool) const
 func _ZNK11BPositionIO7GetSizeEPl status_t (off_t *) const
 func _ZNK11BPositionIO8PositionEv off_t () const
@@ -1438,6 +1557,15 @@ func _ZNK11BStringList9DoForEachEPFbRK7BStringE void (bool (*)(const BString &))
 func _ZNK11BStringList9DoForEachEPFbRK7BStringPvES3_ void (bool (*)(const BString &, void *), void *) const
 func _ZNK11BStringList9HasStringERK7BStringb bool (const BString &, bool) const
 func _ZNK11BStringListeqERKS_ bool (const BStringList &) const
+func _ZNK12BAppFileInfo11GetAppFlagsEPj status_t (uint32 *) const
+func _ZNK12BAppFileInfo12GetSignatureEPc status_t (char *) const
+func _ZNK12BAppFileInfo14GetVersionInfoEP12version_info12version_kind status_t (version_info *, version_kind) const
+func _ZNK12BAppFileInfo15IsSupportedTypeEPKc bool (const char *) const
+func _ZNK12BAppFileInfo16IsUsingResourcesEv bool () const
+func _ZNK12BAppFileInfo17GetSupportedTypesEP8BMessage status_t (BMessage *) const
+func _ZNK12BAppFileInfo17IsUsingAttributesEv bool () const
+func _ZNK12BAppFileInfo7GetIconEPPhPm status_t (uint8 **, size_t *) const
+func _ZNK12BAppFileInfo8SupportsEP9BMimeType bool (BMimeType *) const
 func _ZNK12BApplication11IsLaunchingEv bool () const
 func _ZNK12BApplication12CountLoopersEv int32 () const
 func _ZNK12BApplication7ArchiveEP8BMessageb status_t (BMessage *, bool) const
@@ -1775,6 +1903,26 @@ func _ZNK9BMallocIO12BufferLengthEv size_t () const
 func _ZNK9BMallocIO6BufferEv const void *() const
 func _ZNK9BMallocIO8PositionEv off_t () const
 func _ZNK9BMemoryIO8PositionEv off_t () const
+func _ZNK9BMimeType10GetAppHintEP9entry_ref status_t (entry_ref *) const
+func _ZNK9BMimeType11GetAttrInfoEP8BMessage status_t (BMessage *) const
+func _ZNK9BMimeType11IsInstalledEv bool () const
+func _ZNK9BMimeType12GetSupertypeEPS_ status_t (BMimeType *) const
+func _ZNK9BMimeType14GetSnifferRuleEP7BString status_t (BString *) const
+func _ZNK9BMimeType15GetPreferredAppEPc8app_verb status_t (char *, app_verb) const
+func _ZNK9BMimeType15IsSupertypeOnlyEv bool () const
+func _ZNK9BMimeType17GetFileExtensionsEP8BMessage status_t (BMessage *) const
+func _ZNK9BMimeType17GetSupportedTypesEP8BMessage status_t (BMessage *) const
+func _ZNK9BMimeType17GetSupportingAppsEP8BMessage status_t (BMessage *) const
+func _ZNK9BMimeType18GetLongDescriptionEPc status_t (char *) const
+func _ZNK9BMimeType19GetShortDescriptionEPc status_t (char *) const
+func _ZNK9BMimeType4TypeEv const char *() const
+func _ZNK9BMimeType7GetIconEPPhPm status_t (uint8 **, size_t *) const
+func _ZNK9BMimeType7IsValidEv bool () const
+func _ZNK9BMimeType8ContainsEPKS_ bool (const BMimeType *) const
+func _ZNK9BMimeType9InitCheckEv status_t () const
+func _ZNK9BMimeTypeeqEPKc bool (const char *) const
+func _ZNK9BMimeTypeeqERKS_ bool (const BMimeType &) const
+func _ZNK9BNodeInfo10GetAppHintEP9entry_ref status_t (entry_ref *) const
 func _ZNK9BNodeInfo15GetPreferredAppEPc8app_verb status_t (char *, app_verb) const
 func _ZNK9BNodeInfo7GetTypeEPc status_t (char *) const
 func _ZNK9BNodeInfo9InitCheckEv status_t () const
@@ -1793,6 +1941,7 @@ func _ZNK9BStatable8GetOwnerEPj status_t (uid_t *) const
 func _ZNK9BStatable9GetVolumeEP7BVolume status_t (BVolume *) const
 func _ZNK9BStatable9IsSymLinkEv bool () const
 func _ZNK9entry_refeqERKS_ bool (const entry_ref &) const
+func update_mime_info int (const char *, int, int, int)
 inline BAlignment::BAlignment() 7db68a38
 inline BAlignment::BAlignment(alignment, vertical_alignment) 60540b65
 inline BAlignment::Horizontal() const 7882f45b
@@ -1940,6 +2089,10 @@ typedef uint16 uint16_t
 typedef uint32 uint32_t
 typedef uint64 uint64_t
 typedef uint8 uint8_t
+var B_APP_MIME_TYPE const char *const
+var B_ELF_APP_MIME_TYPE const char *const
+var B_FILE_MIME_TYPE const char *const
+var B_RESOURCE_MIME_TYPE const char *const
 var be_app BApplication *
 var be_app_messenger BMessenger
 var be_clipboard BClipboard *
