@@ -100,7 +100,7 @@ bool RingDisk::start(u32 slot)
 	}
 	std::fill_n(used_.begin() + ptrdiff_t(o.at), o.units, true);
 	o.busy = o.ok = true;
-	o.medium = false;
+	o.medium = true;
 	return true;
 }
 
@@ -122,7 +122,8 @@ bool RingDisk::next(BlockCompletion& out)
 		}
 		Open& o = open_[c.tag];
 		o.ok = o.ok && c.status == KAOS_DEV_DONE;
-		o.medium = o.medium || c.status == KAOS_BLOCK_MEDIUM;
+		// The medium's fault only if no part of it failed for another reason.
+		o.medium = o.medium && (c.status == KAOS_DEV_DONE || c.status == KAOS_BLOCK_MEDIUM);
 		if (--o.left != 0) {
 			continue;
 		}
@@ -136,7 +137,7 @@ bool RingDisk::next(BlockCompletion& out)
 				flushed(o.covers);
 			}
 		}
-		out = {.id = o.request.id, .ok = o.ok, .medium = o.medium};
+		out = {.id = o.request.id, .ok = o.ok, .medium = o.medium && !o.ok};
 		std::fill_n(used_.begin() + ptrdiff_t(o.at), o.units, false);
 		o.busy = false;
 		send();

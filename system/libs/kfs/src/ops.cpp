@@ -718,9 +718,11 @@ Step Engine::attr_write(u64 ino, std::string_view name, u32 type, u64 offset, By
 	}
 	for (const Piece& p : pieces) {
 		auto from = p.bytes.begin();
+		u64 first = p.first;
 		for (const Run& r : p.places) {
 			const auto to = from + std::ptrdiff_t(r.blocks * kBlock);
-			send_data(r.at, std::vector<u8>(from, to));
+			send_data(r.at, std::vector<u8>(from, to), stream, first);
+			first += r.blocks;
 			from = to;
 		}
 	}

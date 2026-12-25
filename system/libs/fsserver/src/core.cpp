@@ -490,6 +490,10 @@ Step Core::tend_call(uint32_t session, const Request& r, Answer& a)
 		if (const Step s = volume_.scrub(op == KAOS_FS_TEND_SCRUB); !s.done()) {
 			return s;
 		}
+	} else if (op == KAOS_FS_TEND_AUTO_ON || op == KAOS_FS_TEND_AUTO_OFF) {
+		if (const Step s = volume_.automatic(op == KAOS_FS_TEND_AUTO_ON); !s.done()) {
+			return s;
+		}
 	} else if (op != KAOS_FS_TEND_STATE) {
 		return refuse(KAOS_FS_UNSUPPORTED); // the defragmenter's
 	}

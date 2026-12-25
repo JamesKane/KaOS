@@ -51,7 +51,7 @@ class BlockServer final : GenericDevice
 	// these, pump().
 	void done(uint32_t token, uint32_t status, uint64_t block = 0)
 	{
-		over(token, status, block, false);
+		over(token, status, block, BlockCore::From::Device);
 	}
 	void pump();
 
@@ -85,7 +85,7 @@ class BlockServer final : GenericDevice
 	void take(uint32_t n);
 	bool sleep(uint32_t n);
 	void start(const BlockWork& w);
-	void over(uint32_t token, uint32_t status, uint64_t block, bool last);
+	void over(uint32_t token, uint32_t status, uint64_t block, BlockCore::From from);
 	void complete(uint32_t n, const kaos_block_completion& c);
 	void watch();
 	void look();

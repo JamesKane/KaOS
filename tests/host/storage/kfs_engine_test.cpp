@@ -323,6 +323,132 @@ KTEST_CASE(kfs_engine, disk_errors)
 	CHECK(gave_up > 10);
 }
 
+// LLD-06.4 §4.9: places that take no write. Everything goes somewhere else, and nothing of it is
+// seen but for the log; a disk that takes nothing at all ends the commit.
+KTEST_CASE(kfs_engine, worn_places)
+{
+	u64 moved = 0;
+	for (u64 round = 0; round < 8; round++) {
+		BlockSim disk({.units = kUnits, .seed = kt_.seed + round});
+		Fs fs(disk);
+		REQUIRE(fs.format({.single = round % 2 == 1}).done());
+		REQUIRE(fs.mount().done());
+		std::mt19937_64 rng(kt_.seed * 100 + round);
+		REQUIRE(fs.commit().done());
+		// Where the next nodes and the next contents go, and some more.
+		for (const auto& [at, blocks] : fs.engine.tree_free().runs()) {
+			if (blocks > 64) {
+				disk.spoil((at + 1 + rng() % 24) * 8, 8 * (1 + rng() % 3));
+				disk.spoil((at + 40 + rng() % 1000) * 8, 8);
+			}
+		}
+		Runner run(fs, nullptr);
+		for (unsigned step = 0; step < 300; step++) {
+			const Do d = random_do(rng, run.model);
+			if (round >= 4 && step % 3 == 0 && !fs.engine.committing()) {
+				// Operations go on while the commit waits for the disk.
+				fs.engine.request_commit();
+				(void)fs.engine.commit_step();
+			} else if (round >= 4 && fs.engine.committing()) {
+				fs.engine.pump();
+				(void)fs.engine.commit_step();
+			}
+			const bool good = run.apply(d);
+			if (!good) {
+				std::fprintf(stderr, "round %llu step %u: %s %s\n",
+				             static_cast<unsigned long long>(round), step, d.text().c_str(),
+				             run.wrong.c_str());
+				for (const std::string& line : fs.events.lines) {
+					std::fprintf(stderr, "  %s\n", line.c_str());
+				}
+			}
+			CHECK_MSG(good && !fs.engine.read_only(), "a bad place ended the volume");
+			if (!good) {
+				return;
+			}
+		}
+		REQUIRE(fs.settle().done());
+		REQUIRE(fs.commit().done());
+		moved += fs.events.lines.size();
+		const CheckReport report = check_image(disk.image());
+		CHECK_MSG(report.ok(), "after writes that failed");
+		for (const u64 ino : std::set<u64>(run.model.open)) {
+			REQUIRE(run.apply({.kind = Do::Release, .a = ino}));
+		}
+		REQUIRE(fs.unmount().done());
+		Fs again(disk);
+		REQUIRE(again.mount().done());
+		const auto diff = differ(again, run.model);
+		if (diff) {
+			std::fprintf(stderr, "round %llu: %s\n", static_cast<unsigned long long>(round),
+			             diff->c_str());
+		}
+		CHECK(!diff);
+	}
+	CHECK(moved > 8);
+	// Nowhere.
+	BlockSim disk({.units = kUnits, .seed = 3});
+	Fs fs(disk);
+	REQUIRE(fs.format().done());
+	REQUIRE(fs.mount().done());
+	REQUIRE(fs.commit().done());
+	const std::vector<u8> before = disk.image();
+	disk.spoil(128, kUnits - 2048);
+	u64 ino = 0;
+	REQUIRE(fs.create(kRootIno, "x", kFile, ino).done());
+	CHECK(fs.commit().error == Error::Io && fs.engine.read_only());
+	CHECK(check_image(disk.image()).txn == check_image(before).txn);
+}
+
+// A node whose first copy is bad is read from the second, and the next commit writes both.
+KTEST_CASE(kfs_engine, heal)
+{
+	BlockSim disk({.units = kUnits, .seed = 14});
+	Model model(0);
+	{
+		Fs fs(disk);
+		REQUIRE(fs.format({.node_shift = 12}).done());
+		REQUIRE(fs.mount().done());
+		Runner run(fs, nullptr);
+		for (unsigned i = 0; i < 200; i++) {
+			REQUIRE(run.apply({.kind = Do::File, .a = 1, .name = "f" + std::to_string(i)}));
+			REQUIRE(run.apply({.kind = Do::Write, .a = 2 + i, .data = filler(9000, i)}));
+		}
+		REQUIRE(fs.unmount().done());
+		model = run.model;
+	}
+	std::vector<BlockUse> uses;
+	(void)check_volume(
+	    [&](u64 at, std::span<u8> to) {
+		    std::memcpy(to.data(), disk.image().data() + at, to.size());
+		    return true;
+	    },
+	    disk.image().size(), {.uses = &uses});
+	unsigned spoiled = 0;
+	for (const BlockUse& u : uses) {
+		if (u.ino == 0 && u.copy == 0) {
+			disk.image()[u.at * 4096 + 99] ^= 1;
+			spoiled++;
+		}
+	}
+	REQUIRE(spoiled > 20);
+	Fs fs(disk);
+	REQUIRE(fs.mount().done());
+	CHECK(!differ(fs, model)); // reads the Nodes tree, and the mount read Root and Space
+	REQUIRE(fs.settle().done());
+	REQUIRE(fs.commit().done());
+	fs.engine.scrub_start();
+	for (bool more = true; more;) {
+		REQUIRE(fs.run([&] { return fs.engine.scrub_step(more); }).done());
+	}
+	const Engine::ScrubStat stat = fs.engine.scrub_stat();
+	// What nobody has read, the leaves of the indexes, is the scrub's.
+	CHECK_MSG(stat.lost == 0 && stat.healed * 2 < spoiled, "what was read was not written again");
+	CHECK(!differ(fs, model));
+	REQUIRE(fs.unmount().done());
+	CHECK(check_image(disk.image()).ok());
+}
+
 // LLD-06.3 §8 `kfs.flip`: bits of a small volume flipped, one at a time. Each read gives the
 // right data or an error, and with two copies no node is lost.
 KTEST_CASE(kfs_engine, flip)

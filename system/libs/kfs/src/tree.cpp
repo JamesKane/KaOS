@@ -477,12 +477,14 @@ void Engine::trim(std::size_t keep)
 	if (live_nodes_ <= keep) {
 		return;
 	}
-	const auto drop = [](auto&& self, Node& n) -> void {
+	// One that is written and not durable yet may have to be written again (§4.9).
+	const auto settled = [this](const Node& n) { return !n.disk.null() && n.disk.txn <= durable_; };
+	const auto drop = [&settled](auto&& self, Node& n) -> void {
 		for (Node::Entry& e : n.e) {
 			if (!e.child) {
 				continue;
 			}
-			if (!e.child->disk.null() && e.child.use_count() == 1) {
+			if (settled(*e.child) && e.child.use_count() == 1) {
 				e.ptr = e.child->disk;
 				e.child.reset();
 			} else {
@@ -494,7 +496,7 @@ void Engine::trim(std::size_t keep)
 		if (!t.root) {
 			continue;
 		}
-		if (!t.root->disk.null() && t.root.use_count() == 1) {
+		if (settled(*t.root) && t.root.use_count() == 1) {
 			t.ptr = t.root->disk;
 			t.root.reset();
 		} else {

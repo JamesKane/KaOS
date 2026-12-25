@@ -221,6 +221,20 @@ KTEST_CASE(kfs_crash, random)
 	CHECK(states > 2000);
 }
 
+// LLD-06.4 §4.9: a transaction that the medium did not take is folded into the next one, and the
+// power goes at any moment of that.
+KTEST_CASE(kfs_crash, worn)
+{
+	u64 states = 0;
+	const std::vector<std::vector<Do>> all = written_out();
+	for (std::size_t i = 0; i < (full() ? all.size() : 4); i++) {
+		if (!run_one(kt_, all[i], {.seed = kt_.seed + i, .worn = true}, states)) {
+			return;
+		}
+	}
+	CHECK(states > 1000);
+}
+
 KTEST_CASE(kfs_crash, no_cache)
 {
 	// A disk without a volatile cache: every completed write is there, FLUSH is not sent.

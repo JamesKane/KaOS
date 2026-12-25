@@ -33,7 +33,7 @@ endif()
 set(KAOS_KFS_ENGINE ${S}/system/libs/kfs/src/tree.cpp ${S}/system/libs/kfs/src/space.cpp
   ${S}/system/libs/kfs/src/commit.cpp ${S}/system/libs/kfs/src/mount.cpp ${S}/system/libs/kfs/src/ops.cpp
   ${S}/system/libs/kfs/src/data.cpp ${S}/system/libs/kfs/src/check.cpp
-  ${S}/system/libs/kfs/src/scrub.cpp)
+  ${S}/system/libs/kfs/src/scrub.cpp ${S}/system/libs/kfs/src/repair.cpp)
 add_library(kaos_kfs_engine STATIC ${KAOS_KFS_ENGINE})
 target_include_directories(kaos_kfs_engine PUBLIC ${S}/system/libs/kfs/include)
 target_link_libraries(kaos_kfs_engine PUBLIC kaos_kfs)
@@ -79,7 +79,10 @@ kaos_kfs_control(kfs_crash_test size-first KAOS_KFS_FLAW_SIZE_FIRST kfs_crash wr
 kaos_kfs_control(kfs_crash_test sync-early KAOS_KFS_FLAW_SYNC_EARLY kfs_crash written_out "${cut}")
 kaos_kfs_control(kfs_crash_test orphan-lost KAOS_KFS_FLAW_ORPHAN_LOST kfs_crash written_out "${cut}")
 kaos_kfs_control(kfs_crash_test in-place KAOS_KFS_FLAW_IN_PLACE kfs_crash written_out "${cut}")
+kaos_kfs_control(kfs_crash_test fold-pair KAOS_KFS_FLAW_FOLD_PAIR kfs_crash worn "${cut}")
 kaos_kfs_control(kfs_engine_test cut-late KAOS_KFS_FLAW_CUT_LATE kfs_engine cut_steps "FAIL .*what was cut off is there again")
+kaos_kfs_control(kfs_engine_test bad-again KAOS_KFS_FLAW_BAD_AGAIN kfs_engine worn_places "FAIL .*a bad place ended the volume")
+kaos_kfs_control(kfs_engine_test no-heal KAOS_KFS_FLAW_NO_HEAL kfs_engine heal "FAIL .*what was read was not written again")
 kaos_kfs_control(kfs_engine_test index KAOS_KFS_FLAW_INDEX_LATE kfs_engine random "has an entry for a name that is gone")
 kaos_kfs_control(kfs_engine_test reserve KAOS_KFS_FLAW_NO_RESERVE kfs_engine full "FAIL ")
 kaos_kfs_control(kfs_engine_test leak KAOS_KFS_FLAW_LEAK kfs_engine random "is lost: neither used nor free")

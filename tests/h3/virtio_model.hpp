@@ -242,6 +242,8 @@ class VirtioDisk final : public VirtioModel
 	static constexpr uint32_t kSectors = 8192;
 	uint32_t deaf_from_open = 0; // after its GET_ID, it hears nothing until so many more resets
 	uint32_t bad_sector = ~0U;   // it cannot be read or written
+	std::map<uint64_t, uint64_t> worn; // sectors that take no write: the first; behind the last
+	uint32_t refused = 0;              // writes that met them
 	// It answers nothing for so long: from its first request on, or from the first read on.
 	std::chrono::milliseconds quiet_from_start{0}, quiet_from_read{0};
 
@@ -336,8 +338,12 @@ class VirtioDisk final : public VirtioModel
 					status = 1;
 					break;
 				}
+				const auto w = worn.lower_bound((at + p.length) / 512);
 				if (bad_sector >= at / 512 && bad_sector < (at + p.length) / 512) {
 					status = 1;
+				} else if (type == 1 && w != worn.begin() && std::prev(w)->second > at / 512) {
+					status = 1;
+					refused++;
 				} else if (type == 0) {
 					host->dma_write(p.address, &bytes_[at], p.length);
 					wrote += p.length;

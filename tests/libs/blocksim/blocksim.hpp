@@ -9,6 +9,7 @@
 #include <deque>
 #include <functional>
 #include <kaos/kfs/device.hpp>
+#include <map>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -58,6 +59,8 @@ class BlockSim final : public kfs::BlockDevice
 	void mark(u64 what);
 	// From now on, the n-th request of this kind (counted from 1) fails; 0: none.
 	void fail_write(u64 nth, bool medium = false) { fail_write_ = writes_ + nth, medium_ = medium; }
+	// Every write that touches one of these units fails, as the medium's fault.
+	void spoil(u64 first, u64 units) { spoiled_.insert({first, first + units}); }
 	void fail_flush(u64 nth) { fail_flush_ = flushes_ + nth; }
 	// FLUSH completes and does nothing (LLD-12.5 §4.5): the record has no Flush events.
 	void lie_about_flush(bool lie) { lie_ = lie; }
@@ -77,7 +80,8 @@ class BlockSim final : public kfs::BlockDevice
 	CrashRun run_;
 	std::mt19937_64 rng_;
 	u64 writes_ = 0, flushes_ = 0, fail_write_ = 0, fail_flush_ = 0;
-	std::unordered_map<u32, bool> failing_;
+	std::unordered_map<u32, bool> failing_, worn_;
+	std::map<u64, u64> spoiled_; // first unit; behind the last
 	bool medium_ = false, lie_ = false;
 };
 

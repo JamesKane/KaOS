@@ -37,7 +37,12 @@ bool BlockSim::submit(const BlockRequest& r)
 	}
 	if (r.op == BlockRequest::Write) {
 		writes_++;
-		const bool fails = writes_ == fail_write_;
+		bool worn = false;
+		for (const auto& [from, to] : spoiled_) {
+			worn = worn || (r.first < to && from < r.first + r.units);
+		}
+		worn_[r.id] = worn;
+		const bool fails = writes_ == fail_write_ || worn;
 		failing_[r.id] = fails;
 		if (!fails) {
 			run_.contents.emplace_back(r.data, r.data + std::size_t{r.units} * options_.unit);
@@ -82,7 +87,7 @@ bool BlockSim::next(kfs::BlockCompletion& out)
 	failing_.erase(r.id);
 	if (fails) {
 		out.ok = false;
-		out.medium = medium_ && r.op == BlockRequest::Write;
+		out.medium = (medium_ || worn_[r.id]) && r.op == BlockRequest::Write;
 		return true;
 	}
 	if (r.op == BlockRequest::Read) {

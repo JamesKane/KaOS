@@ -178,7 +178,14 @@ bool Served::commit()
 void Served::scrub_piece()
 {
 	const i64 start = host_.clock->now();
+	if (!automatic_ && !asked_) {
+		return; // a pass that is under way stays where it is
+	}
 	if (!engine_.scrub_stat().running) {
+		asked_ = false;
+		if (!automatic_) {
+			return;
+		}
 		if (engine_.read_only() || start - engine_.scrub_last() < kScrubEvery) {
 			return;
 		}
@@ -200,12 +207,19 @@ void Served::scrub_piece()
 
 FsStep Served::scrub(bool start)
 {
+	asked_ = start;
 	if (start) {
 		engine_.scrub_start();
 		next_scrub_ = 0;
 	} else {
 		engine_.scrub_stop();
 	}
+	return {};
+}
+
+FsStep Served::automatic(bool on)
+{
+	automatic_ = on;
 	return {};
 }
 

@@ -859,6 +859,11 @@ Step Engine::background_step(bool& more)
 	if (!mounted_ || read_only_) {
 		return {};
 	}
+	if (!heal_.empty() && room(8, 0, true)) {
+		const Step s = heal_step();
+		more = s.done();
+		return s;
+	}
 	if (!orphans_read_) {
 		miss_ = failed_ = false;
 		std::set<u64> all;

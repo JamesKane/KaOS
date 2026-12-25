@@ -546,8 +546,8 @@ void block_bad()
 {
 	Disk d(open());
 	NEED(d.open(service::me()) == KAOS_DEV_DONE, 0);
-	NEED(status(d, request(KAOS_BLOCK_READ, 100, 1)) == KAOS_DEV_IO_ERROR, 0);
-	NEED(status(d, request(KAOS_BLOCK_WRITE, 96, 8)) == KAOS_DEV_IO_ERROR, 0);
+	NEED(status(d, request(KAOS_BLOCK_READ, 100, 1)) == KAOS_BLOCK_MEDIUM, 0);
+	NEED(status(d, request(KAOS_BLOCK_WRITE, 96, 8)) == KAOS_BLOCK_MEDIUM, 0);
 	NEED(status(d, request(KAOS_BLOCK_READ, 101, 1)) == KAOS_DEV_DONE, 0);
 }
 

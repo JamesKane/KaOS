@@ -55,6 +55,11 @@ void Engine::completed(const BlockCompletion& c)
 		}
 		if (good) {
 			arrived_[io.ptr.at[0]] = parse(io.buffer, io.ptr);
+#if !defined(KAOS_KFS_FLAW_NO_HEAL)
+			if (io.copy != 0) {
+				heal_.push_back({.tree = io.tree, .key = io.low, .level = io.ptr.level});
+			}
+#endif
 			reading_.erase(io.ptr.at[0]);
 		} else if (io.copy == 0 && vol_.sb.copies == 2) {
 			events_.log("kfs: the first copy of the node at block " + std::to_string(io.ptr.at[0]) +
@@ -93,9 +98,13 @@ void Engine::completed(const BlockCompletion& c)
 		break;
 	}
 	case Io::Write:
-		attr_writes_.erase(io.at);
+		data_writes_.erase(io.at);
 		writes_open_--;
-		write_failed_ = write_failed_ || !c.ok;
+		if (!c.ok && c.medium && !formatting_) {
+			lost_.push_back(std::move(io)); // the commit finds another place
+		} else {
+			write_failed_ = write_failed_ || !c.ok;
+		}
 		break;
 	case Io::Flush:
 		flush_done_ = true;
@@ -121,13 +130,22 @@ const std::vector<u8>* Engine::fetch(u64 at, bool /*take*/)
 		failed_ = true;
 		return nullptr;
 	}
-	// An attribute's block that is on its way to the disk: a read could pass it.
-	if (auto w = attr_writes_.upper_bound(at); w != attr_writes_.begin()) {
-		--w;
-		const std::vector<u8>& bytes = io_.at(w->second).buffer;
-		if (at < w->first + bytes.size() / kBlock) {
-			const auto from = bytes.begin() + std::ptrdiff_t((at - w->first) * kBlock);
-			return &(data_[at] = std::vector<u8>(from, from + std::ptrdiff_t(kBlock)));
+	// A block that is on its way to the disk: a read could pass it.
+	const auto copy = [&](const Io& io) -> const std::vector<u8>* {
+		if (at < io.at || at >= io.at + io.buffer.size() / kBlock || io.stream.empty()) {
+			return nullptr;
+		}
+		const auto from = io.buffer.begin() + std::ptrdiff_t((at - io.at) * kBlock);
+		return &(data_[at] = std::vector<u8>(from, from + std::ptrdiff_t(kBlock)));
+	};
+	if (const auto w = data_writes_.upper_bound(at); w != data_writes_.begin()) {
+		if (const auto* data = copy(io_.at(std::prev(w)->second)); data != nullptr) {
+			return data;
+		}
+	}
+	for (const Io& io : lost_) { // it never got there
+		if (const auto* data = copy(io); data != nullptr) {
+			return data;
 		}
 	}
 	if (reading_.insert(at).second) {
@@ -145,8 +163,8 @@ const std::vector<u8>* Engine::fetch(u64 at, bool /*take*/)
 	return nullptr;
 }
 
-// Contents that go to the disk before the commit: an attribute's (LLD-06.4 §4.3).
-void Engine::send_data(u64 at, std::vector<u8>&& bytes)
+// Contents, of a file at its commit or of an attribute at once (LLD-06.4 §4.3).
+void Engine::send_data(u64 at, std::vector<u8>&& bytes, const KeyBuf& stream, u64 first)
 {
 	const u64 blocks = bytes.size() / kBlock;
 	Io io{.kind = Io::Write,
@@ -156,10 +174,12 @@ void Engine::send_data(u64 at, std::vector<u8>&& bytes)
 	      .at = at,
 	      .low = {},
 	      .high = {},
-	      .copy = 0};
+	      .copy = 0,
+	      .stream = S(stream),
+	      .first = first};
 	writes_open_++;
 	const u32 id = send(BlockRequest::Write, at, blocks, std::move(io));
-	attr_writes_[at] = id;
+	data_writes_[at] = id;
 }
 
 // LLD-06.4 §4.9: the commit is given up and the volume is for reading from now on. What is on
@@ -237,17 +257,10 @@ Step Engine::flush_pages()
 						return Step::fail(Error::Full);
 					}
 					n = r.blocks;
-					Io io{.kind = Io::Write,
-					      .buffer = std::vector<u8>(n * kBlock),
-					      .ptr = {},
-					      .tree = 0,
-					      .at = r.at,
-					      .low = {},
-					      .high = {},
-					      .copy = 0};
+					std::vector<u8> bytes_out(n * kBlock);
 					std::string sums(n * sum_size, '\0');
 					for (u64 i = 0; i < n; i++) {
-						const std::span<u8> block(io.buffer.data() + i * kBlock, kBlock);
+						const std::span<u8> block(bytes_out.data() + i * kBlock, kBlock);
 						// The copy first, then its checksum: a mapping may be written to meanwhile.
 						pages_.copy(ino, first + i, block);
 						if ((first + i + 1) * kBlock > bytes) {
@@ -259,8 +272,7 @@ Step Engine::flush_pages()
 						sum_of(vol_.sb.checksum, block, sum);
 						std::memcpy(sums.data() + i * sum_size, sum, sum_size);
 					}
-					send(BlockRequest::Write, r.at, n, std::move(io));
-					writes_open_++;
+					send_data(r.at, std::move(bytes_out), extents_of(ino), first);
 					if (enter_extent(ino, first, n, r.at,
 					                 reinterpret_cast<const u8*>(sums.data())) != Error::None) {
 						give_up("an extent could not be entered");
@@ -413,7 +425,7 @@ void Engine::made_durable()
 	while (!grace_.empty() && grace_.front().first < txn) {
 #if !defined(KAOS_KFS_FLAW_FREE_EARLY)
 		for (const Run& r : grace_.front().second) {
-			usable_.add(r);
+			make_usable(r);
 		}
 #endif
 		grace_.pop_front();
@@ -425,6 +437,7 @@ void Engine::made_durable()
 		events_.changed(txn, closing_.changed);
 	}
 	closing_ = Closing{};
+	tries_ = 0;
 	super_only_ = false;
 	phase_ = Phase::Idle;
 }
@@ -493,6 +506,15 @@ Step Engine::commit_step()
 				give_up("a write failed");
 				return Step::fail(Error::Io);
 			}
+			if (!lost_.empty()) {
+				if (++tries_ == kWriteTries) {
+					give_up("the medium took it nowhere");
+					return Step::fail(Error::Io);
+				}
+				fold();
+				phase_ = Phase::Moving;
+				break;
+			}
 #if defined(KAOS_KFS_FLAW_NO_FLUSH)
 			send_super(0);
 			phase_ = Phase::Super;
@@ -517,6 +539,19 @@ Step Engine::commit_step()
 			}
 #endif
 			break;
+		case Phase::Moving: {
+			const Step s = move_lost();
+			if (s.miss()) {
+				return s;
+			}
+			if (!s.done()) {
+				give_up("no other place for what the medium did not take");
+				return s;
+			}
+			phase_ = Phase::Idle;
+			want_commit_ = true;
+			break;
+		}
 		case Phase::Flush:
 			if (!flush_done_) {
 				return wait;

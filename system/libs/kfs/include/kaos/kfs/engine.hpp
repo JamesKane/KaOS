@@ -324,7 +324,7 @@ class Engine
 
   private:
 	friend struct Op;
-	enum class Phase : u8 { Idle, Flushing, Writing, Writes, Flush, Super, SuperFlush };
+	enum class Phase : u8 { Idle, Flushing, Writing, Writes, Moving, Flush, Super, SuperFlush };
 	struct Io {
 		enum Kind : u8 { NodeRead, DataRead, SlotRead, Write, Flush, Super, Scrub } kind = NodeRead;
 		std::vector<u8> buffer;
@@ -332,6 +332,13 @@ class Engine
 		u64 tree = 0, at = 0;
 		std::string low, high;
 		unsigned copy = 0;
+		std::string stream{}; // of contents: whose they are, and the first of their blocks
+		u64 first = 0;
+	};
+	struct Heal { // a node whose first copy is bad: the way to it
+		u64 tree = 0;
+		std::string key;
+		unsigned level = 0;
 	};
 	struct Closing {
 		u64 number = 0, ops = 0, nodes = 0;
@@ -376,12 +383,16 @@ class Engine
 	void completed(const BlockCompletion& c);
 	const std::vector<u8>* fetch(u64 at, bool take);
 	void give_up(const std::string& why);
+	void fold();
+	Step move_lost();
+	Step heal_step();
 
 	// space.cpp
 	bool allocate(u64 goal, u64 want, Run& out, u64 hope = 0);
 	// Several runs, at most `most` blocks each and `count` of them, that no operation has yet.
 	bool take(u64 goal, u64 blocks, u64 most, std::size_t count, std::vector<Run>& out);
 	void give_back(const std::vector<Run>& runs);
+	void make_usable(Run r);
 	void release_run(Run r);
 	void touch(Run r);
 	bool space_commit();
@@ -425,7 +436,7 @@ class Engine
 	Error attr_block(const KeyBuf& stream, u64 block, std::span<u8> out, std::vector<u64>& used);
 	Error block_of(u64 ino, u64 block, u64 at, const u8* sum, const std::vector<u8>*& data);
 	Step outline(u64 ino, bool counted);
-	void send_data(u64 at, std::vector<u8>&& bytes);
+	void send_data(u64 at, std::vector<u8>&& bytes, const KeyBuf& stream, u64 first);
 	Error bury(u64 ino);
 	Step build_index_step(Tree& t);
 	Tree* scrub_tree(u64 id);
@@ -468,7 +479,13 @@ class Engine
 	std::deque<BlockRequest> outgoing_;
 	std::unordered_map<u64, Ref> arrived_;
 	std::unordered_map<u64, std::vector<u8>> data_;
-	std::map<u64, u32> attr_writes_; // the first block of each that is on its way; its request
+	std::map<u64, u32> data_writes_; // the first block of each that is on its way; its request
+	// LLD-06.4 §4.9: writes that the medium did not take, and where; nobody writes there again
+	// until the next mount.
+	std::vector<Io> lost_;
+	std::set<u64> bad_places_;
+	unsigned tries_ = 0;
+	std::vector<Heal> heal_;
 	std::set<u64> reading_, bad_;
 	std::size_t writes_open_ = 0;
 	bool write_failed_ = false, flush_done_ = false;

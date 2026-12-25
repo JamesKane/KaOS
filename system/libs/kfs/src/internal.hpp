@@ -66,7 +66,9 @@ std::size_t child_index(const Node& n, Key key);
 
 inline constexpr u64 kBlock = 4096;
 inline constexpr u64 kFreeStep = 1024; // extents that one step of a truncation or a burying frees
-inline constexpr u64 kScrubBatch = 64; // blocks of data in one step of the scrub
+inline constexpr unsigned kWriteTries = 8; // times that a commit is written, if the medium fails
+inline constexpr u64 kWornStep = 256;      // blocks: near a bad place there are more
+inline constexpr u64 kScrubBatch = 64;     // blocks of data in one step of the scrub
 inline constexpr u64 kAttrChunksMax = u64{64} * 1024; // a longer attribute is in extents
 inline constexpr u64 kAttrMax = u64{64} * kMiB;
 inline constexpr u64 kAttrHead = 4096; // of a value, as far as an index can look

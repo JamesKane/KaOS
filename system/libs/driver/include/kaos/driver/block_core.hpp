@@ -54,10 +54,12 @@ class BlockCore
 	// The next for the device, which has room for one.
 	bool next(BlockWork& out);
 	// The device is done with it, or never had it. `block` counts from the start of the device.
-	// `end(session, const kaos_block_completion&)` for each request that is over. `last`: an
-	// IO_ERROR is not tried again.
+	// `end(session, const kaos_block_completion&)` for each request that is over. `from`:
+	// an IO_ERROR is tried again but for the last one; what the device itself says each time is
+	// that these blocks cannot be done, MEDIUM.
+	enum class From : uint8_t { Device, Server, Last };
 	template <class F>
-	void finish(uint32_t token, uint32_t status, uint64_t block, F&& end, bool last = false);
+	void finish(uint32_t token, uint32_t status, uint64_t block, F&& end, From from = From::Device);
 	// The device was reset, and has forgotten it: it is to be given it once more.
 	void again(uint32_t token);
 	// The medium is gone: ends all but what the device has.
@@ -137,7 +139,7 @@ template <class F> void BlockCore::over(uint16_t i, uint32_t status, uint64_t bl
 }
 
 template <class F>
-void BlockCore::finish(uint32_t token, uint32_t status, uint64_t block, F&& end, bool last)
+void BlockCore::finish(uint32_t token, uint32_t status, uint64_t block, F&& end, From from)
 {
 	if (token == kFlushToken) {
 		wrong(!flushing_);
@@ -168,11 +170,14 @@ void BlockCore::finish(uint32_t token, uint32_t status, uint64_t block, F&& end,
 	const auto i = static_cast<uint16_t>(token);
 	Job& j = jobs_[i];
 	Session& s = sessions_[i / KAOS_BLOCK_DEPTH_MAX];
-	if (status == KAOS_DEV_IO_ERROR && !last && s.open && ++j.tries < kBlockTries) {
+	if (status == KAOS_DEV_IO_ERROR && from != From::Last && s.open && ++j.tries < kBlockTries) {
 		j.state = State::Queued;
 		push(s.queue[j.sync ? 0 : 1], i, true);
 		queued_[j.sync ? 0 : 1]++;
 		return;
+	}
+	if (status == KAOS_DEV_IO_ERROR && from == From::Device) {
+		status = KAOS_BLOCK_MEDIUM;
 	}
 #ifndef KAOS_BLOCK_FLAW_NO_FUA
 	const uint32_t both = uint32_t{KAOS_BLOCK_CACHE} | KAOS_BLOCK_FUA;

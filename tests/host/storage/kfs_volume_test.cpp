@@ -361,6 +361,20 @@ KTEST_CASE(kfs_volume, scrub)
 	CHECK(s.volume.engine().scrub_stat().running);
 	CHECK(state_of(c, KAOS_FS_TEND_SCRUB_STOP, 1, 0).running == 0);
 
+	// On battery nothing begins by itself, and what is under way waits. What is asked for goes on.
+	CHECK(state_of(c, KAOS_FS_TEND_AUTO_OFF, 1, 0).running == 0);
+	w.clock.time += kScrubPause * kScrubShare;
+	(void)s.volume.tend();
+	CHECK(!s.volume.engine().scrub_stat().running);
+	CHECK(state_of(c, KAOS_FS_TEND_AUTO_ON, 1, 0).running == 0);
+	(void)s.volume.tend();
+	CHECK(state_of(c, KAOS_FS_TEND_AUTO_OFF, 1, 0).running == 1);
+	const u64 nodes = s.volume.engine().scrub_stat().nodes;
+	w.clock.time += kScrubPause * kScrubShare;
+	(void)s.volume.tend();
+	CHECK(s.volume.engine().scrub_stat().nodes == nodes);
+	CHECK(state_of(c, KAOS_FS_TEND_SCRUB_STOP, 1, 0).running == 0);
+
 	// Asked for. Between two steps is a pause; a tend() before its end does nothing.
 	CHECK(state_of(c, KAOS_FS_TEND_SCRUB, 1, 0).running == 1);
 	(void)s.volume.tend();

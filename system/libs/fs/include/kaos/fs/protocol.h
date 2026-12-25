@@ -113,6 +113,8 @@ KAOS_FS_ENUM{
     KAOS_FS_TEND_STATE = 1,
     KAOS_FS_TEND_SCRUB = 2,
     KAOS_FS_TEND_SCRUB_STOP = 3,
+    KAOS_FS_TEND_AUTO_ON = 7, /* what nobody asked for goes on, and stops: on battery */
+    KAOS_FS_TEND_AUTO_OFF = 8,
     /* From the vfs only, on the master badge. */
     KAOS_FS_ROOT = 64,
     KAOS_FS_COVER = 65,

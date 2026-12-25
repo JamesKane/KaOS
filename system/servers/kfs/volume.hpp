@@ -52,7 +52,9 @@ class Served final : public fsserver::Volume, public Events
 	i64 next_tend() const
 	{
 		const i64 commit = last_commit_ + kCommitEvery;
-		return engine_.scrub_stat().running && next_scrub_ < commit ? next_scrub_ : commit;
+		return engine_.scrub_stat().running && (automatic_ || asked_) && next_scrub_ < commit
+		           ? next_scrub_
+				   : commit;
 	}
 	// A page fault of a mapping (§4.7). False: a bus error.
 	bool fault(u64 value, u64 page);
@@ -76,6 +78,7 @@ class Served final : public fsserver::Volume, public Events
 	fsserver::Step index_next(std::string_view name, std::span<const uint8_t> after,
 	                          std::string& key) override;
 	fsserver::Step scrub(bool start) override;
+	fsserver::Step automatic(bool on) override;
 	fsserver::Step scrub_state(uint64_t from, std::span<kaos_fs_bad> bad, size_t& count,
 	                           kaos_fs_tend& out) override;
 	fsserver::Step node_next(fsserver::Ino after, fsserver::Ino& out) override;
@@ -133,7 +136,8 @@ class Served final : public fsserver::Volume, public Events
 	bool dead_ = false, more_ = false;
 	void scrub_piece();
 	i64 last_commit_ = 0, next_scrub_ = 0;
-	std::map<u64, u64> reserved_; // ino: blocks kept for a mapping's stores
+	bool automatic_ = true, asked_ = false; // the scrub that is under way was asked for
+	std::map<u64, u64> reserved_;           // ino: blocks kept for a mapping's stores
 	std::unordered_map<u64, fsserver::ReadAhead> readers_;
 };
 

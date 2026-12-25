@@ -17,7 +17,8 @@ struct CrashOptions {
 	bool lying = false;    // the disk says FLUSH is done and does nothing (§4.5)
 	bool in_order = false; // completions in the order of submission
 	unsigned depth = 32;
-	u64 stride = 1; // only every n-th state is looked at
+	u64 stride = 1;    // only every n-th state is looked at
+	bool worn = false; // after the first sync some places that come next take no write
 };
 
 struct CrashResult {
@@ -60,10 +61,21 @@ inline CrashResult crash_check(const std::vector<u8>& base, const std::vector<Do
 		return result;
 	}
 	Runner run(fs, &sim);
+	bool worn = options.worn;
 	for (const Do& d : workload) {
 		if (!run.apply(d)) {
 			result.failure = "the workload itself: " + run.wrong;
 			return result;
+		}
+		if (worn && d.kind == Do::Sync) { // from now on, so that there is something to lose
+			worn = false;
+			for (const auto& [at, blocks] : fs.engine.tree_free().runs()) {
+				for (const u64 far : {u64{2}, 7 + options.seed % 5, u64{20}}) {
+					if (blocks > 64) {
+						sim.spoil((at + far) * 8, 8);
+					}
+				}
+			}
 		}
 	}
 	if (!fs.commit().done()) {
@@ -71,6 +83,10 @@ inline CrashResult crash_check(const std::vector<u8>& base, const std::vector<Do
 		return result;
 	}
 	sim.mark(u64{2} << 56 | run.done);
+	if (options.worn && fs.events.lines.empty()) {
+		result.failure = "no write met a worn place";
+		return result;
+	}
 
 	CutOptions cuts = options.cuts;
 	cuts.seed = options.seed;

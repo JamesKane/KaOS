@@ -392,11 +392,11 @@ void BlockServer::start(const BlockWork& w)
 	}
 	s = s == Status::Ok ? device_->start(w, data) : s;
 	if (s != Status::Ok) {
-		over(w.token, KAOS_DEV_IO_ERROR, w.first, false);
+		over(w.token, KAOS_DEV_IO_ERROR, w.first, BlockCore::From::Server);
 	}
 }
 
-void BlockServer::over(uint32_t token, uint32_t status, uint64_t block, bool last)
+void BlockServer::over(uint32_t token, uint32_t status, uint64_t block, BlockCore::From from)
 {
 	wrong(token > BlockCore::kFlushToken || since_[token] == 0);
 	since_[token] = 0;
@@ -405,12 +405,13 @@ void BlockServer::over(uint32_t token, uint32_t status, uint64_t block, bool las
 		(void)std::move(loans_[token]).take();
 		if (loans_[token].status() != Status::Ok) {
 			status = KAOS_DEV_IO_ERROR;
+			from = from == BlockCore::From::Device ? BlockCore::From::Server : from;
 		}
 		loans_[token] = {};
 	}
 	core_.finish(
 	    token, status, block,
-	    [this](uint32_t n, const kaos_block_completion& c) { complete(n, c); }, last);
+	    [this](uint32_t n, const kaos_block_completion& c) { complete(n, c); }, from);
 	if (token != BlockCore::kFlushToken) {
 		release(token / KAOS_BLOCK_DEPTH_MAX);
 	} else {
@@ -465,7 +466,7 @@ void BlockServer::reset()
 			continue;
 		}
 		if (second) {
-			over(t, KAOS_DEV_IO_ERROR, 0, true);
+			over(t, KAOS_DEV_IO_ERROR, 0, BlockCore::From::Last);
 			continue;
 		}
 		since_[t] = 0;

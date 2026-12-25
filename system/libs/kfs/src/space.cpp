@@ -225,11 +225,24 @@ bool Engine::take(u64 goal, u64 blocks, u64 most, std::size_t count, std::vector
 	return true;
 }
 
+// Free, and nobody can still want what is there. A place that the medium did not take stays out.
+void Engine::make_usable(Run r)
+{
+#if !defined(KAOS_KFS_FLAW_BAD_AGAIN)
+	for (auto it = bad_places_.lower_bound(r.at); it != bad_places_.end() && *it < r.at + r.blocks;
+	     ++it) {
+		usable_.add({.at = r.at, .blocks = *it - r.at});
+		r = {.at = *it + 1, .blocks = r.at + r.blocks - (*it + 1)};
+	}
+#endif
+	usable_.add(r);
+}
+
 // Taken and never written: nobody has to wait for them.
 void Engine::give_back(const std::vector<Run>& runs)
 {
 	for (const Run& r : runs) {
-		usable_.add(r);
+		make_usable(r);
 		tree_free_.add(r);
 		touch(r);
 	}

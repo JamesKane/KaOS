@@ -50,7 +50,11 @@ void Engine::reset()
 	touched_.clear();
 	hint_.clear();
 	data_.clear();
-	attr_writes_.clear();
+	data_writes_.clear();
+	lost_.clear();
+	bad_places_.clear();
+	tries_ = 0;
+	heal_.clear();
 	held_.clear();
 	orphans_.clear();
 	orphans_read_ = false;

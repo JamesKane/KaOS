@@ -207,6 +207,28 @@ KTEST_CASE(kfs, files)
 	      text[4096 * 9 + 7] == '#' && text[(2 << 20) + 17] == '%');
 }
 
+// LLD-06.4 §4.9: the disk has places that take no write. The clients see nothing of it.
+KTEST_CASE(kfs, worn)
+{
+	const std::shared_ptr<VirtioDisk> disk = made();
+	REQUIRE(disk != nullptr);
+	{
+		After a(*disk);
+		REQUIRE(a.fs.mount(true).done());
+		for (const auto& [at, blocks] : a.fs.engine.tree_free().runs()) {
+			for (const uint64_t far : {3, 50, 700, 1500}) {
+				if (blocks > far + 8) {
+					disk->worn[kFirst + (at + far) * 8] = kFirst + (at + far) * 8 + 8;
+				}
+			}
+		}
+	}
+	CHECK(kfs_run(disk, "kfs-files"));
+	CHECK(disk->refused > 3); // each is tried three times
+	const kfs::CheckReport r = checked(*disk);
+	CHECK_MSG(r.ok(), r.problems.empty() ? "" : r.problems[0].c_str());
+}
+
 // `cache.supplied-dirty`, and the cache at its budget.
 KTEST_CASE(kfs, pressure)
 {
