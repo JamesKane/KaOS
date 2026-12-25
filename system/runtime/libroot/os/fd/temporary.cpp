@@ -113,7 +113,7 @@ char* tmpnam(char* out) noexcept
 	char* const name = out != nullptr ? out : own;
 	(void)strlcpy(name, "/tmp/tmp.XXXXXXXXXX", L_tmpnam);
 	const int r = with_name(name, [](const char* path) {
-		struct stat st;
+		struct stat st{};
 		return lstat(path, &st) == 0 ? EEXIST : 0;
 	});
 	return r == 0 ? name : nullptr;

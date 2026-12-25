@@ -65,10 +65,11 @@ const kaos_support_page* storage_support()
 const char* g_working = "/"; // no libroot here, which has it
 status_t storage_working_directory(char* path, size_t size)
 {
-	if (std::strlen(g_working) >= size) {
+	const size_t length = std::strlen(g_working) + 1;
+	if (length > size) {
 		return B_NAME_TOO_LONG;
 	}
-	std::strcpy(path, g_working);
+	std::memcpy(path, g_working, length);
 	return B_OK;
 }
 
@@ -1404,6 +1405,7 @@ void storage_kit()
 } // namespace
 
 #if defined(__KAOS__)
+// NOLINTNEXTLINE(bugprone-exception-escape): then the test is over
 int main()
 {
 	storage_kit();

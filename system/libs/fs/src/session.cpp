@@ -1060,7 +1060,7 @@ class Session::Taken
 		return p;
 	}
 
-	static constexpr uint64_t kGrowAfter = 1024 * 1024, kLargeArea = 1024 * 1024;
+	static constexpr uint64_t kGrowAfter = 1'048'576, kLargeArea = 1'048'576;
 	Pair& p_;
 };
 

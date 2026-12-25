@@ -188,7 +188,7 @@ int run_all(const char* self, const char* known_path, const char* only)
 {
 	std::vector<Known> known = read_known(known_path);
 	const std::string top = "/work/suite";
-	struct stat st;
+	struct stat st{};
 	for (int i = 0; i < 600 && stat("/work", &st) != 0; i++) {
 		usleep(100'000);
 	}

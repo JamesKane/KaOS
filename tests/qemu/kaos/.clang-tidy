@@ -7,10 +7,22 @@
 #   bugprone-exception-escape, bugprone-throwing-static-initialization  an exception that gets out
 #       ends the program, and the test fails
 #   performance-inefficient-vector-operation  a few threads
+#   bugprone-command-processor  system() and popen() are what is tried
+#   bugprone-unchecked-string-to-number-conversion  a child's words are its parent's, in one file
+#   clang-analyzer-unix.StdCLibraryFunctions, clang-analyzer-unix.Stream,
+#   clang-analyzer-optin.core.FixedAddressDereference  CHECK counts what is wrong and goes on, so
+#       the analyzer follows every failed call; and bad arguments are given on purpose
+#   clang-analyzer-security.cert.env.InvalidPtr  takes CHECK's text for strerror()'s
 InheritParentConfig: true
 Checks: >-
   -bugprone-signed-bitwise,
   -concurrency-mt-unsafe,
   -bugprone-exception-escape,
   -bugprone-throwing-static-initialization,
-  -performance-inefficient-vector-operation
+  -performance-inefficient-vector-operation,
+  -bugprone-command-processor,
+  -bugprone-unchecked-string-to-number-conversion,
+  -clang-analyzer-unix.StdCLibraryFunctions,
+  -clang-analyzer-unix.Stream,
+  -clang-analyzer-optin.core.FixedAddressDereference,
+  -clang-analyzer-security.cert.env.InvalidPtr

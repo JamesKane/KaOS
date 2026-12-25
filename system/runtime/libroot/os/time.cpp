@@ -115,7 +115,7 @@ uint64_t realtime_ns()
 		__atomic_thread_fence(__ATOMIC_ACQUIRE);
 		bool whole = (before & 1) == 0 && __atomic_load_n(&p.utc_seq, __ATOMIC_RELAXED) == before;
 #ifdef KAOS_ROOT_FLAW_TORN_CLOCK
-		whole = true;
+		whole = whole || before != 0;
 #endif
 		if (whole) {
 			return seconds * kSecond + nanoseconds + to_ns(ticks() - at);

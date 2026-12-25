@@ -82,7 +82,7 @@ PipeEnd* PipeEnd::open(const PipeHandles& handles, bool writer)
 	}
 	const auto queue = PipeQueue::attach({at, pty::kPipeBytes});
 	void* const room = queue ? malloc(sizeof(PipeEnd)) : nullptr;
-	if (room == nullptr) {
+	if (!queue || room == nullptr) {
 		pty::unmap_pipe(g_team.domain, at);
 		return nullptr;
 	}

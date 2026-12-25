@@ -127,11 +127,11 @@ void Master::show_state()
 void Master::entry(std::span<const std::byte> bytes)
 {
 	if (bytes.empty()) {
-		(void)to_program_->write_mark();
+		(void)to_program().write_mark();
 	} else {
-		(void)to_program_->write(bytes, true); // input() has looked for room
+		(void)to_program().write(bytes, true); // input() has looked for room
 	}
-	if (to_program_->must_ring(pipe::Side::Readers)) {
+	if (to_program().must_ring(pipe::Side::Readers)) {
 		ring(input_, true, pipe::Side::Readers);
 	}
 }
@@ -149,7 +149,7 @@ void Master::echo(std::string_view text)
 void Master::signal(int n)
 {
 	if (controller_ != 0) {
-		(void)kcall(KAOS_SYS_SIGNAL_RAISE, controller_, std::uint64_t{1} << n);
+		(void)kcall(KAOS_SYS_SIGNAL_RAISE, controller_, std::uint64_t{1} << unsigned(n));
 	}
 }
 
@@ -166,10 +166,10 @@ void Master::throw_away(pipe::UserQueue& queue)
 
 void Master::flush(bool output_too)
 {
-	throw_away(*to_program_);
+	throw_away(to_program());
 	if (output_too) {
-		throw_away(*from_program_);
-		if (from_program_->must_ring(pipe::Side::Writers)) {
+		throw_away(from_program());
+		if (from_program().must_ring(pipe::Side::Writers)) {
 			ring(output_, false, pipe::Side::Writers);
 		}
 	}
@@ -191,7 +191,7 @@ std::size_t Master::input(std::span<const std::byte> bytes)
 		// A line's end makes an entry, so one byte at a time; in raw mode a piece is one entry.
 		std::size_t n = (a.lflag & kIcanon) != 0 ? 1 : bytes.size() - at;
 		n = n < kLineMax / 2 ? n : kLineMax / 2;
-		if (!to_program_->writable()) {
+		if (!to_program().writable()) {
 			if (!is_signal(bytes[at])) {
 				waits_for_room_ = true;
 				return at;
@@ -225,11 +225,11 @@ std::size_t Master::output(std::span<std::byte> room)
 	}
 	// Each byte may become two. The text is read into the end of the room, and grows towards it.
 	const std::span<std::byte> raw = room.subspan(room.size() - room.size() / 2);
-	const pipe::Moved m = from_program_->read(raw, false);
+	const pipe::Moved m = from_program().read(raw, false);
 	if (m.outcome != pipe::Outcome::Done) {
 		return 0;
 	}
-	if (from_program_->must_ring(pipe::Side::Writers)) {
+	if (from_program().must_ring(pipe::Side::Writers)) {
 		ring(output_, false, pipe::Side::Writers);
 	}
 	std::size_t n = 0;
@@ -252,8 +252,8 @@ bool Master::prepare_wait()
 		return false;
 	}
 	// While ^S holds it back, only what is typed or asked for matters.
-	const bool output = !line_.stopped() && !from_program_->prepare_wait(pipe::Side::Readers);
-	const bool room = waits_for_room_ && !to_program_->prepare_wait(pipe::Side::Writers);
+	const bool output = !line_.stopped() && !from_program().prepare_wait(pipe::Side::Readers);
+	const bool room = waits_for_room_ && !to_program().prepare_wait(pipe::Side::Writers);
 	return !output && !room;
 }
 

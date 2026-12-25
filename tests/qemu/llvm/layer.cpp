@@ -157,7 +157,7 @@ int main(int argc, char** argv)
 		}
 	}
 	(void)fclose(f);
-	struct stat st;
+	struct stat st{};
 	for (int i = 0; i < 600 && stat("/work", &st) != 0; i++) {
 		usleep(100'000);
 	}

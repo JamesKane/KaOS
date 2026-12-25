@@ -233,7 +233,7 @@ endif()
 # Notices from it (LLD-06.6 §8).
 set(kfs_notice_sources ${storage_tests}/kfs_notice_test.cpp ${S}/system/servers/kfs/volume.cpp)
 kaos_add_ktest(kfs_notice_test SOURCES ${kfs_notice_sources}
-  LIBS kaos_blocksim kaos_pagecache kaos_fstest LABELS h1)
+  LIBS kaos_blocksim kaos_pagecache kaos_fstest LABELS h1 ALONE) # `flood` compares times
 function(kaos_notice_control name define case says)
   kaos_h1_control(kfs_notice_test ${name} ${define} kfs_notice ${case} "${says}"
     SOURCES ${kfs_notice_sources} ${kfs_whole} ${FSS}/src/pages.cpp ${KAOS_FSSERVER} ${KAOS_QUERY}

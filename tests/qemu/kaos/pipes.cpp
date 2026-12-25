@@ -159,7 +159,7 @@ struct Checker { // of a stream of lines, by one reader
 	string kept;
 	uint32_t lines = 0;
 	bool torn = false;
-	std::array<int, 70> last;
+	std::array<int, 70> last{};
 	Checker() { last.fill(-1); }
 	void add(const string& piece)
 	{
@@ -458,7 +458,7 @@ void selects()
 		FD_SET(q.in, &in);
 		FD_SET(p.out, &out);
 		FD_SET(p.in, &except);
-		timeval limit = {.tv_sec = 0, .tv_usec = ms * 1000};
+		timeval limit = {.tv_sec = 0, .tv_usec = suseconds_t{ms} * 1000};
 		return select(most, &in, &out, &except, &limit);
 	};
 	CHECK(ask(10) == 1 && FD_ISSET(p.out, &out) && !FD_ISSET(p.in, &in) &&
@@ -546,7 +546,7 @@ void killed()
 		}
 		stop = true;
 	});
-	std::srand(7);
+	std::srand(7); // NOLINT(bugprone-random-generator-seed): the same kills each time
 	constexpr int kTimes = 100;
 	for (int i = 0; i < kTimes; i++) {
 		// Two at once; each has its own numbers, for the order that is checked.

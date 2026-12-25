@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Off in the program that runs FreeBSD's tests, and why:
+#   concurrency-mt-unsafe  it has one thread
+#   bugprone-exception-escape  an exception that gets out ends the program, and the test fails
+#   bugprone-unchecked-string-to-number-conversion  the text is a case's own, of this program
+#   clang-analyzer-security.ArrayBound  takes strcspn()'s answer for any number
+InheritParentConfig: true
+Checks: >-
+  -concurrency-mt-unsafe,
+  -bugprone-exception-escape,
+  -bugprone-unchecked-string-to-number-conversion,
+  -clang-analyzer-security.ArrayBound

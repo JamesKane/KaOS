@@ -559,7 +559,7 @@ int* volatile g_null = nullptr;
 void faults()
 {
 	handle(SIGSEGV, step_over);
-	Registers in, out{};
+	Registers in{}, out{};
 	for (int i = 0; i < 32; i++) {
 		in.x[i] = 0x1111'0000'0000'0000 + uint64_t(i) * 0x0101'0101;
 		in.f[i] = 0x3ff0'0000'0000'0000 + uint64_t(i) * 0x0001'2345'6789;

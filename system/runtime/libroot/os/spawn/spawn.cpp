@@ -191,7 +191,7 @@ struct Level { // NOLINT(cppcoreguidelines-pro-type-member-init): a Job's room i
 };
 
 // All that one spawn needs: too much for a small thread's stack.
-struct Job {
+struct Job { // NOLINT(cppcoreguidelines-pro-type-member-init): its room is all 0
 	launch::Request request;
 	launch::Prepared program;
 	Handle file, vfs, control, page, sched;
@@ -548,9 +548,10 @@ uint64_t make_domain(void* context, uint32_t authorities, kaos_handle_t& domain,
 {
 	Job& j = *static_cast<Job*>(context);
 	Handle made;
-	bool factory = j.own_session;
 #ifdef KAOS_ROOT_FLAW_OWN_DOMAIN
-	factory = false;
+	const bool factory = false;
+#else
+	const bool factory = j.own_session;
 #endif
 	if (factory) { // `init`'s: it lives on when this team ends (§4.5)
 		const kaos::Caller c = me();

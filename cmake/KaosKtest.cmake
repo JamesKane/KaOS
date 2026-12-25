@@ -17,8 +17,9 @@ endif()
 
 set(KAOS_KTEST_DISCOVER ${CMAKE_CURRENT_LIST_DIR}/KaosKtestDiscover.cmake)
 
+# ALONE: no other test runs meanwhile, for one that compares times.
 function(kaos_add_ktest exe)
-  cmake_parse_arguments(K "" "" "SOURCES;LIBS;LABELS" ${ARGN})
+  cmake_parse_arguments(K "ALONE" "" "SOURCES;LIBS;LABELS" ${ARGN})
   add_executable(${exe} ${K_SOURCES} $<TARGET_OBJECTS:kaos_ktest_hosted>)
   target_link_libraries(${exe} PRIVATE kaos_ktest ${K_LIBS})
   kaos_model_launcher(launch "${KAOS_MODEL_MEMORY_MAX}")
@@ -36,6 +37,7 @@ set(KTEST_NAME \"${exe}\")
 set(KTEST_LIST \"${list_file}\")
 set(KTEST_LAUNCH \"${launch}\")
 set(KTEST_LABELS \"${K_LABELS}\")
+set(KTEST_ALONE \"${K_ALONE}\")
 include(\"${KAOS_KTEST_DISCOVER}\")
 ")
   set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${include_file})

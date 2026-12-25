@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# Off in the program that runs LLVM's tests, and why:
+#   bugprone-signed-bitwise  POSIX's flags and exit statuses are ints
+#   concurrency-mt-unsafe  it has one thread when it calls those functions
+#   bugprone-exception-escape  an exception that gets out ends the program, and the test fails
+InheritParentConfig: true
+Checks: >-
+  -bugprone-signed-bitwise,
+  -concurrency-mt-unsafe,
+  -bugprone-exception-escape

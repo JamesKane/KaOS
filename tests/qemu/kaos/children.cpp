@@ -773,7 +773,7 @@ int main(int argc, char** argv)
 	if (argc > 1 && string(argv[1]) != "only") {
 		return as_child(argc, argv);
 	}
-	struct stat st;
+	struct stat st{};
 	CHECK(soon([&] { return stat("/work", &st) == 0; }, 60'000));
 	CHECK(mkdir(kTop.c_str(), 0755) == 0 && chdir(kTop.c_str()) == 0);
 	string wrong; // the controls ask for all of it

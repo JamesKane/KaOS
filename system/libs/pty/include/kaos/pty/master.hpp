@@ -77,6 +77,11 @@ class Master final : LineSink
 	Handles theirs_;
 	std::byte *input_at_ = nullptr, *output_at_ = nullptr;
 	std::optional<pipe::UserQueue> to_program_, from_program_;
+	// There from open()'s success on, and nothing else is called without it.
+	// NOLINTBEGIN(bugprone-unchecked-optional-access)
+	pipe::UserQueue& to_program() { return *to_program_; }
+	pipe::UserQueue& from_program() { return *from_program_; }
+	// NOLINTEND(bugprone-unchecked-optional-access)
 	Page* page_ = nullptr;
 	State state_;
 	LineDiscipline line_{*this};

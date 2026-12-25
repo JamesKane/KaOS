@@ -92,7 +92,7 @@ std::set<std::string> names_in(const char* path)
 
 void wait_work()
 {
-	struct stat st;
+	struct stat st{};
 	for (int i = 0; i < 600 && stat("/work", &st) != 0; i++) {
 		usleep(100'000);
 	}
@@ -142,7 +142,7 @@ void descriptors()
 	FAILS(read(3, c, 1), EBADF);
 	CHECK(close(3) == 0);
 	const int null = open("/dev/null", O_RDWR);
-	struct stat st;
+	struct stat st{};
 	CHECK(null >= 0 && write(null, c, 4) == 4 && read(null, c, 4) == 0 && close(null) == 0);
 	CHECK(stat("/dev/null", &st) == 0 && S_ISCHR(st.st_mode));
 	CHECK(unlink("a") == 0);
@@ -298,7 +298,7 @@ void paths()
 	put("one", "1");
 	put("two", "2");
 	CHECK(link("one", "again") == 0 && rename("one", "two") == 0 && get("two") == "1");
-	struct stat st, other;
+	struct stat st{}, other{};
 	CHECK(stat("two", &st) == 0 && stat("again", &other) == 0 && st.st_ino == other.st_ino &&
 	      st.st_nlink == 2);
 	CHECK(real("again") == kTop + "/again" && real("two") == kTop + "/two");
@@ -334,7 +334,7 @@ void metadata()
 	CHECK(umask(027) == 022);
 	int fd = open("m", O_RDWR | O_CREAT, 0666);
 	CHECK(umask(022) == 027);
-	struct stat st, by_path;
+	struct stat st{}, by_path{};
 	CHECK(fstat(fd, &st) == 0 && st.st_mode == (S_IFREG | 0640) && st.st_uid == getuid() &&
 	      st.st_size == 0);
 	timespec now{};
@@ -369,7 +369,7 @@ void metadata()
 	FAILS(ftruncate(fd, 0), EINVAL);
 	FAILS(write(fd, "x", 1), EBADF);
 	CHECK(close(fd) == 0 && unlink("m") == 0);
-	struct statvfs v, boot;
+	struct statvfs v{}, boot{};
 	CHECK(statvfs(".", &v) == 0 && v.f_bsize == 4096 && v.f_blocks > v.f_bfree && v.f_bfree != 0 &&
 	      v.f_namemax == NAME_MAX && (v.f_flag & 1) == 0);
 	CHECK(statvfs("/system/boot", &boot) == 0 && (boot.f_flag & 1) != 0);
@@ -416,7 +416,7 @@ void directories()
 		CHECK(i == 0 || std::strcmp(list[i - 1]->d_name, list[i]->d_name) < 0);
 		std::free(list[i]);
 	}
-	std::free(list);
+	std::free(static_cast<void*>(list));
 	// Emptied while it is read.
 	DIR* const all = opendir("many");
 	while (const dirent* e = readdir(all)) {
@@ -463,7 +463,7 @@ void streams()
 
 	char name[] = "tmp.XXXXXX", other[] = "tmp.XXXXXX", bad[] = "tmp.XXX", dir[] = "tmp.XXXXXXXX";
 	const int a = mkstemp(name), b = mkostemp(other, O_CLOEXEC);
-	struct stat st;
+	struct stat st{};
 	CHECK(a >= 0 && b >= 0 && std::strcmp(name, other) != 0 && fcntl(b, F_GETFD) == FD_CLOEXEC &&
 	      fstat(a, &st) == 0 && st.st_mode == (S_IFREG | 0600));
 	CHECK(mkstemp(bad) == -1 && errno == EINVAL);
@@ -474,8 +474,7 @@ void streams()
 	const size_t before = names_in(".").size();
 	FILE* const t = std::tmpfile();
 	CHECK(t != nullptr && names_in(".").size() == before && std::fputs("gone", t) >= 0);
-	std::rewind(t);
-	CHECK(std::fgetc(t) == 'g' && std::fclose(t) == 0);
+	CHECK(std::fseek(t, 0, SEEK_SET) == 0 && std::fgetc(t) == 'g' && std::fclose(t) == 0);
 
 	// 1 is a file for a while, as a shell does it.
 	const int keep = dup(1);
@@ -595,7 +594,7 @@ void mappings()
 	CHECK(munmap(r, kBorder + 2 * kPage) == 0 && close(small) == 0);
 	// The bootfs gives memory that ends with its file.
 	const int boot = open("/system/test/files", O_RDONLY);
-	struct stat st;
+	struct stat st{};
 	CHECK(boot >= 0 && fstat(boot, &st) == 0);
 	const size_t whole = (size_t(st.st_size) + kPage - 1) / kPage * kPage;
 	r = map_file(boot, 0, whole + 3 * kPage, PROT_READ, MAP_PRIVATE);
@@ -659,7 +658,7 @@ void threads()
 		CHECK(pthread_join(each, nullptr) == 0);
 	}
 	const std::string log = get("log");
-	CHECK(std::ranges::count(log, '\n') == 160 && log.size() == 160 * 9);
+	CHECK(std::ranges::count(log, '\n') == 160 && log.size() == size_t{160} * 9);
 	CHECK(unlink("log") == 0);
 }
 
@@ -687,7 +686,7 @@ void restart()
 	FAILS(mkdir("/work/die!", 0755), EIO);
 	// What only reads waits for the next server, and descriptors go on.
 	char c = 0;
-	struct stat st;
+	struct stat st{};
 	CHECK(pread(kept, &c, 1, 2 * kPage) == 1 && c == 'k');
 	CHECK(stat("kept", &st) == 0 && st.st_size == off_t(3 * kPage) && get("kept") == text);
 	CHECK(fsync(kept) == 0 && pwrite(kept, "w", 1, 5) == 1 && fsync(kept) == 0);

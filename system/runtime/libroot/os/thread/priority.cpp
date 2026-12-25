@@ -52,11 +52,11 @@ kaos_handle_t make_context(int32_t priority)
 
 kaos_handle_t context_for(int32_t priority, bool& own)
 {
-	const int32_t p = possible(priority);
 	own = false;
 #ifdef KAOS_ROOT_FLAW_ONE_CONTEXT
 	return g_team.startup.slot(KAOS_SLOT_SCHED);
 #endif
+	const int32_t p = possible(priority);
 	if (g_first.shared && p == g_first.priority) {
 		return g_team.startup.slot(KAOS_SLOT_SCHED);
 	}
