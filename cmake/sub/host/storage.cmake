@@ -115,8 +115,16 @@ kaos_add_model(model_kfs_commit SOURCES ${S}/tests/model/kfs/commit.cpp
 
 # At night: every state of the crash runs, and more random workloads (LLD-12.5 §8).
 if(NOT KAOS_HOST_SANITIZE)
-  add_test(NAME kfs_crash_test.full COMMAND ${CMAKE_COMMAND} -E env KAOS_CRASH_FULL=1 $<TARGET_FILE:kfs_crash_test>)
-  set_tests_properties(kfs_crash_test.full PROPERTIES LABELS "ktest;fuzz-full" TIMEOUT 3600)
+  foreach(case IN ITEMS written_out random worn)
+    add_test(NAME kfs_crash_test.full.${case} COMMAND ${CMAKE_COMMAND} -E env KAOS_CRASH_FULL=1
+      $<TARGET_FILE:kfs_crash_test> --suite kfs_crash --case ${case})
+    set_tests_properties(kfs_crash_test.full.${case} PROPERTIES LABELS "ktest;fuzz-full" TIMEOUT 3600)
+  endforeach()
+  foreach(part RANGE 7) # all sequences of three operations (LLD-12.5 §4.3)
+    add_test(NAME kfs_crash_test.full.sequences-${part} COMMAND ${CMAKE_COMMAND} -E env KAOS_CRASH_FULL=1
+      KAOS_CRASH_PART=${part} $<TARGET_FILE:kfs_crash_test> --suite kfs_crash --case sequences)
+    set_tests_properties(kfs_crash_test.full.sequences-${part} PROPERTIES LABELS "ktest;fuzz-full" TIMEOUT 7200)
+  endforeach()
 endif()
 
 # ---- The file protocol's server library (LLD-06.2) ----

@@ -6,10 +6,29 @@
 #pragma once
 
 #include "model.hpp"
+#include "oracle.hpp"
 
+#include <algorithm>
+#include <cstdlib>
+#include <optional>
 #include <random>
+#include <sstream>
 
 namespace kaos::test {
+
+// Letters that only `n` and `seed` say. A Do whose data it is names the seed.
+inline std::string filler(std::size_t n, u64 seed)
+{
+	std::string s(n, '\0');
+	u64 x = seed * 0x9E3779B97F4A7C15 + 1;
+	for (std::size_t i = 0; i < n; i++) {
+		x ^= x << 13;
+		x ^= x >> 7;
+		x ^= x << 17;
+		s[i] = char('A' + x % 26);
+	}
+	return s;
+}
 
 struct Do {
 	enum Kind : u8 {
@@ -37,32 +56,121 @@ struct Do {
 	u64 a = 0, b = 0; // nodes, or a directory and a size
 	std::string name, other, data;
 	u32 number = 0;
+	u64 seed = 0; // not 0: `data` is filler(size, seed)
 
+	Do& fill(std::size_t n, u64 from)
+	{
+		seed = from | 1;
+		data = filler(n, seed);
+		return *this;
+	}
+
+	static constexpr const char* const kNames[] = {
+	    "File",    "Dir",       "Symlink", "Link",       "Remove", "Rename", "Write",
+	    "Append",  "Resize",    "SetAttr", "RemoveAttr", "Chmod",  "Hold",   "Release",
+	    "Reserve", "WriteAttr", "Commit",  "Sync",       "Trim",   "Settle"};
+
+	bool operator==(const Do&) const = default;
+
+	// A line that parse() reads: LLD-12.5 §4.7, a case that is printed is the case that is run.
 	std::string text() const
 	{
-		static const char* const names[] = {"File",       "Dir",    "Symlink", "Link",    "Remove",
-		                                    "Rename",     "Write",  "Append",  "Resize",  "SetAttr",
-		                                    "RemoveAttr", "Chmod",  "Hold",    "Release", "Reserve",
-		                                    "WriteAttr",  "Commit", "Sync",    "Trim",    "Settle"};
-		return std::string("{Do::") + names[std::size_t(kind) % std::size(names)] + ", " +
-		       std::to_string(a) + ", " + std::to_string(b) + ", \"" + name + "\", \"" + other +
-		       "\", /* " + std::to_string(data.size()) + " bytes */ " + std::to_string(number) +
-		       "}";
+		std::string out = kNames[std::size_t(kind) % std::size(kNames)];
+		const auto word = [&out](const char* what, const std::string& value) {
+			out += std::string(" ") + what + "=" + value;
+		};
+		if (a != 0 || b != 0) {
+			word("a", std::to_string(a));
+			word("b", std::to_string(b));
+		}
+		if (!name.empty()) {
+			word("name", hex(name));
+		}
+		if (!other.empty()) {
+			word("other", hex(other));
+		}
+		if (number != 0) {
+			word("number", std::to_string(number));
+		}
+		if (seed != 0 && data == filler(data.size(), seed)) {
+			word("filler", std::to_string(data.size()) + ":" + std::to_string(seed));
+		} else if (!data.empty()) {
+			word("data", hex(data));
+		}
+		return out;
+	}
+	static std::optional<Do> parse(const std::string& line)
+	{
+		std::istringstream in(line);
+		std::string word;
+		in >> word;
+		Do d;
+		const auto* const it = std::find(std::begin(kNames), std::end(kNames), word);
+		if (it == std::end(kNames)) {
+			return std::nullopt;
+		}
+		d.kind = Kind(it - std::begin(kNames));
+		while (in >> word) {
+			const std::size_t is = word.find('=');
+			if (is == std::string::npos) {
+				return std::nullopt;
+			}
+			const std::string what = word.substr(0, is), value = word.substr(is + 1);
+			const auto number = [](const std::string& s) {
+				return u64(std::strtoull(s.c_str(), nullptr, 10));
+			};
+			if (what == "a") {
+				d.a = number(value);
+			} else if (what == "b") {
+				d.b = number(value);
+			} else if (what == "number") {
+				d.number = u32(number(value));
+			} else if (what == "name") {
+				d.name = unhex(value);
+			} else if (what == "other") {
+				d.other = unhex(value);
+			} else if (what == "data") {
+				d.data = unhex(value);
+			} else if (what == "filler" && value.find(':') != std::string::npos) {
+				d.seed = number(value.substr(value.find(':') + 1));
+				d.data = filler(number(value), d.seed);
+			} else {
+				return std::nullopt;
+			}
+		}
+		return d;
+	}
+
+  private:
+	// Letters, digits and a few signs as they are, all others as %xx.
+	static std::string hex(const std::string& s)
+	{
+		std::string out;
+		for (const char c : s) {
+			if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			    c == '/' || c == ':' || c == '.' || c == '-' || c == '_') {
+				out.push_back(c);
+			} else {
+				static const char digits[] = "0123456789abcdef";
+				out += {'%', digits[u8(c) >> 4], digits[u8(c) & 15]};
+			}
+		}
+		return out;
+	}
+	static std::string unhex(const std::string& s)
+	{
+		std::string out;
+		for (std::size_t i = 0; i < s.size(); i++) {
+			if (s[i] == '%' && i + 2 < s.size()) {
+				out.push_back(char(std::strtoul(s.substr(i + 1, 2).c_str(), nullptr, 16)));
+				i += 2;
+			} else {
+				out.push_back(s[i]);
+			}
+		}
+		return out;
 	}
 };
-
-inline std::string filler(std::size_t n, u64 seed)
-{
-	std::string s(n, '\0');
-	u64 x = seed * 0x9E3779B97F4A7C15 + 1;
-	for (std::size_t i = 0; i < n; i++) {
-		x ^= x << 13;
-		x ^= x >> 7;
-		x ^= x << 17;
-		s[i] = char('A' + x % 26);
-	}
-	return s;
-}
 
 struct Runner {
 	Fs& fs;
@@ -83,7 +191,7 @@ struct Runner {
 		after.push_back(model);
 		fs.events.on_closed = [this](u64 txn, u64 ops) {
 			if (sim != nullptr) {
-				sim->mark(u64{1} << 56 | txn << 28 | ops);
+				sim->mark(Promise::closed_mark(txn, ops));
 			}
 		};
 	}
@@ -152,7 +260,7 @@ struct Runner {
 				return false;
 			}
 			if (sim != nullptr) {
-				sim->mark(u64{2} << 56 | done);
+				sim->mark(Promise::synced_mark(done));
 			}
 			return true;
 		}
@@ -320,9 +428,11 @@ inline Do random_do(std::mt19937_64& rng, const Model& m, unsigned names = 6)
 	} else if (r < 45) {
 		d = {.kind = Do::Rename, .a = dir, .b = pick(dirs), .name = name(), .other = name()};
 	} else if (r < 60) {
-		d = {.kind = Do::Write, .a = pick(files), .b = size(), .data = filler(size(), rng())};
+		d = {.kind = Do::Write, .a = pick(files), .b = size()};
+		d.fill(size(), rng());
 	} else if (r < 68) {
-		d = {.kind = Do::Append, .a = pick(files), .data = filler(size() % 20000, rng())};
+		d = {.kind = Do::Append, .a = pick(files)};
+		d.fill(size() % 20000, rng());
 	} else if (r < 75) {
 		d = {.kind = Do::Resize, .a = pick(files), .b = size()};
 	} else if (r < 83) {
@@ -331,9 +441,12 @@ inline Do random_do(std::mt19937_64& rng, const Model& m, unsigned names = 6)
 		d = {.kind = Do::SetAttr,
 		     .a = pick(all),
 		     .name = number ? "test:n" : "test:tag",
-		     .data = number ? std::string(reinterpret_cast<const char*>(&value), 4)
-		                    : filler(rng() % 5 == 0 ? 3000 + rng() % 9000 : 1 + rng() % 12, rng()),
 		     .number = number ? kfs::kTypeInt32 : kfs::kTypeString};
+		if (number) {
+			d.data = std::string(reinterpret_cast<const char*>(&value), 4);
+		} else {
+			d.fill(rng() % 5 == 0 ? 3000 + rng() % 9000 : 1 + rng() % 12, rng());
+		}
 	} else if (r < 87) {
 		d = {
 		    .kind = Do::RemoveAttr, .a = pick(all), .name = rng() % 2 == 0 ? "test:n" : "test:tag"};
@@ -342,8 +455,8 @@ inline Do random_do(std::mt19937_64& rng, const Model& m, unsigned names = 6)
 		d = {.kind = rng() % 3 == 0 ? Do::SetAttr : Do::WriteAttr,
 		     .a = pick(all),
 		     .name = "test:tag",
-		     .data = filler(rng() % 3 == 0 ? 60000 + rng() % 90000 : rng() % 9000, rng()),
 		     .number = kfs::kTypeString};
+		d.fill(rng() % 3 == 0 ? 60000 + rng() % 90000 : rng() % 9000, rng());
 		d.b = d.kind == Do::WriteAttr ? rng() % 100000 : 0;
 	} else if (r < 89) {
 		d = {.kind = Do::Reserve, .a = pick(files), .b = size(), .number = u32(1 + size())};

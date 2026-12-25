@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# crash-power --runs <n> [--seed <s>] --qemu-run <tool> --qtest <kfs-power.qtest> --checker <check-kfs-disk>
+#   --check <kfs_check> --workdir <dir> --config <name> --kernel-dir <dir> --bootfs-dir <dir>
+#
+# `crash.power` many times (LLD-12.5 §4.6): the test kfs-power, each time with QEMU ended at
+# another moment, up to three seconds after the sixth file; then the disk is checked. A failure
+# prints the time, and leaves its disk and console in the work directory.
+
+import argparse
+import random
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+LONGEST = 3.0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    for name in ("--qemu-run", "--qtest", "--checker", "--check", "--workdir", "--config", "--kernel-dir",
+                 "--bootfs-dir"):
+        ap.add_argument(name, required=True)
+    ap.add_argument("--runs", type=int, default=50)
+    ap.add_argument("--seed", type=int, default=1)
+    a = ap.parse_args()
+    rng = random.Random(a.seed)
+    work = Path(a.workdir)
+    work.mkdir(parents=True, exist_ok=True)
+    text = Path(a.qtest).read_text()
+    if len(re.findall(r"^settle ", text, re.M)) != 1:
+        print("FAIL the qtest has no `settle`")
+        return 1
+    safe = set()
+    for n in range(a.runs):
+        settle = round(rng.uniform(0, LONGEST), 3)
+        # The paths in it are the tree's, so it may lie anywhere.
+        qtest = work / "kfs-power.qtest"
+        qtest.write_text(re.sub(r"^settle .*$", f"settle    {settle}", text, flags=re.M))
+        run = subprocess.run([sys.executable, a.qemu_run, "--config", a.config, "--kernel-dir", a.kernel_dir,
+                              "--qtest", str(qtest), "--bootfs-dir", a.bootfs_dir, "--workdir", str(work / "run")],
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if run.returncode != 0:
+            print(f"FAIL run {n}, cut after {settle} s: qemu-run ended with {run.returncode}\n{run.stdout[-3000:]}")
+            return 1
+        check = subprocess.run([sys.executable, a.checker, "--check", a.check, "--disk", str(work / "run/blk.img"),
+                                "--console", str(work / "run/console.log")],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if check.returncode != 0:
+            print(f"FAIL run {n}, cut after {settle} s: {check.stdout}{check.stderr}")
+            return 1
+        safe.add(int(re.search(r"has the (\d+) files", check.stdout).group(1)))
+    if a.runs >= 10 and len(safe) < 4:
+        print(f"FAIL the cuts were not at different moments: {sorted(safe)} files were safe")
+        return 1
+    print(f"PASS {a.runs} cuts, with {min(safe)} to {max(safe)} files that were safe")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

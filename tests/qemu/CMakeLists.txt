@@ -57,6 +57,14 @@ foreach(config IN ITEMS virt-plic-1 virt-aia-8)
   endforeach()
 endforeach()
 
+# `crash.power` as LLD-12.5 §4.6 has it, at night: 50 cuts at random moments.
+add_test(NAME qemu.kfs-power-many
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/crash-power --runs 50 --config virt-aia-8
+          --qemu-run ${KAOS_SRC}/tools/qemu-run --qtest ${CMAKE_CURRENT_SOURCE_DIR}/kfs-power.qtest
+          --checker ${CMAKE_CURRENT_SOURCE_DIR}/disks/check-kfs-disk --check ${KAOS_BUILD_ROOT}/host/kfs_check
+          --kernel-dir ${kernels} --bootfs-dir ${CMAKE_BINARY_DIR} --workdir ${CMAKE_BINARY_DIR}/qemu-runs/qemu.kfs-power-many)
+set_tests_properties(qemu.kfs-power-many PROPERTIES LABELS qemu-long TIMEOUT 3600 RESOURCE_GROUPS "qemu_slots:8")
+
 # LLD-12.4 §8: tools/board-run, with QEMU as the board.
 foreach(control IN ITEMS "" no-if)
   set(test boardrun.virt)

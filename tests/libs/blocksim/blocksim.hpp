@@ -29,6 +29,7 @@ struct Event {
 	u32 units = 0;
 	u32 data = 0; // in the store of contents
 	u64 mark = 0;
+	bool operator==(const Event&) const = default;
 };
 
 struct SimOptions {

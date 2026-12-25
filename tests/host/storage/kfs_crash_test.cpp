@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <kaos/ktest/ktest.hpp>
 
 using namespace kaos::kfs;
@@ -33,7 +34,7 @@ bool run_one(kaos::ktest::Context& kt_, const std::vector<Do>& workload,
              const CrashOptions& options, u64& states)
 {
 	CrashOptions o = options;
-	o.stride = full() ? 1 : 5;
+	o.stride = full() || o.only != ~u64{0} ? 1 : std::max<u64>(o.stride, 5);
 	const CrashResult r = crash_check(base(), workload, o);
 	states += r.states;
 	if (!r.failure.empty()) {
@@ -233,6 +234,138 @@ KTEST_CASE(kfs_crash, worn)
 		}
 	}
 	CHECK(states > 1000);
+}
+
+namespace {
+
+// What one operation can be, on what `sequences` starts with: 2 and 3 are the directories A and B,
+// 4 is A/foo with a page and an attribute, 5 is A/bar; the next that is made is 6.
+std::vector<Do> alphabet()
+{
+	Do wide{.kind = Do::Write, .a = 4, .b = 3000}, more{.kind = Do::Append, .a = 4},
+	    cover{.kind = Do::SetAttr, .a = 4, .name = "test:tag", .number = kTypeString},
+	    fresh{.kind = Do::Write, .a = 6};
+	wide.fill(20000, 5);
+	more.fill(6000, 7);
+	cover.fill(70000, 9);
+	fresh.fill(9000, 11);
+	return {
+	    {.kind = Do::File, .a = 2, .name = "new"},
+	    {.kind = Do::Dir, .a = 3, .name = "sub"},
+	    {.kind = Do::Rename, .a = 2, .b = 3, .name = "foo", .other = "moved"},
+	    {.kind = Do::Rename, .a = 2, .b = 2, .name = "bar", .other = "foo"}, // over the other
+	    {.kind = Do::Link, .a = 3, .b = 4, .name = "hard"},
+	    {.kind = Do::Remove, .a = 2, .name = "foo"},
+	    wide,
+	    more,
+	    fresh,
+	    {.kind = Do::Resize, .a = 4, .b = 700},
+	    {.kind = Do::Resize, .a = 4, .b = 0},
+	    {.kind = Do::Reserve, .a = 4, .b = 4000, .number = 50000},
+	    cover,
+	    {.kind = Do::RemoveAttr, .a = 4, .name = "test:tag"},
+	};
+}
+
+unsigned number_of(const char* name, unsigned otherwise)
+{
+	const char* v = std::getenv(name); // NOLINT(concurrency-mt-unsafe)
+	return v != nullptr ? unsigned(std::strtoul(v, nullptr, 10)) : otherwise;
+}
+
+} // namespace
+
+// LLD-12.5 §4.3: all sequences of three operations, after CrashMonkey's finding that nearly every
+// crash bug known in file systems shows itself in three. Each has a commit after every operation
+// or, every other one, a sync at its end alone. The quick run takes 12 of them.
+// KAOS_CRASH_PART=<k>, of eight, for the nightly run.
+KTEST_CASE(kfs_crash, sequences)
+{
+	const std::vector<Do> all = alphabet();
+	const u64 n = all.size(), count = n * n * n * 2;
+	const unsigned part = number_of("KAOS_CRASH_PART", 0);
+	Do page{.kind = Do::Write, .a = 4};
+	page.fill(5000, 3);
+	CrashOptions options{.seed = kt_.seed + 1};
+	options.start = {
+	    {.kind = Do::Dir, .a = 1, .name = "A"},
+	    {.kind = Do::Dir, .a = 1, .name = "B"},
+	    {.kind = Do::File, .a = 2, .name = "foo"},
+	    page,
+	    {.kind = Do::SetAttr, .a = 4, .name = "test:tag", .data = "red", .number = kTypeString},
+	    {.kind = Do::File, .a = 2, .name = "bar"},
+	    {.kind = Do::Hold, .a = 4}, // a program has it open: it may lose its name and be written
+	};
+	u64 states = 0, ran = 0;
+	std::mt19937_64 rng(kt_.seed);
+	for (u64 i = 0; i < (full() ? count : 12); i++) {
+		const u64 which = full() ? i : rng() % count;
+		if (full() && i % 8 != part) {
+			continue;
+		}
+		const bool each = which % 2 == 0;
+		std::vector<Do> w;
+		for (const u64 step : {which / 2 / n / n, which / 2 / n % n, which / 2 % n}) {
+			w.push_back(all[step]);
+			if (each) {
+				w.push_back({.kind = Do::Commit});
+			}
+		}
+		if (each) {
+			w.push_back({.kind = Do::Release, .a = 4});
+		}
+		w.push_back({.kind = Do::Sync});
+		if (!run_one(kt_, w, options, states)) {
+			return;
+		}
+		ran++;
+	}
+	CHECK(states > ran * 5);
+	if (full()) {
+		std::fprintf(stderr, "kfs_crash/sequences: part %u, %llu sequences, %llu states\n", part,
+		             static_cast<unsigned long long>(ran), static_cast<unsigned long long>(states));
+	}
+}
+
+// LLD-12.5 §8 `sim.replay`: a case that is printed is the case that is run: the same operations
+// and the same record of the disk, event for event. KAOS_CRASH_REPLAY=<file> runs one.
+KTEST_CASE(kfs_crash, replay)
+{
+	u64 states = 0;
+	if (const char* path = std::getenv("KAOS_CRASH_REPLAY"); // NOLINT(concurrency-mt-unsafe)
+	    path != nullptr) {
+		std::ifstream file(path);
+		std::stringstream text;
+		text << file.rdbuf();
+		std::vector<Do> w;
+		CrashOptions o;
+		REQUIRE(parse_case(text.str(), w, o));
+		(void)run_one(kt_, w, o, states);
+		return;
+	}
+	for (u64 i = 0; i < 6; i++) {
+		CrashOptions options{.seed = kt_.seed * 10 + i, .in_order = i % 2 == 1, .depth = 8};
+		options.only = 3 + i * 7;
+		options.worn = i == 3;
+		options.start = {{.kind = Do::SetAttr,
+		                  .a = 1,
+		                  .name = "test:a name with % and \n",
+		                  .data = std::string("\0=\xff", 3),
+		                  .number = kTypeString}};
+		const std::vector<Do> w =
+		    i < 3 ? random_workload(kt_.seed * 100 + i, 12) : written_out()[i];
+		std::vector<Do> same;
+		CrashOptions read;
+		REQUIRE(parse_case("noise\n" + case_text(w, options) + "more\n", same, read));
+		CHECK_MSG(same == w && read.start == options.start, "a case is not what was printed");
+		const CrashResult a = crash_check(base(), w, options), b = crash_check(base(), same, read);
+		if (!a.failure.empty() || !b.failure.empty()) {
+			std::fprintf(stderr, "a: %s\nb: %s\n", a.failure.c_str(), b.failure.c_str());
+		}
+		CHECK_MSG(a.failure.empty() && b.failure.empty(), "a replayed case fails");
+		CHECK(a.states == b.states && a.events.size() > 10);
+		CHECK_MSG(a.events == b.events, "a replayed case is another run");
+	}
 }
 
 KTEST_CASE(kfs_crash, no_cache)
