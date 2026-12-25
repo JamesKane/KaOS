@@ -49,8 +49,8 @@ struct __kaos_thread {
 	uint64_t own_pending; // raised for this thread, which blocks them
 	stack_t alternate_stack;
 	kaos::root::FaultRecord fault;
-	kaos_handle_t poll_set; // LLD-10.4 §4.6
-	struct KeyValue* keys;  // PTHREAD_KEYS_MAX of them, from the first pthread_setspecific on
+	kaos_handle_t poll_set, poll_signal; // fd/asleep.cpp
+	struct KeyValue* keys; // PTHREAD_KEYS_MAX of them, from the first pthread_setspecific on
 	struct ThreadDestructor* destructors;
 	int32_t mailbox;  // send_data's: a port, 0 none yet, -1 none any more
 	int32_t priority; // set_thread_priority's: a number until there is a context for each

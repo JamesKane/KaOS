@@ -15,11 +15,15 @@ namespace kaos::root {
 enum class Kind : uint8_t { // LLD-03.1 §3.5's numbers, and some that no block has
 	File = KAOS_FD_FILE,
 	Directory = KAOS_FD_DIRECTORY,
+	PipeRead = KAOS_FD_PIPE_READ,
+	PipeWrite = KAOS_FD_PIPE_WRITE,
 	Null = KAOS_FD_NULL,
 	Log = KAOS_FD_LOG, // the system's log: 1 and 2 of a program that was given no descriptors
 	Names = 16,        // a directory that is only above mounts
 	Device = 17,
 };
+
+class PipeEnd; // pipe.hpp
 
 struct OpenFile {
 	uint32_t refs = 1; // table entries, and calls in progress
@@ -30,9 +34,14 @@ struct OpenFile {
 	uint64_t offset = 0;
 	fs::Fid fid;
 	char* path = nullptr; // of Names
+	PipeEnd* pipe = nullptr;
 
 	Base base() const { return {.fid = fid, .path = path}; }
 	bool has_node() const { return fid.volume != 0; }
+	bool no_wait() const
+	{
+		return (__atomic_load_n(&status_flags, __ATOMIC_RELAXED) & O_NONBLOCK) != 0;
+	}
 };
 
 // Gives a reference back. With the last one the file is closed.

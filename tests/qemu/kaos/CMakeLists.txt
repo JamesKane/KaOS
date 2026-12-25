@@ -44,6 +44,7 @@ add_executable(signals signals.cpp)
 add_executable(children children.cpp ${KAOS_SRC}/system/runtime/startup/src/startup.cpp)
 target_include_directories(children PRIVATE ${KAOS_SRC}/system/runtime/startup/include
   ${KAOS_SRC}/lib/bootfs/include)
+add_executable(pipes pipes.cpp)
 add_executable(kernelkit kernelkit.cpp)
 foreach(t bemessage bemessage-hidden)
   add_executable(${t} bemessage.cpp)

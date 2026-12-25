@@ -5,6 +5,7 @@
 // of one word. A write is a word that says whose it is, twice if it takes two chunks: a torn or a
 // stale one shows.
 #include "../harness.hpp"
+#include "fd/round.hpp"
 #include "kaos/check/checked_world.hpp"
 #include "kaos/pipe/end.hpp"
 #include "kaos/sync/native_world.hpp"
@@ -391,6 +392,57 @@ template <Flaws F> Result killed_before_its_ring()
 	return ck::check(m);
 }
 
+// ---- poll.lost ---------------------------------------------------------------------------------
+
+// libroot's own sleep, on one pipe. The bell's raises are counted: `told_` is what was taken from
+// the signal before it was watched, and so whatever is above ends the sleep. No sleep has a limit
+// here.
+template <kaos::root::RoundFlaws R> class Watching
+{
+  public:
+	static constexpr kaos::root::RoundFlaws round_flaws = R;
+
+	void clear(int bell) { told_ = ck::kernel_load(bell); }
+	static bool watch(int) { return true; }
+	static void unwatch(int) {}
+	void sleep(std::uint64_t) { ck::kernel_wait_above(kData, told_); }
+	static std::uint64_t now() { return 0; }
+
+  private:
+	std::int64_t told_ = 0;
+};
+
+template <kaos::root::RoundFlaws R, class S> void poll_and_read(u64 count)
+{
+	auto q = queue<Flaws{}, S>();
+	for (u64 i = 0; i < count; i++) {
+		while (!q.readable()) {
+			Watching<R> k;
+			constexpr int kBell = kData;
+			(void)kaos::root::sleep_a_round(k, &kBell, 1, true, kaos::root::kNoDeadline,
+			                                [&] { return q.prepare_wait(Side::Readers); });
+		}
+		get<Flaws{}, S>();
+	}
+}
+template <kaos::root::RoundFlaws R> Result polling()
+{
+	using S = Small<2, 2>;
+	Model m = model<S>("poll.lost");
+	m.threads = {[] {
+		             write_all<Flaws{}, S>(1, false);
+		             write_all<Flaws{}, S>(2, false);
+	             },
+	             [] { poll_and_read<R, S>(2); }};
+	m.final = [](std::span<const bool> done, std::span<const std::int64_t>) -> Why {
+		if (Why y = unfinished(done)) {
+			return y;
+		}
+		return all_of(g_got, std::array<u64, 2>{1, 2});
+	};
+	return ck::check(m);
+}
+
 using E = Case::Expect;
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 const Case kCases[] = {
@@ -413,6 +465,9 @@ const Case kCases[] = {
     {"pipe.kill-unrung", E::pass, killed_before_its_ring<Flaws{}>, nullptr, true},
     {"pipe.kill-unrung.flaw.sleeps-for-ever", E::flaw,
 	 killed_before_its_ring<Flaws{.sleeps_for_ever = true}>, "lies there unread"},
+    {"poll.lost", E::pass, polling<kaos::root::RoundFlaws{}>, nullptr, true},
+    {"poll.lost.flaw.no-second-look", E::flaw,
+	 polling<kaos::root::RoundFlaws{.no_second_look = true}>, "sleeps for ever"},
 };
 
 } // namespace

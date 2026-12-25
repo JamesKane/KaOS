@@ -37,7 +37,9 @@ void Interrupt::link(uint32_t* word)
 
 void Interrupt::tell()
 {
-	if (sync::Sys::cas32(word_, sync::kWaiting, sync::kInterrupted, sync::Order::acq_rel)) {
+	if (signal_ != 0) {
+		(void)call(KAOS_SYS_SIGNAL_RAISE, signal_, 1);
+	} else if (sync::Sys::cas32(word_, sync::kWaiting, sync::kInterrupted, sync::Order::acq_rel)) {
 		sync::Sys::wake(word_, 1);
 	}
 }
@@ -49,6 +51,19 @@ void Interrupt::begin(uint32_t* word)
 	}
 	const Hold l(g_lock);
 	link(word);
+	if (ran()) {
+		tell();
+	}
+}
+
+void Interrupt::begin_signal(uint64_t signal)
+{
+	if (by_ == By::Nothing) {
+		return;
+	}
+	const Hold l(g_lock);
+	signal_ = signal;
+	link(nullptr);
 	if (ran()) {
 		tell();
 	}

@@ -3,6 +3,7 @@
 #include "spawn.hpp"
 
 #include "../fd/open_file.hpp"
+#include "../fd/pipe.hpp"
 #include "../signal/signal.hpp"
 #include "children.hpp"
 #include "outside.hpp"
@@ -417,6 +418,24 @@ int plan_files(Job& j, const FileAction* actions)
 	    asked([&] { return Paths(*names()).path_of(me(), j.place->base(), j.cwd, size); }));
 }
 
+// LLD-10.4 §3.3: four handles, in the order of the table there.
+int export_pipe(const PipeEnd& end, launch::DescriptorSpec& d)
+{
+	constexpr uint8_t kKinds[] = {KAOS_KIND_MEMORY, KAOS_KIND_SIGNAL, KAOS_KIND_DOORBELL,
+	                              KAOS_KIND_DOORBELL};
+	kaos_handle_t handles[kPipeHandles];
+	const uint64_t status = end.copy_handles(handles);
+	for (uint32_t i = 0; i < kPipeHandles; i++) {
+		if (handles[i] != 0) {
+			d.handles[d.handle_count++] = {.name = nullptr,
+			                               .handle = handles[i],
+			                               .rights = PipeEnd::rights(end.is_writer(), i),
+			                               .kind = kKinds[i]};
+		}
+	}
+	return status == KAOS_OK ? 0 : from_status(status);
+}
+
 // §4.3: what a descriptor may do goes along, and no more.
 int export_file(OpenFile& file, launch::DescriptorSpec& d)
 {
@@ -480,7 +499,10 @@ int describe_files(Job& j)
 		                                   : O_EXEC;
 		d.status_flags =
 		    __atomic_load_n(&file.status_flags, __ATOMIC_RELAXED) | static_cast<uint32_t>(access);
-		if (const int r = file.has_node() ? export_file(file, d) : 0; r != 0) {
+		if (const int r = file.pipe != nullptr ? export_pipe(*file.pipe, d)
+		                  : file.has_node()    ? export_file(file, d)
+		                                       : 0;
+		    r != 0) {
 			return r;
 		}
 	}

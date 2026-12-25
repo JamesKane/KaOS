@@ -2,6 +2,7 @@
 // Copyright (c) 2026, The KaOS Authors
 #include "open_file.hpp"
 
+#include "pipe.hpp"
 #include "table.hpp"
 
 #include <kaos/logclient/logclient.hpp>
@@ -207,6 +208,9 @@ void release(OpenFile* file)
 	const Critical whole;
 	if (file->fid) {
 		(void)names()->close(me(), file->fid);
+	}
+	if (file->pipe != nullptr) {
+		PipeEnd::close(file->pipe);
 	}
 	free(file->path);
 	free(file);
@@ -429,7 +433,8 @@ Ref given_file(const kaos_startup_fd& f)
 {
 	const int access = static_cast<int>(f.status_flags) & (O_ACCMODE | O_EXEC);
 	const bool node = f.kind == KAOS_FD_FILE || f.kind == KAOS_FD_DIRECTORY;
-	if (!node && f.kind != KAOS_FD_NULL && f.kind != KAOS_FD_LOG) {
+	const bool pipe = f.kind == KAOS_FD_PIPE_READ || f.kind == KAOS_FD_PIPE_WRITE;
+	if (!node && !pipe && f.kind != KAOS_FD_NULL && f.kind != KAOS_FD_LOG) {
 		return Ref();
 	}
 	Ref file(new_file(static_cast<Kind>(f.kind)));
@@ -440,6 +445,17 @@ Ref given_file(const kaos_startup_fd& f)
 	file->writable = (access & O_ACCMODE) != O_RDONLY;
 	file->status_flags = f.status_flags & kStatusFlags;
 	file->offset = f.offset;
+	if (pipe) {
+		kaos_handle_t handles[kPipeHandles];
+		for (uint32_t i = 0; f.slots == kPipeHandles && i < kPipeHandles; i++) {
+			handles[i] = g_team.startup.slots()[f.slot + i].handle;
+		}
+		const bool writer = f.kind == KAOS_FD_PIPE_WRITE;
+		file->pipe = f.slots == kPipeHandles ? PipeEnd::open(handles, writer) : nullptr;
+		if (file->pipe == nullptr) {
+			return Ref();
+		}
+	}
 	if (node) {
 		const kaos_startup_slot& s = g_team.startup.slots()[f.slot];
 		const auto volume = static_cast<uint32_t>(s.aux);
@@ -599,6 +615,8 @@ int64_t kaos_root_read(int fd, void* data, size_t size)
 		return EISDIR;
 	case Kind::Null:
 		return 0;
+	case Kind::PipeRead:
+		return read_pipe(*file, data, size, file->no_wait());
 	default:
 		return ENXIO;
 	}
@@ -631,6 +649,8 @@ int64_t kaos_root_write(int fd, const void* data, size_t size)
 		return static_cast<int64_t>(size);
 	case Kind::Null:
 		return static_cast<int64_t>(size);
+	case Kind::PipeWrite:
+		return write_pipe(*file, data, size, file->no_wait());
 	default:
 		return ENXIO;
 	}
@@ -642,7 +662,7 @@ int64_t kaos_root_seek(int fd, int64_t offset, int whence)
 	if (!file) {
 		return EBADF;
 	}
-	if (file->kind == Kind::Log) {
+	if (file->kind == Kind::Log || file->pipe != nullptr) {
 		return ESPIPE;
 	}
 	if (file->kind == Kind::Null) {

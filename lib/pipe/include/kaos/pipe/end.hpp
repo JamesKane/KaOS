@@ -78,7 +78,8 @@ Answer read(Queue<W, S>& queue, E& end, std::span<std::byte> to, ReadHow how = {
 }
 
 // Up to S::kWhole bytes are written whole, and never mixed with another's. What has been written
-// before something went wrong is the answer; the next call says what it was.
+// before something went wrong is the answer, and the next call says what it was; but that nobody
+// is there to read any more is said at once.
 template <class W, class S, class E>
 Answer write(Queue<W, S>& queue, E& end, std::span<const std::byte> from, bool no_wait = false)
 {
@@ -93,7 +94,7 @@ Answer write(Queue<W, S>& queue, E& end, std::span<const std::byte> from, bool n
 	while (done < from.size()) {
 		// A reader that sleeps is there. Any other is busy, or gone.
 		if (end.gone() || (!queue.somebody_waits(Side::Readers) && end.peer_gone_now())) {
-			return stop(Said::Gone);
+			return {.said = Said::Gone, .bytes = done}; // some may lie there for nobody
 		}
 		const Moved m = queue.write(from.subspan(done), whole);
 		if (m.outcome == Outcome::Done) {

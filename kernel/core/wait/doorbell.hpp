@@ -151,6 +151,12 @@ template <WaitPlatform P, class S = sched::Scheduler<P>> class Doorbell
 		ringer = h[1];
 		return Status::ok;
 	}
+	// What cap_info says of it: KAOS_WS_PEER_GONE once the last ringer has gone.
+	static uint64_t state_of(obj::ObjectHeader& o)
+	{
+		const Guard g(&o.lock, obj::kRankObject);
+		return (doorbell_of(o).dflags & kPeerGone) != 0 ? uint64_t{KAOS_WS_PEER_GONE} : 0;
+	}
 	// The caller holds a pin on the doorbell.
 	static uint32_t ring(DoorbellSlot& d)
 	{

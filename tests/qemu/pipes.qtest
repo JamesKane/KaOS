@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# libroot's pipes, poll and popen (LLD-10.4 §8) on the target.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/pipes.manifest
+cmdline   kaos.test.only=init
+timeout   300
+expect    ^init: vfs is ready after
+expect    ^pipes: selftest=ok$
+expect    ^init: the system turns off$
+off
+forbid    ^PANIC
+forbid    FAIL
+forbid    ^== crash$
+forbid    did not stop in time
+control   flawed bootfs tests/qemu/manifests/pipes-flaws.manifest because ^pipes: parts that went wrong: killed-thread waits many$

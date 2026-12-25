@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# As pipes.manifest, with a libroot that has the flaws of LLD-10.4 §8's controls.
+file system/init                 files/kaos-init exec init type=application/x-vnd.kaos-elf-executable sig=application/x-vnd.kaos-init
+file system/boot/services services/pipes config type=text/plain
+file system/boot/drivers ../images/drivers config
+file system/runtime_loader ../sysroot/root/lib/runtime_loader exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libroot.so.1 ../sysroot/flaws/pipes/libroot.so.1 exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libc++.so.1 ../sysroot/root/lib/libc++.so.1 exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libc++abi.so.1 ../sysroot/root/lib/libc++abi.so.1 exec type=application/x-vnd.kaos-elf-executable
+file system/lib/libunwind.so.1 ../sysroot/root/lib/libunwind.so.1 exec type=application/x-vnd.kaos-elf-executable
+file system/servers/loader ../system/files/loader exec type=application/x-vnd.kaos-elf-executable
+file system/servers/syslog_daemon ../system/files/syslog_daemon exec type=application/x-vnd.kaos-elf-executable
+file system/test/service ../system/files/service exec type=application/x-vnd.kaos-elf-executable
+file system/test/pipes ../system/files/pipes exec type=application/x-vnd.kaos-elf-executable
+file system/bin/sh ../system/files/pipes exec type=application/x-vnd.kaos-elf-executable
+file system/servers/device_manager ../system/files/device_manager exec type=application/x-vnd.kaos-elf-executable
+file system/servers/vfs ../system/files/vfs exec type=application/x-vnd.kaos-elf-executable
+file system/servers/kfs ../system/files/kfs exec type=application/x-vnd.kaos-elf-executable
+file system/add-ons/drivers/goldfish_rtc ../system/files/goldfish_rtc exec type=application/x-vnd.kaos-elf-executable
+file system/add-ons/drivers/virtio_rng ../system/files/virtio_rng exec type=application/x-vnd.kaos-elf-executable
+file system/add-ons/drivers/uart16550 ../system/files/uart16550 exec type=application/x-vnd.kaos-elf-executable
+file system/add-ons/drivers/virtio_block ../system/files/virtio_block exec type=application/x-vnd.kaos-elf-executable
+file system/add-ons/drivers/virtio_net ../system/files/virtio_net exec type=application/x-vnd.kaos-elf-executable

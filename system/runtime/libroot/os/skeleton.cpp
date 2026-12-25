@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// The functions that P2.libroot replaces (LLD-10.1 §4.2, "The skeleton"): pipes and
-// terminals. Each is `skeleton` in symbols.txt and answers ENOSYS, but that what needs no
-// server is done.
+// The functions that P2.libroot replaces (LLD-10.1 §4.2, "The skeleton"): terminals. Each is
+// `skeleton` in symbols.txt and answers ENOSYS, but that what needs no server is done.
 #include "thread/thread.hpp"
 
-#include <poll.h>
-#include <stdio.h>
 #include <sys/ioctl.h>
-#include <sys/select.h>
-#include <sys/time.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -43,21 +38,6 @@ template <class T> T not_yet()
 	}
 
 extern "C" {
-
-NOT_YET(int, pipe, int*)
-NOT_YET(int, pipe2, int*, int)
-NOT_YET(FILE*, popen, const char*, const char*)
-NOT_YET(int, pclose, FILE*)
-
-// ---- Waiting for descriptors, and terminals -----------------------------------------------------
-
-NOT_YET(int, poll, struct pollfd*, nfds_t, int)
-NOT_YET(int, ppoll, struct pollfd*, nfds_t, const struct timespec* __restrict,
-        const sigset_t* __restrict)
-NOT_YET(int, pselect, int, fd_set* __restrict, fd_set* __restrict, fd_set* __restrict,
-        const struct timespec* __restrict, const sigset_t* __restrict)
-NOT_YET(int, select, int, fd_set* __restrict, fd_set* __restrict, fd_set* __restrict,
-        struct timeval* __restrict)
 
 speed_t cfgetispeed(const struct termios* t) noexcept
 {

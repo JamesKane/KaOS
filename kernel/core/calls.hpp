@@ -307,6 +307,9 @@ template <CallPlatform P> class Calls
 			} else if (r.kind == uint8_t(Kind::stream) &&
 			           find(t, a.a0, Kind::stream, KAOS_RIGHT_INSPECT, p) == Status::ok) {
 				i.aux1 = Hw::stream_aux(hw::stream_of(*p.obj));
+			} else if (r.kind == uint8_t(Kind::doorbell) &&
+			           find(t, a.a0, Kind::doorbell, KAOS_RIGHT_INSPECT, p) == Status::ok) {
+				i.aux0 = Doorbell::state_of(*p.obj);
 			} else if (r.kind == uint8_t(Kind::badge) &&
 			           find(t, a.a0, Kind::badge, 0, p) == Status::ok) {
 				// Numbers that grant nothing: is this the same as another, or one of my own?

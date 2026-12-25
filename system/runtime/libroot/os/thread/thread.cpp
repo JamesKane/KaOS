@@ -136,6 +136,7 @@ void release(Thread* t)
 	}
 	(void)call(KAOS_SYS_CAP_CLOSE, t->handle);
 	(void)call(KAOS_SYS_CAP_CLOSE, t->poll_set);
+	(void)call(KAOS_SYS_CAP_CLOSE, t->poll_signal);
 	if (t->owns_stack) {
 		(void)munmap(t->stack_base, t->guard_size + t->stack_size);
 	}

@@ -128,7 +128,8 @@ target_include_directories(model_sync PRIVATE ${S}/system/runtime/libroot/os)
 kaos_add_model(model_pipe SOURCES ${S}/tests/model/pipe/pipe.cpp LIBS kaos_pipe
   FLAWS pipe.order.flaw.copy-unproved pipe.laps.flaw.no-lap-test pipe.sleep.flaw.no-fence
         pipe.two-halves.flaw.gives-back-dumb pipe.eof.flaw.gone-late pipe.kill.flaw.tail-waits
-        pipe.kill-unrung.flaw.sleeps-for-ever TIMEOUT 300)
+        pipe.kill-unrung.flaw.sleeps-for-ever poll.lost.flaw.no-second-look TIMEOUT 300)
+target_include_directories(model_pipe PRIVATE ${S}/system/runtime/libroot/os)
 
 # LLD-04.3 §8's looper.sleep and wait.walk on libbe's loopers.
 kaos_add_model(model_loopers SOURCES ${S}/tests/model/kits/loopers.cpp LIBS kaos_sync

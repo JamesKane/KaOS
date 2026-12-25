@@ -278,9 +278,8 @@ alphasort closedir dirfd fdopendir opendir readdir rewinddir scandir seekdir tel
 [kaos temporary]
 mkdtemp mkostemp mkstemp tmpfile tmpnam
 
-# P2.libroot replaces the skeletons: today each answers ENOSYS.
-[kaos pipe skeleton]
-pclose pipe pipe2 popen ttyname ttyname_r
+[kaos pipe]
+pclose pipe pipe2 popen
 
 [kaos signal]
 alarm kill killpg pause pthread_kill pthread_sigmask raise setitimer getitimer sigaction sigaddset
@@ -301,9 +300,10 @@ posix_spawnattr_setsigmask system
 [kaos children]
 getpgid getpgrp getsid setpgid setsid wait wait3 wait4 waitpid
 
-[kaos poll skeleton]
+[kaos poll]
 poll ppoll pselect select
 
+# P2.libroot replaces the skeleton: today each answers ENOSYS.
 [kaos terminal skeleton]
 cfgetispeed cfgetospeed cfmakeraw cfsetispeed cfsetospeed cfsetspeed ioctl tcdrain tcflow tcflush
-tcgetattr tcgetpgrp tcgetsid tcsendbreak tcsetattr tcsetpgrp
+tcgetattr tcgetpgrp tcgetsid tcsendbreak tcsetattr tcsetpgrp ttyname ttyname_r

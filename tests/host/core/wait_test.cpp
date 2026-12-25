@@ -524,6 +524,12 @@ KAOS_HOST_TEST(wait, manager_sent, MachineBuilder::qemu_virt().cores(1))
 	          "a manager's handle cannot be sent");
 	const uint64_t theirs = peer.page[0];
 	(void)r.run(p, close(b.r1)); // the sent one may have moved
+	const auto* const info = reinterpret_cast<const kaos_cap_info*>(r.events[peer.d]);
+	const auto state = [&] {
+		CHECK(r.run(peer, user_call(KAOS_SYS_CAP_INFO, theirs, kEvents)).status == KAOS_OK);
+		return info->aux0;
+	};
+	CHECK(state() == 0);
 	CHECK(r.run(peer, ring(theirs)).status == KAOS_NO_RIGHTS);
 	CHECK(r.run(peer, watch(w, theirs, KAOS_WS_PEER_GONE, 5)).status == KAOS_OK);
 	CHECK(r.run(peer, gather(w)).status == kWaiting);
@@ -532,6 +538,7 @@ KAOS_HOST_TEST(wait, manager_sent, MachineBuilder::qemu_virt().cores(1))
 	const kaos_wait_event* e = r.events[peer.d];
 	CHECK_MSG(!peer.busy && peer.last.r1 == 1 && e->cookie == 5 && e->bits == KAOS_WS_PEER_GONE,
 	          "the new manager was not told that the ringers have gone");
+	CHECK_MSG(state() == KAOS_WS_PEER_GONE, "cap_info does not say that the ringers have gone");
 	CHECK(r.all_back());
 }
 

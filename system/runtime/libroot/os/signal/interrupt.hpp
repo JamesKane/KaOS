@@ -20,6 +20,7 @@ class Interrupt // the wait's own, on its stack
 
 	void begin(uint32_t* word);
 	void begin_shared(uint32_t* count);
+	void begin_signal(uint64_t signal); // a Signal of the waiter's own, which is raised
 	void end();
 	bool over();
 
@@ -38,6 +39,7 @@ class Interrupt // the wait's own, on its stack
 	bool shared_ = false, seen_ = false;
 	uint32_t handled_, firm_; // the counts when the wait began
 	uint32_t* word_ = nullptr;
+	uint64_t signal_ = 0;
 	Interrupt* next_ = nullptr;
 };
 
