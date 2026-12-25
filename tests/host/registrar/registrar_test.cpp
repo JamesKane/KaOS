@@ -3,6 +3,7 @@
 //
 // LLD-03.4 §8 on the host: what a request must have, the MIME database's rules, which file is the
 // program, and the roster.
+#include "../../../system/servers/registrar/lookups.hpp"
 #include "../../../system/servers/registrar/mime.hpp"
 #include "../../../system/servers/registrar/programs.hpp"
 #include "../../../system/servers/registrar/requests.hpp"
@@ -11,6 +12,7 @@
 #include <AppDefs.h>
 #include <TypeConstants.h>
 #include <algorithm>
+#include <kaos/debugclient/protocol.h>
 #include <kaos/ktest/ktest.hpp>
 #include <map>
 #include <random>
@@ -633,4 +635,87 @@ KTEST_CASE(reg_roster, at_random)
 		answer(roster.failed(l.first), B_LAUNCH_FAILED, -1);
 	}
 	CHECK(std::ranges::all_of(asked, [](const auto& t) { return t->times == 1; }));
+}
+
+// ---- Looking services up ------------------------------------------------------------------------
+
+KTEST_CASE(reg_lookup, allowed)
+{
+	const auto granted = [&](std::initializer_list<const char*> texts) {
+		kaos::policy::Grants g;
+		for (const char* const text : texts) {
+			kaos::policy::Need need;
+			CHECK_MSG(kaos::policy::parse_need(text, need), text);
+			g.add(need);
+		}
+		return g;
+	};
+	const auto may = [&](const char* name, const kaos::policy::Grants* g, uint32_t& flags) {
+		const int s = find_service(std::string("application/x-vnd.kaos-") + name);
+		CHECK_MSG(s >= 0, name);
+		return s >= 0 && services()[size_t(s)].allows({.grants = g}, flags);
+	};
+	const kaos::policy::Grants none, net = granted({"net:client", "net:listen:80"}),
+	                                 tool = granted({"trusted-tool"}),
+	                                 all = granted({"system:debug"});
+	uint32_t flags = 7;
+	for (const char* const name :
+	     {"app_server", "input_server", "loader", "syslog_daemon", "vfs"}) {
+		CHECK_MSG(may(name, nullptr, flags) && flags == 0 && may(name, &none, flags), name);
+	}
+	CHECK_MSG(!may("net_server", nullptr, flags) && !may("net_server", &none, flags) &&
+	              !may("net_server", &tool, flags),
+	          "a program without a net need has the network");
+	CHECK(may("net_server", &net, flags) && flags == (kNetClient | kNetListen));
+	CHECK(!may("media_server", &net, flags) && !may("media_server", nullptr, flags));
+	CHECK(!may("debug_server", &none, flags) && !may("debug_server", nullptr, flags));
+	CHECK(may("debug_server", &tool, flags) && flags == KAOS_DEBUG_LIST);
+	CHECK(may("debug_server", &all, flags) && flags == (KAOS_DEBUG_LIST | KAOS_DEBUG_MAY_ATTACH));
+	CHECK(may("device_manager", &tool, flags) && !may("device_manager", &all, flags));
+	CHECK(find_service("application/x-vnd.kaos-init") == -1 && find_service("") == -1);
+}
+
+KTEST_CASE(reg_lookup, waits)
+{
+	Lookups l;
+	using Tokens = std::vector<uint64_t>;
+	Lookups::Kept kept;
+	Lookups::Waiting w;
+	const auto ask = [&](int service, uint64_t token, kaos_koid_t team, uint64_t until) {
+		return l.ask(service, {.token = token, .team = team, .flags = 0, .until = until}, kept);
+	};
+	CHECK(l.first_end() == 0 && !l.next(5, w) && !l.wanted(5));
+	CHECK(ask(5, 1, 100, 50) == Lookups::Asked::Waits &&
+	      ask(5, 2, 200, 40) == Lookups::Asked::Waits &&
+	      ask(5, 3, 100, 60) == Lookups::Asked::Waits &&
+	      ask(6, 4, 100, 70) == Lookups::Asked::Waits);
+	CHECK(l.first_end() == 40 && l.next(5, w) && w.team == 100 && w.token == 1);
+	// One that does not come holds nobody up.
+	l.later(5, 100);
+	CHECK(l.next(5, w) && w.team == 200);
+	l.later(5, 200);
+	CHECK(l.next(5, w) && w.token == 1);
+	// One session answers all calls of the team for it, and later ones at once.
+	kaos_handle_t old = 9;
+	CHECK((l.made(5, 100, {.badge = 77, .generation = 3}, old) == Tokens{1, 3}) && old == 0);
+	CHECK(ask(5, 5, 100, 90) == Lookups::Asked::Kept && kept.badge == 77 && kept.generation == 3);
+	CHECK(ask(5, 6, 200, 90) == Lookups::Asked::Waits);
+	CHECK((l.expire(40) == Tokens{2}) && l.first_end() == 70);
+	CHECK((l.refused(5, 200) == Tokens{6}) && !l.wanted(5) && l.wanted(6));
+	// The service has started again.
+	CHECK(l.renewed(5, 3).empty());
+	CHECK_MSG((l.renewed(5, 4) == std::vector<kaos_handle_t>{77}) &&
+	              ask(5, 7, 100, 90) == Lookups::Asked::Waits,
+	          "a badge of the service's last life is given");
+	CHECK((l.made(5, 100, {.badge = 78, .generation = 4}, old) == Tokens{7}) && old == 0 &&
+	      l.made(5, 100, {.badge = 79, .generation = 5}, old).empty() && old == 78);
+	Tokens calls;
+	CHECK((l.forget(100, calls) == std::vector<kaos_handle_t>{79}) && calls == Tokens{4} &&
+	      l.first_end() == 0);
+	// Sixteen of a team, over all services.
+	for (uint64_t i = 0; i < 16; i++) {
+		CHECK(ask(int(i % 3), 100 + i, 300, 90) == Lookups::Asked::Waits);
+	}
+	CHECK_MSG(ask(4, 200, 300, 90) == Lookups::Asked::TooMany, "a team waits without a limit");
+	CHECK(ask(4, 201, 301, 90) == Lookups::Asked::Waits && l.expire(90).size() == 17);
 }

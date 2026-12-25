@@ -40,21 +40,26 @@ endif()
 
 # ---- The registrar without its threads and messages ----
 set(R ${S}/system/servers/registrar)
-set(registrar_parts ${S}/tests/host/registrar/registrar_test.cpp ${R}/mime.cpp ${R}/programs.cpp
+set(registrar_includes ${policy_includes} ${S}/system/libs/lookup/include
+  ${S}/system/libs/debugclient/include)
+set(registrar_parts ${S}/tests/host/registrar/registrar_test.cpp ${R}/lookups.cpp ${R}/mime.cpp ${R}/programs.cpp
   ${R}/requests.cpp ${R}/roster.cpp ${policy_sources} ${KAOS_BE_SUPPORT_SOURCES})
 kaos_add_ktest(registrar_test SOURCES ${registrar_parts} LIBS looper_kit LABELS h1)
-target_include_directories(registrar_test PRIVATE ${policy_includes})
+target_include_directories(registrar_test PRIVATE ${registrar_includes})
 foreach(c IN ITEMS
     "any-thread|ANY_THREAD|reg|fields|a field of the wrong type is taken"
     "dots|DOTS|reg_mime|names|a name that is no type is a path"
     "place|PLACE|reg_mime|claims|a program outside /apps has the documents of one inside"
     "version|VERSION|reg|resolve|a copy in /home takes a program's place"
     "believed|BELIEVED|reg_roster|identity|a confined program's child is Mail"
+    "any-net|ANY_NET|reg_lookup|allowed|a program without a net need has the network"
+    "old-badge|OLD_BADGE|reg_lookup|waits|a badge of the service.s last life is given"
+    "no-limit|NO_LIMIT|reg_lookup|waits|a team waits without a limit"
     "any-boot|ANY_BOOT|reg_roster|file|a koid of another boot is taken for a team")
   string(REPLACE "|" ";" c "${c}")
   list(POP_FRONT c name flaw suite case regex)
   add_executable(registrar_test_flaw_${name} ${registrar_parts} $<TARGET_OBJECTS:kaos_ktest_hosted>)
-  target_include_directories(registrar_test_flaw_${name} PRIVATE ${policy_includes})
+  target_include_directories(registrar_test_flaw_${name} PRIVATE ${registrar_includes})
   target_link_libraries(registrar_test_flaw_${name} PRIVATE kaos_ktest looper_kit)
   target_compile_definitions(registrar_test_flaw_${name} PRIVATE KAOS_REGISTRAR_FLAW_${flaw}=1)
   add_test(NAME registrar_test.control-${name}
