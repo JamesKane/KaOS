@@ -18,7 +18,9 @@ constexpr u64 kSaveAfter = 4096; // reads after which a commit is to have the pl
 
 bool is_extent(const std::string& key, const std::string& value)
 {
-	return key.size() == 17 && u8(key[8]) == kExtent && value.size() >= sizeof(Extent);
+	return ((key.size() == 17 && u8(key[8]) == kExtent) ||
+	        (key.size() == 26 && u8(key[8]) == kAttrExtent)) &&
+	       value.size() >= sizeof(Extent);
 }
 
 } // namespace
@@ -365,12 +367,16 @@ Step Engine::scrub_step(bool& more)
 				return again;
 			}
 			s.asked = false;
-			const u64 ino = be64_at(K(e.key), 0), first = be64_at(K(e.key), 9);
+			const u64 ino = be64_at(K(e.key), 0), first = be64_at(K(e.key), e.key.size() - 8);
+			const bool of_file = u8(e.key[8]) == kExtent;
 			for (std::size_t b = 0; b < s.bad_blocks.size(); b++) {
 				if (s.bad_blocks[b]) {
 					s.stat.bad++;
-					scrub_bad_.push_back({.ino = ino, .offset = (first + from + b) * kBlock});
-					events_.log("kfs: scrub: node " + std::to_string(ino) + ", block " +
+					if (of_file) { // the list says where in a file
+						scrub_bad_.push_back({.ino = ino, .offset = (first + from + b) * kBlock});
+					}
+					events_.log("kfs: scrub: node " + std::to_string(ino) +
+					            (of_file ? ", block " : ", an attribute's block ") +
 					            std::to_string(first + from + b) + ": the checksum is wrong");
 				}
 			}

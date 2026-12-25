@@ -34,6 +34,7 @@ struct Checker {
 		AttrValue a{};
 		std::string name, value;
 		u32 chunks = 0;
+		u64 end = 0; // of its extents, in blocks
 	};
 	struct Files {
 		u64 blocks = 0, extents = 0, end = 0;
@@ -140,17 +141,16 @@ struct Checker {
 			                         .first = first,
 			                         .written = of_file && (x.flags & kExtentUnwritten) == 0});
 		}
-		if (!of_file) {
-			return;
+		if (of_file) {
+			Files& f = files[ino];
+			if (first < f.end) {
+				problem("node " + std::to_string(ino) + ": two extents have block " +
+				        std::to_string(first));
+			}
+			f.end = first + x.blocks;
+			f.blocks += x.blocks;
+			f.extents++;
 		}
-		Files& f = files[ino];
-		if (first < f.end) {
-			problem("node " + std::to_string(ino) + ": two extents have block " +
-			        std::to_string(first));
-		}
-		f.end = first + x.blocks;
-		f.blocks += x.blocks;
-		f.extents++;
 		if (options.data && (x.flags & kExtentUnwritten) == 0) {
 			const std::size_t size = vol.sb.sum_size();
 			std::vector<u8> block(kBlock);
@@ -163,7 +163,7 @@ struct Checker {
 				}
 				if (!ok) {
 					problem("node " + std::to_string(ino) + ": block " + std::to_string(first + i) +
-					        " of its data is bad");
+					        (of_file ? " of its data is bad" : " of an attribute is bad"));
 				}
 			}
 		}
@@ -197,7 +197,7 @@ struct Checker {
 		case kAttr: {
 			const AttrValue a = as<AttrValue>(value);
 			AttrSeen& seen = attrs[key.substr(0, 8) + key.substr(9)];
-			seen = {ino, a, value.substr(sizeof a, a.name_length), {}, 0};
+			seen = {ino, a, value.substr(sizeof a, a.name_length), {}, 0, 0};
 			if (a.where == kAttrHere) {
 				seen.value = value.substr(sizeof a + a.name_length);
 			}
@@ -215,9 +215,26 @@ struct Checker {
 			}
 			break;
 		}
-		case kAttrExtent:
-			extent(ino, 0, value, false);
+		case kAttrExtent: {
+			const u64 first = be64_at(K(key), 18);
+			const Extent x = as<Extent>(value);
+			extent(ino, first, value, false);
+			const auto it = attrs.find(key.substr(0, 8) + key.substr(9, 9));
+			if (it == attrs.end() || it->second.a.where != kAttrExtents || first < it->second.end ||
+			    first + x.blocks > (it->second.a.size + kBlock - 1) / kBlock) {
+				problem("node " + std::to_string(ino) +
+				        ": an extent of an attribute without its place");
+				break;
+			}
+			it->second.end = first + x.blocks;
+			if (first == 0 && (x.flags & kExtentUnwritten) == 0) { // what an index sees of it
+				std::vector<u8> block(kBlock);
+				if (read(x.at * kBlock, block)) {
+					it->second.value = S(block);
+				}
+			}
 			break;
+		}
 		default:
 			break;
 		}
@@ -391,8 +408,10 @@ struct Checker {
 				problem(who + " says " + std::to_string(n.links) + " links and has " +
 				        std::to_string(links[ino]));
 			}
-			if ((n.links == 0) != orphans.contains(ino)) {
+			const bool cut = (n.flags & kInodeCut) != 0; // a truncation that is not done
+			if ((n.links == 0 || cut) != orphans.contains(ino)) {
 				problem(who + (n.links == 0 ? " has no name and is no orphan"
+				               : cut        ? " was cut shorter and nobody will do the rest"
 				                            : " is an orphan with a name"));
 			}
 			const Files f = files.contains(ino) ? files[ino] : Files{};
@@ -418,7 +437,8 @@ struct Checker {
 				if (is_inline && f.extents != 0) {
 					problem(who + " has its contents twice");
 				}
-				if (f.end > (n.size + kBlock - 1) / kBlock && (n.flags & kInodePreallocated) == 0) {
+				if (f.end > (n.size + kBlock - 1) / kBlock &&
+				    (n.flags & (kInodePreallocated | kInodeCut)) == 0) {
 					problem(who + " has blocks behind its end");
 				}
 			}
@@ -457,7 +477,8 @@ struct Checker {
 				problem("node " + std::to_string(a.ino) + " has attributes and is not there");
 				continue;
 			}
-			if (a.value.size() != a.a.size) {
+			if (a.a.where != kAttrExtents && a.value.size() != a.a.size &&
+			    inodes[a.ino].links != 0) { // one that is being buried loses its end first
 				problem("node " + std::to_string(a.ino) + ": the attribute '" + a.name +
 				        "' is not whole");
 			}

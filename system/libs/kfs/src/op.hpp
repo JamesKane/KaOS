@@ -156,12 +156,23 @@ struct Op {
 		}
 		return Error::None;
 	}
-	// The whole value of an attribute, from its item or its chunks.
+	// The value of an attribute, from its item or its chunks; of a longer one its first block,
+	// which is more than an index looks at.
 	std::string attr_value(u64 ino, const std::string& key, const std::string& item) const
 	{
 		const AttrValue a = as<AttrValue>(item);
 		if (a.where == kAttrHere) {
 			return item.substr(sizeof a + a.name_length);
+		}
+		if (a.where == kAttrExtents) {
+			std::string head(kAttrHead, '\0');
+			std::vector<u64> used;
+			if (e.attr_block(attr_extents(ino, key), 0,
+			                 {reinterpret_cast<u8*>(head.data()), head.size()},
+			                 used) != Error::None) {
+				e.failed_ = true;
+			}
+			return head;
 		}
 		std::string out;
 		for (u32 number = 0; out.size() < a.size; number++) {
@@ -233,7 +244,7 @@ struct Op {
 		item.clear();
 		return false;
 	}
-	void drop_attr(u64 ino, const std::string& key, const std::string& item)
+	void drop_attr(u64 ino, const std::string& key, const std::string& item) const
 	{
 		const AttrValue a = as<AttrValue>(item);
 		if (a.where == kAttrChunks) {
@@ -242,6 +253,10 @@ struct Op {
 				    e.nodes(),
 				    KeyBuf().be64(ino).u8v(kAttrChunk).bytes(K(key).subspan(9, 9)).be32(number));
 			}
+		}
+		if (a.where == kAttrExtents) {
+			Engine::Extents change;
+			(void)e.cut(attr_extents(ino, key), 0, ~std::size_t{0}, change);
 		}
 		e.erase(e.nodes(), K(key));
 	}

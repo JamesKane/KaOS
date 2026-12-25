@@ -427,6 +427,7 @@ KTEST_CASE(fs_rights, each)
 		     std::vector<std::string> names;
 		     return c.list(1, names);
 	     }},
+	    {"preallocate", KAOS_FS_WRITE, [](Client& c) { return c.preallocate(1, 0, 100); }},
 	    {"attr list", KAOS_FS_READ_ATTR,
 		 [](Client& c) { return status_of(c.ask(KAOS_FS_ATTR_LIST, {1, 0})); }},
 	    {"attr info", KAOS_FS_READ_ATTR,
@@ -482,6 +483,7 @@ KTEST_CASE(fs_rights, each)
 	CHECK(c.write(1, 0, "no") == B_NOT_ALLOWED);
 	CHECK(c.resize(1, 0) == kRefused);
 	CHECK(c.append(1, "yes") == 0);
+	CHECK(c.preallocate(1, 0, 100) == 0); // as if zeros were appended
 	CHECK(c.dup(1, 2, kAll) == 0);
 	CHECK(c.write(2, 0, "no") == B_NOT_ALLOWED);
 	CHECK(c.walk(1, "", 3, kAll).status == 0);

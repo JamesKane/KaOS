@@ -26,7 +26,9 @@ struct Do {
 		RemoveAttr,
 		Chmod,
 		Hold,
-		Release, // 14 kinds of operations
+		Release,
+		Reserve,   // PREALLOCATE: `b` and `number` are the place and the length
+		WriteAttr, // a part of a value, at `b`
 		Commit,
 		Sync,
 		Trim,
@@ -38,10 +40,10 @@ struct Do {
 
 	std::string text() const
 	{
-		static const char* const names[] = {"File",       "Dir",   "Symlink", "Link",    "Remove",
-		                                    "Rename",     "Write", "Append",  "Resize",  "SetAttr",
-		                                    "RemoveAttr", "Chmod", "Hold",    "Release", "Commit",
-		                                    "Sync",       "Trim",  "Settle"};
+		static const char* const names[] = {"File",       "Dir",    "Symlink", "Link",    "Remove",
+		                                    "Rename",     "Write",  "Append",  "Resize",  "SetAttr",
+		                                    "RemoveAttr", "Chmod",  "Hold",    "Release", "Reserve",
+		                                    "WriteAttr",  "Commit", "Sync",    "Trim",    "Settle"};
 		return std::string("{Do::") + names[std::size_t(kind) % std::size(names)] + ", " +
 		       std::to_string(a) + ", " + std::to_string(b) + ", \"" + name + "\", \"" + other +
 		       "\", /* " + std::to_string(data.size()) + " bytes */ " + std::to_string(number) +
@@ -65,8 +67,9 @@ inline std::string filler(std::size_t n, u64 seed)
 struct Runner {
 	Fs& fs;
 	Model model;
-	std::vector<Model> after; // after[n]: the model when n operations had been done
-	BlockSim* sim = nullptr;  // marks go here
+	std::vector<Model>
+	    after;               // after[n]: the model when n operations had been done; with a sim only
+	BlockSim* sim = nullptr; // marks go here
 	u64 done = 0;
 	std::string wrong; // where engine and model disagreed
 
@@ -124,6 +127,12 @@ struct Runner {
 			case Do::SetAttr:
 				return fs.run(
 				    [&] { return fs.engine.set_attr(d.a, d.name, d.number, bytes(d.data)); });
+			case Do::WriteAttr:
+				return fs.run([&] {
+					return fs.engine.attr_write(d.a, d.name, d.number, d.b, bytes(d.data), false);
+				});
+			case Do::Reserve:
+				return fs.run([&] { return fs.engine.preallocate(d.a, d.b, d.number); });
 			case Do::RemoveAttr:
 				return fs.run([&] { return fs.engine.remove_attr(d.a, d.name); });
 			case Do::Chmod:
@@ -216,6 +225,12 @@ struct Runner {
 		case Do::SetAttr:
 			want = next.set_attr(d.a, d.name, d.number, d.data);
 			break;
+		case Do::WriteAttr:
+			want = next.write_attr(d.a, d.name, d.number, d.b, d.data);
+			break;
+		case Do::Reserve:
+			want = next.reserve(d.a, d.b, d.number, now);
+			break;
 		case Do::RemoveAttr:
 			want = next.remove_attr(d.a, d.name);
 			break;
@@ -239,7 +254,9 @@ struct Runner {
 			model = std::move(next);
 			if (counted) {
 				done++;
-				after.push_back(model);
+				if (sim != nullptr) {
+					after.push_back(model);
+				}
 			}
 			if (fs.engine.ops() != done) {
 				wrong = d.text() + ": the engine counts " + std::to_string(fs.engine.ops()) +
@@ -320,6 +337,16 @@ inline Do random_do(std::mt19937_64& rng, const Model& m, unsigned names = 6)
 	} else if (r < 87) {
 		d = {
 		    .kind = Do::RemoveAttr, .a = pick(all), .name = rng() % 2 == 0 ? "test:n" : "test:tag"};
+	} else if (r < 88) {
+		// Long ones and short ones take turns under one name: from the tree into extents and back.
+		d = {.kind = rng() % 3 == 0 ? Do::SetAttr : Do::WriteAttr,
+		     .a = pick(all),
+		     .name = "test:tag",
+		     .data = filler(rng() % 3 == 0 ? 60000 + rng() % 90000 : rng() % 9000, rng()),
+		     .number = kfs::kTypeString};
+		d.b = d.kind == Do::WriteAttr ? rng() % 100000 : 0;
+	} else if (r < 89) {
+		d = {.kind = Do::Reserve, .a = pick(files), .b = size(), .number = u32(1 + size())};
 	} else if (r < 90) {
 		d = {.kind = Do::Chmod, .a = pick(all), .number = u32(rng() % 01000)};
 	} else if (r < 93) {

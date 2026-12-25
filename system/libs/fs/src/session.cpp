@@ -292,6 +292,15 @@ status_t Session::set_stat(const Caller& me, uint32_t fid, uint32_t mask,
 	return call(me, KAOS_FS_SET_STAT, 7, 0, count, got);
 }
 
+status_t Session::preallocate(const Caller& me, uint32_t fid, uint64_t offset, uint64_t length)
+{
+	uint32_t count = 0, got = 0;
+	me.words[0] = fid;
+	me.words[1] = offset;
+	me.words[2] = length;
+	return call(me, KAOS_FS_PREALLOCATE, 3, 0, count, got);
+}
+
 status_t Session::symlink(const Caller& me, uint32_t dir, std::string_view name,
                           std::string_view target)
 {

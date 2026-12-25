@@ -93,6 +93,7 @@ void Engine::completed(const BlockCompletion& c)
 		break;
 	}
 	case Io::Write:
+		attr_writes_.erase(io.at);
 		writes_open_--;
 		write_failed_ = write_failed_ || !c.ok;
 		break;
@@ -120,6 +121,15 @@ const std::vector<u8>* Engine::fetch(u64 at, bool /*take*/)
 		failed_ = true;
 		return nullptr;
 	}
+	// An attribute's block that is on its way to the disk: a read could pass it.
+	if (auto w = attr_writes_.upper_bound(at); w != attr_writes_.begin()) {
+		--w;
+		const std::vector<u8>& bytes = io_.at(w->second).buffer;
+		if (at < w->first + bytes.size() / kBlock) {
+			const auto from = bytes.begin() + std::ptrdiff_t((at - w->first) * kBlock);
+			return &(data_[at] = std::vector<u8>(from, from + std::ptrdiff_t(kBlock)));
+		}
+	}
 	if (reading_.insert(at).second) {
 		Io io{.kind = Io::DataRead,
 		      .buffer = std::vector<u8>(kBlock),
@@ -133,6 +143,23 @@ const std::vector<u8>* Engine::fetch(u64 at, bool /*take*/)
 	}
 	miss_ = true;
 	return nullptr;
+}
+
+// Contents that go to the disk before the commit: an attribute's (LLD-06.4 §4.3).
+void Engine::send_data(u64 at, std::vector<u8>&& bytes)
+{
+	const u64 blocks = bytes.size() / kBlock;
+	Io io{.kind = Io::Write,
+	      .buffer = std::move(bytes),
+	      .ptr = {},
+	      .tree = 0,
+	      .at = at,
+	      .low = {},
+	      .high = {},
+	      .copy = 0};
+	writes_open_++;
+	const u32 id = send(BlockRequest::Write, at, blocks, std::move(io));
+	attr_writes_[at] = id;
 }
 
 // LLD-06.4 §4.9: the commit is given up and the volume is for reading from now on. What is on
@@ -166,6 +193,7 @@ Step Engine::flush_pages()
 		pages_.dirty_nodes(inos);
 		if (inos.empty()) {
 			unplaced_ = 0;
+			hint_ = {{0, hint_[0]}}; // the extents say where a file ends
 			return {};
 		}
 		for (const u64 ino : inos) {
@@ -177,6 +205,14 @@ Step Engine::flush_pages()
 				while (left != 0 && !gone) {
 					u64 n = std::min(left, most);
 					miss_ = failed_ = false;
+					// Blocks with a place that was kept for them go there: nothing on the disk
+					// says yet that it has contents.
+					const std::string* const before = get(nodes(), node_key(ino, kNode));
+					Run r{};
+					const bool kept = before != nullptr &&
+					                  (as<Inode>(*before).flags & kInodePreallocated) != 0 &&
+					                  unwritten_at(ino, first, r.at, n);
+					const u64 goal = kept ? 0 : goal_of(ino, first);
 					dry_ = true;
 					const Error ready = enter_extent(ino, first, n, 0, nullptr);
 					dry_ = false;
@@ -193,8 +229,10 @@ Step Engine::flush_pages()
 					}
 					const std::string* const inode = get(nodes(), node_key(ino, kNode));
 					const u64 bytes = inode != nullptr ? as<Inode>(*inode).size : 0;
-					Run r{};
-					if (!allocate(hint_.contains(ino) ? hint_[ino] : hint_[0], n, r)) {
+					const u64 rest = (bytes + kBlock - 1) / kBlock;
+					if (kept) {
+						r.blocks = n;
+					} else if (!allocate(goal, n, r, rest > first ? rest - first : 0)) {
 						give_up("no room for a file's data");
 						return Step::fail(Error::Full);
 					}
@@ -243,6 +281,7 @@ Step Engine::flush_pages()
 // Closing: the roots are taken, and the next transaction is open.
 void Engine::close()
 {
+	data_.clear(); // whoever still wants a block of it asks again
 	closing_.number = open_;
 	closing_.ops = ops_;
 	closing_.nodes = node_count_;

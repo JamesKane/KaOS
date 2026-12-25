@@ -50,6 +50,7 @@ void Engine::reset()
 	touched_.clear();
 	hint_.clear();
 	data_.clear();
+	attr_writes_.clear();
 	held_.clear();
 	orphans_.clear();
 	orphans_read_ = false;
@@ -91,7 +92,7 @@ Step Engine::format(const FormatOptions& options)
 		sb.size = kSuperSize;
 		sb.block_shift = 12;
 		sb.node_shift = u8(options.node_shift);
-		sb.group_shift = 15;
+		sb.group_shift = bytes < 32768 * kMiB ? 15 : 18; // 128 MiB, 1 GiB
 		sb.checksum = options.blake3 ? kSumBlake3 : kSumXxh3;
 		sb.copies = options.single ? 1 : 2;
 		sb.flags = options.system ? kSuperSystem : 0;
@@ -101,6 +102,7 @@ Step Engine::format(const FormatOptions& options)
 		sb.secret = options.secret;
 		std::memcpy(sb.name, options.name.data(), options.name.size());
 		vol_.tables = &unicode::latest();
+		usable_.by_groups(sb.group_shift, sb.blocks);
 		// Everything is free but the four slots.
 		const u64 slot = kSlotBytes / kBlock, mib = kMiB / kBlock;
 		for (const Run r : {Run{slot, mib - slot}, Run{mib + slot, sb.blocks - 2 * mib - slot},
@@ -271,7 +273,10 @@ Step Engine::try_volume(const Superblock& sb)
 		events_.log("kfs: the count of free blocks is not what the Space tree says");
 		return Step::fail(Error::Io);
 	}
-	usable_ = tree_free_;
+	usable_.by_groups(sb.group_shift, sb.blocks);
+	for (const auto& [at, blocks] : tree_free_.runs()) {
+		usable_.add({.at = at, .blocks = blocks});
+	}
 	node_count_ = sb.nodes;
 	return {};
 }

@@ -162,6 +162,10 @@ template <class S> class ClientOf
 	{
 		return status_of(ask(KAOS_FS_SET_STAT, {two(fid, KAOS_FS_SET_SIZE), 0, 0, size}));
 	}
+	int32_t preallocate(uint32_t fid, uint64_t offset, uint64_t length)
+	{
+		return status_of(ask(KAOS_FS_PREALLOCATE, {fid, offset, length}));
+	}
 	int32_t symlink(uint32_t dir, std::string_view name, std::string_view target)
 	{
 		return status_of(

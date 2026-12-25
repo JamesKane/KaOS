@@ -201,7 +201,12 @@ enum : u8 {
 inline constexpr u64 kRootIno = 1;
 
 // §3.7.
-enum : u32 { kInodeInline = 1 << 0, kInodeAttrs = 1 << 1, kInodePreallocated = 1 << 2 };
+enum : u32 {
+	kInodeInline = 1 << 0,
+	kInodeAttrs = 1 << 1,
+	kInodePreallocated = 1 << 2, // it may have extents that are not written, also behind its end
+	kInodeCut = 1 << 3,          // it was cut shorter; extents behind its end are still to go
+};
 struct Inode {
 	u32 mode;
 	u32 uid, gid;
@@ -216,12 +221,13 @@ struct Inode {
 	u32 extents;
 	u32 reads;
 	u32 read_day;
-	u8 zero[24];
+	u32 group; // where its contents begin to look for room
+	u8 zero[20];
 };
 static_assert(sizeof(Inode) == 128 && offsetof(Inode, links) == 12 && offsetof(Inode, size) == 16);
 static_assert(offsetof(Inode, created) == 32 && offsetof(Inode, data_version) == 64);
 static_assert(offsetof(Inode, next_sequence) == 80 && offsetof(Inode, flags) == 88);
-static_assert(offsetof(Inode, reads) == 96 && offsetof(Inode, zero) == 104);
+static_assert(offsetof(Inode, reads) == 96 && offsetof(Inode, group) == 104);
 
 enum : u32 { kExtentUnwritten = 1 << 0 };
 struct Extent { // one checksum for each block follows, unless it is unwritten

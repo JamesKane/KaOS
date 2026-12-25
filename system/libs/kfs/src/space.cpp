@@ -10,98 +10,180 @@
 
 namespace kaos::kfs {
 
-void RunSet::add(Run r)
+void RunSet::insert(u64 at, u64 blocks)
 {
-	if (r.blocks == 0) {
-		return;
+	runs_[at] = blocks;
+	if (!groups_.empty()) {
+		Group& g = groups_[at >> shift_];
+		g.by_length.insert({blocks, at});
+		g.free += blocks;
 	}
+}
+
+void RunSet::erase(std::map<u64, u64>::iterator it)
+{
+	if (!groups_.empty()) {
+		Group& g = groups_[it->first >> shift_];
+		g.by_length.erase({it->second, it->first});
+		g.free -= it->second;
+	}
+	runs_.erase(it);
+}
+
+void RunSet::by_groups(unsigned shift, u64 blocks)
+{
+	clear();
+	shift_ = shift;
+	groups_.resize(((blocks - 1) >> shift) + 1);
+}
+
+void RunSet::add_piece(Run r)
+{
 	blocks_ += r.blocks;
 	auto next = runs_.lower_bound(r.at);
 	if (next != runs_.begin()) {
 		auto before = std::prev(next);
-		if (before->first + before->second == r.at) {
+		if (before->first + before->second == r.at && before->first >> shift_ == r.at >> shift_) {
 			r.at = before->first;
 			r.blocks += before->second;
-			runs_.erase(before);
+			erase(before);
 		}
 	}
-	if (next != runs_.end() && r.at + r.blocks == next->first) {
+	if (next != runs_.end() && r.at + r.blocks == next->first &&
+	    next->first >> shift_ == r.at >> shift_) {
 		r.blocks += next->second;
-		runs_.erase(next);
+		erase(next);
 	}
-	runs_[r.at] = r.blocks;
+	insert(r.at, r.blocks);
+}
+
+void RunSet::add(Run r)
+{
+	while (r.blocks != 0) {
+		const u64 n = std::min(r.blocks, (((r.at >> shift_) + 1) << shift_) - r.at);
+		add_piece({.at = r.at, .blocks = n});
+		r = {.at = r.at + n, .blocks = r.blocks - n};
+	}
 }
 
 bool RunSet::contains(Run r) const
 {
-	auto it = runs_.upper_bound(r.at);
-	if (it == runs_.begin()) {
-		return false;
+	while (r.blocks != 0) {
+		auto it = runs_.upper_bound(r.at);
+		if (it == runs_.begin()) {
+			return false;
+		}
+		--it;
+		const u64 end = it->first + it->second;
+		if (r.at >= end) {
+			return false;
+		}
+		const u64 n = std::min(r.blocks, end - r.at);
+		r = {.at = r.at + n, .blocks = r.blocks - n};
 	}
-	--it;
-	return r.at + r.blocks <= it->first + it->second;
+	return true;
 }
 
-bool RunSet::remove(Run r)
+bool RunSet::remove_piece(Run r)
 {
-	if (r.blocks == 0) {
-		return true;
-	}
-	auto it = runs_.upper_bound(r.at);
-	if (it == runs_.begin()) {
-		return false;
-	}
-	--it;
+	const auto it = std::prev(runs_.upper_bound(r.at));
 	const u64 at = it->first, end = it->first + it->second;
-	if (r.at + r.blocks > end) {
-		return false;
-	}
-	runs_.erase(it);
+	erase(it);
 	if (at < r.at) {
-		runs_[at] = r.at - at;
+		insert(at, r.at - at);
 	}
 	if (r.at + r.blocks < end) {
-		runs_[r.at + r.blocks] = end - (r.at + r.blocks);
+		insert(r.at + r.blocks, end - (r.at + r.blocks));
 	}
 	blocks_ -= r.blocks;
 	return true;
 }
 
-bool RunSet::pick(u64 goal, u64 want, Run& out) const
+bool RunSet::remove(Run r)
 {
-	if (runs_.empty()) {
+	if (!contains(r)) {
+		return false;
+	}
+	while (r.blocks != 0) {
+		const u64 n = std::min(r.blocks, (((r.at >> shift_) + 1) << shift_) - r.at);
+		remove_piece({.at = r.at, .blocks = n});
+		r = {.at = r.at + n, .blocks = r.blocks - n};
+	}
+	return true;
+}
+
+u32 RunSet::emptiest(u32 near) const
+{
+	const std::size_t n = groups_.size();
+	u32 best = u32(near % n);
+	for (u32 i = 1; i < 8 && i < n; i++) {
+		const u32 g = u32((near + i) % n);
+		if (groups_[g].free > groups_[best].free) {
+			best = g;
+		}
+	}
+	return best;
+}
+
+bool RunSet::pick(u64 goal, u64 want, u64 hope, Run& out) const
+{
+	constexpr u64 kEnough = kMiB / kBlock, kFair = kMiB / 4 / kBlock,
+	              kStep = u64{64} * 1024 / kBlock;
+	if (runs_.empty() || groups_.empty()) {
 		return false;
 	}
 	// The run that the goal is in, from the goal on.
-	auto it = runs_.upper_bound(goal);
-	if (it != runs_.begin()) {
+	if (const auto it = runs_.upper_bound(goal); it != runs_.begin()) {
 		const auto before = std::prev(it);
 		if (goal < before->first + before->second) {
 			const u64 there = before->first + before->second - goal;
-			if (there >= want || there >= 256) {
+			if (there >= want || there >= kEnough) {
 				out = {.at = goal, .blocks = std::min(there, want)};
 				return true;
 			}
 		}
 	}
-	// Else the first that is long enough, going round from the goal; else the longest seen.
-	Run best{};
-	std::size_t looked = 0;
-	for (std::size_t i = 0; i < runs_.size() && looked < 4096; i++, looked++) {
-		if (it == runs_.end()) {
-			it = runs_.begin();
+	const std::size_t n = groups_.size(), home = std::size_t(goal >> shift_) % n;
+	hope = std::min(hope, u64{1} << (shift_ - 1)); // a larger file begins where there is much room
+	// The shortest run of the group that is long enough; from a multiple of 64 KiB on, if
+	// that much is wanted and the run allows it.
+	const auto from = [&](std::size_t g, u64 blocks) {
+		const auto it = groups_[g].by_length.lower_bound({blocks, 0});
+		if (it == groups_[g].by_length.end()) {
+			return false;
 		}
-		if (it->second >= want) {
-			out = {.at = it->first, .blocks = want};
+		u64 at = it->second;
+		if (const u64 even = (at + kStep - 1) / kStep * kStep;
+		    want >= kStep && even - at + blocks <= it->first) {
+			at = even;
+		}
+		out = {.at = at, .blocks = want};
+		return true;
+	};
+	const auto longest = [&](std::size_t g) {
+		return groups_[g].by_length.empty() ? 0 : groups_[g].by_length.rbegin()->first;
+	};
+	for (std::size_t i = 0; hope > want && i < n; i++) {
+		if (from((home + i) % n, hope)) {
 			return true;
 		}
-		if (it->second > best.blocks) {
-			best = {.at = it->first, .blocks = it->second};
-		}
-		++it;
 	}
-	out = best;
-	return best.blocks != 0;
+	if (from(home, want)) {
+		return true;
+	}
+	std::size_t best = home;
+	if (longest(home) < kFair) {
+		for (std::size_t i = 1; i < n; i++) {
+			const std::size_t g = (home + i) % n;
+			if (from(g, want)) {
+				return true;
+			}
+			best = longest(g) > longest(best) ? g : best;
+		}
+	}
+	const auto& run = *groups_[best].by_length.rbegin();
+	out = {.at = run.second, .blocks = run.first};
+	return true;
 }
 
 void Engine::touch(Run r)
@@ -115,15 +197,42 @@ void Engine::touch(Run r)
 	}
 }
 
-bool Engine::allocate(u64 goal, u64 want, Run& out)
+bool Engine::allocate(u64 goal, u64 want, Run& out, u64 hope)
 {
-	if (!usable_.pick(goal % vol_.sb.blocks, want, out)) {
+	if (!usable_.pick(goal % vol_.sb.blocks, want, hope, out)) {
 		return false;
 	}
 	usable_.remove(out);
 	tree_free_.remove(out);
 	touch(out);
+	// What was read there, or could not be, is of somebody else.
+	std::erase_if(data_, [&](const auto& d) { return d.first - out.at < out.blocks; });
+	bad_.erase(bad_.lower_bound(out.at), bad_.lower_bound(out.at + out.blocks));
 	return true;
+}
+
+bool Engine::take(u64 goal, u64 blocks, u64 most, std::size_t count, std::vector<Run>& out)
+{
+	while (blocks != 0 && out.size() < count) {
+		Run r{};
+		if (!allocate(goal, std::min(blocks, most), r, blocks)) {
+			return false;
+		}
+		out.push_back(r);
+		goal = r.at + r.blocks;
+		blocks -= r.blocks;
+	}
+	return true;
+}
+
+// Taken and never written: nobody has to wait for them.
+void Engine::give_back(const std::vector<Run>& runs)
+{
+	for (const Run& r : runs) {
+		usable_.add(r);
+		tree_free_.add(r);
+		touch(r);
+	}
 }
 
 void Engine::release_run(Run r)
@@ -205,7 +314,7 @@ bool Engine::write_node(const Ref& n, RunSet* from)
 		RunSet& set = from != nullptr ? from[c] : usable_;
 		// The second copy half a volume away.
 		const u64 goal = (hint_[0] + c * (vol_.sb.blocks / 2)) % vol_.sb.blocks;
-		if (from != nullptr || !set.pick(goal, nb, r) || r.blocks < nb) {
+		if (from != nullptr || !set.pick(goal, nb, 0, r) || r.blocks < nb) {
 			r = {};
 			for (const auto& [at, blocks] : set.runs()) {
 				if (blocks >= nb) {

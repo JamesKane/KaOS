@@ -569,48 +569,32 @@ FsStep Served::sync(fsserver::Ino /*node*/, bool /*data_only*/)
 	return commit() ? FsStep{} : FsStep::fail(fsserver::kIoError);
 }
 
+FsStep Served::preallocate(fsserver::Ino node, uint64_t offset, uint64_t length)
+{
+	return drive([&] { return engine_.preallocate(node, offset, length); });
+}
+
 FsStep Served::attr_info(fsserver::Ino node, std::string_view name, uint32_t& type, uint64_t& size)
 {
-	std::string value;
-	const FsStep s = drive([&] { return engine_.get_attr(node, name, type, value); });
-	size = value.size();
-	return s;
+	std::size_t got = 0;
+	return drive([&] { return engine_.attr_read(node, name, 0, {}, type, size, got); });
 }
 
 FsStep Served::attr_read(fsserver::Ino node, std::string_view name, uint64_t offset,
                          std::span<uint8_t> to, uint32_t& type, uint64_t& size, uint32_t& count)
 {
-	std::string value;
-	const FsStep s = drive([&] { return engine_.get_attr(node, name, type, value); });
-	if (!s.done()) {
-		return s;
-	}
-	size = value.size();
-	count = offset >= value.size() ? 0 : uint32_t(std::min<u64>(to.size(), value.size() - offset));
-	std::memcpy(to.data(), value.data() + offset, count);
-	return {};
+	std::size_t got = 0;
+	const FsStep s =
+	    drive([&] { return engine_.attr_read(node, name, offset, to, type, size, got); });
+	count = uint32_t(got);
+	return s;
 }
 
 FsStep Served::attr_write(fsserver::Ino node, std::string_view name, uint32_t type, uint64_t offset,
                           std::span<const uint8_t> from, bool truncate, uint32_t& count)
 {
-	// The engine has whole values (LLD-06.4 §5.1): what is there is read, changed and put back.
-	std::string value;
-	if (!truncate) {
-		uint32_t old = 0;
-		const FsStep s = drive([&] { return engine_.get_attr(node, name, old, value); });
-		if (!s.done() && s.status != fsserver::kEntryNotFound) {
-			return s;
-		}
-	}
-	if (offset > (u64{1} << 26) || from.size() > (u64{1} << 26)) {
-		return FsStep::fail(fsserver::kDeviceFull);
-	}
-	if (value.size() < offset + from.size()) {
-		value.resize(offset + from.size(), '\0');
-	}
-	std::memcpy(value.data() + offset, from.data(), from.size());
-	const FsStep s = drive([&] { return engine_.set_attr(node, name, type, bytes_of(value)); });
+	const FsStep s =
+	    drive([&] { return engine_.attr_write(node, name, type, offset, from, truncate); });
 	count = s.done() ? uint32_t(from.size()) : 0;
 	return s;
 }

@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 
-GOLDEN = "17725b6db68d6ca88c6d9dae0906e9df6a82b6cdc7e81178984cf342b80a0427"
+GOLDEN = "453506bbd4d4156345b752ad48267b4a63e79eb917797b920003d06929503c96"
 
 def digest(path: Path) -> str:
     h = hashlib.sha256()
@@ -48,9 +48,9 @@ def main() -> int:
         if nodes != files + 1:
             print(f"kfs.repro: {nodes} nodes in the image, {files} files and the root in the directory")
             return 1
-        # The golden image: an empty volume of 64 MiB is these bytes. If this fails and the format
-        # was not meant to change, the change is wrong; if it was, LLD-06.3 changes with it, and
-        # then this line.
+        # The golden image: an empty volume of 64 MiB is these bytes. If this fails and neither the format
+        # nor where things go (LLD-06.4 §4.7) were meant to change, the change is wrong; if one of
+        # them was, its document changes with it, and then this line.
         subprocess.run([a.mkfs, "--name", "Golden", str(images[1]), "64M"], check=True)
         if digest(images[1]) != GOLDEN:
             print(f"kfs.repro: the empty volume is not the golden one: {digest(images[1])}")

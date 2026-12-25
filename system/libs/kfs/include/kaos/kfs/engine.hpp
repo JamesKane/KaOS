@@ -129,17 +129,37 @@ class RunSet
 	void add(Run r);
 	bool remove(Run r); // false, and nothing changed: not all of it is here
 	bool contains(Run r) const;
-	// Up to `want` blocks at or behind `goal`; false: there is nothing at all.
-	bool pick(u64 goal, u64 want, Run& out) const;
+	// From now on no run crosses from a group of `1 << shift` blocks into the next, and each
+	// group knows its runs by length. The set is empty.
+	void by_groups(unsigned shift, u64 blocks);
+	// LLD-06.4 §4.7: up to `want` blocks for whoever would like them at `goal`. `hope`: all that
+	// will come after them too, if there is one run for it. False: there is nothing at all.
+	bool pick(u64 goal, u64 want, u64 hope, Run& out) const;
+	// The one of the 8 groups from `near` on that has the most free.
+	u32 emptiest(u32 near) const;
 	u64 blocks() const { return blocks_; }
 	const std::map<u64, u64>& runs() const { return runs_; }
 	void clear()
 	{
 		runs_.clear();
 		blocks_ = 0;
+		groups_.clear();
+		shift_ = kNoGroups;
 	}
 
   private:
+	static constexpr unsigned kNoGroups = 63;
+	struct Group {
+		std::set<std::pair<u64, u64>> by_length; // blocks, address
+		u64 free = 0;
+	};
+	void insert(u64 at, u64 blocks);
+	void erase(std::map<u64, u64>::iterator it);
+	void add_piece(Run r);
+	bool remove_piece(Run r);
+
+	unsigned shift_ = kNoGroups;
+	std::vector<Group> groups_;
 	std::map<u64, u64> runs_;
 	u64 blocks_ = 0;
 };
@@ -204,6 +224,9 @@ class Engine
 	Step write(u64 ino, u64 offset, Bytes data);
 	Step read(u64 ino, u64 offset, std::span<u8> out, std::size_t& got);
 	Step set_size(u64 ino, u64 size);
+	// Room for [offset, offset + length) of the file: writing there cannot fail for want of it.
+	// The file is at least that long afterwards; what nobody wrote reads as zero.
+	Step preallocate(u64 ino, u64 offset, u64 length);
 	// LLD-06.8 §4.7, for the pager and for MAP. Blocks [first, first + blocks) of the file are
 	// in the page store afterwards, holes as zeros; what is behind the file's end is left out.
 	Step page_in(u64 ino, u64 first, u64 blocks);
@@ -220,7 +243,13 @@ class Engine
 	}
 	Step set_stat(u64 ino, const StatChange& change);
 	Step set_attr(u64 ino, std::string_view name, u32 type, Bytes value);
+	// A part of the value, which grows to it if it is shorter. `truncate`: nothing is kept of
+	// what was there. A value above kAttrChunksMax is in extents, as a file's contents are.
+	Step attr_write(u64 ino, std::string_view name, u32 type, u64 offset, Bytes data,
+	                bool truncate);
 	Step get_attr(u64 ino, std::string_view name, u32& type, std::string& value);
+	Step attr_read(u64 ino, std::string_view name, u64 offset, std::span<u8> out, u32& type,
+	               u64& size, std::size_t& got);
 	Step remove_attr(u64 ino, std::string_view name);
 	Step list_attrs(u64 ino, std::vector<AttrInfo>& out);
 	Step create_index(std::string_view name, u32 type);
@@ -349,7 +378,10 @@ class Engine
 	void give_up(const std::string& why);
 
 	// space.cpp
-	bool allocate(u64 goal, u64 want, Run& out);
+	bool allocate(u64 goal, u64 want, Run& out, u64 hope = 0);
+	// Several runs, at most `most` blocks each and `count` of them, that no operation has yet.
+	bool take(u64 goal, u64 blocks, u64 most, std::size_t count, std::vector<Run>& out);
+	void give_back(const std::vector<Run>& runs);
 	void release_run(Run r);
 	void touch(Run r);
 	bool space_commit();
@@ -378,15 +410,28 @@ class Engine
 	template <class F> Step run(F&& f, bool counted = true);
 	Tree& nodes() { return trees_[kTreeNodes]; }
 	Tree* index(std::string_view name);
+	// Extents of a file or of an attribute: `stream` is their key without the first block.
+	struct Extents {
+		i64 count = 0, blocks = 0; // how many more there are now
+	};
+	Extents enter(const KeyBuf& stream, u64 first, const Extent& x, const u8* sums);
+	bool cut(const KeyBuf& stream, u64 keep, std::size_t most, Extents& change);
 	Error enter_extent(u64 ino, u64 first, u64 blocks, u64 at, const u8* sums);
-	void drop_extents(u64 ino, u64 from_block, Inode& inode);
+	Error cut_rest(u64 ino, Inode& n);
+	Step finish_cut(u64 ino);
+	bool unwritten_at(u64 ino, u64 block, u64& at, u64& blocks);
+	u64 goal_of(u64 ino, u64 first);
 	Error block_for_change(u64 ino, u64 block);
+	Error attr_block(const KeyBuf& stream, u64 block, std::span<u8> out, std::vector<u64>& used);
+	Error block_of(u64 ino, u64 block, u64 at, const u8* sum, const std::vector<u8>*& data);
+	Step outline(u64 ino, bool counted);
+	void send_data(u64 at, std::vector<u8>&& bytes);
 	Error bury(u64 ino);
 	Step build_index_step(Tree& t);
 	Tree* scrub_tree(u64 id);
 	void scrub_next_tree();
 	void scrub_answer(const Io& io, bool ok);
-	bool cover(u64 ino, u64 block, u64& first, Extent& x, std::string& sums);
+	bool cover(const KeyBuf& stream, u64 block, u64& first, Extent& x, std::string& sums);
 
 	BlockDevice& dev_;
 	PageStore& pages_;
@@ -415,7 +460,7 @@ class Engine
 	RunSet keep_[2]; // places for the new nodes of Space and Root, for each copy
 	std::deque<std::pair<u64, std::vector<Run>>> grace_;
 	std::set<u32> touched_;
-	std::map<u64, u64> hint_; // ino: behind its last extent
+	std::map<u64, u64> hint_; // ino: behind what this commit wrote of it; 0: the trees' nodes
 
 	bool dry_ = false, miss_ = false, failed_ = false;
 	u32 next_id_ = 1;
@@ -423,6 +468,7 @@ class Engine
 	std::deque<BlockRequest> outgoing_;
 	std::unordered_map<u64, Ref> arrived_;
 	std::unordered_map<u64, std::vector<u8>> data_;
+	std::map<u64, u32> attr_writes_; // the first block of each that is on its way; its request
 	std::set<u64> reading_, bad_;
 	std::size_t writes_open_ = 0;
 	bool write_failed_ = false, flush_done_ = false;

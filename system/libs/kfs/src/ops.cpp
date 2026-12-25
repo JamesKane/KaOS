@@ -234,6 +234,9 @@ Step Engine::create(u64 dir, std::string_view name, u32 mode, std::string_view t
 		n.data_version = vol_.sb.mounts << 32;
 		n.next_sequence = 1;
 		n.flags = text.empty() ? 0 : kInodeInline;
+		// LLD-06.4 §4.7: a directory gets the emptiest group near its parent's; a file its
+		// directory's.
+		n.group = type == kDtDir ? usable_.emptiest(d->group) : d->group;
 		op.enter(dir, *d, at, name, made, type);
 		if (!text.empty()) {
 			put(nodes(), node_key(made, kInline), K(text));
@@ -479,63 +482,252 @@ Step Engine::set_stat(u64 ino, const StatChange& change)
 
 Step Engine::set_attr(u64 ino, std::string_view name, u32 type, Bytes value)
 {
+	return attr_write(ino, name, type, 0, value, true);
+}
+
+// A block of an attribute that is in extents; one that nobody wrote is zero. `used`: what may go
+// from the blocks that were read when the operation is done.
+Error Engine::attr_block(const KeyBuf& stream, u64 block, std::span<u8> out, std::vector<u64>& used)
+{
+	std::memset(out.data(), 0, out.size());
+	u64 first = 0;
+	Extent x{};
+	std::string sums;
+	if (!cover(stream, block, first, x, sums) || (x.flags & kExtentUnwritten) != 0) {
+		return Error::None;
+	}
+	const u64 at = x.at + (block - first);
+	const std::vector<u8>* data = nullptr;
+	const Error error = block_of(be64_at(stream.key(), 0), block, at,
+	                             K(sums).data() + (block - first) * vol_.sb.sum_size(), data);
+	if (data != nullptr) {
+		std::memcpy(out.data(), data->data(), out.size());
+		used.push_back(at);
+	}
+	return error;
+}
+
+Step Engine::attr_write(u64 ino, std::string_view name, u32 type, u64 offset, Bytes data,
+                        bool truncate)
+{
 	if (read_only_) {
 		return Step::fail(Error::ReadOnly);
+	}
+	if (!mounted_) {
+		return Step::fail(Error::NotMounted);
 	}
 	if (name.empty() || name.size() > kNameMax || !unicode::utf8_valid(K(name)) ||
 	    name.find('\0') != std::string_view::npos) {
 		return Step::fail(Error::BadValue);
 	}
-	if (value.size() > kAttrMax) {
-		return Step::fail(Error::Unsupported); // attributes in extents: not yet
-	}
-	if (!room(8 + value.size() / chunk(), 0, false)) {
+	if (offset > kAttrMax || data.size() > kAttrMax - offset) {
 		return Step::fail(Error::Full);
 	}
+	// What is there now.
+	miss_ = failed_ = false;
+	const u64 end = offset + data.size();
+	u64 size = end;
+	bool extents = false; // it is in extents and stays there
+	std::string key, item, old_head, inside;
+	u32 old_type = 0;
+	u64 group = 0;
+	bool found = false;
+	std::vector<u64> used;
+	const auto trouble = [&](Error error) {
+		return failed_ || error == Error::Io ? Step::fail(Error::Io)
+		       : miss_                       ? Step{Step::Miss, Error::None}
+		                                     : Step::fail(error);
+	};
+	{
+		Op op{*this, 0, {}, {}, {}};
+		const Inode* n = op.inode(ino);
+		if (n == nullptr) {
+			return trouble(Error::NoEntry);
+		}
+		group = n->group;
+		found = op.find_attr(ino, name, key, item);
+		if (key.empty()) {
+			return trouble(Error::Full);
+		}
+		if (found) {
+			const AttrValue a = as<AttrValue>(item);
+			old_type = a.type;
+			old_head = op.attr_value(ino, key, item);
+			if (!truncate) {
+				size = std::max(size, a.size);
+				extents = a.where == kAttrExtents;
+				if (!extents) {
+					inside = old_head;
+				}
+			}
+		}
+		if (miss_ || failed_) {
+			return trouble(Error::None);
+		}
+	}
+	const KeyBuf stream = attr_extents(ino, key);
+	// The blocks that are written, if it is a long one: those of `data`, and all that there was
+	// in the tree.
+	struct Piece {
+		u64 first = 0;
+		std::vector<u8> bytes;
+		std::vector<Run> places;
+		std::string sums;
+	};
+	std::vector<Piece> pieces;
+	std::string head; // what an index sees of the new value
+	const bool is_long = size > kAttrChunksMax;
+	u64 blocks = 0;
+	if (!is_long) {
+		inside.resize(size, '\0');
+		if (!data.empty()) {
+			std::memcpy(inside.data() + offset, data.data(), data.size());
+		}
+		head = inside;
+	} else {
+		const auto up = [](u64 bytes) { return (bytes + kBlock - 1) / kBlock; };
+		const u64 from = data.empty() ? up(offset) : offset / kBlock,
+		          to = data.empty() ? from : up(end), inner = up(inside.size());
+		const auto piece = [&](u64 a, u64 b) {
+			if (a < b) {
+				pieces.push_back({.first = a,
+				                  .bytes = std::vector<u8>((b - a) * kBlock),
+				                  .places = {},
+				                  .sums = {}});
+				blocks += b - a;
+			}
+		};
+		if (inner >= from) {
+			piece(0, std::max(inner, to));
+		} else {
+			piece(0, inner);
+			piece(from, to);
+		}
+		for (Piece& p : pieces) {
+			const u64 a = p.first * kBlock, b = a + p.bytes.size();
+			if (extents) { // the ends of what is written in part
+				for (const u64 block : {from, to - 1}) {
+					const u64 at = block * kBlock;
+					if ((offset > at || end < at + kBlock) && at < size) {
+						const Error error = attr_block(
+						    stream, block, std::span(p.bytes).subspan(at - a, kBlock), used);
+						if (error != Error::None) {
+							return trouble(error);
+						}
+					}
+				}
+			}
+			if (a < inside.size()) {
+				std::memcpy(p.bytes.data(), inside.data() + a, std::min<u64>(inside.size(), b) - a);
+			}
+			if (const u64 lo = std::max(a, offset), hi = std::min(b, end); lo < hi) {
+				std::memcpy(p.bytes.data() + (lo - a), data.data() + (lo - offset), hi - lo);
+			}
+		}
+		if (miss_ || failed_) {
+			return trouble(Error::None);
+		}
+		if (!pieces.empty() && pieces[0].first == 0) {
+			head = S(Bytes(pieces[0].bytes).first(kAttrHead));
+		} else {
+			head = extents ? old_head : std::string(kAttrHead, '\0');
+		}
+	}
+	if (!room(8 + (is_long ? 2 * (blocks / extent_blocks() + 2) : size / chunk()), blocks, false)) {
+		return Step::fail(Error::Full);
+	}
+	const auto give_all_back = [&] {
+		for (const Piece& p : pieces) {
+			give_back(p.places);
+		}
+	};
+	for (Piece& p : pieces) {
+		const u64 n = p.bytes.size() / kBlock;
+		u64 goal = group << vol_.sb.group_shift, first = 0;
+		Extent x{};
+		std::string sums;
+		if (extents && p.first != 0 && cover(stream, p.first - 1, first, x, sums)) {
+			goal = x.at + x.blocks;
+		}
+		if (miss_ || failed_ || !take(goal, n, extent_blocks(), ~std::size_t{0}, p.places)) {
+			give_all_back();
+			return miss_ || failed_ ? trouble(Error::None) : Step::fail(Error::Full);
+		}
+		for (u64 b = 0; b < n; b++) {
+			u8 sum[kSumSize];
+			sum_of(vol_.sb.checksum, Bytes(p.bytes).subspan(b * kBlock, kBlock), sum);
+			p.sums.append(reinterpret_cast<const char*>(sum), vol_.sb.sum_size());
+		}
+	}
 	const i64 now = clock_.now();
-	return run([&] {
+	const Step s = run([&] {
 		Op op{*this, now, {}, {}, {}};
 		Inode* n = op.inode(ino);
 		if (n == nullptr) {
 			return Error::NoEntry;
 		}
-		std::string key, item;
-		if (op.find_attr(ino, name, key, item)) {
+		if (found) {
 			if (n->links != 0) {
-				const AttrValue a = as<AttrValue>(item);
-				op.attr_index(ino, std::string(name), a.type, op.attr_value(ino, key, item), false);
+				op.attr_index(ino, std::string(name), old_type, old_head, false);
 			}
-			op.drop_attr(ino, key, item);
-		} else if (key.empty()) {
-			return Error::Full;
+			if (!extents) {
+				op.drop_attr(ino, key, item);
+			}
 		}
-		const bool here = value.size() <= inline_attr_max(vol_.sb.node_size());
+		const bool here = size <= inline_attr_max(vol_.sb.node_size());
 		const AttrValue a{.type = type,
 		                  .name_length = u8(name.size()),
-		                  .where = u8(here ? kAttrHere : kAttrChunks),
+		                  .where = u8(is_long ? kAttrExtents
+		                              : here  ? kAttrHere
+		                                      : kAttrChunks),
 		                  .zero = 0,
-		                  .size = value.size()};
+		                  .size = size};
 		std::string made = raw(a);
 		made += name;
 		if (here) {
-			made += S(value);
-		} else {
-			for (u32 number = 0; u64{number} * chunk() < value.size(); number++) {
+			made += inside;
+		} else if (!is_long) {
+			for (u32 number = 0; u64{number} * chunk() < size; number++) {
 				const std::size_t at = std::size_t{number} * chunk();
 				put(nodes(),
 				    KeyBuf().be64(ino).u8v(kAttrChunk).bytes(K(key).subspan(9, 9)).be32(number),
-				    value.subspan(at, std::min(chunk(), value.size() - at)));
+				    K(inside).subspan(at, std::min<std::size_t>(chunk(), size - at)));
+			}
+		}
+		for (const Piece& p : pieces) {
+			u64 done = 0;
+			for (const Run& r : p.places) {
+				enter(stream, p.first + done,
+				      {.at = r.at, .txn = owner_, .blocks = u32(r.blocks), .flags = 0},
+				      K(p.sums).data() + done * vol_.sb.sum_size());
+				done += r.blocks;
 			}
 		}
 		put(nodes(), K(key), K(made));
 		if (n->links != 0) {
-			op.attr_index(ino, std::string(name), type, S(value), true);
+			op.attr_index(ino, std::string(name), type, head, true);
 		}
 		n->flags |= kInodeAttrs;
 		n->changed = now;
 		op.finish();
 		return Error::None;
 	});
+	if (!s.done()) {
+		give_all_back();
+		return s;
+	}
+	for (const Piece& p : pieces) {
+		auto from = p.bytes.begin();
+		for (const Run& r : p.places) {
+			const auto to = from + std::ptrdiff_t(r.blocks * kBlock);
+			send_data(r.at, std::vector<u8>(from, to));
+			from = to;
+		}
+	}
+	for (const u64 at : used) {
+		data_.erase(at);
+	}
+	return s;
 }
 
 Step Engine::remove_attr(u64 ino, std::string_view name)
@@ -570,26 +762,69 @@ Step Engine::remove_attr(u64 ino, std::string_view name)
 
 Step Engine::get_attr(u64 ino, std::string_view name, u32& type, std::string& value)
 {
+	u64 size = 0;
+	std::size_t got = 0;
+	const Step s = attr_read(ino, name, 0, {}, type, size, got);
+	if (!s.done()) {
+		return s;
+	}
+	std::string out(size, '\0');
+	const Step all =
+	    attr_read(ino, name, 0, {reinterpret_cast<u8*>(out.data()), out.size()}, type, size, got);
+	if (all.done()) {
+		value = std::move(out);
+	}
+	return all;
+}
+
+Step Engine::attr_read(u64 ino, std::string_view name, u64 offset, std::span<u8> out, u32& type,
+                       u64& size, std::size_t& got)
+{
 	if (!mounted_) {
 		return Step::fail(Error::NotMounted);
 	}
 	miss_ = failed_ = false;
 	Op op{*this, 0, {}, {}, {}};
-	std::string key, item;
-	const bool exists = op.inode(ino) != nullptr;
-	const bool found = exists && op.find_attr(ino, name, key, item);
-	std::string out;
+	std::string key, item, inside;
+	std::vector<u64> used;
+	const bool found = op.inode(ino) != nullptr && op.find_attr(ino, name, key, item);
+	std::size_t length = 0;
 	if (found) {
-		out = op.attr_value(ino, key, item);
+		const AttrValue a = as<AttrValue>(item);
+		length = offset < a.size ? std::size_t(std::min<u64>(out.size(), a.size - offset)) : 0;
+		if (length != 0 && a.where != kAttrExtents) {
+			inside = op.attr_value(ino, key, item);
+			if (inside.size() == a.size) {
+				std::memcpy(out.data(), inside.data() + offset, length);
+			} else if (!miss_) {
+				failed_ = true;
+			}
+		} else if (length != 0) {
+			// All are asked for before the first miss is answered.
+			const KeyBuf stream = attr_extents(ino, key);
+			const u64 end = offset + length;
+			for (u64 b = offset / kBlock; b <= (end - 1) / kBlock; b++) {
+				u8 block[kBlock];
+				if (attr_block(stream, b, block, used) != Error::None) {
+					failed_ = true;
+				}
+				const u64 from = std::max(offset, b * kBlock), to = std::min(end, (b + 1) * kBlock);
+				std::memcpy(out.data() + (from - offset), block + (from - b * kBlock), to - from);
+			}
+		}
+		type = a.type;
+		size = a.size;
 	}
 	if (miss_ || failed_) {
 		return failed_ ? Step::fail(Error::Io) : Step{Step::Miss, Error::None};
 	}
+	for (const u64 at : used) {
+		data_.erase(at);
+	}
 	if (!found) {
 		return Step::fail(Error::NoEntry);
 	}
-	type = as<AttrValue>(item).type;
-	value = std::move(out);
+	got = length;
 	return {};
 }
 

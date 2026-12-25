@@ -221,6 +221,35 @@ struct Model {
 		it->second.attrs[name] = {type, value};
 		return Error::None;
 	}
+	Error write_attr(u64 ino, const std::string& name, u32 type, u64 offset,
+	                 const std::string& data)
+	{
+		const auto it = nodes.find(ino);
+		if (it == nodes.end()) {
+			return Error::NoEntry;
+		}
+		std::string& value = it->second.attrs[name].second;
+		it->second.attrs[name].first = type;
+		value.resize(std::max<std::size_t>(value.size(), offset + data.size()), '\0');
+		value.replace(offset, data.size(), data);
+		return Error::None;
+	}
+	Error reserve(u64 ino, u64 offset, u64 length, kfs::i64 now)
+	{
+		const auto it = nodes.find(ino);
+		if (it == nodes.end()) {
+			return Error::NoEntry;
+		}
+		ModelNode& n = it->second;
+		if ((n.mode & kfs::kModeType) != kfs::kModeFile) {
+			return n.dir() ? Error::IsDir : Error::BadValue;
+		}
+		if (n.data.size() < offset + length) {
+			n.data.resize(offset + length, '\0');
+			n.modified = now;
+		}
+		return Error::None;
+	}
 	Error remove_attr(u64 ino, const std::string& name)
 	{
 		const auto it = nodes.find(ino);

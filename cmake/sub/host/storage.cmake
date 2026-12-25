@@ -78,6 +78,8 @@ kaos_kfs_control(kfs_crash_test same-pair KAOS_KFS_FLAW_SAME_PAIR kfs_crash writ
 kaos_kfs_control(kfs_crash_test size-first KAOS_KFS_FLAW_SIZE_FIRST kfs_crash written_out "${cut}")
 kaos_kfs_control(kfs_crash_test sync-early KAOS_KFS_FLAW_SYNC_EARLY kfs_crash written_out "${cut}")
 kaos_kfs_control(kfs_crash_test orphan-lost KAOS_KFS_FLAW_ORPHAN_LOST kfs_crash written_out "${cut}")
+kaos_kfs_control(kfs_crash_test in-place KAOS_KFS_FLAW_IN_PLACE kfs_crash written_out "${cut}")
+kaos_kfs_control(kfs_engine_test cut-late KAOS_KFS_FLAW_CUT_LATE kfs_engine cut_steps "FAIL .*what was cut off is there again")
 kaos_kfs_control(kfs_engine_test index KAOS_KFS_FLAW_INDEX_LATE kfs_engine random "has an entry for a name that is gone")
 kaos_kfs_control(kfs_engine_test reserve KAOS_KFS_FLAW_NO_RESERVE kfs_engine full "FAIL ")
 kaos_kfs_control(kfs_engine_test leak KAOS_KFS_FLAW_LEAK kfs_engine random "is lost: neither used nor free")

@@ -102,6 +102,11 @@ class Volume
 		return Step::fail(kReadOnlyDevice);
 	}
 	virtual Step set_stat(Ino, const Change&) { return Step::fail(kReadOnlyDevice); }
+	// Room for these bytes of a file, which is at least that long afterwards.
+	virtual Step preallocate(Ino, uint64_t /*offset*/, uint64_t /*length*/)
+	{
+		return Step::fail(kNotSupported);
+	}
 	virtual Step sync(Ino, bool /*data_only*/) { return {}; }
 
 	virtual Step attr_info(Ino, std::string_view, uint32_t& /*type*/, uint64_t& /*size*/)

@@ -64,9 +64,12 @@ Damage check_node_item(const Volume& v, Key key, Bytes value)
 		if (type != kModeFile && type != kModeDir && type != kModeLink) {
 			return Damage::Item;
 		}
-		if ((i.flags & ~(kInodeInline | kInodeAttrs | kInodePreallocated)) != 0 ||
+		if ((i.flags & ~(kInodeInline | kInodeAttrs | kInodePreallocated | kInodeCut)) != 0 ||
 		    (i.mode & ~(kModeType | 07777u)) != 0) {
 			return Damage::Item;
+		}
+		if (u64{i.group} << v.sb.group_shift >= v.sb.blocks) {
+			return Damage::Range;
 		}
 		return zero({i.zero, sizeof i.zero}) ? Damage::None : Damage::Reserved;
 	}

@@ -104,6 +104,7 @@ class Session
 	status_t close(const Caller& me, uint32_t fid);
 	status_t stat(const Caller& me, uint32_t fid, kaos_node_info& out);
 	status_t set_stat(const Caller& me, uint32_t fid, uint32_t mask, const kaos_node_info& with);
+	status_t preallocate(const Caller& me, uint32_t fid, uint64_t offset, uint64_t length);
 	status_t symlink(const Caller& me, uint32_t dir, std::string_view name,
 	                 std::string_view target);
 	status_t link(const Caller& me, uint32_t fid, uint32_t dir, std::string_view name);

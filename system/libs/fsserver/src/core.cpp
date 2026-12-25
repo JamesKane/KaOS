@@ -676,7 +676,6 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 		append(a.bytes, info);
 		return {};
 	}
-	case KAOS_FS_PREALLOCATE:
 	case KAOS_FS_NOTICES: // the transport's, which has the memory
 		return refuse(KAOS_FS_UNSUPPORTED);
 	default:
@@ -777,6 +776,28 @@ Step Core::call_fid(uint32_t session, const kaos_fs_state_session& state, const 
 					                                      : 0) |
 			        ((c.mask & KAOS_FS_SET_ACCESSED) != 0 ? uint32_t{KAOS_FS_STAT_ACCESS_TIME} : 0),
 			    false);
+			live_after(live, f->ino);
+		}
+		return s;
+	}
+	case KAOS_FS_PREALLOCATE: {
+		if (!need(KAOS_FS_WRITE)) {
+			return refuse(KAOS_FS_NOT_ALLOWED);
+		}
+		if (r.word(2) == 0 || r.word(1) + r.word(2) < r.word(1)) {
+			return Step::fail(kBadValue);
+		}
+		if (node_locked(f->ino, *f)) {
+			return Step::fail(kBusy);
+		}
+		Live live;
+		if (const Step before = live_before(live, f->ino); !before.done()) {
+			return before;
+		}
+		const Step s = volume_.preallocate(f->ino, r.word(1), r.word(2));
+		if (s.done()) {
+			wrote(*f);
+			note_stat(f->ino, KAOS_FS_STAT_SIZE | KAOS_FS_STAT_MODIFICATION_TIME, false);
 			live_after(live, f->ino);
 		}
 		return s;

@@ -98,6 +98,7 @@ class Served final : public fsserver::Volume, public Events
 	fsserver::Step write(fsserver::Ino node, uint64_t offset, std::span<const uint8_t> from,
 	                     uint32_t& count) override;
 	fsserver::Step set_stat(fsserver::Ino node, const fsserver::Change& change) override;
+	fsserver::Step preallocate(fsserver::Ino node, uint64_t offset, uint64_t length) override;
 	fsserver::Step sync(fsserver::Ino node, bool data_only) override;
 	fsserver::Step attr_info(fsserver::Ino node, std::string_view name, uint32_t& type,
 	                         uint64_t& size) override;

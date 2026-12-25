@@ -65,9 +65,24 @@ inline Tree make_tree(u64 id, u32 type = 0, std::string name = {}, u64 cursor = 
 std::size_t child_index(const Node& n, Key key);
 
 inline constexpr u64 kBlock = 4096;
-inline constexpr u64 kFreeStep = 1024; // extents that one step of burying frees
+inline constexpr u64 kFreeStep = 1024; // extents that one step of a truncation or a burying frees
 inline constexpr u64 kScrubBatch = 64; // blocks of data in one step of the scrub
-inline constexpr u64 kAttrMax = u64{64} * 1024;
+inline constexpr u64 kAttrChunksMax = u64{64} * 1024; // a longer attribute is in extents
+inline constexpr u64 kAttrMax = u64{64} * kMiB;
+inline constexpr u64 kAttrHead = 4096; // of a value, as far as an index can look
+inline KeyBuf extents_of(u64 ino)
+{
+	return node_key(ino, kExtent);
+}
+// The extents of the attribute whose item has this key.
+inline KeyBuf attr_extents(u64 ino, const std::string& key)
+{
+	return node_key(ino, kAttrExtent).bytes(K(key).subspan(9, 9));
+}
+inline KeyBuf at_block(KeyBuf stream, u64 block)
+{
+	return stream.be64(block);
+}
 inline constexpr u64 kTreeName = 16, kTreeSize = 17, kTreeModified = 18, kTreeCreated = 19;
 
 } // namespace kaos::kfs

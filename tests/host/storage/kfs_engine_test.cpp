@@ -124,7 +124,6 @@ KTEST_CASE(kfs_engine, random)
 		REQUIRE(fs.run([&] { return fs.engine.create_index("test:tag", kTypeString); }).done());
 		REQUIRE(fs.run([&] { return fs.engine.create_index("test:n", kTypeInt32); }).done());
 		run.done += 2;
-		run.after.resize(3, run.model);
 		for (unsigned step = 0; step < 1500; step++) {
 			const Do d = random_do(rng, run.model);
 			if (!run.apply(d)) {
@@ -428,6 +427,260 @@ KTEST_CASE(kfs_engine, bury_steps)
 	CHECK(!fs.run([&] { return fs.engine.stat(ino, n); }).done());
 	CHECK(fs.engine.info().free_blocks > free_before + kExtents - 100);
 	REQUIRE(fs.unmount().done());
+}
+
+// A truncation of a file in many pieces: the size at once, the pieces in steps; after a power cut
+// in the middle the next mount goes on. If the file grows again before that, what it had is not
+// there any more (control `cut-late`).
+KTEST_CASE(kfs_engine, cut_steps)
+{
+	BlockSim disk({.units = kUnits, .seed = 8});
+	constexpr u64 kExtents = 3500;
+	u64 ino = 0;
+	Inode n{};
+	Fs fs(disk);
+	REQUIRE(fs.format().done());
+	REQUIRE(fs.mount().done());
+	REQUIRE(fs.create(kRootIno, "holes", kFile, ino).done());
+	for (u64 i = 0; i < kExtents; i++) {
+		REQUIRE(fs.write(ino, i * 2 * 4096, "block").done());
+	}
+	REQUIRE(fs.commit().done());
+	const u64 free_before = fs.engine.info().free_blocks;
+	fs.engine.hold(ino); // it is open, as it is when somebody cuts it
+	REQUIRE(fs.run([&] { return fs.engine.set_size(ino, 4098); }).done());
+	REQUIRE(fs.run([&] { return fs.engine.stat(ino, n); }).done());
+	CHECK(n.size == 4098 && n.extents == kExtents - 1024 && (n.flags & kInodeCut) != 0);
+	REQUIRE(fs.commit().done());
+	CHECK(check_image(snapshot(disk)).ok());
+	{
+		BlockSim again({.units = kUnits, .seed = 9}, snapshot(disk));
+		Fs other(again);
+		REQUIRE(other.mount().done());
+		REQUIRE(other.settle().done());
+		REQUIRE(other.commit().done());
+		REQUIRE(other.run([&] { return other.engine.stat(ino, n); }).done());
+		CHECK(n.size == 4098 && n.extents == 1 && n.allocated == 1 && (n.flags & kInodeCut) == 0);
+		const CheckReport report = check_image(snapshot(again));
+		CHECK_MSG(report.ok(), "after the rest was cut");
+		REQUIRE(other.unmount().done());
+	}
+	// It grows at once: by its size, by a write far behind.
+	REQUIRE(fs.run([&] { return fs.engine.set_size(ino, 100'000); }).done());
+	std::string got;
+	REQUIRE(fs.read_all(ino, got).done());
+	std::string want(100'000, '\0');
+	want.replace(0, 5, "block");
+	CHECK_MSG(got == want, "what was cut off is there again");
+	fs.engine.release(ino);
+	REQUIRE(fs.settle().done());
+	REQUIRE(fs.commit().done());
+	REQUIRE(fs.commit().done());
+	REQUIRE(fs.commit().done());
+	CHECK(check_image(snapshot(disk)).ok());
+	REQUIRE(fs.run([&] { return fs.engine.stat(ino, n); }).done());
+	CHECK(n.extents == 1 && fs.engine.info().free_blocks > free_before);
+	REQUIRE(fs.unmount().done());
+}
+
+// PREALLOCATE: the room is there and stays there when the volume is full; a write into it goes
+// where it is, once; what nobody wrote is zero.
+KTEST_CASE(kfs_engine, preallocate)
+{
+	constexpr u64 kBlockSize = 4096, kRoom = 2000;
+	BlockSim disk({.units = kUnits, .seed = 11});
+	Fs fs(disk);
+	REQUIRE(fs.format().done());
+	REQUIRE(fs.mount().done());
+	u64 ino = 0, other = 0;
+	Inode n{};
+	REQUIRE(fs.create(kRootIno, "kept", kFile, ino).done());
+	REQUIRE(fs.create(kRootIno, "rest", kFile, other).done());
+	REQUIRE(fs.write(ino, 0, "in the tree").done());
+	REQUIRE(
+	    fs.run([&] { return fs.engine.preallocate(ino, 100, kRoom * kBlockSize - 100); }).done());
+	REQUIRE(fs.run([&] { return fs.engine.stat(ino, n); }).done());
+	CHECK(n.size == kRoom * kBlockSize && n.allocated == kRoom && n.extents <= 2);
+	CHECK(fs.run([&] { return fs.engine.preallocate(ino, 0, 0); }).error == Error::BadValue);
+	CHECK(fs.run([&] { return fs.engine.preallocate(ino, 0, u64{1} << 40); }).error == Error::Full);
+	CHECK(fs.run([&] { return fs.engine.preallocate(kRootIno, 0, 1); }).error == Error::IsDir);
+	REQUIRE(fs.commit().done());
+	CHECK(check_image(snapshot(disk)).ok());
+	// Nothing is left.
+	u64 at = 0;
+	for (const std::string& piece : {filler(kMiB, 3), filler(kBlockSize, 4)}) {
+		for (unsigned tries = 0; tries < 6;) {
+			const Step s = fs.write(other, at, piece);
+			if (s.error == Error::Full) {
+				REQUIRE(fs.commit().done());
+				tries++;
+				continue;
+			}
+			REQUIRE(s.done());
+			at += piece.size();
+		}
+	}
+	std::string want(kRoom * kBlockSize, '\0');
+	want.replace(0, 11, "in the tree");
+	const std::string all = filler(1500 * kBlockSize, 5);
+	for (u64 done = 0; done < all.size(); done += 300 * kBlockSize) {
+		REQUIRE(fs.write(ino, done + 5000, std::string_view(all).substr(done, 300 * kBlockSize))
+		            .done());
+	}
+	want.replace(5000, all.size(), all);
+	REQUIRE(fs.commit().done());
+	REQUIRE(fs.run([&] { return fs.engine.stat(ino, n); }).done());
+	CHECK_MSG(n.allocated == kRoom, "a write into kept room took other room");
+	std::string got;
+	REQUIRE(fs.read_all(ino, got).done());
+	CHECK(got == want);
+	const CheckReport report = check_image(snapshot(disk));
+	CHECK_MSG(report.ok(), "after writing into it");
+	REQUIRE(fs.unmount().done());
+	Fs again(disk);
+	REQUIRE(again.mount().done());
+	REQUIRE(again.read_all(ino, got).done());
+	CHECK(got == want);
+	REQUIRE(again.unmount().done());
+}
+
+// LLD-06.4 §4.7: files stay together with their directory, directories apart from each other, and
+// a file that was given its size gets one piece.
+KTEST_CASE(kfs_engine, groups)
+{
+	constexpr u64 kUnits3 = u64{3} * 128 * kMiB / 512; // three groups
+	BlockSim disk({.units = kUnits3, .seed = 12});
+	Fs fs(disk);
+	REQUIRE(fs.format().done());
+	REQUIRE(fs.mount().done());
+	std::set<u64> groups;
+	for (unsigned d = 0; d < 3; d++) {
+		u64 dir = 0, first = 0, second = 0;
+		const std::string name = "d" + std::to_string(d);
+		REQUIRE(fs.create(kRootIno, name, kDir, dir).done());
+		REQUIRE(fs.create(dir, "a", kFile, first).done());
+		REQUIRE(fs.create(dir, "b", kFile, second).done());
+		REQUIRE(fs.run([&] { return fs.engine.set_size(first, 20 * kMiB); }).done());
+		for (u64 at = 0; at < 20; at++) {
+			REQUIRE(fs.write(first, at * kMiB, filler(kMiB, at)).done());
+			REQUIRE(fs.write(second, at * 8192, filler(8192, at)).done());
+			if (at % 4 == 3) {
+				REQUIRE(fs.commit().done());
+			}
+		}
+		Inode n{}, m{}, p{};
+		REQUIRE(fs.run([&] { return fs.engine.stat(first, n); }).done());
+		REQUIRE(fs.run([&] { return fs.engine.stat(second, m); }).done());
+		REQUIRE(fs.run([&] { return fs.engine.stat(dir, p); }).done());
+		CHECK(n.group == p.group && m.group == p.group);
+		CHECK_MSG(!groups.contains(p.group), "a new directory where there is less room");
+		groups.insert(p.group);
+		CHECK(n.extents <= 26);
+	}
+	std::vector<BlockUse> uses;
+	const std::vector<u8>& image = disk.image();
+	const CheckReport report = check_volume(
+	    [&](u64 at, std::span<u8> to) {
+		    std::memcpy(to.data(), image.data() + at, to.size());
+		    return true;
+	    },
+	    image.size(), {.uses = &uses});
+	CHECK(report.ok());
+	u64 there = 0, elsewhere = 0;
+	for (const BlockUse& u : uses) {
+		if (u.ino != 0) {
+			Inode n{};
+			REQUIRE(fs.run([&] { return fs.engine.stat(u.ino, n); }).done());
+			(u.at >> 15 == n.group ? there : elsewhere) += u.blocks;
+		}
+	}
+	CHECK(there > 15000 && elsewhere == 0);
+	REQUIRE(fs.unmount().done());
+}
+
+// Attributes above 64 KiB are in extents: written in parts, read in parts and back from the disk,
+// changed in the middle, cut to nothing, buried with their node.
+KTEST_CASE(kfs_engine, long_attributes)
+{
+	BlockSim disk({.units = kUnits, .seed = 13});
+	Fs fs(disk);
+	REQUIRE(fs.format().done());
+	REQUIRE(fs.mount().done());
+	REQUIRE(fs.run([&] { return fs.engine.create_index("test:tag", kTypeString); }).done());
+	u64 ino = 0;
+	REQUIRE(fs.create(kRootIno, "photo", kFile, ino).done());
+	REQUIRE(fs.commit().done());
+	REQUIRE(fs.commit().done());
+	REQUIRE(fs.commit().done());
+	const u64 free_before = fs.engine.info().free_blocks;
+	std::string want = filler(5 * kMiB + 777, 21);
+	for (u64 at = 0; at < want.size(); at += 50'000) {
+		const std::string_view part = std::string_view(want).substr(at, 50'000);
+		REQUIRE(fs.run([&] {
+			          return fs.engine.attr_write(ino, "test:tag", kTypeString, at,
+					                              K(std::string(part)), false);
+		          }).done());
+	}
+	want.replace(1'000'001, 9'000, filler(9'000, 22));
+	const std::string middle = want.substr(1'000'001, 9'000);
+	REQUIRE(fs.run([&] {
+		          return fs.engine.attr_write(ino, "test:tag", kTypeString, 1'000'001, K(middle),
+				                              false);
+	          }).done());
+	u32 type = 0;
+	std::string got;
+	REQUIRE(fs.run([&] { return fs.engine.get_attr(ino, "test:tag", type, got); }).done());
+	CHECK(got == want && type == kTypeString); // some of it is still on its way
+	REQUIRE(fs.commit().done());
+	const CheckReport report = check_image(snapshot(disk));
+	CHECK_MSG(report.ok(), "with a long attribute");
+	REQUIRE(fs.unmount().done());
+	{
+		Fs again(disk);
+		REQUIRE(again.mount().done());
+		u64 size = 0;
+		std::size_t n = 0;
+		std::vector<u8> part(10'000);
+		REQUIRE(again
+		            .run([&] {
+			            return again.engine.attr_read(ino, "test:tag", 2'000'003, part, type, size,
+						                              n);
+		            })
+		            .done());
+		CHECK(n == part.size() && size == want.size());
+		CHECK(std::memcmp(part.data(), want.data() + 2'000'003, n) == 0);
+		REQUIRE(
+		    again.run([&] { return again.engine.get_attr(ino, "test:tag", type, got); }).done());
+		CHECK(got == want);
+		CHECK(again
+		          .run([&] {
+			          return again.engine.attr_write(ino, "test:tag", kTypeString, 64 * kMiB,
+					                                 K("x"), false);
+		          })
+		          .error == Error::Full);
+		// Short again: back in the tree; and long again, and away with the node.
+		REQUIRE(
+		    again.run([&] { return again.engine.set_attr(ino, "test:tag", kTypeString, K("red")); })
+		        .done());
+		REQUIRE(again.commit().done());
+		CHECK(check_image(snapshot(disk)).ok());
+		REQUIRE(
+		    again.run([&] { return again.engine.set_attr(ino, "test:tag", kTypeString, K(want)); })
+		        .done());
+		REQUIRE(again.commit().done());
+		REQUIRE(again.run([&] { return again.engine.remove(kRootIno, "photo"); }).done());
+		REQUIRE(again.commit().done());
+		CHECK(check_image(snapshot(disk)).ok());
+		REQUIRE(again.settle().done());
+		for (unsigned i = 0; i < 3; i++) {
+			u64 other = 0;
+			REQUIRE(again.create(kRootIno, "f" + std::to_string(i), kFile, other).done());
+			REQUIRE(again.commit().done());
+		}
+		CHECK(check_image(snapshot(disk)).ok());
+		CHECK(again.engine.info().free_blocks + 64 > free_before);
+		REQUIRE(again.unmount().done());
+	}
 }
 
 // LLD-06.4 §8 `kfs.scrub`: 100 blocks spoiled. Every one is found: a block of data with its file

@@ -318,6 +318,20 @@ class MemVolume final : public fsserver::Volume
 		}
 		return {};
 	}
+	Step preallocate(Ino ino, uint64_t offset, uint64_t length) override
+	{
+		Node* n = nullptr;
+		if (const Step s = change(ino, n, false); !s.done()) {
+			return s;
+		}
+		const uint64_t end = offset + length, have = n->data.size();
+		if (end > have && end - have > capacity - std::min(capacity, used())) {
+			return Step::fail(fsserver::kDeviceFull);
+		}
+		n->data.resize(std::max(end, have));
+		n->version++;
+		return {};
+	}
 	Step set_stat(Ino ino, const fsserver::Change& c) override
 	{
 		Node* n = nullptr;

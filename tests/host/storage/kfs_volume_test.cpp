@@ -134,6 +134,23 @@ KTEST_CASE(kfs_volume, files)
 		CHECK((n.flags & KAOS_NODE_HAS_ATTRIBUTES) != 0);
 		CHECK(status_of(c.ask(KAOS_FS_ATTR_REMOVE, {6}, "kind")) == 0);
 		CHECK(status_of(c.ask(KAOS_FS_ATTR_REMOVE, {6}, "kind")) == fss::kEntryNotFound);
+		// PREALLOCATE, and an attribute that is written in parts and is longer than a tree keeps.
+		REQUIRE(c.preallocate(6, 3, 1'000'000) == 0);
+		REQUIRE(c.stat(6, n) == 0);
+		CHECK(n.size == 1'000'003 && n.allocated >= 1'000'003);
+		CHECK(c.preallocate(6, 0, 0) == fss::kBadValue);
+		CHECK(c.preallocate(6, 0, u64{1} << 40) == fss::kDeviceFull);
+		CHECK(c.preallocate(0, 0, 4096) != 0);
+		CHECK(c.read(6, 0, 10, text) == 0 && text == std::string("hello\0\0\0\0\0", 10));
+		REQUIRE(c.resize(6, 5) == 0);
+		const std::string long_one = pattern(200'000, 9);
+		for (std::size_t at = 0; at < long_one.size(); at += 20'000) {
+			REQUIRE(status_of(c.ask(KAOS_FS_ATTR_WRITE, {KfsClient::two(6, 'CSTR'), at, 5},
+			                        "cover" + long_one.substr(at, 20'000))) == 0);
+		}
+		const Answer cover = c.ask(KAOS_FS_ATTR_READ, {6, 123'456, 100}, "cover");
+		CHECK(cover.tag == KAOS_FS_DONE && cover.words[1] == long_one.size() &&
+		      std::string(cover.bytes.begin(), cover.bytes.end()) == long_one.substr(123'456, 100));
 		REQUIRE(c.remove(1, "big.bin") == 0);
 		REQUIRE(c.walk(1, "kept.bin", 7, kAll, KAOS_FS_WALK_CREATE).status == 0);
 		REQUIRE(write_all(c, 7, data) == 0);
