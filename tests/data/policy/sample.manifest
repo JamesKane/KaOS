@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# What policy_test reads back from tools/mkmanifest.
+signature application/x-vnd.KaOS-Sample
+name      Sample é
+flags     multiple argv-only
+need      files:documents  To open your letters.
+need      realtime
+need      net:listen:8080  For your other devices.
+class     background
+rt_share  50000

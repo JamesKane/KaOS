@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The registrar's parts on the host (LLD-03.4 §8, LLD-03.5 §8).
+
+# ---- What a program asks for, who it is, and what it gets; tools/mkmanifest ----
+set(policy_sources ${S}/system/libs/policy/src/policy.cpp)
+set(policy_includes ${S}/system/libs/policy/include)
+set(sample_rsrc ${CMAKE_BINARY_DIR}/policy-sample.rsrc)
+add_custom_command(OUTPUT ${sample_rsrc}
+  COMMAND ${Python3_EXECUTABLE} ${S}/tools/mkmanifest ${S}/tests/data/policy/sample.manifest ${sample_rsrc}
+  DEPENDS ${S}/tools/mkmanifest ${S}/tests/data/policy/sample.manifest VERBATIM)
+add_custom_target(policy_sample DEPENDS ${sample_rsrc})
+kaos_add_ktest(policy_test SOURCES ${S}/tests/host/policy/policy_test.cpp ${policy_sources}
+  LIBS message_kit LABELS h1)
+target_include_directories(policy_test PRIVATE ${policy_includes})
+target_compile_definitions(policy_test PRIVATE KAOS_SAMPLE_RSRC="${sample_rsrc}")
+add_dependencies(policy_test policy_sample)
+foreach(c IN ITEMS
+    "system-anywhere|SYSTEM_ANYWHERE|decide|a program that is not the system's has a system need"
+    "signature-alone|SIGNATURE_ALONE|identity|i.what == What::New"
+    "one-record|SIGNATURE_ALONE|update|whoever can write a file in /home has what its owner allowed")
+  string(REPLACE "|" ";" c "${c}")
+  list(POP_FRONT c name flaw case regex)
+  add_executable(policy_test_flaw_${name} ${S}/tests/host/policy/policy_test.cpp ${policy_sources}
+    $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_include_directories(policy_test_flaw_${name} PRIVATE ${policy_includes})
+  target_link_libraries(policy_test_flaw_${name} PRIVATE kaos_ktest message_kit)
+  target_compile_definitions(policy_test_flaw_${name} PRIVATE KAOS_POLICY_FLAW_${flaw}=1
+    KAOS_SAMPLE_RSRC="${sample_rsrc}")
+  add_test(NAME policy_test.control-${name}
+    COMMAND $<TARGET_FILE:policy_test_flaw_${name}> --suite policy --case ${case})
+  set_tests_properties(policy_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
+if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
+  kaos_fuzz(policy KAOS_POLICY_FLAW_NO_COUNT "ERROR: libFuzzer: deadly signal"
+    SOURCES ${S}/tests/host/policy/policy_fuzz.cpp ${policy_sources} ${KAOS_BE_MESSAGE_SOURCES}
+    INCLUDES ${policy_includes} ${KAOS_KIT_HEADERS} ${S}/kernel/include)
+endif()

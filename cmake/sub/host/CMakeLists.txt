@@ -1167,6 +1167,9 @@ endforeach()
 include(${CMAKE_CURRENT_LIST_DIR}/services.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/devices.cmake)
 
+# ---- P2.registrar ----
+include(${CMAKE_CURRENT_LIST_DIR}/registrar.cmake)
+
 # ---- P2.kfscore: KFS on the host ----
 include(${CMAKE_CURRENT_LIST_DIR}/storage.cmake)
 

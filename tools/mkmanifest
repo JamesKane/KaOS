@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# mkmanifest (LLD-03.5 §3.1, §3.5): an executable's resources, from a text file with the manifest's
+# own words. `llvm-objcopy --add-section .kaos.rsrc=<output>` puts them into the program.
+#
+#   mkmanifest <text> <output>
+#
+#   signature application/x-vnd.KaOS-Terminal
+#   name      Terminal
+#   flags     multiple argv-only          (single, multiple, exclusive; background, argv-only)
+#   need      files:home  why it is asked for, in the program's own words
+#   class     background
+#   rt_share  50000
+import shlex
+import struct
+import sys
+
+FLAGS = {"single": 0, "multiple": 1, "exclusive": 2, "background": 4, "argv-only": 8}
+NEEDS_MAX, WHY_MAX, RT_MAX = 64, 200, 250000
+
+
+def code(text):
+    """A type or a `what` as C++ has it: 'KMAN'."""
+    return int.from_bytes(text.encode("ascii"), "big")
+
+
+def pad(data):
+    return data + bytes(-len(data) % 8)
+
+
+def fnv1a(name):
+    h = 0x811C9DC5
+    for b in name:
+        h = (h ^ b) * 0x01000193 & 0xFFFFFFFF
+    return h
+
+
+def flat(what, fields):
+    """LLD-04.1 §3: fields are (name, type, items), an item bytes; numbers have 4 bytes."""
+    names, entries, data = b"", [], b""
+    names_off = 64 + 32 * len(fields)
+    data_off = names_off + len(pad(b"".join(n.encode() + b"\0" for n, _, _ in fields)))
+    for name, kind, items in fields:
+        raw = name.encode()
+        fixed = kind != "CSTR"
+        if fixed:
+            body = b"".join(items)
+        else:
+            body, at, pairs = b"", 8 * len(items), b""
+            for i, item in enumerate(items):
+                pairs += struct.pack("<II", data_off + len(data) + at + len(body), len(item))
+                body += pad(item)
+            body = pairs + body
+        entries.append(struct.pack("<8I", code(kind), int(fixed), names_off + len(names), len(raw),
+                                   len(items), data_off + len(data), len(body), fnv1a(raw)))
+        names += raw + b"\0"
+        data += pad(body)
+    total = data_off + len(data)
+    header = struct.pack("<IHHIIIIIIIIHHIIIHHI", 0x4B4D5347, 1, 64, total, 0, code(what), len(fields),
+                         64, names_off, data_off, len(data), 0, 0, 0, 0, 0, 0, 0, 0)
+    return header + b"".join(entries) + pad(names) + data
+
+
+def section(items):
+    """(type, id, name, data), in order."""
+    items = sorted((code(t), i, n.encode() + b"\0", d) for t, i, n, d in items)
+    at = 16 + 32 * len(items)
+    names = b"".join(n for _, _, n, _ in items)
+    data_at = at + len(pad(names))
+    entries, data = b"", b""
+    for kind, number, name, body in items:
+        entries += struct.pack("<IiIIIIQ", kind, number, at, len(name) - 1, data_at + len(data),
+                               len(body), 0)
+        at += len(name)
+        data += pad(body)
+    total = data_at + len(data)
+    return b"KRSC" + struct.pack("<III", 1, len(items), total) + entries + pad(names) + data
+
+
+def parse(path):
+    one, needs, whys = {}, [], []
+    with open(path, encoding="utf-8") as f:
+        for number, line in enumerate(f, 1):
+            word, _, rest = line.strip().partition(" ")
+            rest = rest.strip()
+            if not word or word.startswith("#"):
+                continue
+            if word == "need":
+                need, _, why = rest.partition(" ")
+                needs.append(need)
+                whys.append(why.strip())
+                if len(why.strip().encode()) > WHY_MAX:
+                    sys.exit(f"mkmanifest: {path}:{number}: the reason is longer than {WHY_MAX} bytes")
+            elif word in ("signature", "name", "flags", "class", "rt_share") and word not in one:
+                one[word] = rest
+            else:
+                sys.exit(f"mkmanifest: {path}:{number}: {word!r} is unknown, or there twice")
+    return one, needs, whys
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit("usage: mkmanifest <text> <output>")
+    path = sys.argv[1]
+    one, needs, whys = parse(path)
+    if "signature" not in one or len(needs) > NEEDS_MAX or len(set(needs)) != len(needs):
+        sys.exit(f"mkmanifest: {path}: a signature, at most {NEEDS_MAX} needs, and none twice")
+    flags = 0
+    for word in shlex.split(one.get("flags", "")):
+        if word not in FLAGS:
+            sys.exit(f"mkmanifest: {path}: the flag {word!r} is unknown")
+        flags |= FLAGS[word]
+    share = int(one.get("rt_share", "0"))
+    if not 0 <= share <= RT_MAX or one.get("class", "background") != "background":
+        sys.exit(f"mkmanifest: {path}: rt_share is at most {RT_MAX}, and class is background")
+
+    def text(value):
+        return value.encode() + b"\0"
+
+    fields = [("version", "LONG", [struct.pack("<i", 1)]),
+              ("signature", "CSTR", [text(one["signature"])]),
+              ("name", "CSTR", [text(one.get("name", ""))]),
+              ("flags", "ULNG", [struct.pack("<I", flags)])]
+    if needs:
+        fields += [("need", "CSTR", [text(n) for n in needs]),
+                   ("why", "CSTR", [text(w) for w in whys])]
+    if share:
+        fields.append(("rt_share", "LONG", [struct.pack("<i", share)]))
+    if "class" in one:
+        fields.append(("class", "CSTR", [text(one["class"])]))
+    with open(sys.argv[2], "wb") as f:
+        f.write(section([("MIMS", 1, "BEOS:APP_SIG", text(one["signature"])),
+                         ("APPF", 1, "BEOS:APP_FLAGS", struct.pack("<I", flags)),
+                         ("KMAN", 1, "application/x-vnd.kaos-manifest", flat("KMAN", fields))]))
+
+
+main()
