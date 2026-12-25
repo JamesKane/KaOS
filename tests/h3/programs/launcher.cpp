@@ -161,11 +161,20 @@ class Ears : public BLooper
 		if (m->what == kSomeAppLaunched) {
 			(void)__atomic_fetch_add(&launched, 1, __ATOMIC_RELEASE);
 		} else if (m->what == kSomeAppQuit) {
-			__atomic_store_n(&quit, m->GetInt64("team", -1), __ATOMIC_RELEASE);
+			const int64 team = m->GetInt64("team", -1);
+			if (const uint32 n = __atomic_load_n(&ends, __ATOMIC_RELAXED); n < 8) {
+				order[n] = team;
+				when[n] = system_time();
+				__atomic_store_n(&ends, n + 1, __ATOMIC_RELEASE);
+			}
+			__atomic_store_n(&quit, team, __ATOMIC_RELEASE);
 		}
 	}
 	uint32 launched = 0;
 	int64 quit = 0;
+	uint32 ends = 0; // how many of these are there
+	int64 order[8]{};
+	bigtime_t when[8]{};
 };
 Ears& ears()
 {
@@ -783,6 +792,61 @@ void papers()
 	NEED(s == B_OK && (strings(back, "name") == std::vector<std::string>{"mine", "secret"}), s);
 }
 
+// ---- The end (§4.9) ----
+
+void set_quits(const BMessenger& to, int32 how)
+{
+	BMessage m(kAppQuits);
+	(void)m.AddInt32("how", how);
+	NEED(tell(to, m) == B_OK, how);
+}
+void ending()
+{
+	Ears& e = ears();
+	BMessage quiet = launch_of(kExclusiveApp);
+	(void)quiet.AddBool("background", true);
+	const int64 tool = started(launch_of(kToolApp));
+	const int64 willing = started(launch_of(kSingleApp));
+	const int64 unwilling = started(launch_of(kManyApp));
+	const int64 hanging = started(launch_of(kManyApp));
+	const int64 behind = started(quiet); // the newest, but it is asked in the second phase
+	const BMessenger with = app(tool);
+	(void)app(willing);
+	(void)app(behind);
+	set_quits(app(unwilling), kQuitsNever);
+	set_quits(app(hanging), kQuitsNotAtAll);
+
+	BMessage off(kShutDown), reply;
+	(void)off.AddBool("reboot", false);
+	(void)off.AddBool("confirm", false);
+	status_t s = asks(app(willing), off);
+	NEED(s == B_NOT_ALLOWED, s);
+	s = request(off, reply);
+	NEED(s == B_NOT_ALLOWED, s);
+	const bigtime_t begun = system_time();
+	BMessage m(kAppAsk);
+	(void)m.AddMessage("ask", &off);
+	(void)m.AddBool("later", true);
+	NEED(tell(with, m) == B_OK, 0);
+	s = asks(with, off);
+	NEED(s == B_BUSY, s);
+	BMessage late = launch_of(kHomeApp);
+	s = request(late, reply);
+	NEED(s == B_SHUTTING_DOWN, s);
+	for (uint32 i = 0; __atomic_load_n(&e.ends, __ATOMIC_ACQUIRE) < 4; i++) {
+		NEED(i < 3000, e.ends);
+		(void)snooze(10'000);
+	}
+	NEED(e.order[0] == hanging && e.order[1] == unwilling, e.order[0]);
+	NEED(e.order[2] == willing && e.order[3] == behind, e.order[2]);
+	// The one that hangs had its 10 s, the one that says no needs none, and who writes its files
+	// has the time for it.
+	NEED(e.when[0] - begun >= 9'900'000, e.when[0] - begun);
+	NEED(e.when[1] - e.when[0] < 5'000'000, e.when[1] - e.when[0]);
+	NEED(e.when[2] - e.when[1] >= 90'000, e.when[2] - e.when[1]);
+	service::wait_for_stop(nullptr); // `init` ends the rest, this one too
+}
+
 // ---- The services of the volume (§4.7) ----
 
 // SERVICE by its name: how often it was started, and the team. State READY, or it waits for that.
@@ -921,7 +985,8 @@ constexpr struct {
 	void (*run)();
 } kScenarios[] = {{"one", one},           {"queue", queue},     {"single", single},
                   {"names", name_space},  {"own-exe", own_exe}, {"restart", restart},
-                  {"services", services}, {"mime", types},      {"papers", papers}};
+                  {"services", services}, {"mime", types},      {"papers", papers},
+                  {"shutdown", ending}};
 
 } // namespace
 

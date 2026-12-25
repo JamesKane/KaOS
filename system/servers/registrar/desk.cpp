@@ -5,6 +5,7 @@
 #include "launch.hpp"
 #include "mimedesk.hpp"
 #include "papers.hpp"
+#include "shutdown.hpp"
 
 #include <AppDefs.h>
 #include <StorageDefs.h>
@@ -179,6 +180,10 @@ void RosterDesk::serve(BMessage& message, const Asking& who)
 			status = B_NOT_SUPPORTED; // there are no files, or no loader
 			break;
 		}
+		if (s_.shutdown->under_way()) {
+			status = B_SHUTTING_DOWN;
+			break;
+		}
 		s_.launches->launch(std::unique_ptr<BMessage>(DetachCurrentMessage()), who);
 		return;
 	case kMimeSet:
@@ -204,8 +209,12 @@ void RosterDesk::serve(BMessage& message, const Asking& who)
 		}
 		s_.papers->serve(std::unique_ptr<BMessage>(DetachCurrentMessage()), who);
 		return;
-	default:
-		// The shutdown has a desk of its own, which this registrar does not have yet.
+	case kShutDown:
+	case kForceQuit:
+	case kWithdraw:
+		s_.shutdown->serve(std::unique_ptr<BMessage>(DetachCurrentMessage()), who);
+		return;
+	default: // ACTIVATE is the app_server's to decide, and there is none yet
 		status = B_NOT_SUPPORTED;
 		break;
 	}

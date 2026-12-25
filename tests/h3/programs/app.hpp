@@ -12,8 +12,12 @@ enum : uint32 {
 	kAppMake = 'aMak',   // `path`: a new file
 	kAppLaunch = 'aLau', // `type`, or `path` of a file; `argv` -> `answer`, the registrar's; `team`
 	kAppSlot = 'aSlt',   // `name`: whether it has this startup capability
-	kAppAsk = 'aAsk',    // `ask`: a message for the registrar; `path` of its `ref` -> `answer`,
-	                     // `whole`; for each `ref`: `name`, `opens`
-	kAppNote = 'aNot',   // `n`: no reply
-	kAppEnd = 'aEnd',    // `code`
+	// `later`: its `answer` comes with kAppGot, as `later 0`.
+	kAppAsk = 'aAsk',   // `ask`: a message for the registrar; `path` of its `ref` -> `answer`,
+	                    // `whole`; for each `ref`: `name`, `opens`
+	kAppQuits = 'aQui', // `how`: what it does when it is asked to end (kQuits...)
+	kAppNote = 'aNot',  // `n`: no reply
+	kAppEnd = 'aEnd',   // `code`
 };
+
+enum : int32 { kQuitsSoon = 0, kQuitsNever = 1, kQuitsNotAtAll = 2 }; // 1: it says no; 2: it hangs

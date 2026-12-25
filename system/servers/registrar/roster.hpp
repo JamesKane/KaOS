@@ -138,6 +138,10 @@ class Roster
 	void used(kaos_koid_t team, int64 now); // see sweep()
 	int32 rt_given() const;                 // the sum of the real-time shares
 
+	// Whom a shutdown asks next (§4.9): applications, those in the background, Tracker and Deskbar;
+	// the newest first. 0: nobody is left. `but`: who asked for it.
+	uint64 next_to_quit(const std::vector<uint64>& asked, kaos_koid_t but) const;
+
 	// ---- §3.5 ----
 	status_t to(BMessage& file, const uint8 (&boot)[16]) const;
 	// False: it is another boot's, or damaged; the roster is empty.

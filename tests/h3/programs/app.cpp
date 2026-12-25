@@ -111,6 +111,10 @@ class App : public BLooper
 				status = ref_of(path, ref, m->GetUInt32("rights", 0));
 				(void)ask.AddRef("ref", &ref);
 			}
+			if (status == B_OK && m->GetBool("later", false)) {
+				status = registrar_desk().SendMessage(&ask, this);
+				break;
+			}
 			if (status == B_OK) {
 				status = registrar_desk().SendMessage(&ask, &answer);
 				(void)reply.AddInt32("answer", answer.GetInt32("error", B_ERROR));
@@ -155,6 +159,12 @@ class App : public BLooper
 			               (status == B_OK && read(ref) == B_OK ? " open" : " shut"));
 			return;
 		}
+		case B_REPLY:
+			got_.push_back("later " + std::to_string(m->GetInt32("error", 1)));
+			return;
+		case kAppQuits:
+			how_ = m->GetInt32("how", 0);
+			break;
 		case kAppNote:
 			got_.push_back("note " + std::to_string(m->GetInt32("n", -1)));
 			return;
@@ -164,6 +174,21 @@ class App : public BLooper
 		}
 		(void)reply.AddInt32("status", status);
 		(void)m->SendReply(&reply);
+	}
+	bool QuitRequested() override
+	{
+		BMessage* const m = CurrentMessage();
+		if (!m->GetBool("_shutdown_", false) || how_ == kQuitsNever) {
+			return false;
+		}
+		if (how_ == kQuitsSoon) {
+			BMessage reply(B_REPLY);
+			(void)reply.AddBool("result", true);
+			(void)m->SendReply(&reply);
+			(void)snooze(100'000); // it writes its files
+			end_team(0);
+		}
+		return true; // the looper goes, and the team stays
 	}
 	kaos_handle_t thread_ = 0;
 
@@ -221,6 +246,7 @@ class App : public BLooper
 	}
 	std::string signature_;
 	std::vector<std::string> got_;
+	int32 how_ = kQuitsSoon;
 };
 
 int32 first(void* app)

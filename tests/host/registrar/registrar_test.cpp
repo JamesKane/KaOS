@@ -672,6 +672,30 @@ KTEST_CASE(reg_roster, identity)
 	CHECK(roster.by_team(80) == nullptr);
 }
 
+KTEST_CASE(reg_roster, quitting)
+{
+	Roster roster;
+	Told told;
+	std::vector<uint64> asked;
+	const auto runs = [&](const char* signature, int64 file, uint32 flags = 0) {
+		const kaos_koid_t team = kaos_koid_t(100 + file);
+		const uint64 id = roster.begin(wanted(signature, kMultiple | flags, {1, file}, told), 0).id;
+		answer(roster.started(id, team, 1), B_OK, int64(team));
+		CHECK(roster.enroll(says(signature, team, team), 0).status == B_OK);
+		return id;
+	};
+	const uint64 tracker = runs("application/x-vnd.be-trak", 1);
+	const uint64 old = runs(kMail, 2), quiet = runs(kEdit, 3, kBackground), fresh = runs(kMail, 4);
+	(void)runs("application/x-vnd.who-asks", 5);
+	(void)runs("application/x-vnd.service", 6, kService);
+	const uint64 silent = roster.begin(wanted(kEdit, kMultiple, {1, 7}, told), 0).id;
+	answer(roster.started(silent, 107, 1), B_OK, 107); // no application: `init` ends it
+	for (const uint64 each : {fresh, old, quiet, tracker, uint64{0}}) {
+		const uint64 next = roster.next_to_quit(asked, 105);
+		CHECK(next == each);
+		asked.push_back(next);
+	}
+}
 KTEST_CASE(reg_roster, file)
 {
 	const uint8 boot[16] = {1, 2, 3}, other[16] = {1, 2, 4};

@@ -478,4 +478,35 @@ bool Roster::from(const BMessage& file, const uint8 (&boot)[16])
 	return true;
 }
 
+// ---- The end of the system (§4.9) ----
+
+namespace {
+
+int phase_of(const Entry& e)
+{
+	if (e.found && (e.signature == "application/x-vnd.be-trak" ||
+	                e.signature == "application/x-vnd.be-tskb")) {
+		return 3; // Tracker, Deskbar
+	}
+	return (e.flags & kBackground) != 0 ? 2 : 1;
+}
+
+} // namespace
+
+uint64 Roster::next_to_quit(const std::vector<uint64>& asked, kaos_koid_t but) const
+{
+	const Entry* best = nullptr;
+	for (const Entry* const e : all()) {
+		if (e->state != State::Running || (e->flags & kService) != 0 || e->team == but ||
+		    std::ranges::find(asked, e->id) != asked.end()) {
+			continue;
+		}
+		if (best == nullptr || phase_of(*e) < phase_of(*best) ||
+		    (phase_of(*e) == phase_of(*best) && e->id > best->id)) {
+			best = e;
+		}
+	}
+	return best == nullptr ? 0 : best->id;
+}
+
 } // namespace kaos::registrar

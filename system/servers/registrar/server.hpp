@@ -44,6 +44,7 @@ struct Asking { // whose badge a message came on
 class Launches;
 class MimeDesk;
 class Papers;
+class Shutdown;
 policy::Place place_of(const std::string& path);
 
 class Server
@@ -97,6 +98,7 @@ class Server
 	Launches* launches = nullptr; // null: nothing can be started
 	MimeDesk* mime = nullptr;     // null: there are no files
 	Papers* papers = nullptr;     // the same
+	Shutdown* shutdown = nullptr;
 
   private:
 	// ---- lookup.cpp ----

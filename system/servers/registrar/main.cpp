@@ -4,6 +4,7 @@
 #include "launch.hpp"
 #include "mimedesk.hpp"
 #include "papers.hpp"
+#include "shutdown.hpp"
 
 #include <OS.h>
 #include <cstdlib>
@@ -76,6 +77,7 @@ bool Server::open()
 	safe = c.words[1] == KAOS_INIT_PROFILE_SAFE;
 	std::memcpy(boot, &c.words[2], sizeof boot);
 	desk = new RosterDesk(*this);
+	shutdown = new Shutdown(*this);
 	if (files.open(service::self().startup.slot(KAOS_SLOT_VFS))) {
 		mime = new MimeDesk(*this); // for good, as its threads are
 		mime->open();
@@ -104,6 +106,7 @@ int kaos::service::service_main()
 		return 1;
 	}
 	g_server->run();
+	g_server->shutdown->run();
 	if (g_server->mime != nullptr) {
 		g_server->mime->run();
 		g_server->papers->run();
