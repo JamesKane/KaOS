@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# FreeBSD's own tests of libc, libm and the threads on libroot (LLD-10.1 §8), each case in a process
+# of its own. suite/known.txt names the cases that fail, and why. The control: a list with a case
+# that passes.
+configs   virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/suite.manifest
+disk-image kfs-disk.img
+cmdline   kaos.test.only=init
+timeout   900
+expect    ^suite: selftest=ok$
+expect    ^init: suite ended with code 0$
+off
+forbid    ^PANIC
+forbid    selftest=FAIL
+forbid    did not stop in time
+control   list bootfs tests/qemu/manifests/suite-control.manifest because ^suite: wrong: \S+: it passes, and is in the list$

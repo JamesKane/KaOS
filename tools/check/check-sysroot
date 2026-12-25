@@ -10,7 +10,7 @@
 #     link         the kinds of program and library link: C, C++, shared, static PIE, -lm and its like
 #     driver-line  the linker's arguments are those of tests/toolchain/driver-line.txt
 #     headers      every public header compiles alone, as C and as C++
-#     abi          errno's values and the structures' sizes (tests/toolchain/abi.c)
+#     abi          errno's values and the structures' sizes (tests/toolchain/abi.c), and a text for each error
 #   --control: the check over something wrong, which it must report.
 # Exit 0 pass, 1 fail, 2 error.
 
@@ -223,7 +223,19 @@ def headers(t, control):
 
 def abi(t, control):
     r = t.run("clang", "-fsyntax-only", "-std=c17", *WARN, *(["-DKAOS_CONTROL"] if control else []), TESTS / "abi.c")
-    return [x for x in r.stderr.splitlines() if "error" in x] or ([r.stderr] if r.returncode else [])
+    bad = [x for x in r.stderr.splitlines() if "error" in x] or ([r.stderr] if r.returncode else [])
+    # strerror() has a text for each number that errno.h names (LLD-10.1 §8).
+    names = {m.group(1): m.group(2) for m in
+             re.finditer(r"^#define (E[A-Z0-9]+) (.*)$",
+                         t.out("clang", "-E", "-dM", "-include", "errno.h", "-xc", "/dev/null"), re.M)}
+    texts = set(re.findall(r'\{(E[A-Z0-9]+), "\1"',
+                           (ROOT / "system/runtime/libroot/os/errors.cpp").read_text()))
+    if control:
+        texts.discard("ELOOP")
+    said = {names.get(n) for n in texts}
+    bad += [f"errno.h has {n}, and errors.cpp has no text for it" for n in sorted(names)
+            if n not in texts and names[n] not in said and names[n] not in texts]
+    return bad + ([] if len(names) > 80 else ["errno.h names hardly anything"])
 
 
 def main():

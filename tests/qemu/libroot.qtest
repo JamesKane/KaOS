@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026, The KaOS Authors
 #
-# libroot's own layer (LLD-10.1 §8): mmap against a model, threads in every order, wide text, time,
+# libroot's own layer (LLD-10.1 §8): mmap against a model, threads in every order, clocks, wide text, time,
 # error numbers. The controls: a libroot whose pages lose their contents over PROT_NONE, and a table
 # of statuses without one of them.
 configs   virt-plic-1 virt-aia-8
@@ -15,4 +15,6 @@ forbid    ^PANIC
 forbid    selftest=FAIL
 forbid    ^init: \S+ ended (by signal|with code [1-9])
 control   forgetful bootfs tests/qemu/manifests/libroot-flaws.manifest because ^libroot: wrong: a page is not what the model says
+control   torn bootfs tests/qemu/manifests/libroot-flaws.manifest because ^libroot: wrong: the time of day is torn
+control   life bootfs tests/qemu/manifests/libroot-registers.manifest because ^libroot: wrong: the team ends while the first thread runs
 control   status bootfs tests/qemu/manifests/libroot-flaws.manifest because ^libroot: wrong: a status has no error number of its own

@@ -40,7 +40,7 @@ void kaos_root_random(void* out, size_t size)
 int getentropy(void* out, size_t size) noexcept
 {
 	if (size > kEntropyMax) {
-		return fail(EIO);
+		return fail(EINVAL);
 	}
 	kaos_root_random(out, size);
 	return 0;

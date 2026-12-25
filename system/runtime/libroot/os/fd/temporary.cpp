@@ -44,6 +44,9 @@ template <class Make> int with_name(char* pattern, Make make)
 int make_file(char* pattern, int flags)
 {
 	constexpr int kKept = O_APPEND | O_CLOEXEC | O_SYNC | O_DSYNC;
+	if ((flags & ~(kKept | O_ACCMODE)) != 0) {
+		return EINVAL;
+	}
 	return with_name(pattern, [&](const char* path) {
 		return kaos_root_open(path, O_RDWR | O_CREAT | O_EXCL | (flags & kKept), 0600);
 	});

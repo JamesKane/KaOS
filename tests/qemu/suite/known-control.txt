@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# The control of suite.qtest: this one passes.
+t_abs:abs_basic

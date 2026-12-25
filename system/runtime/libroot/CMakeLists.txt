@@ -30,10 +30,10 @@ function(root_layer name)
 endfunction()
 root_layer(root_layer)
 # The controls of libroot's mmap and signals and of `kernelkit`'s kills.
-root_layer(root_layer_forgetful KAOS_ROOT_FLAW_FORGETFUL KAOS_ROOT_FLAW_ONE_CONTEXT KAOS_ROOT_FLAW_SECOND_FAULT
-  "KAOS_ROOT_SYNC_FLAWS=.not_undone = true")
+root_layer(root_layer_forgetful KAOS_ROOT_FLAW_FORGETFUL KAOS_ROOT_FLAW_TORN_CLOCK KAOS_ROOT_FLAW_ONE_CONTEXT
+  KAOS_ROOT_FLAW_SECOND_FAULT "KAOS_ROOT_SYNC_FLAWS=.not_undone = true")
 root_layer(root_layer_registers KAOS_ROOT_FLAW_THIRTY_REGISTERS KAOS_ROOT_FLAW_ENTERING_STAYS
-  KAOS_ROOT_FLAW_SIGNAL_GIVEN)
+  KAOS_ROOT_FLAW_SIGNAL_GIVEN KAOS_ROOT_FLAW_COUNTED_TWICE)
 root_layer(root_layer_children KAOS_ROOT_FLAW_LIST_FORGOTTEN KAOS_ROOT_FLAW_KEEPS_GROUP
   KAOS_ROOT_FLAW_PAGE_KEPT KAOS_ROOT_FLAW_OWN_DOMAIN)
 root_layer(root_layer_pipes KAOS_ROOT_FLAW_FILES_KEPT KAOS_ROOT_FLAW_POLL_DEAF

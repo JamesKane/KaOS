@@ -46,6 +46,16 @@ int open_flags(File::ModeFlags mode)
 	return flags;
 }
 
+// POSIX's `e`, which has no bit in the mode.
+int open_flags(File::ModeFlags mode, const char* text)
+{
+	int flags = open_flags(mode);
+	for (; *text != 0; text++) {
+		flags |= *text == 'e' ? O_CLOEXEC : 0;
+	}
+	return flags;
+}
+
 } // namespace
 
 FileIOResult DescriptorFile::write_to(File* file, const void* data, size_t size)
@@ -120,7 +130,7 @@ int DescriptorFile::reopen(const char* path, const char* mode_text)
 	flush(); // what cannot be written is lost, as in fclose()
 	int fd = fDescriptor;
 	if (path != nullptr) {
-		const int opened = kaos_root_open(path, open_flags(mode), 0666);
+		const int opened = kaos_root_open(path, open_flags(mode, mode_text), 0666);
 		if (opened < 0) {
 			return opened;
 		}
@@ -153,13 +163,15 @@ ErrorOr<File*> openfile(const char* path, const char* mode_text)
 	if (mode == 0) {
 		return Error(EINVAL);
 	}
-	int fd = kaos_root_open(path, open_flags(mode), 0666);
+	int fd = kaos_root_open(path, open_flags(mode, mode_text), 0666);
 	if (fd < 0) {
 		return Error(fd);
 	}
 	ErrorOr<File*> file = DescriptorFile::make(fd, mode);
 	if (!file) {
 		kaos_root_close(fd);
+	} else if (has(mode, File::OpenMode::APPEND) && !has(mode, File::OpenMode::PLUS)) {
+		(void)file.value()->seek(0, SEEK_END); // ftell() says where it writes; a pipe has no place
 	}
 	return file;
 }

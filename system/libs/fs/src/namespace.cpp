@@ -78,12 +78,14 @@ Namespace::Volume* Namespace::volume(const Caller& me, uint32_t id)
 		}
 		free = free == nullptr && v.id == 0 ? &v : free;
 	}
+	refused_ = kBadValue;
 	if (free == nullptr || id == 0) {
 		return nullptr;
 	}
 	uint32_t count = 0, got = 0;
 	me.words[0] = id;
-	if (vfs_call(me, KAOS_VFS_CONNECT, 1, 0, count, got) != 0 || got != 1) {
+	if (const status_t s = vfs_call(me, KAOS_VFS_CONNECT, 1, 0, count, got); s != 0 || got != 1) {
+		refused_ = s != 0 ? s : kIoError;
 		return nullptr;
 	}
 	free->session.adopt(me.words[count]);
@@ -122,7 +124,7 @@ status_t Namespace::take_number(const Caller& me, uint32_t id, uint32_t& number)
 {
 	const Hold hold(lock_);
 	Volume* v = volume(me, id);
-	return v == nullptr ? kBadValue : take(*v, number) ? 0 : kNoMoreFds;
+	return v == nullptr ? refused_ : take(*v, number) ? 0 : kNoMoreFds;
 }
 
 void Namespace::give_number(uint32_t id, uint32_t number)
@@ -223,7 +225,7 @@ status_t Namespace::redeem(const Caller& me, kaos_handle_t exported, uint32_t to
 	Volume* v = volume(me, to_volume);
 	uint32_t number = 0;
 	if (v == nullptr || !take(*v, number)) {
-		return v == nullptr ? kBadValue : kNoMoreFds;
+		return v == nullptr ? refused_ : kNoMoreFds;
 	}
 	const status_t s = v->session.redeem(me, exported, number, 0, false, nullptr);
 	if (s != 0) {
@@ -251,7 +253,7 @@ status_t Namespace::cross(const Caller& me, Fid covered, uint32_t mount, bool ca
 {
 	Volume* v = volume(me, covered.volume);
 	if (v == nullptr) {
-		return kBadValue;
+		return refused_;
 	}
 	if (const Crossed* known = crossed(covered.volume, mount); known != nullptr) {
 		(void)v->session.close(me, covered.number);
@@ -429,7 +431,7 @@ status_t Namespace::walk(const Caller& me, Fid from, std::string_view path, uint
 			Volume* v = volume(me, at.volume);
 			uint32_t number = 0;
 			if (v == nullptr || !take(*v, number)) {
-				return v == nullptr ? kBadValue : kNoMoreFds;
+				return v == nullptr ? refused_ : kNoMoreFds;
 			}
 			const auto give = [&] { v->used[number / 64] &= ~(uint64_t{1} << (number % 64)); };
 			const std::string_view rest(text + begin, size - begin);

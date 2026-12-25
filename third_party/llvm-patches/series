@@ -8,3 +8,4 @@
 0007-libcxx.patch
 0008-llvm-libc.patch
 0009-scudo.patch
+0010-llvm-libc-errors.patch

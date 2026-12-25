@@ -6,6 +6,7 @@
 // and what comes from FreeBSD.
 #include "errors.h" // compiled in here: libroot does not export it
 
+#include <OS.h>
 #include <algorithm>
 #include <cerrno>
 #include <clocale>
@@ -188,14 +189,51 @@ uint64_t frames()
 	return i.frames_used;
 }
 
+// When nothing goes back any more: what is unmapped, or was a dead thread's, does so a little
+// later.
+uint64_t settled()
+{
+	uint64_t before = frames();
+	for (int same = 0; same < 4;) {
+		usleep(50'000);
+		const uint64_t now = frames();
+		same = now == before ? same + 1 : 0;
+		before = now;
+	}
+	return before;
+}
+
+// More mappings, one after another, than the kernel has objects for: each has a guard page before
+// or behind it, and all of each goes back.
+void many_in_turn()
+{
+	constexpr size_t kPage = 4096;
+	const uint64_t before = settled();
+	int bad = 0;
+	for (int i = 0; i < 40'000 && bad == 0; i++) {
+		auto* const p = static_cast<char*>(
+		    mmap(nullptr, 2 * kPage, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+		const size_t guard = i % 2 == 0 ? 0 : kPage;
+		if (p == MAP_FAILED || mprotect(p + guard, kPage, PROT_NONE) != 0) {
+			std::printf("libroot: mapping %d: %s: %s\n", i, p == MAP_FAILED ? "mmap" : "mprotect",
+			            std::strerror(errno));
+			bad++;
+			break;
+		}
+		p[kPage - guard] = 1;
+		bad += munmap(p, 2 * kPage) != 0;
+	}
+	check_at(bad == 0, "mappings in turn use something up", __LINE__);
+	const uint64_t after = settled();
+	std::printf("libroot: mappings in turn leave %lld frames\n",
+	            static_cast<long long>(after - before));
+	CHECK(after < before + 50);
+}
+
 void giving_back()
 {
 	constexpr size_t kPage = 4096, kPages = 2000;
-	uint64_t before = frames(); // what was unmapped goes back a little later
-	for (uint64_t was = 0; was != before; before = frames()) {
-		was = before;
-		usleep(50'000);
-	}
+	const uint64_t before = settled();
 	auto* const p = static_cast<char*>(
 	    mmap(nullptr, kPages * kPage, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
 	CHECK(p != MAP_FAILED);
@@ -319,6 +357,88 @@ void threads()
 	mtx_unlock(&m);
 }
 
+// `thread.life` (LLD-10.1 §8): threads that are killed before they begin, while they run, while
+// they sleep and when they end, and are waited for, joined or left alone. Nothing is left of them.
+int32 lives(void* how)
+{
+	const auto n = reinterpret_cast<uintptr_t>(how);
+	void* const some = std::malloc(100);
+	if (n % 4 == 1) {
+		snooze(1'000'000'000);
+	}
+	if (n % 4 == 2) {
+		for (;;) { // until it is killed
+			__asm__ volatile("");
+		}
+	}
+	std::free(some);
+	return int32(n);
+}
+
+bool g_living;
+
+void lives_and_deaths()
+{
+	g_living = true;
+	(void)std::atexit([] {
+		check_at(!g_living, "the team ends while the first thread runs", __LINE__);
+		std::fflush(stdout);
+	});
+	const auto round = [](uintptr_t seed) {
+		thread_id ids[8];
+		for (uintptr_t i = 0; i < 8; i++) {
+			// Those that spin are below the others, who must get to kill them.
+			ids[i] = spawn_thread(lives, "lives", i % 4 == 2 ? 5 : B_NORMAL_PRIORITY,
+			                      reinterpret_cast<void*>(i));
+			CHECK(ids[i] > 0);
+			if (i % 4 != 3 || i / 4 == 0) { // 7 is never begun
+				CHECK(resume_thread(ids[i]) == B_OK);
+			}
+		}
+		if (seed % 3 != 0) {
+			snooze(bigtime_t(seed % 3) * 300);
+		}
+		for (uintptr_t k = 0; k < 8; k++) {
+			const uintptr_t i = (k * 3 + seed) % 8;
+			status_t result = 0;
+			if (i % 4 == 1 || i % 4 == 2 || i == 7) {
+				CHECK(kill_thread(ids[i]) == B_OK);
+			} else if (i == 4) {
+				(void)kill_thread(ids[i]); // it ends meanwhile, or has
+				continue;                  // and nobody waits for it
+			}
+			const status_t waited = wait_for_thread(ids[i], &result);
+			// One that has ended before is not known any more.
+			CHECK(waited == B_BAD_THREAD_ID ||
+			      (waited == B_OK && (i % 4 != 0 && i != 3 ? result != B_OK : result == int32(i))));
+		}
+	};
+	// One that is killed while it waits: another can wait for the same.
+	thread_id sleeps = spawn_thread(lives, "sleeps", B_NORMAL_PRIORITY, reinterpret_cast<void*>(1));
+	const thread_id waits = spawn_thread(
+	    [](void* id) -> int32 { return wait_for_thread(*static_cast<thread_id*>(id), nullptr); },
+	    "waits", B_NORMAL_PRIORITY, &sleeps);
+	CHECK(resume_thread(sleeps) == B_OK && resume_thread(waits) == B_OK);
+	usleep(20'000);
+	status_t result = 0;
+	CHECK(wait_for_thread(sleeps, nullptr) == B_BAD_THREAD_ID && kill_thread(waits) == B_OK &&
+	      wait_for_thread(waits, &result) == B_OK && result == B_INTERRUPTED &&
+	      kill_thread(sleeps) == B_OK && wait_for_thread(sleeps, &result) == B_OK &&
+	      result == B_INTERRUPTED);
+	for (uintptr_t i = 0; i < 50; i++) {
+		round(i);
+	}
+	const uint64_t before = settled();
+	for (uintptr_t i = 0; i < 300; i++) {
+		round(i);
+	}
+	const uint64_t after = settled();
+	std::printf("libroot: 2,400 threads leave %lld frames\n",
+	            static_cast<long long>(after - before));
+	g_living = false;
+	check_at(after < before + 200, "threads leave something behind", __LINE__);
+}
+
 // ---- Text ---------------------------------------------------------------------------------------
 
 void text()
@@ -392,6 +512,76 @@ void times()
 	      timegm(&p) == 1'709'168'523);
 }
 
+// The clock never goes back, whichever core reads it, and the time of day is whole while somebody
+// sets it: it is set to two times in turn, and what is read is one of them and a little more.
+uint64_t g_last;
+uint32_t g_setting;
+
+void* reads_clock(void*)
+{
+	const auto ns = [](clockid_t clock) {
+		timespec t{};
+		(void)clock_gettime(clock, &t);
+		return uint64_t(t.tv_sec) * 1'000'000'000 + uint64_t(t.tv_nsec);
+	};
+	bool back = false, torn = false;
+	do {
+		for (int i = 0; i < 1000; i++) {
+			uint64_t last = __atomic_load_n(&g_last, __ATOMIC_ACQUIRE);
+			const uint64_t now = ns(CLOCK_MONOTONIC);
+			back = back || now < last;
+			while (last < now && !__atomic_compare_exchange_n(&g_last, &last, now, false,
+			                                                  __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
+			}
+			if (__atomic_load_n(&g_setting, __ATOMIC_ACQUIRE) == 1) {
+				const uint64_t day = ns(CLOCK_REALTIME), second = 1'000'000'000;
+				const uint64_t past = day % second;
+				// 1,000 s and nothing, or 2,000 s and a half.
+				torn = torn || !((day / second == 1000 && past < second / 2) ||
+				                 (day / second == 2000 && past >= second / 2));
+			}
+		}
+	} while (__atomic_load_n(&g_setting, __ATOMIC_ACQUIRE) != 2);
+	check_at(!back, "the clock goes back", __LINE__);
+	check_at(!torn, "the time of day is torn", __LINE__);
+	return nullptr;
+}
+
+void clocks()
+{
+	const auto lease = [](uint64_t op, uint64_t a = 0, uint64_t b = 0, uint64_t c = 0,
+	                      uint64_t d = 0) {
+		return kaos_syscall(KAOS_SYS_LEASE, op, a, b, c, d, 0);
+	};
+	const kaos_handle_t root = lease(KAOS_LEASE_OP_ROOT).r1;
+	const kaos_handle_t clock = lease(KAOS_LEASE_OP_TRAP, root, 1U << KAOS_TRAP_FN_CLOCK_SET).r1;
+	CHECK(root != 0 && clock != 0);
+	pthread_t t[4];
+	for (pthread_t& each : t) {
+		CHECK(pthread_create(&each, nullptr, reads_clock, nullptr) == 0);
+	}
+	timespec from{}, now{};
+	(void)clock_gettime(CLOCK_MONOTONIC, &from);
+	uint64_t sets = 0;
+	do {
+		const bool two = sets++ % 2 != 0;
+		const uint64_t s = lease(KAOS_LEASE_OP_TRAP_CALL, clock, KAOS_TRAP_FN_CLOCK_SET,
+		                         two ? 2000 : 1000, two ? 500'000'000 : 0)
+		                       .status;
+		if (s != KAOS_OK) {
+			check_at(false, "the clock cannot be set", __LINE__);
+			break;
+		}
+		__atomic_store_n(&g_setting, 1, __ATOMIC_RELEASE);
+		(void)clock_gettime(CLOCK_MONOTONIC, &now);
+	} while (now.tv_sec < from.tv_sec + 3);
+	__atomic_store_n(&g_setting, 2, __ATOMIC_RELEASE);
+	for (const pthread_t each : t) {
+		CHECK(pthread_join(each, nullptr) == 0);
+	}
+	std::printf("libroot: the clock was set %llu times\n", static_cast<unsigned long long>(sets));
+}
+
 // ---- FreeBSD's, and the rest --------------------------------------------------------------------
 
 void others()
@@ -446,9 +636,12 @@ int main()
 	memory();
 	giving_back();
 	threads();
+	lives_and_deaths();
 	text();
 	times();
+	clocks();
 	others();
+	many_in_turn(); // last: the libroot that forgets does not live through it
 	std::printf("libroot: selftest=%s\n", g_bad == 0 ? "ok" : "FAIL");
 	return g_bad != 0;
 }

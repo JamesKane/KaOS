@@ -168,9 +168,11 @@ int32_t native_result(const Thread* t)
 			   : B_INTERRUPTED;
 }
 
-// Frees the detached threads that have ended, and the native ones that nobody waits for.
+// Frees the detached threads that have ended, and the native ones that nobody waits for. Whoever is
+// killed meanwhile ends after it: what it took out of the list is known to nobody else.
 void sweep()
 {
+	enter_critical();
 	Thread* gone = nullptr;
 	{
 		const Hold l(g_lock);
@@ -180,6 +182,8 @@ void sweep()
 				if ((t->state & kNative) != 0) {
 					g_ended[g_ended_next++ % kEndedKept] = {t->koid, native_result(t)};
 				}
+				__atomic_fetch_or(&t->state, kJoining,
+				                  __ATOMIC_ACQ_REL); // wait_for() still finds it
 				*at = t->next;
 				t->next = gone;
 				gone = t;
@@ -194,6 +198,7 @@ void sweep()
 		count_out_if_killed(t);
 		release(t);
 	}
+	leave_critical();
 }
 
 void add_detached(Thread* t)
@@ -242,9 +247,16 @@ void close_mailbox(Thread* t)
 	run_key_destructors(t);
 	sweep();
 	// Our own service threads would keep the team alive after the program's last one.
+	// Not killed between the two, and never let go again: it would be counted out twice, or never.
+#ifndef KAOS_ROOT_FLAW_COUNTED_TWICE
+	enter_critical();
+#endif
 	if (__atomic_fetch_sub(&g_count, 1, __ATOMIC_ACQ_REL) == 1) {
 		exit(0);
 	}
+#ifdef KAOS_ROOT_FLAW_COUNTED_TWICE
+	usleep(1000); // so that a kill does come in between
+#endif
 	uncount_mask(t);
 	__atomic_fetch_or(&t->state, kFinished, __ATOMIC_RELEASE);
 	for (;;) {
@@ -405,12 +417,19 @@ int join(Thread* t, void** out)
 	if (t == self()) {
 		return EDEADLK;
 	}
-	if ((__atomic_fetch_or(&t->state, kJoining, __ATOMIC_ACQ_REL) & (kJoining | kDetached)) != 0) {
+	enter_critical();
+	const uint32_t was = __atomic_fetch_or(&t->state, kJoining, __ATOMIC_ACQ_REL);
+	const bool mine = (was & (kJoining | kDetached)) == 0;
+	this_note().joins = mine ? &t->state : nullptr;
+	leave_critical();
+	if (!mine) {
 		return EINVAL;
 	}
 	while (!ended(t)) {
 		(void)call(KAOS_SYS_ADDR_WAIT, to_word(&t->exit_word), 0, kForever);
 	}
+	enter_critical();
+	this_note().joins = nullptr;
 	const bool finished = (__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) & kFinished) != 0;
 	if (out != nullptr) {
 		*out = finished ? t->result : PTHREAD_CANCELED;
@@ -420,6 +439,7 @@ int join(Thread* t, void** out)
 		remove_detached(t);
 	}
 	release(t);
+	leave_critical();
 	return 0;
 }
 
@@ -546,6 +566,10 @@ void undo_waits(ThreadNote& note)
 	if (Interrupt* const wait = note.interrupt; wait != nullptr) {
 		note.interrupt = nullptr;
 		Interrupt::forget(wait);
+	}
+	if (uint32_t* const state = note.joins; state != nullptr) {
+		note.joins = nullptr;
+		__atomic_fetch_and(state, ~kJoining, __ATOMIC_ACQ_REL); // another may wait for that one
 	}
 	const uint32_t use = note.use;
 	note.use = kUsesNothing;
@@ -696,15 +720,15 @@ int32_t wait_for(kaos_koid_t koid, uint64_t deadline, int32_t* status)
 	{
 		const Hold l(g_lock);
 		t = find_thread(koid);
-		if (t == nullptr) {
-			for (const Ended& e : g_ended) {
-				if (e.koid == koid) {
-					if (status != nullptr) {
-						*status = e.status;
-					}
-					return B_OK;
+		for (const Ended& e : g_ended) { // swept, or just being
+			if (e.koid == koid) {
+				if (status != nullptr) {
+					*status = e.status;
 				}
+				return B_OK;
 			}
+		}
+		if (t == nullptr) {
 			return B_BAD_THREAD_ID;
 		}
 		if (t == self()) {
@@ -714,6 +738,7 @@ int32_t wait_for(kaos_koid_t koid, uint64_t deadline, int32_t* status)
 		    0) {
 			return B_BAD_THREAD_ID; // another gets it
 		}
+		this_note().joins = &t->state;
 		to_start = (__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) & (kNotStarted | kSuspended)) != 0;
 	}
 	if (to_start) {
@@ -722,6 +747,7 @@ int32_t wait_for(kaos_koid_t koid, uint64_t deadline, int32_t* status)
 	while (!ended(t)) {
 		if (call(KAOS_SYS_ADDR_WAIT, to_word(&t->exit_word), 0, deadline).status ==
 		    KAOS_TIMED_OUT) {
+			this_note().joins = nullptr;
 			__atomic_fetch_and(&t->state, ~kJoining, __ATOMIC_ACQ_REL);
 			return deadline == sync::kPoll ? B_WOULD_BLOCK : B_TIMED_OUT;
 		}
@@ -729,9 +755,12 @@ int32_t wait_for(kaos_koid_t koid, uint64_t deadline, int32_t* status)
 	if (status != nullptr) {
 		*status = native_result(t);
 	}
+	enter_critical();
+	this_note().joins = nullptr;
 	count_out_if_killed(t);
 	remove_detached(t);
 	release(t);
+	leave_critical();
 	return B_OK;
 }
 

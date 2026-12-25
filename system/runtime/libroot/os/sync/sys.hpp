@@ -21,6 +21,7 @@ struct ThreadNote {    // all 0 at first, as the thread's record is
 	int32_t used;
 	sync::Blocked* blocked; // and how to end its wait there
 	Interrupt* interrupt;   // or a signal may end it (signal/interrupt.hpp)
+	uint32_t* joins;        // the state of the thread that it waits for
 	int64_t koid;
 };
 inline constexpr uint32_t kDying = 1u << 31;  // it is being killed: it enters nothing any more

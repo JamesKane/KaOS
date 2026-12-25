@@ -43,6 +43,59 @@ endforeach()
 target_compile_definitions(libroot-status PRIVATE KAOS_ROOT_FLAW_STATUS=1)
 add_executable(files files.cpp)
 add_executable(signals signals.cpp)
+
+# FreeBSD's own tests of libc, libm and the threads, in one program (../suite/suite.cpp). They keep
+# their own style and warnings; ../suite/compat stands for what is around them there.
+set(suite ${CMAKE_CURRENT_SOURCE_DIR}/../suite)
+file(GLOB suite_files CONFIGURE_DEPENDS ${suite}/freebsd/*.c)
+add_executable(suite ${suite}/suite.cpp ${suite_files})
+set_target_properties(suite PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
+target_include_directories(suite PRIVATE ${suite}/compat)
+configure_file(${suite}/known.txt ${files}/suite.known COPYONLY)
+configure_file(${suite}/known-control.txt ${files}/suite.known-control COPYONLY)
+# Each call is libroot's, and no result is the compiler's.
+target_compile_options(suite PRIVATE -fno-builtin -frounding-math -ffp-exception-behavior=strict)
+foreach(f IN LISTS suite_files)
+  get_filename_component(n ${f} NAME_WE)
+  set_source_files_properties(${f} PROPERTIES COMPILE_OPTIONS
+    "-w;-include;suite.h;-DSUITE_NAME=${n};-DSUITE_FILE=\"${n}\"")
+endforeach()
+# LLVM libc's own tests, in one program with its libc.a and a layer that calls libroot. They are
+# compiled as that library is; ../llvm/files.txt says which there are.
+set(llvm ${CMAKE_CURRENT_SOURCE_DIR}/../llvm)
+set(llvm_build ${KAOS_SYSROOT}/..)
+set(llvm_tests ${llvm_build}/src/libc/test)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${llvm}/files.txt)
+load_cache(${llvm_build}/llvm-libc READ_WITH_PREFIX built_ LIBC_NAMESPACE)
+file(STRINGS ${llvm}/files.txt llvm_files REGEX "^[^#]")
+set(llvm_sources "")
+foreach(f IN LISTS llvm_files)
+  string(MAKE_C_IDENTIFIER ${f} n)
+  set(d -DKAOS_FILE=${n})
+  if(f STREQUAL "stdio/sprintf_test.cpp")
+    list(APPEND d -DKAOS_BIG_BUFFER)
+  endif()
+  set_source_files_properties(${llvm_tests}/src/${f} PROPERTIES COMPILE_OPTIONS "-include;${llvm}/names.h;${d}")
+  list(APPEND llvm_sources ${llvm_tests}/src/${f})
+endforeach()
+foreach(f CmakeFilePath FPExceptMatcher LibcDeathTestExecutors LibcTest MemoryMatcher PrintfMatcher
+        RoundingModeUtils TestLogger FEnvSafeTest)
+  list(APPEND llvm_sources ${llvm_tests}/UnitTest/${f}.cpp)
+endforeach()
+add_library(llvm-tests OBJECT ${llvm_sources} ${llvm}/death.cpp)
+set_target_properties(llvm-tests PROPERTIES CXX_STANDARD 17 CXX_EXTENSIONS ON)
+target_include_directories(llvm-tests PRIVATE ${llvm_build}/src/libc ${KAOS_SRC}/system/runtime/libroot/os/llvm)
+target_include_directories(llvm-tests SYSTEM PRIVATE ${llvm_build}/llvm-libc/libc/include)
+target_compile_definitions(llvm-tests PRIVATE LIBC_NAMESPACE=${built_LIBC_NAMESPACE} LIBC_FULL_BUILD
+  LIBC_QSORT_IMPL=LIBC_QSORT_QUICK_SORT LIBC_ADD_NULL_CHECKS LIBC_ERRNO_MODE=LIBC_ERRNO_MODE_THREAD_LOCAL
+  LIBC_THREAD_MODE=LIBC_THREAD_MODE_PLATFORM LIBC_COPT_TIMEOUT_ENSURE_MONOTONICITY
+  LIBC_CONF_WCTYPE_MODE=LIBC_WCTYPE_MODE_UTF8 LIBC_COMPILER_HAS_STDC_FENV_ACCESS)
+target_compile_options(llvm-tests PRIVATE -w -fno-exceptions -fno-rtti -fno-builtin -ffixed-point)
+add_executable(llvm-libc ${llvm}/layer.cpp $<TARGET_OBJECTS:llvm-tests> ${KAOS_SRC}/system/runtime/libroot/os/errors.cpp)
+target_link_libraries(llvm-libc PRIVATE ${llvm_build}/llvm-libc/libc/lib/libc.a)
+target_link_options(llvm-libc PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL -s)
+configure_file(${llvm}/known.txt ${files}/llvm-libc.known COPYONLY)
+configure_file(${llvm}/known-control.txt ${files}/llvm-libc.known-control COPYONLY)
 add_executable(children children.cpp ${KAOS_SRC}/system/runtime/startup/src/startup.cpp)
 target_include_directories(children PRIVATE ${KAOS_SRC}/system/runtime/startup/include
   ${KAOS_SRC}/lib/bootfs/include)

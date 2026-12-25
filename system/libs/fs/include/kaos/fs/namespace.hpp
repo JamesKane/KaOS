@@ -144,6 +144,7 @@ class Namespace
 	Mount mounts_[kMountsMax];
 	Crossed crossed_[kCrossedMax];
 	uint32_t mount_count_ = 0, crossed_count_ = 0;
+	status_t refused_ = 0; // why volume() had none
 };
 
 } // namespace kaos::fs

@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# FreeBSD's cases that fail on KaOS, and why. One that passes must not be here.
+# `?` before a name: it passes or fails, by who runs first.
+#
+# The only locales are C and C.UTF-8, and both are UTF-8 (LLD-10.1 §4.9): there is no Japanese,
+# Chinese or Latin-1 encoding, C is not a locale of single bytes, and `setlocale` gives no name.
+btowc_test:btowc_test
+c16rtomb_test:c16rtomb_c_locale_test
+c16rtomb_test:c16rtomb_iso_8859_1_test
+c16rtomb_test:c16rtomb_iso_8859_15_test
+c16rtomb_test:c16rtomb_utf_8_test
+c16rtomb_test:c16rtomb_gb18030_test
+iswctype_test:iswctype_euc_jp_test
+mblen_test:mblen_test
+mbrlen_test:mbrlen_test
+mbrtoc16_test:mbrtoc16_iso_8859_1_test
+mbrtoc16_test:mbrtoc16_iso_8859_15_test
+mbrtoc16_test:mbrtoc16_utf_8_test
+mbrtoc16_test:mbrtoc16_gb18030_test
+mbrtoc32_test:mbrtoc32_gb18030_test
+mbrtowc_test:mbrtowc_test
+mbsnrtowcs_test:mbsnrtowcs_test
+mbsrtowcs_test:mbsrtowcs_test
+mbstowcs_test:mbstowcs_test
+mbtowc_test:mbtowc_test
+t_mbsnrtowcs:mbsnrtowcs
+towctrans_test:towctrans_test
+wcrtomb_test:wcrtomb_test
+wcscasecmp_test:wcscasecmp_greek
+wcsnrtombs_test:wcsnrtombs_test
+wcsrtombs_test:wcsrtombs_test
+wcstombs_test:wcstombs_test
+wctomb_test:euccs1_test
+wctomb_test:wctomb_test
+# Nor are there collating symbols and equivalence classes of a locale.
+fnmatch_test:fnmatch_collsym
+fnmatch_test:fnmatch_equivclass
+#
+# There is no /bin/sh, /bin/ls or /etc yet (P2.shell).
+fdopen_test:sh__O_EXEC__r
+fdopen_test:sh__O_EXEC__w
+fdopen_test:sh__O_EXEC__r_append
+fdopen_test:sh__O_EXEC__w_append
+freopen_test:sh__r__r__test
+freopen_test:sh__sh__r__r__test
+freopen_test:sh__null__r__r__test
+freopen_test:sh__null__r__w__test
+popen_test:popen_all_modes_test
+popen_test:popen_rmodes_test
+popen_test:popen_wmodes_test
+popen_test:popen_rwmodes_test
+t_clearerr:clearerr_basic
+t_clearerr:clearerr_err
+t_fopen:fopen_err
+t_fopen:fopen_perm
+t_link:link_perm
+t_realpath:realpath_basic
+t_system:system_basic
+t_truncate:ftruncate_err
+#
+# libroot is in the process: a pointer to nowhere is a fault, and no EFAULT.
+getentropy_test:getentropy_fault
+t_getrusage:getrusage_err
+t_link:link_err
+t_truncate:truncate_err
+t_write:write_err
+#
+# One user owns the machine: no permission bit makes a directory unreadable.
+fts_open_test:unreadable_dir
+fts_regress_test:readdir_error_detected
+glob2_test:glob_callback
+#
+# Its own file says that it fails: FTS_LOGICAL undoes FTS_NOSTAT.
+fts_options_test:fts_options_logical_nostat
+#
+# What KaOS does in another way that POSIX allows, or does not say:
+# - a link's mode cannot be changed; an empty link cannot be made; what realpath() had when it
+#   failed is not told; mkstemp() wants its six X's; unlink() of a directory answers EISDIR;
+t_fchmodat:fchmodat_fdlink
+realpath2_test:realpath_empty_symlink
+realpath2_test:realpath_partial
+t_fsync:fsync_sync
+t_unlinkat:unlinkat_dir
+# - fopen() refuses letters it does not know; the texts of errors are BeOS's;
+t_fopen:fopen_mode
+perror_test:perror_test
+# - getrusage() counts no signals; a new thread has its maker's name;
+t_getrusage:getrusage_sig
+t_name:name
+# - a private mapping that can be written is a copy, and does not see the file change (§4.6);
+t_msync:msync_async
+t_msync:msync_invalidate
+t_msync:msync_sync
+# - a handler may run in another thread than the one that was named, and only a blocked signal can
+#   be waited for (LLD-10.2);
+t_kill:simple
+t_sigtimedwait:sigtimedwait_NULL_timeout
+?t_sigmask:before_threads
+# - a process has 16,384 mappings, and the test leaves 20,000.
+strlcpy_test:bounds
+#
+# printf and scanf are LLVM's. Not in them, or undefined by the standard: %' and %L before a width;
+# subnormals of %a begun with a 1; a wrong conversion or a missing argument that is an error, not
+# text; %w1d; int_fast8_t as wide as int; a mix of %1$d and %d.
+printfloat_test:float_within_limits
+printfloat_test:thousands_separator_and_other_locale_tests
+printfloat_test:hexadecimal_floating_point
+printfloat_test:hexadecimal_rounding
+printfloat_test:subnormal_double
+snprintf_test:snprintf_d
+snprintf_test:snprintf_wN
+snprintf_test:snprintf_wfN
+strfrom_test:strfrom_empty_format
+strfrom_test:strfrom_bad_specifier
+strfrom_test:strfrom_bad_format_truncation
+swprintf_test:swprintf_b
+swprintf_test:swprintf_B
+swprintf_test:swprintf_d
+swprintf_test:swprintf_wN
+swprintf_test:swprintf_wfN
+t_printf:snprintf_posarg_error
+# In scanf: %b and 0b, %wN, a set's range backwards, "0x" without a digit after it, the end of a
+# half number, nan(...)'s bits, and the rounding mode.
+nan_test:nan
+scanfloat_test:normalized_numbers
+scanfloat_test:infinities_and_nans
+scanfloat_test:rounding_tests
+scanfloat_test:strtod
+sscanf_test:sscanf_b
+sscanf_test:sscanf_x
+sscanf_test:sscanf_i
+sscanf_test:sscanf_wN
+sscanf_test:sscanf_wfN
+sscanf_test:sscanf_scanset
+swscanf_test:swscanf_b
+swscanf_test:swscanf_x
+swscanf_test:swscanf_i
+swscanf_test:swscanf_wN
+swscanf_test:swscanf_wfN
+swscanf_test:swscanf_scanset
+t_scanf:sscanf_whitespace
+#
+# Floating-point exception flags. long double is computed in software, and compiler-rt raises no
+# flag there (FreeBSD's own list has these for RISC-V: bugs 283017 and 290099). LLVM's functions
+# raise FE_INEXACT for some exact results and not for some that are rounded (lround), and FE_INVALID
+# for a quiet NaN that is compared. log1pl has 64 bits of its 113 (bug 253984).
+exponential_test:generic
+exponential_test:exp2
+exponential_test:exp2f
+exponential_test:exp2l
+fma_test:zeroes
+fma_test:infinities
+fma_test:accuracy
+fma_test:fmal_subnormals
+fma_test:subnormals
+fmaximum_fminimum_test:test6
+fmaximum_fminimum_test:test7
+fmaximum_fminimum_test:test11
+invtrig_test:special
+invtrig_test:special_atan2
+invtrig_test:accuracy
+invtrig_test:inverse
+invtrig_test:tiny
+invtrig_test:atan_huge
+logarithm_test:generic_tests
+logarithm_test:log1p_accuracy_tests
+logarithm_test:roundingmode_tests
+lrint_test:lrint
+lround_test:main
+nearbyint_test:nearbyint
+trig_test:special

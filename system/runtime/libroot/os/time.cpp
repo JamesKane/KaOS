@@ -107,10 +107,17 @@ uint64_t realtime_ns()
 	for (;;) {
 		const uint64_t before = __atomic_load_n(&p.utc_seq, __ATOMIC_ACQUIRE);
 		const uint64_t seconds = __atomic_load_n(&p.utc_seconds, __ATOMIC_RELAXED);
+#ifdef KAOS_ROOT_FLAW_TORN_CLOCK
+		sleep_until(monotonic_ns() + 20'000); // on one hart too, a writer gets in here
+#endif
 		const uint64_t nanoseconds = __atomic_load_n(&p.utc_nanoseconds, __ATOMIC_RELAXED);
 		const uint64_t at = __atomic_load_n(&p.utc_ticks_at, __ATOMIC_RELAXED);
 		__atomic_thread_fence(__ATOMIC_ACQUIRE);
-		if ((before & 1) == 0 && __atomic_load_n(&p.utc_seq, __ATOMIC_RELAXED) == before) {
+		bool whole = (before & 1) == 0 && __atomic_load_n(&p.utc_seq, __ATOMIC_RELAXED) == before;
+#ifdef KAOS_ROOT_FLAW_TORN_CLOCK
+		whole = true;
+#endif
+		if (whole) {
 			return seconds * kSecond + nanoseconds + to_ns(ticks() - at);
 		}
 	}

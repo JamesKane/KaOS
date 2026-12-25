@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# LLVM libc's own tests with its library as libroot has it (LLD-10.1 §8), in one program. llvm/known.txt
+# names those that fail, and why. The control: a list with one that passes.
+configs   virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/llvm-libc.manifest
+disk-image kfs-disk.img
+cmdline   kaos.test.only=init
+timeout   900
+expect    ^llvm-libc: selftest=ok$
+expect    ^init: llvm-libc ended with code 0$
+off
+forbid    ^PANIC
+forbid    selftest=FAIL
+forbid    did not stop in time
+control   list bootfs tests/qemu/manifests/llvm-libc-control.manifest because ^llvm-libc: wrong: \S+ is in the list, and does not fail$

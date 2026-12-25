@@ -17,7 +17,7 @@ using namespace kaos::root;
 
 namespace {
 
-constexpr int kArguments = 32; // of the form %n$
+constexpr int kArguments = 128; // of the form %n$
 
 enum class Kind : uint8_t { None, Int, Long, Max, Double, LongDouble, Pointer };
 
@@ -39,12 +39,14 @@ struct Spec {
 	bool left = false, zero = false;
 	char flags[8] = {}; // as they were written
 	Number width, precision;
-	char length[3] = {};
+	char length[6] = {}; // the longest is wf16
+	int bits = 0;        // of w8 to wf64
 	wchar_t conversion = 0;
 
 	bool is_long() const
 	{
-		return length[0] == 'l' || length[0] == 'j' || length[0] == 'z' || length[0] == 't';
+		return bits == 64 || length[0] == 'l' || length[0] == 'j' || length[0] == 'z' ||
+		       length[0] == 't';
 	}
 	Kind kind() const
 	{
@@ -120,6 +122,20 @@ Number read_number(const wchar_t*& p)
 }
 
 // `p` is after the %.
+// C23's w8 to w64, and wf8 to wf64, whose types are as wide here. Any other number is no length.
+void read_bits(Spec& s, const wchar_t*& p)
+{
+	const wchar_t* q = p + (p[1] == L'f' ? 2 : 1);
+	const int bits = read_int(q);
+	if (bits != 8 && bits != 16 && bits != 32 && bits != 64) {
+		return;
+	}
+	s.bits = bits;
+	for (size_t i = 0; p != q; i++) {
+		s.length[i] = static_cast<char>(*p++);
+	}
+}
+
 Spec read_spec(const wchar_t*& p)
 {
 	Spec s;
@@ -138,7 +154,10 @@ Spec read_spec(const wchar_t*& p)
 		s.precision = read_number(p);
 		s.precision.given = true;
 	}
-	for (size_t i = 0; i < 2 && *p != 0 && wcschr(L"hljztL", *p) != nullptr; i++) {
+	if (*p == L'w') {
+		read_bits(s, p);
+	}
+	for (size_t i = 0; s.bits == 0 && i < 2 && *p != 0 && wcschr(L"hljztL", *p) != nullptr; i++) {
 		s.length[i] = static_cast<char>(*p++);
 	}
 	s.conversion = *p;
@@ -384,9 +403,9 @@ bool put_number(Out& out, const Spec& s, const Argument& a, int width, int preci
 
 void store_count(const Spec& s, void* to, size_t count)
 {
-	if (s.length[0] == 'h' && s.length[1] == 'h') {
+	if (s.bits == 8 || (s.length[0] == 'h' && s.length[1] == 'h')) {
 		*static_cast<signed char*>(to) = static_cast<signed char>(count);
-	} else if (s.length[0] == 'h') {
+	} else if (s.bits == 16 || s.length[0] == 'h') {
 		*static_cast<short*>(to) = static_cast<short>(count);
 	} else if (s.is_long()) {
 		*static_cast<long*>(to) = static_cast<long>(count);

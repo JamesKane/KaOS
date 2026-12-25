@@ -8,5 +8,5 @@ service libroot
 	policy     once
 	endpoint   none
 	faults     init
-	authority  log
+	authority  log hardware
 	ready      3600

@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The KaOS Authors <authors@kaos.invalid>
+Date: Fri, 25 Dec 2026 09:00:00 -0600
+Subject: [PATCH] [libc] Errors of cookie streams, strfromf(inf), fopen's `e`
+
+A cookie's function that fails answers -1, which became a count or a place
+of its own: a seek that failed was a success. strfromf() gave the bits of
+an infinite float to a function that reads a double's, and printed "nan".
+fopen() refused POSIX.1-2024's `e`. fputc(), putc() and putchar() answered
+0 and not the character, and an unbuffered write lost its error.
+---
+ 7 files changed, 31 insertions(+), 12 deletions(-)
+
+diff --git a/libc/src/__support/File/file.cpp b/libc/src/__support/File/file.cpp
+index fb8268a..96cdedf 100644
+--- a/libc/src/__support/File/file.cpp
++++ b/libc/src/__support/File/file.cpp
+@@ -79,7 +79,7 @@ FileIOResult File::write_unlocked_impl(const void *data, size_t len) {
+   prev_op = FileOp::WRITE;
+ 
+   if (bufmode == _IONBF) { // unbuffered.
+-    size_t ret_val =
++    FileIOResult ret_val =
+         write_unlocked_nbf(static_cast<const uint8_t *>(data), len);
+     flush_unlocked();
+     return ret_val;
+@@ -544,6 +544,8 @@ File::ModeFlags File::mode_flags(const char *mode) {
+     case 'x':
+       flags |= static_cast<ModeFlags>(CreateType::EXCLUSIVE);
+       break;
++    case 'e': // close on exec: who opens the file looks for it
++      break;
+     default:
+       return 0;
+     }
+diff --git a/libc/src/stdio/fopencookie.cpp b/libc/src/stdio/fopencookie.cpp
+index dafc782..e9752db 100644
+--- a/libc/src/stdio/fopencookie.cpp
++++ b/libc/src/stdio/fopencookie.cpp
+@@ -44,16 +44,22 @@ FileIOResult CookieFile::cookie_write(File *f, const void *data, size_t size) {
+   auto cookie_file = reinterpret_cast<CookieFile *>(f);
+   if (cookie_file->ops.write == nullptr)
+     return 0;
+-  return static_cast<size_t>(cookie_file->ops.write(
+-      cookie_file->cookie, reinterpret_cast<const char *>(data), size));
++  ssize_t result = cookie_file->ops.write(
++      cookie_file->cookie, reinterpret_cast<const char *>(data), size);
++  if (result < 0)
++    return {0, libc_errno};
++  return static_cast<size_t>(result);
+ }
+ 
+ FileIOResult CookieFile::cookie_read(File *f, void *data, size_t size) {
+   auto cookie_file = reinterpret_cast<CookieFile *>(f);
+   if (cookie_file->ops.read == nullptr)
+     return 0;
+-  return static_cast<size_t>(cookie_file->ops.read(
+-      cookie_file->cookie, reinterpret_cast<char *>(data), size));
++  ssize_t result = cookie_file->ops.read(
++      cookie_file->cookie, reinterpret_cast<char *>(data), size);
++  if (result < 0)
++    return {0, libc_errno};
++  return static_cast<size_t>(result);
+ }
+ 
+ ErrorOr<off_t> CookieFile::cookie_seek(File *f, off_t offset, int whence) {
+@@ -65,7 +71,7 @@ ErrorOr<off_t> CookieFile::cookie_seek(File *f, off_t offset, int whence) {
+   int result = cookie_file->ops.seek(cookie_file->cookie, &offset64, whence);
+   if (result == 0)
+     return offset64;
+-  return -1;
++  return Error(libc_errno);
+ }
+ 
+ int CookieFile::cookie_close(File *f) {
+@@ -84,6 +90,10 @@ int CookieFile::cookie_close(File *f) {
+ LLVM_LIBC_FUNCTION(::FILE *, fopencookie,
+                    (void *cookie, const char *mode,
+                     cookie_io_functions_t ops)) {
++  if (File::mode_flags(mode) == 0) {
++    libc_errno = EINVAL;
++    return nullptr;
++  }
+   uint8_t *buffer;
+   {
+     AllocChecker ac;
+diff --git a/libc/src/stdio/generic/fputc.cpp b/libc/src/stdio/generic/fputc.cpp
+index 6639f06..6531264 100644
+--- a/libc/src/stdio/generic/fputc.cpp
++++ b/libc/src/stdio/generic/fputc.cpp
+@@ -28,7 +28,7 @@ LLVM_LIBC_FUNCTION(int, fputc, (int c, ::FILE *stream)) {
+     // The stream should be in an error state in this case.
+     return EOF;
+   }
+-  return 0;
++  return uc;
+ }
+ 
+ } // namespace LIBC_NAMESPACE_DECL
+diff --git a/libc/src/stdio/generic/putc.cpp b/libc/src/stdio/generic/putc.cpp
+index 83bc3d4..cfa1451 100644
+--- a/libc/src/stdio/generic/putc.cpp
++++ b/libc/src/stdio/generic/putc.cpp
+@@ -28,7 +28,7 @@ LLVM_LIBC_FUNCTION(int, putc, (int c, ::FILE *stream)) {
+     // The stream should be in an error state in this case.
+     return EOF;
+   }
+-  return 0;
++  return uc;
+ }
+ 
+ } // namespace LIBC_NAMESPACE_DECL
+diff --git a/libc/src/stdio/generic/putchar.cpp b/libc/src/stdio/generic/putchar.cpp
+index 33ab178..28ae881 100644
+--- a/libc/src/stdio/generic/putchar.cpp
++++ b/libc/src/stdio/generic/putchar.cpp
+@@ -30,7 +30,7 @@ LLVM_LIBC_FUNCTION(int, putchar, (int c)) {
+     // The stream should be in an error state in this case.
+     return EOF;
+   }
+-  return 0;
++  return uc;
+ }
+ 
+ } // namespace LIBC_NAMESPACE_DECL
+diff --git a/libc/src/stdlib/str_from_util.h b/libc/src/stdlib/str_from_util.h
+index 61e6ba2..d2a56e6 100644
+--- a/libc/src/stdlib/str_from_util.h
++++ b/libc/src/stdlib/str_from_util.h
+@@ -113,8 +113,14 @@ int strfromfloat_convert(printf_core::Writer<write_mode> *writer,
+   auto res = static_cast<storage_type<T>>(section.conv_val_raw);
+ 
+   fputil::FPBits<T> strfromfloat_bits(res);
+-  if (strfromfloat_bits.is_inf_or_nan())
+-    return convert_inf_nan(writer, section);
++  if (strfromfloat_bits.is_inf_or_nan()) {
++    // It takes the section's bits for a double's.
++    printf_core::FormatSection as_double = section;
++    if constexpr (sizeof(T) < sizeof(double))
++      as_double.conv_val_raw = cpp::bit_cast<storage_type<double>>(
++          static_cast<double>(strfromfloat_bits.get_val()));
++    return convert_inf_nan(writer, as_double);
++  }
+ 
+   switch (section.conv_name) {
+   case 'f':
+diff --git a/libc/test/src/stdio/putc_test.cpp b/libc/test/src/stdio/putc_test.cpp
+index 6bf4827..3eee90a 100644
+--- a/libc/test/src/stdio/putc_test.cpp
++++ b/libc/test/src/stdio/putc_test.cpp
+@@ -22,7 +22,8 @@ TEST(LlvmLibcPutcTest, WriteToFile) {
+ 
+   constexpr char simple[] = "simple letters";
+   for (size_t i = 0; i < sizeof(simple); ++i) {
+-    ASSERT_EQ(LIBC_NAMESPACE::putc(simple[i], file), 0);
++    ASSERT_EQ(LIBC_NAMESPACE::putc(simple[i], file),
++              static_cast<int>(simple[i]));
+   }
+ 
+   ASSERT_EQ(0, LIBC_NAMESPACE::fclose(file));

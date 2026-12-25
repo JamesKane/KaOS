@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# LLVM's tests that fail on KaOS, and why. One that passes must not be here.
+#
+# One program has all of the tests here, and LLVM has one for each file: rand() has been seeded by
+# another test, and stdout has its orientation already.
+LlvmLibcRandTest.UnsetSeed
+LlvmLibcPutwcharTest.RealStdoutNoRedirection
+# The texts of errors are BeOS's (LLD-10.1 §4.2).
+LlvmLibcSPrintfTest.StrerrorConv
+LlvmLibcStrErrorTest.KnownErrors
+LlvmLibcStrErrorTest.UnknownErrors
+# The test is wrong: it writes into one buffer and compares another.
+LlvmLibcSPrintfTest.FloatAutoFloat128Conv

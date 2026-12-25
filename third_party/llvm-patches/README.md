@@ -12,6 +12,6 @@ To change one: apply the series to a checkout of the pinned tag with `git am`, a
 and export with
 `git format-patch --no-signature --zero-commit --no-numbered <tag>`. Patches 0001 to
 0004 carry tests, which `tools/llvm-kaos build` runs; 0008 has one for hdrgen, which
-the `sysroot` sub-build runs. The rest of 0008, and 0006, 0007 and 0009, change code that only a KaOS sysroot
+the `sysroot` sub-build runs. The rest of 0008, and 0006, 0007, 0009 and 0010, change code that only a KaOS sysroot
 compiles: the `sysroot` sub-build compiles it and its QEMU tests run it. 0005 is in a Clang for
 KaOS alone (tracker D-106).

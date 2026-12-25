@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 using namespace kaos::root;
 
@@ -24,6 +25,7 @@ struct Memory {
 	size_t size = 0; // what has been written, or what there was
 	size_t at = 0;
 	bool append = false;
+	bool binary = false;       // no NUL after what is written
 	bool own = false;          // `data` goes at close
 	char** data_out = nullptr; // open_memstream's
 	size_t* size_out = nullptr;
@@ -81,7 +83,7 @@ ssize_t memory_write(void* cookie, const char* data, size_t size)
 	m->at += n;
 	if (m->at > m->size) {
 		m->size = m->at;
-		if (m->size < m->room) {
+		if (m->size < m->room && !m->binary) {
 			m->data[m->size] = 0;
 		}
 	}
@@ -94,8 +96,10 @@ int memory_seek(void* cookie, off64_t* offset, int whence)
 	auto* const m = static_cast<Memory*>(cookie);
 	const size_t from = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? m->at : m->size;
 	off64_t to = 0;
-	if (__builtin_add_overflow(static_cast<off64_t>(from), *offset, &to) || to < 0 ||
-	    (m->data_out == nullptr && static_cast<size_t>(to) > m->room)) {
+	if (__builtin_add_overflow(static_cast<off64_t>(from), *offset, &to)) {
+		return fail(EOVERFLOW);
+	}
+	if (to < 0 || (m->data_out == nullptr && static_cast<size_t>(to) > m->room)) {
 		return fail(EINVAL);
 	}
 	m->at = static_cast<size_t>(to);
@@ -234,13 +238,19 @@ ssize_t getline(char** __restrict line, size_t* __restrict room, FILE* __restric
 
 FILE* fmemopen(void* __restrict data, size_t size, const char* __restrict mode) noexcept
 {
+	// Without a buffer nobody but the stream could read what is written, or write what is read.
+	if (size == 0 || (data == nullptr && strchr(mode, '+') == nullptr)) {
+		errno = EINVAL;
+		return nullptr;
+	}
 	Memory m;
 	m.data = static_cast<char*>(data);
 	m.room = size;
 	m.append = *mode == 'a';
+	m.binary = strchr(mode, 'b') != nullptr;
 	if (data == nullptr) {
 		m.own = true;
-		m.data = static_cast<char*>(calloc(size != 0 ? size : 1, 1));
+		m.data = static_cast<char*>(calloc(size, 1));
 		if (m.data == nullptr) {
 			return nullptr;
 		}
@@ -250,11 +260,13 @@ FILE* fmemopen(void* __restrict data, size_t size, const char* __restrict mode) 
 		m.size = size;
 	} else if (*mode == 'a') {
 		m.size = m.at = strnlen(m.data, size);
-	} else if (size != 0) {
+	} else {
 		*m.data = 0;
 	}
 	FILE* const f = open_memory(m, mode);
-	if (f == nullptr && m.own) {
+	if (f != nullptr) {
+		(void)setvbuf(f, nullptr, _IONBF, 0); // so that a write past the end says so
+	} else if (m.own) {
 		free(m.data);
 	}
 	return f;
@@ -262,6 +274,10 @@ FILE* fmemopen(void* __restrict data, size_t size, const char* __restrict mode) 
 
 FILE* open_memstream(char** data, size_t* size) noexcept
 {
+	if (data == nullptr || size == nullptr) {
+		errno = EINVAL;
+		return nullptr;
+	}
 	Memory m;
 	m.data_out = data;
 	m.size_out = size;
@@ -273,6 +289,7 @@ FILE* open_memstream(char** data, size_t* size) noexcept
 		free(m.data);
 		return nullptr;
 	}
+	(void)fwide(f, -1);
 	m.tell();
 	return f;
 }

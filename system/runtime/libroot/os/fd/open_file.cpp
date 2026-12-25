@@ -114,9 +114,36 @@ Ref working_directory()
 	return Ref(g_place);
 }
 
+// Is it `/dev/null` as it is written? A program that may not have devices does not get to see /dev.
+bool says_null(const char* path)
+{
+	if (*path != '/') {
+		return false;
+	}
+	const char* const want[] = {"dev", "null"};
+	size_t have = 0;
+	while (*path != 0) {
+		path += strspn(path, "/");
+		const size_t n = strcspn(path, "/");
+		if (n == 0 || (n == 1 && *path == '.')) {
+			path += n;
+			continue;
+		}
+		if (have == 2 || n != strlen(want[have]) || memcmp(path, want[have], n) != 0) {
+			return false;
+		}
+		have++;
+		path += n;
+	}
+	return have == 2;
+}
+
 // `/dev/null` is libroot's own (§4.5): asked only when no server has the path.
 bool is_null(const Place& at, const char* path)
 {
+	if (says_null(path)) {
+		return true;
+	}
 	Found directory;
 	char name[KAOS_FS_NAME_MAX + 1], whole[16];
 	bool slash = false;
