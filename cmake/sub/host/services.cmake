@@ -31,6 +31,10 @@ kaos_h1_control(supervisor_test needs KAOS_INIT_FLAW_NEEDS init_order random_tab
 kaos_h1_control(supervisor_test count KAOS_INIT_FLAW_COUNT_STAYS init_policy three_failures "FAIL .*Phase::Running" ${sup})
 kaos_h1_control(supervisor_test stop KAOS_INIT_FLAW_STOP_ORDER init_order random_tables "FAIL .*wrong_stop" ${sup})
 
+# libroot's descriptors (LLD-10.1 §8): fd_test.
+kaos_h1_control(fd_test lowest-stays KAOS_ROOT_FLAW_LOWEST_STAYS fd table "FAIL .*got == want"
+  SOURCES ${S}/tests/host/libroot/fd_test.cpp INCLUDES ${S}/system/runtime/libroot/os)
+
 # The crash report's text.
 set(CR ${S}/system/libs/crash)
 set(crash_includes ${CR}/include ${S}/system/libs/service/include ${S}/system/runtime/startup/include

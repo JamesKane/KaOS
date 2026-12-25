@@ -27,3 +27,6 @@ pins  SCENARIO=4 FLAW=9           wrong  wrong   # no guard on the pin field
 threads  SCENARIO=1               pass   pass
 threads  SCENARIO=2               pass   pass
 threads  SCENARIO=1 FLAW=1        wrong  wrong   # another thread's record for this koid
+descriptors  SCENARIO=1           pass   pass
+descriptors  SCENARIO=2           pass   pass
+descriptors  SCENARIO=1 FLAW=1    race   race    # the reference taken after the lock: the file is gone

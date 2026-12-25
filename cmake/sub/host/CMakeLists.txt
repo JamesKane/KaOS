@@ -1058,6 +1058,9 @@ foreach(c IN ITEMS
   set_tests_properties(sync_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
 endforeach()
 
+# libroot's descriptors (LLD-10.1 §8).
+kaos_add_ktest(fd_test SOURCES ${S}/tests/host/libroot/fd_test.cpp LIBS kaos_root_sync LABELS h1)
+
 # The startup block (LLD-03.1 §8).
 add_library(kaos_startup STATIC ${S}/system/runtime/startup/src/startup.cpp)
 target_include_directories(kaos_startup PUBLIC ${S}/system/runtime/startup/include ${S}/lib/bootfs/include)
