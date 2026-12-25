@@ -9,6 +9,8 @@
 //   cuts=<n>   start k of the first n has its power cut in the middle of its k-th command that
 //              changes something. For each block of which the cache has what no flush had to save,
 //              the file then has any of its contents since: by chance, the same at each run.
+//   cut=<n>    the first start, and only that, has its power cut at its n-th such command.
+//   kept=1     the cut takes the driver alone: the cache is kept, and the driver says so.
 //
 // What the cache loses is each block's own matter, so writes are torn and out of order, as a disk's
 // are. A flush saves only the writes whose end was told before it began.
@@ -43,14 +45,17 @@ class FakeBlock final : public BlockDevice
 		        .physical_size = kBlock,
 		        .atomic_blocks = 1,
 		        .transfer_blocks = kMost,
-		        .flags = KAOS_BLOCK_CACHE,
+		        .flags = uint32_t{KAOS_BLOCK_CACHE} |
+		                 (kept_ != 0 ? uint32_t{KAOS_BLOCK_CACHE_KEPT} : 0U),
 		        .discard_blocks = 1};
 	}
 	bool room() override { return used_ < kSlots; }
 	Status start(const BlockWork& w, const Loan<P>* data) override;
 	void kick() override
 	{
-		(void)kaos::service::kcall(KAOS_SYS_SIGNAL_RAISE, signal_, uint64_t{1});
+		if (used_ != 0) { // else it would wake itself for ever
+			(void)kaos::service::kcall(KAOS_SYS_SIGNAL_RAISE, signal_, uint64_t{1});
+		}
 	}
 	Status restart() override
 	{
@@ -68,6 +73,7 @@ class FakeBlock final : public BlockDevice
 	};
 	struct Over {
 		uint32_t token, command, status;
+		uint64_t first, blocks; // of a write
 	};
 
 	bool word(kstd::StrView name, uint64_t& value) const;
@@ -80,7 +86,7 @@ class FakeBlock final : public BlockDevice
 	Device<P>* d_ = nullptr;
 	BlockServer server_;
 	kaos_handle_t signal_ = 0;
-	uint64_t file_ = 0, blocks_ = 0, cut_at_ = 0;
+	uint64_t file_ = 0, blocks_ = 0, cut_at_ = 0, kept_ = 0;
 	Version** cache_ = nullptr; // by block
 	Over over_[kSlots]{};
 	uint32_t used_ = 0, command_ = 0;
@@ -124,6 +130,10 @@ Status FakeBlock::attach(Device<P>& d)
 	}
 	const uint32_t start = d.header().start_number;
 	cut_at_ = start <= cuts ? start : 0;
+	if (uint64_t at = 0; start == 1 && word("cut=", at)) {
+		cut_at_ = at;
+	}
+	(void)word("kept=", kept_);
 	Status s = d.loop.on_signal(signal_, 1, [this](uint64_t) { finish(); });
 	s = s == Status::Ok ? server_.open(d, *this) : s;
 	if (s != Status::Ok) {
@@ -180,7 +190,9 @@ Status FakeBlock::start(const BlockWork& w, const Loan<P>* data)
 	}
 	over_[used_++] = {.token = w.token,
 	                  .command = w.op == KAOS_BLOCK_WRITE ? command_ : 0,
-	                  .status = good ? uint32_t{KAOS_DEV_DONE} : uint32_t{KAOS_DEV_IO_ERROR}};
+	                  .status = good ? uint32_t{KAOS_DEV_DONE} : uint32_t{KAOS_DEV_IO_ERROR},
+	                  .first = w.first,
+	                  .blocks = good && w.op == KAOS_BLOCK_WRITE ? w.blocks : 0U};
 	return Status::Ok;
 }
 
@@ -230,7 +242,7 @@ void FakeBlock::cut()
 			n++;
 		}
 		chance = chance * 6'364'136'223'846'793'005 + 1'442'695'040'888'963'407;
-		uint64_t which = (chance >> 33) % n;
+		uint64_t which = kept_ != 0 ? 0 : (chance >> 33) % n;
 		for (const Version* v = cache_[b]; v != nullptr; v = v->older) {
 			if (which-- == 0) {
 				(void)save(b, *v);
@@ -247,7 +259,7 @@ void FakeBlock::finish()
 {
 	while (used_ != 0) {
 		const Over o = over_[--used_];
-		for (uint64_t b = 0; o.command != 0 && b < blocks_; b++) {
+		for (uint64_t b = o.first; b < o.first + o.blocks; b++) {
 			for (Version* v = cache_[b]; v != nullptr; v = v->older) {
 				v->told = v->told || v->command == o.command;
 			}

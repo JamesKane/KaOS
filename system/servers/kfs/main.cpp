@@ -6,6 +6,7 @@
 // mounts it and serves the file protocol until it is told to stop. One thread: the endpoint's
 // calls, the sessions' rings, the page faults of mappings and the commits take turns, and a
 // request that needs the disk waits for it here.
+#include "ringdisk.hpp"
 #include "volume.hpp"
 
 #include <algorithm>
@@ -30,7 +31,6 @@ using service::self;
 namespace {
 
 constexpr uint64_t kSecond = 1'000'000'000;
-constexpr uint64_t kPool = KAOS_BLOCK_POOL_MAX, kUnit = KAOS_BLOCK_POOL_UNIT;
 constexpr uint64_t kFilesCookie = 1, kPagerCookie = 3;
 // Pages of the cache. The vfs will divide half of the machine's memory among its servers
 // (LLD-06.8 §2); until it does, each has this much. A test's build has little, so that pages go.
@@ -39,146 +39,6 @@ constexpr uint64_t kBudget = 256;
 #else
 constexpr uint64_t kBudget = 16384;
 #endif
-
-// The driver's rings as the engine's device. A request's bytes are in the pool from its
-// submission to its completion (LLD-05.5 §4.3); the engine's own buffers stay its own.
-class RingDisk final : public kfs::BlockDevice
-{
-  public:
-	RingDisk(devices::Disk& disk, const kaos_block_info& info) : disk_(disk), info_(info)
-	{
-		used_.resize(disk.pool().size() / kUnit, false);
-	}
-	kfs::BlockInfo info() const override
-	{
-		return {.units = info_.blocks,
-		        .unit = info_.block_size,
-		        .cache = (info_.flags & KAOS_BLOCK_CACHE) != 0,
-		        .fua = (info_.flags & KAOS_BLOCK_FUA) != 0,
-		        .discard = (info_.flags & KAOS_BLOCK_CAN_DISCARD) != 0};
-	}
-	bool submit(const kfs::BlockRequest& r) override
-	{
-		const bool data = r.op == kfs::BlockRequest::Read || r.op == kfs::BlockRequest::Write;
-		const uint64_t bytes = data ? uint64_t{r.units} * info_.block_size : 0;
-		const uint64_t units = (bytes + kUnit - 1) / kUnit;
-		uint32_t slot = 0;
-		while (slot < kSlots && open_[slot].busy) {
-			slot++;
-		}
-		uint64_t at = 0;
-		if (slot == kSlots || !place(units, at)) {
-			return false;
-		}
-		if (r.op == kfs::BlockRequest::Write) {
-			std::memcpy(disk_.pool().data() + at * kUnit, r.data, bytes);
-		}
-		constexpr uint16_t kOps[] = {KAOS_BLOCK_READ, KAOS_BLOCK_WRITE, KAOS_BLOCK_FLUSH,
-		                             KAOS_BLOCK_DISCARD};
-		// No more in one request than the driver takes (LLD-05.5 §3.2): a long one goes in
-		// pieces, and is done when the last of them is.
-		const uint32_t most = !data                        ? r.units
-		                      : info_.transfer_blocks != 0 ? info_.transfer_blocks
-		                                                   : 128;
-		uint32_t pieces = 0;
-		for (uint32_t done = 0; done < r.units || pieces == 0;) {
-			const uint32_t n = std::min(r.units - done, most);
-			queue_.push_back({.tag = slot,
-			                  .op = kOps[r.op],
-			                  .flags = uint16_t(r.fua ? KAOS_BLOCK_WITH_FUA : 0),
-			                  .blocks = n,
-			                  .first = r.first + done,
-			                  .offset = at * kUnit + uint64_t{done} * info_.block_size,
-			                  .reserved = {}});
-			done += n;
-			pieces++;
-		}
-		std::fill_n(used_.begin() + ptrdiff_t(at), units, true);
-		open_[slot] = {.id = r.id,
-		               .data = r.data,
-		               .at = at,
-		               .units = units,
-		               .bytes = bytes,
-		               .left = pieces,
-		               .read = r.op == kfs::BlockRequest::Read,
-		               .busy = true,
-		               .ok = true,
-		               .medium = false};
-		send();
-		return true;
-	}
-	bool next(kfs::BlockCompletion& out) override
-	{
-		send();
-		for (kaos_block_completion c{}; disk_.next(c);) {
-			if (c.tag >= kSlots || !open_[c.tag].busy) {
-				continue;
-			}
-			Open& o = open_[c.tag];
-			o.ok = o.ok && c.status == KAOS_DEV_DONE;
-			o.medium = o.medium || c.status == KAOS_BLOCK_MEDIUM;
-			if (--o.left != 0) {
-				continue;
-			}
-			out = {.id = o.id, .ok = o.ok, .medium = o.medium};
-			if (o.read && o.ok) {
-				std::memcpy(o.data, disk_.pool().data() + o.at * kUnit, o.bytes);
-			}
-			std::fill_n(used_.begin() + ptrdiff_t(o.at), o.units, false);
-			o.busy = false;
-			send();
-			return true;
-		}
-		return false;
-	}
-	// Until a completion may be there. False: the driver is gone.
-	bool wait()
-	{
-		send();
-		return disk_.wait(0) == KAOS_DEV_DONE;
-	}
-
-  private:
-	static constexpr uint32_t kSlots = KAOS_BLOCK_DEPTH;
-	struct Open {
-		kfs::u32 id = 0;
-		kfs::u8* data = nullptr;
-		uint64_t at = 0, units = 0, bytes = 0;
-		uint32_t left = 0; // pieces that are not done yet
-		bool read = false, busy = false, ok = true, medium = false;
-	};
-	// As many of the pieces that wait as the driver's ring has room for.
-	void send()
-	{
-		bool any = false;
-		while (!queue_.empty() && disk_.submit(queue_.front())) {
-			queue_.pop_front();
-			any = true;
-		}
-		if (any) {
-			disk_.ring();
-		}
-	}
-	// The first run of free units that is long enough.
-	bool place(uint64_t units, uint64_t& at) const
-	{
-		uint64_t run = 0;
-		for (uint64_t i = 0; i < used_.size() && units != 0; i++) {
-			run = used_[i] ? 0 : run + 1;
-			if (run == units) {
-				at = i + 1 - units;
-				return true;
-			}
-		}
-		return units == 0;
-	}
-
-	devices::Disk& disk_;
-	kaos_block_info info_;
-	std::vector<bool> used_;
-	std::deque<kaos_block_request> queue_;
-	Open open_[kSlots];
-};
 
 // LLD-06.8's calls to the kernel (LLD-02.4 §4.11, §4.18, §4.19).
 class KernelPages final : public fsserver::PageKernel
@@ -367,17 +227,14 @@ int kaos::service::service_main()
 	const auto number =
 	    uint32_t(std::strncmp(order, "volume=", 7) == 0 ? std::strtoul(order + 7, nullptr, 10) : 0);
 
-	static devices::Disk disk(s.named("block"));
-	kaos_block_info info{};
-	if (disk.info(me, info) != KAOS_DEV_DONE ||
-	    disk.open(me, KAOS_BLOCK_DEPTH, probing ? uint64_t{KAOS_BLOCK_POOL_MIN} : kPool) !=
-	        KAOS_DEV_DONE) {
+	static kfs::RingDisk device(s.named("block"), probing ? 0 : s.named("vfs"));
+	if (!device.open(me)) {
 		if (probing) {
 			(void)report(me, KAOS_VFS_PROBED, nullptr);
 		}
 		return 20;
 	}
-	static RingDisk device(disk, info);
+	const kaos_block_info& info = device.driver();
 	const kaos_handle_t pager = kcall(KAOS_SYS_ENDPOINT_CREATE).r1;
 	static KernelPages kernel(pager);
 	static WallClock clock;
@@ -387,7 +244,7 @@ int kaos::service::service_main()
 	static kfs::Served volume({.device = &device,
 	                           .kernel = &kernel,
 	                           .clock = &clock,
-	                           .wait = [] { return device.wait(); },
+	                           .wait = [] { return device.wait(service::me()); },
 	                           .log =
 	                               [](const std::string& text) {
 		                               (void)log.write(service::me(),
@@ -404,6 +261,11 @@ int kaos::service::service_main()
 		(void)report(me, KAOS_VFS_PROBED, mine ? &sb : nullptr);
 		return 0;
 	}
+	device.expect(sb.uuid);
+	device.log = [](const std::string& text) {
+		(void)log.write(service::me(), 3U << KAOS_LOG_FACILITY_SHIFT | 5U,
+		                {text.data(), text.size()});
+	};
 	service::Mapped state;
 	if (!mine || number == 0 || s.endpoint == 0) {
 		return !mine ? 20 : number == 0 ? 21 : 22;

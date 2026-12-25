@@ -23,6 +23,7 @@ class Disk
 	Disk(const Disk&) = delete;
 	Disk& operator=(const Disk&) = delete;
 	void close();
+	void use(kaos_handle_t badge); // another one, after the driver's end; no session is open yet
 
 	// Calls; each answers a KAOS_DEV_* tag, NOT_READY if the driver has ended.
 	uint32_t info(const Caller& me, kaos_block_info& out) const;

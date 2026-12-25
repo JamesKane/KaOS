@@ -188,16 +188,16 @@ void Vfs::list_devices()
 	}
 	std::ranges::sort(disk_order_,
 	                  [&](uint32_t a, uint32_t b) { return before(raw.at(a), raw.at(b)); });
-	// A disk that is new is looked at; the volumes of one that is gone go.
-	std::vector<uint32_t> lost;
+	// A disk that is new is looked at. One that has left may come back with its driver.
+	std::vector<std::pair<uint32_t, std::string>> lost;
 	for (const auto& [id, name] : disks_) {
 		if (!raw.contains(id)) {
-			lost.push_back(id);
+			lost.emplace_back(id, name);
 		}
 	}
-	for (const uint32_t id : lost) {
+	for (auto& [id, name] : lost) {
 		disks_.erase(id);
-		disk_gone(id);
+		disk_away(id, std::move(name));
 	}
 	for (const auto& [id, name] : raw) {
 		if (can_launch_ && !stopping_ && disks_.emplace(id, name).second) {

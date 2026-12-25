@@ -186,6 +186,7 @@ KAOS_FS_ENUM{
     KAOS_VFS_PROBED = 26,
     KAOS_VFS_DEVICE = 27,
     KAOS_VFS_SERVING = 28, /* a server, on its own badge: the volume is mounted; PROBED's words */
+    KAOS_VFS_RANGE = 29, /* a server whose disk's driver has ended: a badge for its blocks again */
     KAOS_VFS_SYSTEM = 1 << 0,
     KAOS_VFS_MAY_MOUNT = 1 << 1,
     KAOS_VFS_BY_ID = 1 << 2,

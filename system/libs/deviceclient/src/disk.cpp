@@ -26,6 +26,11 @@ void Disk::close()
 	end();
 	service::close(badge_);
 }
+void Disk::use(kaos_handle_t badge)
+{
+	close();
+	badge_ = badge;
+}
 void Disk::end()
 {
 	out_.reset();

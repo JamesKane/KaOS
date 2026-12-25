@@ -9,7 +9,10 @@
 #include "harness.hpp"
 #include "partition_fixture.hpp"
 
+#include <deque>
 #include <kaos/kfs/check.hpp>
+#include <sys/mman.h>
+#include <unistd.h>
 
 using namespace kaos::hosttest;
 namespace kfs = kaos::kfs;
@@ -102,7 +105,8 @@ struct After {
 bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenario,
              const char* control = nullptr, bool off = false, const std::string& root = "",
              std::string* log = nullptr, const std::string& program = "", const Files& files = {},
-             const std::shared_ptr<VirtioDisk>& second = nullptr)
+             const std::shared_ptr<VirtioDisk>& second = nullptr, int file = -1,
+             const std::vector<std::string>& words = {})
 {
 	if (disk == nullptr) {
 		return false;
@@ -145,6 +149,13 @@ bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenari
 	                               .line = true,
 	                               .program = "virtio_block",
 	                               .virtio = disk}};
+	if (file >= 0) { // the disk's blocks are in a file, and its driver takes these words
+		o.files = {file};
+		disks = {{.name = "fake_block",
+		          .words = words,
+		          .extra = "\tclass block\n\tdma yes\n",
+		          .program = "fake_block"}};
+	}
 	if (second != nullptr) {
 		disks.push_back(disks.front());
 		disks.back().page = 1;
@@ -268,6 +279,38 @@ KTEST_CASE(kfs, restart)
 	const std::shared_ptr<VirtioDisk> disk = made();
 	CHECK(kfs_run(disk, "kfs-restart"));
 	CHECK(checked(*disk).ok());
+}
+
+// `kfs.driver-death`: the driver ends at one command or another, with what the disk's cache had
+// and without. No server ends, no sync fails, and the disk has everything.
+KTEST_CASE(kfs, driver_death)
+{
+	const std::shared_ptr<VirtioDisk> disk = made();
+	REQUIRE(disk != nullptr);
+	const std::vector<uint8_t> image = disk->bytes();
+	static std::deque<std::string> texts; // a failure keeps the pointer
+	for (uint32_t run = 0; run < 48; run++) {
+		// Each command up to the 40th without the cache, and a few with it.
+		const bool with_cache = run >= 40;
+		const uint32_t cut = with_cache ? 1 + (run - 40) * 5 : run + 1;
+		const std::string words[] = {"file=0", "cut=" + std::to_string(cut),
+		                             with_cache ? "kept=1" : "kept=0"};
+		std::string& text = texts.emplace_back(words[1] + " " + words[2]);
+		const int file = memfd_create("disk", MFD_CLOEXEC);
+		REQUIRE(file >= 0 && pwrite(file, image.data(), image.size(), 0) == ssize_t(image.size()));
+		std::string log;
+		CHECK_MSG(kfs_run(disk, "kfs-driver-death", "forget", false, "", &log, "", {}, nullptr,
+		                  file, {words[0], words[1], words[2]}),
+		          text.c_str());
+		CHECK_MSG(count(log, "): ended, 9") == 1, text.c_str());
+		CHECK_MSG(count(log, " vfs: ") == 0, text.c_str()); // no server ended
+		CHECK(pread(file, disk->bytes().data(), image.size(), 0) == ssize_t(image.size()));
+		const kfs::CheckReport r = checked(*disk);
+		const std::string& problem =
+		    texts.emplace_back(text + (r.problems.empty() ? "" : ": " + r.problems[0]));
+		CHECK_MSG(r.ok(), problem.c_str());
+		close(file);
+	}
 }
 
 // The system is turned off: the server is told to stop, commits, and marks the volume clean.

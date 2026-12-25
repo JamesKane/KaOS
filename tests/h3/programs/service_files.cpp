@@ -2526,6 +2526,56 @@ void kfs_restart()
 	NEED(text_of(s, "/work/hello") == "hello from the test", 0);
 }
 
+// `kfs.driver-death` (LLD-06.4 §8): the disk's driver ends in the middle, and nobody here sees it.
+// Only who has the disk itself does (`vfs.dev`, LLD-06.2 §8): its node is another one then.
+void kfs_driver_death()
+{
+	Space s;
+	wait_top(s, {"work"});
+	const fs::Fid kept = s.open("/work/kept", kReadWrite, KAOS_FS_WALK_CREATE);
+	NEED(kept, uint64_t(uint32_t(s.last)));
+	Session& session = *s.ns.session(s.me, kept.volume);
+	// Which start of the driver a fid of the disk leads to. 0: none, its node is gone.
+	const auto start_of = [&](fs::Fid f) {
+		uint32_t device_class = 0;
+		kaos_handle_t driver = 0;
+		if (!f || s.ns.device(s.me, f, KAOS_ACCESS_READ, device_class, driver) != 0) {
+			return uint32_t{0};
+		}
+		const devices::Disk d(driver);
+		kaos_block_info info{};
+		return d.info(s.me, info) == KAOS_DEV_DONE ? info.start_number : 0;
+	};
+	const char* const disk = "/dev/disk/fake_block/0/raw";
+	fs::Fid raw;
+	uint32_t first = 0; // 2: it has ended while the volume was being mounted
+	until_done([&] {
+		raw = s.open(disk);
+		first = start_of(raw);
+		return first != 0;
+	});
+	uint32_t files = 0;
+	for (uint32_t n = 0; n < 8 || (first == 1 && start_of(raw) == 1); n++, files++) {
+		NEED(n < 60, n); // it does end
+		const fs::Fid f =
+		    s.open("/work/death-" + std::to_string(n), kReadWrite, KAOS_FS_WALK_CREATE);
+		NEED(f, n);
+		write_all(session, f.number, kfs_pattern(30'000 + size_t{n % 8} * 17'000, n));
+		NEED(session.sync(s.me, f.number, false) == 0, n);
+		s.close(f);
+	}
+	write_all(session, kept.number, kfs_pattern(90'000, 40));
+	NEED(session.sync(s.me, kept.number, false) == 0, 0);
+	for (uint32_t n = 0; n < files; n++) {
+		NEED(text_of(s, "/work/death-" + std::to_string(n)) ==
+		         kfs_pattern(30'000 + size_t{n % 8} * 17'000, n),
+		     n);
+	}
+	NEED(read_all(session, kept.number) == kfs_pattern(90'000, 40), 0);
+	NEED(first == 2 || start_of(raw) == 0, first); // a node's number is never used again
+	until_done([&] { return start_of(s.open(disk)) == 2; });
+}
+
 // For the test of the system's end: the volume is in use, with changes that no sync has seen.
 void kfs_mounted()
 {
@@ -2660,6 +2710,7 @@ const Scenario kFileScenarios[] = {
     {"kfs-pressure", kfs_pressure},
     {"kfs-storm", kfs_storm},
     {"kfs-restart", kfs_restart},
+    {"kfs-driver-death", kfs_driver_death},
     {"kfs-mounted", kfs_mounted},
     {"kfs-root", kfs_root},
     {"kfs-noroot", kfs_noroot},

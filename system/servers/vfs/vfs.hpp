@@ -43,6 +43,8 @@ inline constexpr uint64_t kProbeTime = 10 * kSecond, kProberTime = 5 * kSecond,
                           kCallTime = 5 * kSecond, kStartTime = 60 * kSecond,
                           kServerStop = 8 * kSecond, kEndsWindow = 60 * kSecond;
 inline constexpr uint64_t kBootWait = 30 * kSecond; // for the disk with the system
+// A disk whose driver has ended has so long to come back.
+inline constexpr uint64_t kDiskAway = 30 * kSecond;
 // By flag: when one is there, others whose drivers started with it have so long to come too.
 inline constexpr uint64_t kRootSettle = 300'000'000;
 inline constexpr uint32_t kWorkers = 4, kProbeMisses = 3, kEndsMax = 3;
@@ -133,8 +135,17 @@ struct Part {
 	uint32_t state = KAOS_VFS_PART_NEW;
 	bool answered = false; // a prober has said that it is its own
 	uint32_t server = 0;   // which file system: a place in kServers
+	uint32_t probes = 0;   // counts them: what an older one says is not listened to
 	Label label;
 	uint32_t volume = 0;
+};
+
+// A disk that has left the list with its driver. The driver may come back, and then it is the
+// disk of this name again, with a new number (LLD-05.5 §4.7).
+struct Away {
+	uint32_t device = 0;
+	std::string name;
+	uint64_t until = 0;
 };
 
 // A volume of a disk, and its server.
@@ -204,6 +215,10 @@ class Vfs
 	void take_results();
 	void look(uint32_t device, std::string name);
 	void disk_gone(uint32_t device);
+	void disk_away(uint32_t device, std::string name);
+	bool disk_back(const Away& a, uint32_t device, std::vector<Part>& found);
+	bool away(uint32_t device) const;
+	void range_again(service::Ask& ask, uint64_t index, uint32_t number);
 	void probe(uint32_t part, uint32_t server);
 	void probed(uint32_t part, uint32_t server);
 	bool mount_part(uint32_t part);
@@ -275,6 +290,7 @@ class Vfs
 	std::unordered_map<uint32_t, std::string> disks_; // the block devices that were looked at
 	std::vector<uint32_t> disk_order_;     // by their names, which the tree gives (LLD-05.1 §4.8)
 	std::unordered_set<uint32_t> looking_; // whose table is being read
+	std::vector<Away> away_;
 	std::vector<Part> parts_;
 	std::vector<std::unique_ptr<Remote>> remotes_; // volume kOwn is the first
 	kaos_handle_t stop_ = 0, stopped_ = 0;

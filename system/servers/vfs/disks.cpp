@@ -292,13 +292,23 @@ void Vfs::look(uint32_t device, std::string name)
 		const auto found = std::make_shared<std::vector<Part>>();
 		const auto table = std::make_unique<partition::Table>();
 		kaos_handle_t driver = 0;
-		bool damaged = false;
-		if (manager_.open(me, device, KAOS_ACCESS_ALL, driver) == KAOS_DEV_DONE) {
+		bool damaged = false, read = false;
+		// A node is in the list a moment before its driver counts as one that runs.
+		uint32_t tag = KAOS_DEV_NOT_READY;
+		for (const uint64_t until = now() + kCallTime;;) {
+			tag = manager_.open(me, device, KAOS_ACCESS_ALL, driver);
+			if (tag != KAOS_DEV_NOT_READY || now() >= until) {
+				break;
+			}
+			service::sleep_until(now() + 10'000'000);
+		}
+		if (tag == KAOS_DEV_DONE) {
 			devices::Disk disk(driver);
 			kaos_block_info info{};
 			if (disk.info(me, info) == KAOS_DEV_DONE && disk.open(me) == KAOS_DEV_DONE) {
 				DiskReader reader(disk, info.block_size);
 				if (partition::look(reader, info.block_size, info.blocks, *table)) {
+					read = true;
 					damaged = table->damaged;
 					for (uint32_t i = 0; i < table->count && !damaged; i++) {
 						const partition::Entry& e = table->entries[i];
@@ -319,8 +329,21 @@ void Vfs::look(uint32_t device, std::string name)
 				}
 			}
 		}
-		result([this, device, found, damaged, name] {
+		result([this, device, found, damaged, read, name] {
 			looking_.erase(device);
+			const auto a = std::ranges::find(away_, name, &Away::name);
+			if (a != away_.end()) {
+				if (!read) { // its driver has ended again, or the disk cannot be read
+					return;
+				}
+				const Away was = std::move(*a);
+				away_.erase(a);
+				if (disk_back(was, device, *found)) {
+					return;
+				}
+				say(3, "/dev/" + name + ": another disk is there now");
+				disk_gone(was.device);
+			}
 			if (damaged) {
 				say(3, "/dev/" + name + ": its partition table is damaged: nothing is mounted");
 			}
@@ -341,10 +364,11 @@ void Vfs::probe(uint32_t part, uint32_t server)
 		return;
 	}
 	p.answered = false;
+	const uint32_t number = ++p.probes;
 	const kaos_handle_t range = copy_of(p.range);
 	const kaos_handle_t badge =
 	    kcall(KAOS_SYS_BADGE_MINT, self().endpoint, kReportBadge | kReportProber << 56 | part).r1;
-	post([this, part, server, range, badge, count = p.count](const Caller& me) {
+	post([this, part, server, number, range, badge, count = p.count](const Caller& me) {
 		kaos_handle_t block = own_range(me, range, count, KAOS_ACCESS_READ), vfs = badge;
 		kaos_handle_t control = kcall(KAOS_SYS_SIGNAL_CREATE).r1;
 		kaos_handle_t set = kcall(KAOS_SYS_WAITSET_CREATE).r1;
@@ -370,7 +394,11 @@ void Vfs::probe(uint32_t part, uint32_t server)
 		service::close(vfs);
 		service::close(control);
 		service::close(set);
-		result([this, part, server] { probed(part, server); });
+		result([this, part, server, number] {
+			if (parts_[part].probes == number) {
+				probed(part, server);
+			}
+		});
 	});
 }
 
@@ -420,6 +448,11 @@ bool Vfs::mount_part(uint32_t part)
 
 void Vfs::start_server(Remote& r)
 {
+	if (away(parts_[r.part].device)) { // no end of the server's: it is not counted
+		r.state = Remote::State::Waiting;
+		r.start_at = now() + kSecond / 4;
+		return;
+	}
 	r.state = Remote::State::Starting;
 	r.start_number++;
 	r.start_by = now() + kStartTime;
@@ -650,7 +683,9 @@ void Vfs::timers(uint64_t t)
 			break;
 #if !defined(KAOS_VFS_FLAW_NO_PROBE)
 		case Remote::State::Serving:
-			if (!r.asked && t >= r.probe_at) {
+			if (away(parts_[r.part].device)) { // it may be waiting for its disk
+				r.probe_at = t + kProbeTime;
+			} else if (!r.asked && t >= r.probe_at) {
 				ask(r);
 			}
 			break;
@@ -658,6 +693,15 @@ void Vfs::timers(uint64_t t)
 		default:
 			break;
 		}
+	}
+	for (size_t i = 0; i < away_.size();) {
+		if (t < away_[i].until) {
+			i++;
+			continue;
+		}
+		const uint32_t device = away_[i].device;
+		away_.erase(away_.begin() + ptrdiff_t(i));
+		disk_gone(device);
 	}
 	root_timers(t);
 	if (stopping_ && stop_by_ != 0) {
@@ -682,6 +726,9 @@ uint64_t Vfs::next_timer() const
 	const auto sooner = [&](uint64_t when) {
 		next = when != 0 && (next == 0 || when < next) ? when : next;
 	};
+	for (const Away& a : away_) {
+		sooner(a.until);
+	}
 	sooner(root_by_);
 	sooner(root_say_at_);
 	sooner(root_settling_ ? root_settled_ : 0);
@@ -714,7 +761,8 @@ void Vfs::ask(Remote& r)
 				return;
 			}
 			r->asked = false;
-			r->misses = answered ? 0 : r->misses + 1;
+			const bool waits = away(parts_[r->part].device);
+			r->misses = answered || waits ? 0 : r->misses + 1;
 			r->probe_at = now() + (answered ? kProbeTime : 0);
 			if (r->misses >= kProbeMisses) {
 				say(3, "volume " + std::to_string(id) + ": its server does not answer");
@@ -735,6 +783,9 @@ void Vfs::report(Ask& ask)
 	const auto index = uint32_t(ask.badge);
 	const auto number = uint32_t(ask.badge >> 32 & 0xFFFFFF);
 	Label label;
+	if (ask.tag == KAOS_VFS_RANGE && whose == kReportServer) {
+		return range_again(ask, index, number);
+	}
 	const bool good = label_of(ask, label);
 	if (ask.tag == KAOS_VFS_PROBED && whose == kReportProber && index < parts_.size()) {
 		Part& p = parts_[index];
@@ -908,6 +959,97 @@ void Vfs::disks(Ask& ask)
 }
 
 // A disk is no longer in the device_manager's list: its volumes go with it.
+bool Vfs::away(uint32_t device) const
+{
+	return std::ranges::find(away_, device, &Away::device) != away_.end();
+}
+
+// It has left the list. Its driver may have ended, or the disk was taken out: then the driver
+// says so to the badge of a range.
+void Vfs::disk_away(uint32_t device, std::string name)
+{
+	const auto part = std::ranges::find_if(
+	    parts_, [&](const Part& p) { return p.device == device && p.state != KAOS_VFS_PART_GONE; });
+	if (part == parts_.end() || stopping_) {
+		return disk_gone(device);
+	}
+	away_.push_back({device, std::move(name), now() + kDiskAway});
+	post([this, device, range = copy_of(part->range)](const Caller& me) {
+		bool ended = false;
+		{
+			const devices::Disk disk(range);
+			kaos_block_info info{};
+			ended = range == 0 || disk.info(me, info) == KAOS_DEV_NOT_READY;
+		}
+		result([this, device, ended] {
+			const auto a = std::ranges::find(away_, device, &Away::device);
+			if (a == away_.end()) {
+				return;
+			}
+			if (ended) {
+				return say(4, "/dev/" + a->name + ": its driver has ended");
+			}
+			away_.erase(a);
+			disk_gone(device);
+		});
+	});
+}
+
+// The disk of this name is there again. The same: as many partitions, each where it was.
+bool Vfs::disk_back(const Away& a, uint32_t device, std::vector<Part>& found)
+{
+	std::vector<uint32_t> old;
+	for (uint32_t i = 0; i < parts_.size(); i++) {
+		if (parts_[i].device == a.device && parts_[i].state != KAOS_VFS_PART_GONE) {
+			old.push_back(i);
+		}
+	}
+	bool same = old.size() == found.size();
+	for (size_t i = 0; same && i < old.size(); i++) {
+		const Part &was = parts_[old[i]], &is = found[i];
+		same = was.number == is.number && was.first == is.first && was.count == is.count &&
+		       std::equal(was.type, was.type + 16, is.type) &&
+		       std::equal(was.unique, was.unique + 16, is.unique);
+	}
+	if (!same) {
+		return false;
+	}
+	for (size_t i = 0; i < old.size(); i++) {
+		Part& p = parts_[old[i]];
+		service::close(p.range);
+		p.range = std::exchange(found[i].range, 0);
+		p.device = device;
+		if (p.state == KAOS_VFS_PART_NEW || p.state == KAOS_VFS_PART_UNKNOWN) {
+			p.state = KAOS_VFS_PART_NEW; // a prober may have been cut off
+			probe(old[i], 0);
+		}
+	}
+	say(5, "/dev/" + a.name + ": its driver is back");
+	return true;
+}
+
+// RANGE, from a server whose driver has ended: a badge for its blocks at the new one.
+void Vfs::range_again(Ask& ask, uint64_t index, uint32_t number)
+{
+	Remote* const r = remote(index);
+	if (r == nullptr || r->start_number != number || r->state == Remote::State::Gone) {
+		return ask.answer(KAOS_FS_NOT_FOUND);
+	}
+	const Part& p = parts_[r->part];
+	if (away(p.device)) {
+		return ask.answer(KAOS_FS_NOT_READY);
+	}
+	const uint64_t token = ask.take_token();
+	post([this, token, range = copy_of(p.range), count = p.count](const Caller& me) {
+		// None: the vfs has not yet seen that the driver has ended.
+		const kaos_handle_t badge =
+		    own_range(me, range, count, uint32_t{KAOS_ACCESS_READ} | KAOS_ACCESS_WRITE);
+		result([this, token, badge] {
+			reply(token, badge != 0 ? KAOS_FS_DONE : KAOS_FS_NOT_READY, 0, badge);
+		});
+	});
+}
+
 void Vfs::disk_gone(uint32_t device)
 {
 	for (Part& p : parts_) {
