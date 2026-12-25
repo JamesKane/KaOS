@@ -90,7 +90,8 @@ bool RingDisk::start(u32 slot)
 		const u32 n = std::min(r.units - done, most);
 		queue_.push_back({.tag = slot,
 		                  .op = kOps[r.op],
-		                  .flags = u16(r.fua ? KAOS_BLOCK_WITH_FUA : 0),
+		                  .flags = u16((r.fua ? uint32_t{KAOS_BLOCK_WITH_FUA} : 0U) |
+		                               (r.sync ? uint32_t{KAOS_BLOCK_SYNC} : 0U)),
 		                  .blocks = n,
 		                  .first = r.first + done,
 		                  .offset = o.at * kUnit + u64{done} * info_.block_size,

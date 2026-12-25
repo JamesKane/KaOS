@@ -6,7 +6,8 @@
 # tests/qemu/kfs*.qtest. A GPT with one partition of KFS's type, and in it the volume `work` with
 # the files that the scenarios `kfs-files`, `kfs-root`, `kfs-noroot` and `log-early`
 # (tests/h3/programs/service_files.cpp) look for. With --system its superblock says that it is the
-# volume with the system, and it has a `var` for the log. The same every time.
+# volume with the system, and it has a `var` for the log. With --many it has 100,000 files besides,
+# for `query.time` (LLD-06.5 §8). The same every time.
 
 import argparse
 import os
@@ -20,7 +21,7 @@ from pathlib import Path
 
 SECTOR = 512
 FIRST = 2048                 # the partition's first sector
-VOLUME = 64 << 20            # bytes
+VOLUME = 64 << 20            # bytes; four times as many with --many
 KFS_TYPE = uuid.UUID("4b614f53-4b46-5331-8000-766f6c756d65")
 VOLUME_UUID = "101112131415161718191a1b1c1d1e1f"   # what the .qtest files give as kaos.root
 
@@ -56,6 +57,7 @@ def main():
     ap.add_argument("--workdir", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--system", action="store_true")
+    ap.add_argument("--many", action="store_true")
     args = ap.parse_args()
     work = Path(args.workdir)
     shutil.rmtree(work, ignore_errors=True)
@@ -69,17 +71,24 @@ def main():
     (root / "home" / "note").write_bytes(b"a note")
     if args.system:
         (root / "var").mkdir()
+    if args.many:
+        for d in range(100):
+            many = root / "many" / f"d{d}"
+            many.mkdir(parents=True)
+            for f in range(d * 1000, (d + 1) * 1000):
+                (many / f"file-{f}.txt").touch()
     volume = work / "volume.img"
+    size = VOLUME * 4 if args.many else VOLUME
     env = dict(os.environ, SOURCE_DATE_EPOCH="1798761600")
     flags = ["--system"] if args.system else []
     r = subprocess.run([args.mkfs, "--name", "work", "--uuid", VOLUME_UUID, *flags, "--root", str(root), str(volume),
-                        str(VOLUME)], env=env,
+                        str(size)], env=env,
                        stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    if r.returncode != 0 or volume.stat().st_size != VOLUME:
+    if r.returncode != 0 or volume.stat().st_size != size:
         print(f"make-kfs-disk: mkfs.kfs failed: {r.stderr.strip()}", file=sys.stderr)
         return 1
-    sectors = FIRST + VOLUME // SECTOR + FIRST
-    head, tail = gpt(sectors, FIRST, FIRST + VOLUME // SECTOR - 1)
+    sectors = FIRST + size // SECTOR + FIRST
+    head, tail = gpt(sectors, FIRST, FIRST + size // SECTOR - 1)
     with open(args.out, "wb") as out:
         out.write(head.ljust(FIRST * SECTOR, b"\0"))
         out.write(volume.read_bytes())

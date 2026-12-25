@@ -3,6 +3,7 @@
 //
 // The text of a query (LLD-06.5 §4.1, §4.2, §4.4): the grammar, the values as numbers and as
 // patterns, and matching.
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <kaos/query/query.hpp>
@@ -54,6 +55,14 @@ std::span<const u8> bytes(std::string_view s)
 bool points(std::string_view text, bool fold, std::u32string& out)
 {
 	out.clear();
+	// ASCII is its own NFC, and only its capitals are folded.
+	if (std::all_of(text.begin(), text.end(), [](char c) { return c > 0 && u8(c) < 0x80; })) {
+		out.reserve(text.size());
+		for (const char c : text) {
+			out.push_back(char32_t(fold && c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+		}
+		return true;
+	}
 	if (!unicode::utf8_valid(bytes(text))) {
 		return false;
 	}

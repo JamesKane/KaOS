@@ -90,10 +90,11 @@ class Served final : public fsserver::Volume, public Events
 	fsserver::Step parent(fsserver::Ino directory, fsserver::Ino& out) override;
 	fsserver::Step index_create(std::string_view name, uint32_t type) override;
 	fsserver::Step index_remove(std::string_view name) override;
+	void behind(bool on) override { behind_ = on; }
 	fsserver::Step index_list(uint64_t cookie, fsserver::IndexEntry& out) override;
 	bool index_info(std::string_view name, uint32_t& type, bool& ready) override;
 	fsserver::Step index_next(std::string_view name, std::span<const uint8_t> after,
-	                          std::string& key) override;
+	                          std::string& key, const Wanted& wanted) override;
 	fsserver::Step scrub(bool start) override;
 	fsserver::Step automatic(bool on) override;
 	fsserver::Step scrub_state(uint64_t from, std::span<kaos_fs_bad> bad, size_t& count,
@@ -155,7 +156,7 @@ class Served final : public fsserver::Volume, public Events
 	fsserver::PageCache cache_;
 	CachePages pages_;
 	Engine engine_;
-	bool dead_ = false, more_ = false;
+	bool dead_ = false, more_ = false, behind_ = false;
 	void scrub_piece(bool wait);
 	i64 scrub_began_ = 0; // the step that waits for the disk; 0: none
 	i64 last_commit_ = 0, next_scrub_ = 0;

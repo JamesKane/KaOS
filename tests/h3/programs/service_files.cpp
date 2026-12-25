@@ -2731,6 +2731,53 @@ void kfs_power()
 	}
 }
 
+// `query.time` (LLD-06.5 §8): the volume has 100,000 files beneath /work/many. The best of some
+// attempts counts: the first one brings what it needs from the disk.
+void kfs_time()
+{
+	Space s;
+	wait_top(s, {"work"});
+	const fs::Fid top = s.open("/work", KAOS_FS_RIGHTS & ~uint32_t{KAOS_FS_APPEND_ONLY});
+	NEED(top, uint64_t(uint32_t(s.last)));
+	Session& session = *s.ns.session(s.me, top.volume);
+	std::vector<std::byte> piece(size_t{32} * 1024);
+	const auto best = [&](const char* what, std::string_view text, uint32_t flags, size_t want) {
+		uint64_t least = UINT64_MAX, first = 0;
+		for (unsigned i = 0; i < 12; i++) {
+			const uint64_t start = now();
+			fs::Query q;
+			NEED(session.query(s.me, top.number, text, flags, 0, q) == 0, i);
+			size_t hits = 0;
+			for (bool end = false; !end;) {
+				size_t done = 0;
+				const fs::status_t got = session.query_next(s.me, q.number, piece, done, end);
+				NEED(got == 0, uint64_t(uint32_t(got)));
+				for (size_t at = 0; at < done; hits++) {
+					kaos_fs_dirent d{};
+					__builtin_memcpy(&d, piece.data() + at, sizeof d);
+					NEED(d.size >= sizeof d + 16 && at + d.size <= done, at);
+					at += d.size;
+				}
+			}
+			NEED(session.query_close(s.me, q.number) == 0, 0);
+			const uint64_t took = now() - start;
+			NEED(hits == want, hits);
+			first = i == 0 ? took : first;
+			least = std::min(least, took);
+		}
+		Line() << "query.time " << what << ": best " << least / 1000 << " us, first "
+		       << first / 1000 << " us";
+		return least;
+	};
+	const uint64_t one = best("one name", "name == \"file-77777.txt\"", 0, 1);
+	const uint64_t part = best("a part", "name == \"*7777*\"", 0, 19);
+	const uint64_t none = best("no hit", "name == \"*nowhere*\"", 0, 0);
+	NEED(one < 1'000'000, one);
+	NEED(part < 100'000'000, part);
+	NEED(none < 100'000'000, none);
+	s.close(top);
+}
+
 // `vfs.boot`: `/system` and `/home` are directories of the volume with the system.
 void kfs_root()
 {
@@ -2836,6 +2883,7 @@ const Scenario kFileScenarios[] = {
     {"kfs-root-lost", kfs_root_lost},
     {"kfs-power", kfs_power},
     {"kfs-query", kfs_query},
+    {"kfs-time", kfs_time},
     {"kfs-notices", kfs_notices},
     {"kfs-notices-restart", kfs_notices_restart},
     {nullptr, nullptr},

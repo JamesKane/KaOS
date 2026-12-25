@@ -253,6 +253,46 @@ std::string name_key(std::string_view name)
 	return {reinterpret_cast<const char*>(out), size};
 }
 
+bool could(const Term& t, std::string_view key)
+{
+	// The cut key of a long name does not have all of it.
+	if (t.attribute != kName || (t.op != Op::Eq && t.op != Op::Like) || key.empty() ||
+	    key.size() + 4 > kfs::kNameMax) {
+		return true;
+	}
+	key.remove_suffix(1); // the byte 0
+	char32_t cps[kfs::kNameMax];
+	std::size_t count = 0;
+	bool ascii = true;
+	for (const char c : key) {
+		ascii = ascii && u8(c) < 0x80;
+		cps[count++] = u8(c);
+	}
+	if (t.op == Op::Eq) {
+		// The key is folded and `==` is not. In ASCII each code point was folded by itself, so
+		// the folded pattern must fit; but not what counts code points: one may become two.
+		if (!ascii) {
+			return true;
+		}
+		for (const Piece& p : t.folded.pieces) {
+			if (p.kind == Piece::Any || p.kind == Piece::Class) {
+				return true;
+			}
+		}
+	} else if (!ascii) {
+		count = 0;
+		const std::span<const u8> bytes{reinterpret_cast<const u8*>(key.data()), key.size()};
+		for (std::size_t at = 0; at < bytes.size();) {
+			std::size_t used = 0;
+			cps[count++] = unicode::utf8_next(bytes.subspan(at), used);
+			at += used;
+		}
+	}
+	std::size_t work = 0;
+	return matches(t.folded, {cps, count}, &work) ||
+	       work >= kPatternWork * (t.folded.pieces.size() + count + 1); // given up: not known
+}
+
 Truth brought(const Predicate& p, const Branch& b, Entry& e)
 {
 	if (b.driver < 0) {
@@ -262,6 +302,11 @@ Truth brought(const Predicate& p, const Branch& b, Entry& e)
 	std::string key;
 	if (t.attribute == kName) {
 		key = name_key(e.name());
+#if !defined(KAOS_QUERY_FLAW_SIFT_ALONE) // the control: what the walk left out counts as brought
+		if (!could(t, key)) {
+			return Truth::False;
+		}
+#endif
 	} else if (pseudo(t.attribute)) {
 		u64 size = 0;
 		i64 modified = 0, created = 0;

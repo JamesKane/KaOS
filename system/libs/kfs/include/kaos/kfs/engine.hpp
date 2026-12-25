@@ -8,6 +8,7 @@
 #pragma once
 
 #include <deque>
+#include <functional>
 #include <kaos/kfs/device.hpp>
 #include <kaos/kfs/key.hpp>
 #include <map>
@@ -255,7 +256,9 @@ class Engine
 	Step create_index(std::string_view name, u32 type);
 	Step remove_index(std::string_view name);
 	// The entry of an index behind `after` (an encoded key, or empty for the first).
-	Step index_next(std::string_view name, Bytes after, std::string& key, bool& end);
+	// With `wanted`: the first one that it wants; those of one leaf are asked without a walk each.
+	Step index_next(std::string_view name, Bytes after, std::string& key, bool& end,
+	                const std::function<bool(std::string_view)>& wanted = {});
 	bool index_type(std::string_view name, u32& type) const;
 	// For queries (LLD-06.5). The index behind tree `after` (0: the first); false: there is no
 	// more.
@@ -302,6 +305,25 @@ class Engine
 	// A commit of the open transaction is wanted. commit_step() runs it until it must wait
 	// (Miss) or nothing is left to do (Done).
 	void request_commit() { want_commit_ = true; }
+	// Somebody waits for the commit that is under way, or for the next one.
+	void hurry() { hurry_ = true; }
+	// While one lives, nobody waits for what the engine asks the disk for: the driver serves it
+	// behind the rest (HLD-06 §4.2). Background work and scrubbing say so themselves.
+	class Later
+	{
+	  public:
+		explicit Later(Engine& engine, bool on = true) : engine_(engine), was_(engine.later_)
+		{
+			engine_.later_ = was_ || on;
+		}
+		~Later() { engine_.later_ = was_; }
+		Later(const Later&) = delete;
+		Later& operator=(const Later&) = delete;
+
+	  private:
+		Engine& engine_;
+		bool was_;
+	};
 	Step commit_step();
 	bool committing() const { return phase_ != Phase::Idle; }
 	// commit_step() missed, and not only because of the disk: it has more to copy at once.
@@ -345,6 +367,7 @@ class Engine
 		unsigned copy = 0;
 		std::string stream{}; // of contents: whose they are, and the first of their blocks
 		u64 first = 0;
+		bool later = false; // nobody waits for it
 	};
 	struct Heal { // a node whose first copy is bad: the way to it
 		u64 tree = 0;
@@ -380,6 +403,7 @@ class Engine
 		return most < 256 ? most : 256; // 1 MiB at a time goes to the disk
 	}
 	const std::string* get(Tree& t, Key key);
+	bool seek(Tree& t, Key from, bool inclusive, Node*& leaf, std::size_t& at);
 	bool next(Tree& t, Key from, bool inclusive, std::string& key, std::string& value);
 	bool prev(Tree& t, Key from, bool inclusive, std::string& key, std::string& value);
 	void put(Tree& t, Key key, Bytes value);
@@ -495,7 +519,9 @@ class Engine
 		u64 from = 0;
 	};
 	std::unordered_map<u64, Arrived> data_;
-	std::set<u64> asked_;            // blocks that are wanted, and of which no request is made yet
+	std::set<u64> asked_;     // blocks that are wanted, and of which no request is made yet
+	bool asked_later_ = true; // nobody waits for any of them
+	bool later_ = false, hurry_ = false;
 	std::map<u64, u32> data_writes_; // the first block of each that is on its way; its request
 	// LLD-06.4 §4.9: writes that the medium did not take, and where; nobody writes there again
 	// until the next mount.

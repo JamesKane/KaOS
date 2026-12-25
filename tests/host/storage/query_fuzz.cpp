@@ -20,7 +20,8 @@ class Entry final : public query::Entry
 {
   public:
 	explicit Entry(std::string_view text) : text_(text) {}
-	std::string_view name() override { return text_; }
+	// No volume has a name with a NUL.
+	std::string_view name() override { return std::string_view(text_).substr(0, text_.find('\0')); }
 	Got stat(query::u64& size, query::i64& modified, query::i64& created) override
 	{
 		size = text_.size();

@@ -216,7 +216,8 @@ const std::string* Engine::get(Tree& t, Key key)
 	return at < n->e.size() && compare(K(n->e[at].key), key) == 0 ? &n->e[at].value : nullptr;
 }
 
-bool Engine::next(Tree& t, Key from, bool inclusive, std::string& key, std::string& value)
+// The place of the first item from `from` on.
+bool Engine::seek(Tree& t, Key from, bool inclusive, Node*& leaf, std::size_t& at)
 {
 	std::vector<std::pair<Node*, std::size_t>> path;
 	Node* n = root_of(t, false);
@@ -228,7 +229,7 @@ bool Engine::next(Tree& t, Key from, bool inclusive, std::string& key, std::stri
 	if (n == nullptr) {
 		return false;
 	}
-	std::size_t at = lower(*n, from);
+	at = lower(*n, from);
 	if (!inclusive && at < n->e.size() && compare(K(n->e[at].key), from) == 0) {
 		at++;
 	}
@@ -250,6 +251,17 @@ bool Engine::next(Tree& t, Key from, bool inclusive, std::string& key, std::stri
 			return false;
 		}
 		at = 0;
+	}
+	leaf = n;
+	return true;
+}
+
+bool Engine::next(Tree& t, Key from, bool inclusive, std::string& key, std::string& value)
+{
+	Node* n = nullptr;
+	std::size_t at = 0;
+	if (!seek(t, from, inclusive, n, at)) {
+		return false;
 	}
 	key = n->e[at].key;
 	value = n->e[at].value;

@@ -18,6 +18,7 @@
 		CHECK_MSG(require_ok_, msg);                                                               \
 		REQUIRE(require_ok_);                                                                      \
 	} while (0)
+#include <chrono>
 #include <cstdlib>
 #include <deque>
 #include <map>
@@ -47,7 +48,7 @@ struct World {
 	TestClock clock;
 	std::vector<std::string> lines;
 
-	explicit World(u64 seed) : disk({.units = kUnits, .seed = seed})
+	explicit World(u64 seed, u64 units = kUnits) : disk({.units = units, .seed = seed})
 	{
 		Fs fs(disk);
 		(void)fs.format({.name = "Work"});
@@ -635,6 +636,75 @@ KTEST_CASE(kfs_query, token)
 	const uint32_t before = s.core->queries();
 	s.core->badge_gone(stranger.badge());
 	CHECK(s.core->queries() == before - 32);
+}
+
+// What the disk still has to bring changes no answer: a query right after the mount, whose every
+// step misses, finds what the same query finds again.
+KTEST_CASE(kfs_query, cold)
+{
+	constexpr unsigned kFiles = 3000;
+	World w(kt_.seed + 9);
+	{
+		KfsServer s(w.host(), fss::CacheOptions{});
+		REQUIRE(s.volume.mount(false));
+		KfsClient c(s);
+		for (unsigned f = 0; f < kFiles; f++) {
+			REQUIRE(c.walk(0, "file-" + std::to_string(f), 10, kAll, KAOS_FS_WALK_CREATE).status ==
+			        0);
+			REQUIRE(c.close(10) == 0);
+		}
+		REQUIRE(s.volume.unmount());
+	}
+	for (const char* const text : {"name == file-*", "name == *", "size == 0"}) {
+		KfsServer s(w.host(), fss::CacheOptions{});
+		REQUIRE(s.volume.mount(false));
+		KfsClient c(s);
+		std::vector<Hit> first, again;
+		REQUIRE(ask_all(c, 0, text, 0, first) == 0 && ask_all(c, 0, text, 0, again) == 0);
+		CHECK_MSG(first.size() >= kFiles && first == again, "a query loses what was not in memory");
+	}
+}
+
+// `query.time` on the host: 100,000 files, and everything that the query needs in memory.
+KTEST_CASE(kfs_query, time)
+{
+	constexpr unsigned kDirs = 100, kFiles = 1000;
+	World w(kt_.seed + 8, 8 * kUnits);
+	KfsServer s(w.host(), fss::CacheOptions{});
+	REQUIRE(s.volume.mount(false));
+	KfsClient c(s);
+	for (unsigned d = 0; d < kDirs; d++) {
+		REQUIRE(
+		    c.walk(0, "d" + std::to_string(d), 1, kAll, KAOS_FS_WALK_CREATE | KAOS_FS_WALK_MAKE_DIR)
+		        .status == 0);
+		for (unsigned f = 0; f < kFiles; f++) {
+			const std::string name = "file-" + std::to_string(d * kFiles + f) + ".txt";
+			REQUIRE(c.walk(1, name, 10, kAll, KAOS_FS_WALK_CREATE).status == 0);
+			REQUIRE(c.close(10) == 0);
+		}
+		REQUIRE(c.close(1) == 0);
+		(void)s.volume.tend(true);
+	}
+	const auto took = [&](const std::string& text, size_t want, unsigned times) {
+		double best = 1e9;
+		for (unsigned i = 0; i < times; i++) {
+			std::vector<Hit> hits;
+			const auto start = std::chrono::steady_clock::now();
+			const int32_t status = ask_all(c, 0, text, 0, hits);
+			const std::chrono::duration<double, std::milli> ms =
+			    std::chrono::steady_clock::now() - start;
+			CHECK(status == 0 && hits.size() == want);
+			best = std::min(best, ms.count());
+		}
+		return best;
+	};
+	const double one = took("name == file-77777.txt", 1, 20);
+	const double part = took("name == *7777*", 19, 5);
+	const double none = took("name == *nowhere*", 0, 5);
+	std::printf("query.time: one name %.3f ms, a part of the name %.1f ms, no hit %.1f ms\n", one,
+	            part, none);
+	CHECK_MSG(one < 1, "a name takes more than 1 ms");
+	CHECK_MSG(part < 100 && none < 100, "a part of a name takes more than 100 ms");
 }
 
 // The calls for indexes, an index that is built from what is there, and the text's errors.

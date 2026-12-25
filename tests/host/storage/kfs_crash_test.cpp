@@ -222,6 +222,75 @@ KTEST_CASE(kfs_crash, random)
 	CHECK(states > 2000);
 }
 
+// `query.build` (LLD-06.5 §4.8, §8): an index is built step by step while the nodes that it is
+// about change, on both sides of the place where the building is, and the power goes. Wherever
+// that was, the building goes on after the mount, and the index has exactly what the nodes give.
+KTEST_CASE(kfs_crash, index_build)
+{
+	u64 states = 0;
+	for (u64 round = 0; round < (full() ? 24u : 4u); round++) {
+		std::mt19937_64 rng(kt_.seed * 31 + round);
+		const auto number = [&rng] {
+			const u32 value = u32(rng() % 12);
+			return std::string(reinterpret_cast<const char*>(&value), 4);
+		};
+		const auto tag = [&](u64 ino) {
+			return Do{.kind = Do::SetAttr,
+			          .a = ino,
+			          .name = "test:n",
+			          .data = number(),
+			          .number = kTypeInt32};
+		};
+		constexpr u64 kNodes = 40; // 3 to 42, in the directory 2
+		std::vector<Do> start = {{.kind = Do::Dir, .a = 1, .name = "d"}};
+		for (u64 i = 0; i < kNodes; i++) {
+			start.push_back({.kind = Do::File, .a = 2, .name = "f" + std::to_string(i)});
+			if (i % 3 != 0) {
+				start.push_back(tag(3 + i));
+			}
+		}
+		const Do make = {.kind = Do::Index, .name = "test:n", .number = kTypeInt32};
+		std::vector<Do> w = {make};
+		std::set<u64> there;
+		for (u64 i = 0; i < kNodes; i++) {
+			there.insert(i);
+		}
+		u64 next = 3 + kNodes;
+		for (unsigned i = 0; i < 60; i++) {
+			const u64 which = *std::next(there.begin(), std::ptrdiff_t(rng() % there.size()));
+			switch (rng() % 8) {
+			case 0:
+				w.push_back({.kind = Do::Remove, .a = 2, .name = "f" + std::to_string(which)});
+				there.erase(which);
+				break;
+			case 1:
+				w.push_back({.kind = Do::File, .a = 2, .name = "g" + std::to_string(i)});
+				w.push_back(tag(next++));
+				break;
+			case 2:
+			case 3:
+				w.push_back(tag(3 + which));
+				break;
+			case 4:
+				w.push_back({.kind = rng() % 3 == 0 ? Do::Sync : Do::Commit});
+				break;
+			default:
+				w.push_back({.kind = Do::Build});
+				break;
+			}
+			if (i == 40 && round % 4 == 3) { // it goes before it is done, and comes back
+				w.push_back({.kind = Do::Unindex, .name = "test:n"});
+				w.push_back({.kind = Do::Commit});
+				w.push_back(make);
+			}
+		}
+		if (!run_one(kt_, w, {.seed = kt_.seed + round, .stride = 41, .start = start}, states)) {
+			return;
+		}
+	}
+	CHECK(states > 400);
+}
+
 // LLD-06.4 §4.9: a transaction that the medium did not take is folded into the next one, and the
 // power goes at any moment of that.
 KTEST_CASE(kfs_crash, worn)

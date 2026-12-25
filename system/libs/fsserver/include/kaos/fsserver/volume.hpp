@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <kaos/fs/protocol.h>
 #include <span>
 #include <string>
@@ -156,13 +157,17 @@ class Volume
 	}
 	// False: there is none of that name.
 	virtual bool index_info(std::string_view, uint32_t& /*type*/, bool& /*ready*/) { return false; }
-	// The key behind `after` in the index, with the node's number as its last 8 bytes; empty:
-	// the end.
-	virtual Step index_next(std::string_view, std::span<const uint8_t> /*after*/, std::string& key)
+	// The first key behind `after` in the index that is `wanted`, with the node's number as its
+	// last 8 bytes; empty: the end. `wanted` may be asked about a key more than once.
+	using Wanted = std::function<bool(std::string_view key)>;
+	virtual Step index_next(std::string_view, std::span<const uint8_t> /*after*/, std::string& key,
+	                        const Wanted& /*wanted*/)
 	{
 		key.clear();
 		return Step::fail(kNotSupported);
 	}
+	// What is asked from now on may read the disk behind what others wait for: a scan.
+	virtual void behind(bool /*on*/) {}
 	// The node with the next number behind `after`; 0: the end.
 	virtual Step node_next(Ino /*after*/, Ino& out)
 	{

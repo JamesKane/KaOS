@@ -22,6 +22,7 @@ struct BlockRequest {
 	u32 id = 0;
 	Op op = Read;
 	bool fua = false;
+	bool sync = false; // somebody waits for it; the rest may come behind (LLD-05.5 §4.4)
 	u64 first = 0;
 	u32 units = 0;
 	u8* data = nullptr; // stays the caller's, and valid until the completion

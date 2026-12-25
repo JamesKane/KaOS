@@ -16,6 +16,7 @@ namespace {
 
 constexpr uint32_t kQueriesOfSession = 32, kQueriesOfServer = 256, kLiveOfServer = 64;
 constexpr uint32_t kStep = 256;    // candidates, and then other work has its turn
+constexpr uint32_t kKeys = 4096;   // of an index, most of them only looked at
 constexpr uint32_t kMemory = 1024; // directories whose side of the floor is remembered
 constexpr size_t kAttributeMost = size_t{64} * 1024;
 
@@ -313,12 +314,14 @@ Step Core::query_judge(const Query& q, size_t branch, Ino node, Ino directory,
 	return {};
 }
 
-// One step: at most kStep candidates, each under all of its names, into `q.pending`.
+// One step: at most kStep candidates out of kKeys keys, each under all of its names, into
+// `q.pending`.
 Step Core::query_step(Query& q)
 {
 #if !defined(KAOS_QUERY_FLAW_FLOOR_MEMORY)
 	beneath_memory_.clear();
 #endif
+	uint32_t keys = 0;
 	for (uint32_t candidates = 0; candidates < kStep && !q.end; candidates++) {
 		Ino node = 0;
 		std::string key;
@@ -341,23 +344,29 @@ Step Core::query_step(Query& q)
 			const query::Term& driver = q.predicate.terms[size_t(b.driver)];
 			const std::string& after = q.key.empty() ? b.range.from : q.key;
 			Step s;
+			bool fits = false, past = true;
+			const auto wanted = [&](std::string_view k) {
+				past = !b.range.open && k.substr(0, b.range.to.size()) > b.range.to;
+				fits = k.size() >= 8 && query::could(driver, k.substr(0, k.size() - 8));
+				return ++keys >= kKeys || past || fits;
+			};
 			if (!b.range.never) {
 				s = volume_.index_next(
 				    driver.attribute,
-				    {reinterpret_cast<const uint8_t*>(after.data()), after.size()}, key);
+				    {reinterpret_cast<const uint8_t*>(after.data()), after.size()}, key, wanted);
 			}
 			if (s.miss()) {
 				return s;
 			}
-			const bool past =
-			    key.size() < 8 || !s.done() ||
-			    (!b.range.open && std::string_view(key).substr(0, b.range.to.size()) > b.range.to);
-			if (past) {
+			if (key.size() < 8 || !s.done() || past) {
 				q.branch++;
 				q.key.clear();
 				continue;
 			}
 			q.key = key;
+			if (!fits) {
+				break; // enough keys for one step; the next one goes on behind this one
+			}
 			node = ino_of(key);
 		}
 		const bool by_name =
@@ -429,7 +438,9 @@ Step Core::query_next(uint32_t session, const Request& r, Answer& a)
 	}
 	if (q->pending.empty() && !q->end) {
 		Query work = *q; // what a Miss must leave as it was
+		volume_.behind(work.plan.scan);
 		const Step s = query_step(work);
+		volume_.behind(false);
 		if (!s.done()) {
 			return s;
 		}

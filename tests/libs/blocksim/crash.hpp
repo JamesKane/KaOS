@@ -126,6 +126,23 @@ inline std::string check_text(const kfs::CheckReport& r)
 	return all;
 }
 
+// The indexes that programs made, when nothing waits in the background: all of them are ready.
+// What is in them is kfs_check's to compare.
+inline bool same_indexes(const kfs::Engine& engine, const Model& model)
+{
+	std::map<std::string, u32> have;
+	kfs::Engine::IndexStat stat;
+	for (u64 after = 0; engine.index_stat(after, stat); after = stat.id) {
+		if (stat.id >= kfs::kTreeFirstIndex + 4) {
+			if (stat.state != kfs::kRootReady) {
+				return false;
+			}
+			have[stat.name] = stat.type;
+		}
+	}
+	return have == model.indexes;
+}
+
 inline CrashResult crash_check(const std::vector<u8>& volume, const std::vector<Do>& workload,
                                const CrashOptions& options)
 {
@@ -249,8 +266,13 @@ inline CrashResult crash_check(const std::vector<u8>& volume, const std::vector<
 			}
 			// Step 6: a volume that looks good and has its free space wrong shows itself now.
 			u64 ino = 0;
-			if (!after.settle().done() ||
-			    !after.create(1, "after the cut", kfs::kModeFile | 0644, ino).done() ||
+			if (!after.settle().done()) {
+				return fail("what waited in the background does not come to its end");
+			}
+			if (!options.lying && !same_indexes(after.engine, run.after[ops])) {
+				return fail("its indexes are not those that were made, all of them ready");
+			}
+			if (!after.create(1, "after the cut", kfs::kModeFile | 0644, ino).done() ||
 			    !after.write(ino, 0, filler(9000, state.cut)).done() || !after.unmount().done()) {
 				return fail("it cannot be written to after the cut");
 			}

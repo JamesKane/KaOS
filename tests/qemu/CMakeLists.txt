@@ -11,8 +11,8 @@ include(${KAOS_SRC}/system/drivers/product.cmake)
 kaos_driver_table(drivers ${KAOS_PRODUCT_MANIFESTS}) # the product's
 
 # The disks of kfs*.qtest: a volume that the host's mkfs.kfs makes, in a partition. The second
-# says that it is the one with the system.
-foreach(d IN ITEMS "kfs-disk|" "kfs-root-disk|--system")
+# says that it is the one with the system, and the third has 100,000 files.
+foreach(d IN ITEMS "kfs-disk|" "kfs-root-disk|--system" "kfs-many-disk|--many")
   string(REPLACE "|" ";" d "${d}")
   list(GET d 0 name)
   list(GET d 1 flag)
@@ -30,7 +30,7 @@ foreach(t IN ITEMS boot-qemu-1 release memory-sv48 trap-vec256 trap-vec1024 ksta
         boot-qemu-smp smp-absent smp-class-vlenb smp-class-asid boot-qemu-stack-guard
         objects arena-profile ipi-all-pairs ipi-aia ipi-stop boot-qemu-lottery shootdown sched calls vm bootfs init spawn tlbstress ipc pager storm waits addr ring panic-reset stuck lease trips trips-one deaths hello dlopen ifunc ifunc-scalar libroot bemessage abicast loopers loopers-fair teams messages kernelkit tree debug budgets traps virtio virtio-messages virtio-noncoherent litmus demo statuses release-boot ended crash crash-threads services safe launch-fail clock random disk disk-dies net system handover echo devices-io devices-proof devices-dies
         bootfs-unaligned bootfs-digest probe-nocbom probe-nocboz probe-nopbmt probe-none entropy-zkr
-        card card-memory-two card-memory-none card-registers vfs vfs-nodisk kfs kfs-root kfs-root-flag kfs-root-never kfs-power storagekit)
+        card card-memory-two card-memory-none card-registers vfs vfs-nodisk kfs kfs-root kfs-root-flag kfs-root-never kfs-power kfs-time storagekit)
   kaos_add_qemu_test(${CMAKE_CURRENT_SOURCE_DIR}/${t}.qtest KERNEL_DIR ${kernels}
     BOOTFS_DIR ${CMAKE_BINARY_DIR})
 endforeach()

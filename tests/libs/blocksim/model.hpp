@@ -28,7 +28,8 @@ struct ModelNode {
 struct Model {
 	std::map<u64, ModelNode> nodes;
 	u64 next = 2;
-	std::set<u64> open; // held: these stay without a name
+	std::set<u64> open;                 // held: these stay without a name
+	std::map<std::string, u32> indexes; // that a program made; their types
 
 	explicit Model(kfs::i64 time)
 	{

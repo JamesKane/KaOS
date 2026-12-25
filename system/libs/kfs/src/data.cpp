@@ -845,6 +845,7 @@ Step Engine::build_index_step(Tree& t)
 
 Step Engine::background_step(bool& more)
 {
+	const Later quiet(*this);
 	more = false;
 	if (!mounted_ || read_only_) {
 		return {};

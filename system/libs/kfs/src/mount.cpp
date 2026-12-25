@@ -51,6 +51,8 @@ void Engine::reset()
 	hint_.clear();
 	data_.clear();
 	asked_.clear();
+	asked_later_ = true;
+	later_ = hurry_ = false;
 	data_writes_.clear();
 	lost_.clear();
 	passed_.clear();
@@ -142,6 +144,7 @@ Step Engine::format(const FormatOptions& options)
 		format_stage_ = 1;
 	}
 	if (format_stage_ == 1) {
+		hurry_ = true;
 		const Step s = commit_step();
 		if (!s.done()) {
 			return s;
@@ -383,6 +386,7 @@ Step Engine::mount(const MountOptions& options)
 		}
 		super_sent_ = true;
 	}
+	hurry_ = true;
 	const Step s = commit_step();
 	if (!s.done()) {
 		return s;
@@ -415,6 +419,7 @@ Step Engine::unmount()
 				changed_any_ = true;              // its place
 			}
 			request_commit();
+			hurry_ = true;
 			const Step s = commit_step();
 			if (s.miss()) {
 				return s;
@@ -426,6 +431,7 @@ Step Engine::unmount()
 				clean_sent_ = true;
 			}
 		}
+		hurry_ = true;
 		const Step s = commit_step();
 		if (s.miss()) {
 			return s;

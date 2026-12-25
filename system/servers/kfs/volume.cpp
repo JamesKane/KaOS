@@ -90,6 +90,7 @@ void Served::log(const std::string& text)
 // that has changed something already goes on to its end, or it would do that twice.
 template <class F> FsStep Served::drive(F&& step)
 {
+	const Engine::Later quiet(engine_, behind_);
 	for (bool shed = false;;) {
 		const kfs::Step s = step(); // K
 		if (s.error == Error::Full && !shed && cache_.exposed() != 0) {
@@ -248,6 +249,7 @@ bool Served::commit()
 {
 	const u64 mine = begun_ + 1;
 	while (finished_ < mine && !dead_) {
+		engine_.hurry();
 		wanted_ = wanted_ || begun_ < mine;
 		commit_turn();
 		if (finished_ >= mine || commit_ == Commit::None || dead_) {
@@ -588,10 +590,11 @@ bool Served::index_info(std::string_view name, uint32_t& type, bool& ready)
 	return false;
 }
 
-FsStep Served::index_next(std::string_view name, std::span<const uint8_t> after, std::string& key)
+FsStep Served::index_next(std::string_view name, std::span<const uint8_t> after, std::string& key,
+                          const Wanted& wanted)
 {
 	bool end = false;
-	const FsStep s = drive([&] { return engine_.index_next(name, after, key, end); });
+	const FsStep s = drive([&] { return engine_.index_next(name, after, key, end, wanted); });
 	if (s.done() && end) {
 		key.clear();
 	}
@@ -670,6 +673,7 @@ FsStep Served::read(fsserver::Ino node, uint64_t offset, std::span<uint8_t> to, 
 		u64 first = 0, pages = 0;
 		readers_[node].read(offset, got, first, pages);
 		if (pages != 0 && (!cache_.unstable(node) || engine_.room_for_mapped(pages))) {
+			const Engine::Later quiet(engine_);
 			(void)engine_.page_in(node, first, pages);
 			(void)engine_.waiting(); // it sends them
 		}
@@ -768,6 +772,7 @@ FsStep Served::sync(fsserver::Ino /*node*/, bool /*data_only*/)
 		return FsStep::fail(fsserver::kIoError);
 	}
 	wanted_ = wanted_ || begun_ < mine;
+	engine_.hurry();
 	return FsStep::missed();
 }
 

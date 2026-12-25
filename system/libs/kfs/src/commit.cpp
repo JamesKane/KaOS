@@ -11,10 +11,14 @@ namespace kaos::kfs {
 u32 Engine::send(BlockRequest::Op op, u64 block, u64 blocks, Io&& io, bool fua)
 {
 	const u32 id = next_id_++;
+#if !defined(KAOS_KFS_FLAW_ONE_CLASS) // the control: all of it is waited for
+	io.later = io.later || later_;
+#endif
 	Io& kept = io_[id] = std::move(io);
 	const BlockRequest r{.id = id,
 	                     .op = op,
 	                     .fua = fua,
+	                     .sync = !kept.later,
 	                     .first = block * units_,
 	                     .units = u32(blocks * units_),
 	                     .data = kept.buffer.data()};
@@ -98,6 +102,7 @@ void Engine::completed(const BlockCompletion& c)
 				reading_.erase(b);
 				bad_.insert(b);
 			} else {
+				const Later quiet(*this, io.later);
 				read_run(b, 1); // which of them is it?
 			}
 		}
@@ -157,6 +162,7 @@ void Engine::read_run(u64 at, u64 blocks)
 // What fetch() wanted, as few requests: blocks that are neighbours on the disk go together.
 void Engine::ask()
 {
+	const Later quiet(*this, asked_later_);
 	for (auto it = asked_.begin(); it != asked_.end();) {
 		const u64 at = *it;
 		u64 n = 1;
@@ -170,6 +176,7 @@ void Engine::ask()
 		read_run(at, n);
 	}
 	asked_.clear();
+	asked_later_ = true;
 }
 
 // One block of a file from the disk. Empty: it is on its way (a miss), or it cannot be read.
@@ -209,6 +216,7 @@ Bytes Engine::fetch(u64 at)
 #endif
 	if (reading_.insert(at).second) {
 		asked_.insert(at);
+		asked_later_ = asked_later_ && later_;
 	}
 	miss_ = true;
 	return {};
@@ -520,12 +528,13 @@ void Engine::made_durable()
 
 Step Engine::commit_step()
 {
+	const Later quiet(*this, !hurry_);
 	const Step wait{Step::Miss, Error::None};
 	for (;;) {
 		switch (phase_) {
 		case Phase::Idle:
 			if (read_only_ || !want_commit_) {
-				want_commit_ = false;
+				want_commit_ = hurry_ = false;
 				return {};
 			}
 			want_commit_ = false;
@@ -538,6 +547,7 @@ Step Engine::commit_step()
 				break;
 			}
 			if (!anything_changed()) {
+				hurry_ = false;
 				return {};
 			}
 			phase_ = Phase::Flushing;

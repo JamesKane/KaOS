@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# `query.time` (LLD-06.5 §8): on a volume with 100,000 files, and with what the queries need in
+# memory, `name == "x"` takes less than 1 ms and `name == "*x*"` less than 100 ms. The client
+# asks each several times and prints the best.
+configs   virt-aia-8
+kernel    release
+bootfs    tests/qemu/manifests/kfs-time.manifest
+disk-image kfs-many-disk.img
+timeout   240
+settle    0.1
+expect    ^init: vfs is ready after
+expect    ^application/x-vnd.kaos-test-files: scenario kfs-time: ok$
+forbid    ^PANIC
+forbid    FAIL

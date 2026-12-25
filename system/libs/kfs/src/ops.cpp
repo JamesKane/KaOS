@@ -149,15 +149,19 @@ Step Engine::names_of(u64 ino, u64& dir, u64& sequence, std::string& name, bool&
 	const KeyBuf prefix = node_key(ino, kParent);
 	const bool first = dir == 0 && sequence == 0;
 	const KeyBuf from = first ? prefix : node_key(ino, kParent, dir, sequence);
+	u64 in = dir, at = sequence;
 	const std::string* entry = nullptr;
 	if (next(nodes(), from, first, key, value) && starts(key, prefix)) {
-		dir = be64_at(K(key), 9);
-		sequence = be64_at(K(key), 17);
-		entry = get(nodes(), node_key(dir, kSequence, sequence));
+		in = be64_at(K(key), 9);
+		at = be64_at(K(key), 17);
+		entry = get(nodes(), node_key(in, kSequence, at));
 	}
 	if (miss_ || failed_) {
 		return failed_ ? Step::fail(Error::Io) : Step{Step::Miss, Error::None};
 	}
+	// Only now: the call that comes again after a miss has to begin at the same place.
+	dir = in;
+	sequence = at;
 	if (entry != nullptr && entry->size() > kSequenceValueSize) {
 		name = entry->substr(kSequenceValueSize);
 		end = false;
@@ -911,15 +915,25 @@ Step Engine::remove_index(std::string_view name)
 	return {};
 }
 
-Step Engine::index_next(std::string_view name, Bytes after, std::string& key, bool& end)
+Step Engine::index_next(std::string_view name, Bytes after, std::string& key, bool& end,
+                        const std::function<bool(std::string_view)>& wanted)
 {
 	Tree* t = index(name);
 	if (t == nullptr) {
 		return Step::fail(Error::NoEntry);
 	}
 	miss_ = failed_ = false;
-	std::string value;
-	const bool more = next(*t, after, false, key, value);
+	Node* n = nullptr;
+	std::size_t at = 0;
+	bool more = seek(*t, after, false, n, at);
+	while (more && wanted && !wanted(n->e[at].key)) {
+		if (++at == n->e.size()) {
+			more = seek(*t, K(n->e[at - 1].key), false, n, at);
+		}
+	}
+	if (more) {
+		key = n->e[at].key;
+	}
 	if (miss_ || failed_) {
 		return failed_ ? Step::fail(Error::Io) : Step{Step::Miss, Error::None};
 	}

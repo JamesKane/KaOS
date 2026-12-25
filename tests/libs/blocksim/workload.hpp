@@ -51,7 +51,10 @@ struct Do {
 		Commit,
 		Sync,
 		Trim,
-		Settle
+		Settle,
+		Index, // of the attribute `name`, of type `number`
+		Unindex,
+		Build // one step of what waits in the background
 	} kind = Commit;
 	u64 a = 0, b = 0; // nodes, or a directory and a size
 	std::string name, other, data;
@@ -66,9 +69,9 @@ struct Do {
 	}
 
 	static constexpr const char* const kNames[] = {
-	    "File",    "Dir",       "Symlink", "Link",       "Remove", "Rename", "Write",
-	    "Append",  "Resize",    "SetAttr", "RemoveAttr", "Chmod",  "Hold",   "Release",
-	    "Reserve", "WriteAttr", "Commit",  "Sync",       "Trim",   "Settle"};
+	    "File",   "Dir",     "Symlink",    "Link",   "Remove", "Rename",  "Write",   "Append",
+	    "Resize", "SetAttr", "RemoveAttr", "Chmod",  "Hold",   "Release", "Reserve", "WriteAttr",
+	    "Commit", "Sync",    "Trim",       "Settle", "Index",  "Unindex", "Build"};
 
 	bool operator==(const Do&) const = default;
 
@@ -243,6 +246,10 @@ struct Runner {
 				return fs.run([&] { return fs.engine.preallocate(d.a, d.b, d.number); });
 			case Do::RemoveAttr:
 				return fs.run([&] { return fs.engine.remove_attr(d.a, d.name); });
+			case Do::Index:
+				return fs.run([&] { return fs.engine.create_index(d.name, d.number); });
+			case Do::Unindex:
+				return fs.run([&] { return fs.engine.remove_index(d.name); });
 			case Do::Chmod:
 				return fs.run([&] {
 					return fs.engine.set_stat(d.a,
@@ -270,6 +277,10 @@ struct Runner {
 			return true;
 		case Do::Settle:
 			return fs.settle().done();
+		case Do::Build: {
+			bool more = false;
+			return fs.run([&] { return fs.engine.background_step(more); }).done();
+		}
 		case Do::Hold:
 			if (model.nodes.contains(d.a)) {
 				fs.engine.hold(d.a);
@@ -341,6 +352,12 @@ struct Runner {
 			break;
 		case Do::RemoveAttr:
 			want = next.remove_attr(d.a, d.name);
+			break;
+		case Do::Index:
+			want = next.indexes.emplace(d.name, d.number).second ? Error::None : Error::Exists;
+			break;
+		case Do::Unindex:
+			want = next.indexes.erase(d.name) != 0 ? Error::None : Error::NoEntry;
 			break;
 		case Do::Chmod:
 			want = next.nodes.contains(d.a) ? Error::None : Error::NoEntry;

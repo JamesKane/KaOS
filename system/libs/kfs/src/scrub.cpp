@@ -161,6 +161,7 @@ void Engine::scrub_answer(const Io& io, bool ok)
 
 Step Engine::scrub_step(bool& more)
 {
+	const Later quiet(*this);
 	more = false;
 	Scrubbing& s = scrub_;
 	if (!mounted_ || !s.active) {

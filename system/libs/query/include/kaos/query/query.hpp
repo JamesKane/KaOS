@@ -150,6 +150,9 @@ Fault annotate(Predicate& p, Indexes& indexes);
 // §4.5. kNoIndex: a branch has no index and `scan_allowed` is false; `out.busy` says whether one
 // is on its way.
 Fault plan(const Predicate& p, Indexes& indexes, bool scan_allowed, Plan& out);
+// False: no name with this key (of the index of names, without the node's number) can make the
+// term true, so its node need not be looked at. A walk over an index asks this about each key.
+bool could(const Term& t, std::string_view key);
 // Would this branch's driver have brought the entry? Miss: it cannot be said yet.
 Truth brought(const Predicate& p, const Branch& b, Entry& e);
 // The key under which a value is in an index of `type`, without the ino; empty: it is not in it.

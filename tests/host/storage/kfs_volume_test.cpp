@@ -443,6 +443,8 @@ class Gate final : public BlockDevice
 	bool submit(const BlockRequest& r) override
 	{
 		(r.op == BlockRequest::Read ? reads : others)++;
+		waited += r.sync ? 1 : 0;
+		later += r.sync ? 0 : 1;
 		return device_.submit(r);
 	}
 	bool next(BlockCompletion& out) override
@@ -455,6 +457,7 @@ class Gate final : public BlockDevice
 	}
 	u64 open = ~u64{0}; // so many answers may come
 	u64 reads = 0, others = 0;
+	u64 waited = 0, later = 0; // the classes of LLD-05.5 §4.4
 
   private:
 	BlockDevice& device_;
@@ -756,6 +759,91 @@ KTEST_CASE(kfs_volume, stall)
 	}
 	CHECK(sync.answer.done() && t.volume.durable_txn() + 1 >= t.volume.open_txn());
 	t.gate.open = ~u64{0};
+	REQUIRE(t.volume.unmount());
+	CHECK(whole(w.disk.image()));
+}
+
+// HLD-06 §4.2: what somebody waits for goes to the disk in the class SYNC, and the rest behind it:
+// a scan, reading ahead, the scrub, and a commit that no SYNC waits for.
+KTEST_CASE(kfs_volume, classes)
+{
+	World w(kt_.seed + 13);
+	const std::string data = pattern(4 * kMiB, 2);
+	fss::Ino big = 0, node = 0;
+	u32 count = 0;
+	{
+		Turns t(w, fss::CacheOptions{});
+		REQUIRE(t.volume.mount(false));
+		REQUIRE(t.volume.create(1, "big", kModeFile | 0644, {}, big).done());
+		REQUIRE(
+		    t.volume.write(big, 0, {reinterpret_cast<const u8*>(data.data()), data.size()}, count)
+		        .done());
+		for (unsigned i = 0; i < 2000; i++) {
+			REQUIRE(t.volume.create(1, "f" + std::to_string(i), kModeFile | 0644, {}, node).done());
+		}
+		REQUIRE(t.volume.unmount());
+	}
+	Turns t(w, fss::CacheOptions{});
+	REQUIRE(t.volume.mount(false));
+	u64 waited = 0, later = 0;
+	const auto since = [&] { // what went out in both classes since it was asked last
+		const std::pair<u64, u64> out{t.gate.waited - waited, t.gate.later - later};
+		waited = t.gate.waited;
+		later = t.gate.later;
+		return out;
+	};
+	(void)since();
+	t.volume.behind(true);
+	fss::Ino at = 0;
+	u64 nodes = 0;
+	do {
+		REQUIRE(t.volume.node_next(at, at).done());
+		nodes += at != 0 ? 1 : 0;
+	} while (at != 0);
+	t.volume.behind(false);
+	auto [now, rest] = since();
+	CHECK(nodes >= 2000);
+	CHECK_MSG(now == 0 && rest > 0, "a scan is in the class of what is waited for");
+	std::string got(size_t{64} * 1024, '\0');
+	const auto read = [&](u64 offset) {
+		return t.volume.read(big, offset, {reinterpret_cast<u8*>(got.data()), got.size()}, count)
+		    .done();
+	};
+	REQUIRE(read(0));
+	std::tie(now, rest) = since();
+	CHECK_MSG(now > 0, "a read that is waited for is not in the class SYNC");
+	for (u64 i = 1; i < 16; i++) {
+		REQUIRE(read(i * got.size()));
+	}
+	std::tie(now, rest) = since();
+	CHECK_MSG(rest > 0, "reading ahead is in the class of what is waited for");
+
+	const auto commit = [&](bool sync) {
+		(void)t.volume.create(1, sync ? "s" : "n", kModeFile | 0644, {}, node);
+		(void)since();
+		Asked call{.step = [&] { return t.volume.sync(node, false); }};
+		w.clock.time += 60'000'000'000;
+		for (unsigned i = 0; i < 1000; i++) {
+			const bool done = sync && t.ask(call);
+			(void)t.volume.arrived();
+			if (!t.volume.turn(false) && (!sync || done)) {
+				break;
+			}
+		}
+		return since();
+	};
+	std::tie(now, rest) = commit(false);
+	CHECK_MSG(now == 0 && rest > 0, "a commit that nobody waits for is in the class SYNC");
+	std::tie(now, rest) = commit(true);
+	CHECK_MSG(now > 0 && rest == 0, "a SYNC's commit is behind other work");
+
+	(void)t.volume.scrub(true);
+	for (unsigned i = 0; i < 20; i++) {
+		w.clock.time += 1'000'000'000;
+		(void)t.volume.tend(false, true);
+	}
+	std::tie(now, rest) = since();
+	CHECK_MSG(now == 0 && rest > 0, "the scrub is in the class of what is waited for");
 	REQUIRE(t.volume.unmount());
 	CHECK(whole(w.disk.image()));
 }

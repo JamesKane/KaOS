@@ -194,6 +194,11 @@ struct Op {
 		    key_class(index->type) != key_class(type)) {
 			return;
 		}
+#if defined(KAOS_KFS_FLAW_BUILD_BLIND)
+		if (index->state == kRootBuilding && ino < index->cursor) {
+			return; // the control: a change of what is entered already is not
+		}
+#endif
 		u8 key[kKeyMax];
 		const std::size_t n = encode_index_key(type, K(value), ino, *e.vol_.tables, key);
 		if (n == 0) {
