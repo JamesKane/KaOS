@@ -137,6 +137,11 @@ void threads_start();
 void run_thread_destructors();
 uint64_t team_cpu_ns();
 
+// spawn/children.cpp
+void children_start();
+void write_usage(); // for the parent, before the end
+uint64_t children_cpu_ns();
+
 // mem/mmap.cpp: mmap and munmap with an errno value for an answer.
 int map_anonymous(size_t size, int prot, void*& out);
 

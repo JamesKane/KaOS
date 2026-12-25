@@ -3,7 +3,8 @@
 //
 // A fault that memory cannot resolve (LLD-02.7 §4.12, LLD-02.1 §3.5): the thread calls what its
 // domain's faults go to, and waits for the verdict. Nothing bound, nobody there or no answer, and
-// the domain ends: a thread is never left on a fault that no one will look at.
+// the domain ends: a thread is never left on a fault that no one will look at. A domain that is
+// ending already has no more faults: the thread only ends.
 //
 // A thread may serve the faults of its own domain. Its own fault then waits for itself, so what it
 // runs must not fault.
@@ -81,6 +82,12 @@ template <IpcPlatform P> class Faults
 			}
 		}
 		DomainSlot& d = Threads::domain_at(t.domain);
+		// Of a domain that was ended its threads run on for a moment, and calls fail that did not
+		// fail before. What comes of that is no news of the program.
+		if (object::life_of(d) != object::Life::live) {
+			Sched::exit_self(t, int64_t(KAOS_EXIT_FAULT));
+			return;
+		}
 		typename Ipc<P>::Session to{};
 		if (bound(d, to)) {
 			const bool memory = kind != KAOS_FAULT_ILLEGAL && kind != KAOS_FAULT_BREAKPOINT;

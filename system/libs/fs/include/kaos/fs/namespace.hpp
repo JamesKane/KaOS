@@ -47,7 +47,8 @@ class Namespace
 
 	// A mount of the team's namespace (LLD-03.1 §3.4): `path` is absolute, without a `/` at its
 	// end but for the root. The export is the namespace's to close from here on.
-	status_t add_mount(std::string_view path, uint32_t volume, kaos_handle_t exported);
+	status_t add_mount(std::string_view path, uint32_t volume, kaos_handle_t exported,
+	                   uint32_t rights = 0);
 	// A service's: what the vfs says its namespace is.
 	status_t load(const Caller& me);
 
@@ -65,6 +66,16 @@ class Namespace
 	bool mount_path(uint32_t volume, uint32_t n, std::string_view& path) const;
 	// The path of the n-th of all mounts.
 	bool mount_path(uint32_t n, std::string_view& path) const;
+	// The n-th mount as it was added, for a team that is to have it too: the export stays the
+	// namespace's. False: there are fewer.
+	struct Export {
+		const char* path; // with a NUL
+		uint32_t volume, rights;
+		kaos_handle_t directory;
+	};
+	bool mount_export(uint32_t n, Export& out);
+	// An export, as a fid of this team in its volume. The badge stays the caller's.
+	status_t redeem(const Caller& me, kaos_handle_t exported, uint32_t to_volume, Fid& out);
 	// A fid's path in this namespace, with a NUL: the mount through which the node is found,
 	// and its path below that. B_ENTRY_NOT_FOUND: it has no name any more, or none here.
 	status_t path_of(const Caller& me, Fid fid, std::span<char> to, size_t& size);
@@ -101,7 +112,7 @@ class Namespace
 		uint64_t used[KAOS_FS_FIDS_PER_SESSION / 64]{}; // fid numbers that are taken
 	};
 	struct Mount {
-		uint32_t path_size = 0, volume = 0;
+		uint32_t path_size = 0, volume = 0, rights = 0;
 		kaos_handle_t exported = 0;
 		Fid root; // redeemed at its first use
 		char path[256]{};
@@ -120,7 +131,6 @@ class Namespace
 	bool take(Volume& v, uint32_t& number) const;
 	status_t vfs_call(const Caller& me, uint64_t tag, uint32_t words, uint32_t caps,
 	                  uint32_t& count, uint32_t& got) const;
-	status_t redeem(const Caller& me, kaos_handle_t exported, uint32_t to_volume, Fid& out);
 	status_t cross(const Caller& me, Fid covered, uint32_t mount, bool can_export,
 	               std::string_view again, Fid from, uint32_t links, Fid& out);
 	status_t above(const Caller& me, uint32_t of, Fid& out);

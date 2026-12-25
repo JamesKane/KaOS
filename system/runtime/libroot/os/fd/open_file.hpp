@@ -16,9 +16,9 @@ enum class Kind : uint8_t { // LLD-03.1 §3.5's numbers, and some that no block 
 	File = KAOS_FD_FILE,
 	Directory = KAOS_FD_DIRECTORY,
 	Null = KAOS_FD_NULL,
-	Names = 8, // a directory that is only above mounts
-	Log = 9,   // the kernel's log: 1 and 2 of a program that was given no descriptors
-	Device = 10,
+	Log = KAOS_FD_LOG, // the system's log: 1 and 2 of a program that was given no descriptors
+	Names = 16,        // a directory that is only above mounts
+	Device = 17,
 };
 
 struct OpenFile {
@@ -141,12 +141,20 @@ int next_fd(int from, Ref& file, uint32_t& flags);     // for a child; -1: no mo
 
 // ---- Paths ----
 
-// Where `path` begins if it is relative: the working directory, or a descriptor's.
-int base_of(int at, const char* path, Ref& out);
-int find(int at, const char* path, uint32_t flags, unsigned mode, Found& out);
-int find_parent(int at, const char* path, Found& out, char (&name)[KAOS_FS_NAME_MAX + 1],
+// Where a relative path begins: at a descriptor's directory, or the working directory; or at one
+// that has no descriptor, which is a child's working directory while it is being made.
+struct Place {
+	Place(int fd) : at(fd) {} // NOLINT(google-explicit-constructor): the functions of POSIX
+	explicit Place(OpenFile& of) : directory(&of) {}
+	int at = AT_FDCWD;
+	OpenFile* directory = nullptr;
+};
+
+int base_of(const Place& at, const char* path, Ref& out);
+int find(const Place& at, const char* path, uint32_t flags, unsigned mode, Found& out);
+int find_parent(const Place& at, const char* path, Found& out, char (&name)[KAOS_FS_NAME_MAX + 1],
                 bool& slash);
-int open_file(int at, const char* path, int flags, unsigned mode, Ref& out);
+int open_file(const Place& at, const char* path, int flags, unsigned mode, Ref& out);
 int set_working_directory(Ref directory);
 unsigned umask_now();
 unsigned set_umask(unsigned mask);

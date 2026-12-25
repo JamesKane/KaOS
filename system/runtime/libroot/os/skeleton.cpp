@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// The functions that P2.libroot replaces (LLD-10.1 §4.2, "The skeleton"): children, pipes
-// and terminals. Each is `skeleton` in symbols.txt and answers ENOSYS, but that what needs no
+// The functions that P2.libroot replaces (LLD-10.1 §4.2, "The skeleton"): pipes and
+// terminals. Each is `skeleton` in symbols.txt and answers ENOSYS, but that what needs no
 // server is done.
 #include "thread/thread.hpp"
 
 #include <poll.h>
-#include <signal.h>
-#include <spawn.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/time.h>
-#include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -52,54 +48,6 @@ NOT_YET(int, pipe, int*)
 NOT_YET(int, pipe2, int*, int)
 NOT_YET(FILE*, popen, const char*, const char*)
 NOT_YET(int, pclose, FILE*)
-
-int system(const char* command) noexcept
-{
-	return command == nullptr ? 0 : not_yet<int>(); // null asks whether there is a shell
-}
-
-// ---- Children -----------------------------------------------------------------------------------
-
-NOT_YET_ERROR(posix_spawn, pid_t* __restrict, const char* __restrict,
-              const posix_spawn_file_actions_t*, const posix_spawnattr_t* __restrict,
-              char* const* __restrict, char* const* __restrict)
-NOT_YET_ERROR(posix_spawnp, pid_t* __restrict, const char* __restrict,
-              const posix_spawn_file_actions_t*, const posix_spawnattr_t* __restrict,
-              char* const* __restrict, char* const* __restrict)
-NOT_YET_ERROR(posix_spawn_file_actions_addchdir, posix_spawn_file_actions_t* __restrict,
-              const char* __restrict)
-NOT_YET_ERROR(posix_spawn_file_actions_addclose, posix_spawn_file_actions_t*, int)
-NOT_YET_ERROR(posix_spawn_file_actions_adddup2, posix_spawn_file_actions_t*, int, int)
-NOT_YET_ERROR(posix_spawn_file_actions_addfchdir, posix_spawn_file_actions_t*, int)
-NOT_YET_ERROR(posix_spawn_file_actions_addopen, posix_spawn_file_actions_t* __restrict, int,
-              const char* __restrict, int, mode_t)
-NOT_YET_ERROR(posix_spawn_file_actions_destroy, posix_spawn_file_actions_t*)
-NOT_YET_ERROR(posix_spawn_file_actions_init, posix_spawn_file_actions_t*)
-NOT_YET_ERROR(posix_spawnattr_destroy, posix_spawnattr_t*)
-NOT_YET_ERROR(posix_spawnattr_getflags, const posix_spawnattr_t* __restrict, short* __restrict)
-NOT_YET_ERROR(posix_spawnattr_getpgroup, const posix_spawnattr_t* __restrict, pid_t* __restrict)
-NOT_YET_ERROR(posix_spawnattr_getsigdefault, const posix_spawnattr_t* __restrict,
-              sigset_t* __restrict)
-NOT_YET_ERROR(posix_spawnattr_getsigmask, const posix_spawnattr_t* __restrict, sigset_t* __restrict)
-NOT_YET_ERROR(posix_spawnattr_init, posix_spawnattr_t*)
-NOT_YET_ERROR(posix_spawnattr_setflags, posix_spawnattr_t*, short)
-NOT_YET_ERROR(posix_spawnattr_setpgroup, posix_spawnattr_t*, pid_t)
-NOT_YET_ERROR(posix_spawnattr_setsigdefault, posix_spawnattr_t* __restrict,
-              const sigset_t* __restrict)
-NOT_YET_ERROR(posix_spawnattr_setsigmask, posix_spawnattr_t* __restrict, const sigset_t* __restrict)
-
-NOT_YET(pid_t, getpgid, pid_t)
-NOT_YET(pid_t, getsid, pid_t)
-NOT_YET(int, setpgid, pid_t, pid_t)
-NOT_YET(pid_t, setsid, void)
-NOT_YET(pid_t, wait, int*)
-NOT_YET(pid_t, wait3, int*, int, struct rusage*)
-NOT_YET(pid_t, wait4, pid_t, int*, int, struct rusage*)
-NOT_YET(pid_t, waitpid, pid_t, int*, int)
-pid_t getpgrp(void) noexcept
-{
-	return static_cast<pid_t>(g_team.startup.header().process_group);
-}
 
 // ---- Waiting for descriptors, and terminals -----------------------------------------------------
 

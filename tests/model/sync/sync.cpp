@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// LLD-04.4 §8's models of libroot's sync objects, on the real code. addr_wait is a queue under a
+// LLD-04.4 §8's models of libroot's sync objects, and those of children (LLD-10.3 §8, LLD-10.2 §8),
+// on the real code. addr_wait is a queue under a
 // lock, as the kernel's is, so a wake goes to one sleeper and no other. A waiter lies on its
 // thread's stack, which the checker does not see: its word is a cell of the thread's here, and
 // what else is in it is mirrored when the object's lock is let go of.
 #include "../harness.hpp"
 #include "kaos/check/checked_world.hpp"
+#include "spawn/outside.hpp"
+#include "spawn/table.hpp"
 #include "sync/semaphore.hpp"
 #include "sync/table.hpp"
 
@@ -22,6 +25,11 @@ using ck::CheckedWorld;
 using ck::Model;
 using ck::Result;
 using kaos::model::Case;
+using kaos::root::Child;
+using kaos::root::ChildState;
+using kaos::root::ChildTable;
+using kaos::root::wait_child;
+using kaos::root::Waited;
 using Why = std::optional<std::string>;
 
 constexpr uint32_t kThreads = 3;
@@ -409,6 +417,174 @@ template <Flaws F> Result table()
 	return ck::check(m);
 }
 
+// ---- Children ----------------------------------------------------------------------------------
+
+template <class S> struct Family {
+	static inline ChildTable<S> table;
+	static inline std::array<Child, 2> child;
+	static inline std::array<uint64_t, kThreads> got; // the pid that each was told of
+
+	// The count of what has happened: libroot's event_now, event_wait and event_raise.
+	struct Events {
+		static uint32_t now() { return S::load32(&g_cells.a[0], Order::acquire); }
+		static bool over() { return false; }
+		static void wait(uint32_t seen) { (void)S::wait(&g_cells.a[0], seen, kNoLimit); }
+	};
+	static void raise()
+	{
+		S::fetch_add32(&g_cells.a[0], 1, Order::acq_rel);
+		S::wake(&g_cells.a[0], UINT32_MAX);
+	}
+
+	static Model scenario(const char* name, std::size_t children)
+	{
+		Model m = model(name);
+		m.regions.push_back(
+		    {std::as_writable_bytes(std::span(&table, 1)).first(8), -1, false, "children"});
+		m.folded.push_back(bytes_of(got));
+		m.reset = [children] {
+			reset();
+			new (&table) ChildTable<S>;
+			child = {};
+			got = {};
+			for (std::size_t i = 0; i < children; i++) {
+				child[i].pid = int64_t(i) + 1;
+				table.add(child[i]);
+			}
+			g_reflect = [] {
+				g_mirror = {};
+				std::size_t i = 0;
+				for (const Child* c = table.first(); c != nullptr; c = c->next) {
+					g_mirror[i++] =
+					    uint64_t(c->pid) << 8 | uint64_t(c->state) << 1 | uint64_t(c->changed);
+				}
+			};
+			g_reflect();
+		};
+		return m;
+	}
+	// The signal thread has found that it ended.
+	static void end(std::size_t i, bool told_first)
+	{
+		if (told_first) {
+			raise();
+		}
+		{
+			const typename ChildTable<S>::Held held(table.lock());
+			child[i].state = ChildState::Ended;
+			child[i].changed = true;
+		}
+		S::store32(&g_cells.b[0], 1, Order::release); // SIGCHLD waits
+		if (!told_first) {
+			raise();
+		}
+	}
+	static void wait(int64_t pid)
+	{
+		begin();
+		Child news, *ended = nullptr;
+		Events events;
+		const Waited w = wait_child(table, {.pid = pid}, false, events, news, ended);
+		if (w == Waited::Child) {
+			ck::expect(ended != nullptr && ended->pid == news.pid, "another child's record");
+			for (const uint64_t other : got) {
+				ck::expect(other != uint64_t(news.pid), "a child was reported twice");
+			}
+			got[self()] = uint64_t(news.pid);
+		} else {
+			ck::expect(w == Waited::NoChild, "the wait ended without a child");
+		}
+		ck::observe(uint64_t(w));
+	}
+};
+
+// Two wait, for any and for the second, while both end.
+template <Flaws F> Result waiting()
+{
+	using T = Family<Sys<F>>;
+	Model m = T::scenario("spawn.wait", 2);
+	m.threads = {[] { T::wait(-1); }, [] { T::wait(2); },
+	             [] {
+		             begin();
+		             T::end(0, false);
+		             T::end(1, false);
+	             }};
+	m.final = [](std::span<const bool> done, std::span<const std::int64_t>) -> Why {
+		if (Why y = unfinished(done)) {
+			return y;
+		}
+		return T::got[0] != 0 && (T::got[1] == 2 || T::got[0] == 2) ? Why{}
+		                                                            : Why{"a child was forgotten"};
+	};
+	return ck::check(m);
+}
+
+// One waits for the child, and one in sigsuspend() for its signal.
+template <Flaws F, bool kToldFirst> Result child_or_signal()
+{
+	using T = Family<Sys<F>>;
+	Model m = T::scenario("sig.child-vs-wait", 1);
+	m.threads = {[] { T::wait(-1); },
+	             [] {
+		             begin();
+		             for (;;) {
+			             const uint32_t seen = T::Events::now();
+			             if (Sys<F>::load32(&g_cells.b[0], Order::acquire) != 0) {
+				             return;
+			             }
+			             T::Events::wait(seen);
+		             }
+	             },
+	             [] {
+		             begin();
+		             T::end(0, kToldFirst);
+	             }};
+	m.final = [](std::span<const bool> done, std::span<const std::int64_t>) -> Why {
+		return unfinished(done);
+	};
+	return ck::check(m);
+}
+
+// A signal to a child that ignores it, or blocks and then ignores it, until it has a handler: it
+// must never be ended by it.
+template <Flaws F> Result to_a_listener()
+{
+	using S = Sys<F>;
+	static kaos::root::TeamPage page;
+	static bool ends;
+	constexpr uint64_t kBit = 1u << 15, kBlocked = kBit << kaos::root::kBlockedShift;
+	Model m = model("sig.kill-vs-listen");
+	m.regions.push_back({std::as_writable_bytes(std::span(&page, 1)), -1, false, "page"});
+	m.folded.push_back(bytes_of(ends));
+	m.reset = [] {
+		reset();
+		page = {};
+		page.ignored = kBlocked;
+		ends = false;
+	};
+	m.threads = {[] {
+		             begin();
+		             ends = kaos::root::is_mine_to_do<S>(
+		                 page, kBit, [] { S::fetch_add32(&g_cells.a[0], 1, Order::acq_rel); });
+		             ck::observe(uint64_t(ends));
+	             },
+	             [] {
+		             begin();
+		             S::fetch_add(&page.ignored, kBit, Order::seq_cst);
+		             S::fetch_add(&page.ignored, uint64_t{0} - kBlocked, Order::seq_cst);
+		             S::store32(&page.listening, 1, Order::release);
+		             S::fence(Order::seq_cst);
+		             S::fetch_add(&page.ignored, uint64_t{0} - kBit, Order::seq_cst);
+	             }};
+	m.final = [](std::span<const bool> done, std::span<const std::int64_t>) -> Why {
+		if (Why y = unfinished(done)) {
+			return y;
+		}
+		return ends ? Why{"it was ended by a signal that it never let end it"} : Why{};
+	};
+	return ck::check(m);
+}
+
 using E = Case::Expect;
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 const Case kCases[] = {
@@ -423,6 +599,14 @@ const Case kCases[] = {
     {"sync.sem_t.flaw.no-fence", E::flaw, shared<Flaws{.no_fence = true}>, "sleeps for ever"},
     {"sync.table", E::pass, table<Flaws{}>, nullptr, true},
     {"sync.table.flaw.freed-twice", E::flaw, table<Flaws{.freed_twice = true}>, "freed twice"},
+    {"spawn.wait", E::pass, waiting<Flaws{}>, nullptr, true},
+    {"spawn.wait.flaw.looks-late", E::flaw, waiting<Flaws{.looks_late = true}>, "sleeps for ever"},
+    {"sig.child-vs-wait", E::pass, child_or_signal<Flaws{}, false>, nullptr, true},
+    {"sig.child-vs-wait.flaw.told-first", E::flaw, child_or_signal<Flaws{}, true>,
+	 "sleeps for ever"},
+    {"sig.kill-vs-listen", E::pass, to_a_listener<Flaws{}>, nullptr, true},
+    {"sig.kill-vs-listen.flaw.asks-early", E::flaw, to_a_listener<Flaws{.asks_early = true}>,
+	 "never let end it"},
 };
 
 } // namespace

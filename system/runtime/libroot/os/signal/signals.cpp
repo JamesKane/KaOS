@@ -2,6 +2,8 @@
 // Copyright (c) 2026, The KaOS Authors
 //
 // Dispositions, masks, sending, and the signal thread (LLD-10.2 §4.1 to §4.4, §4.6, §4.7).
+#include "../spawn/children.hpp"
+#include "../spawn/outside.hpp"
 #include "interrupt.hpp"
 #include "signal.hpp"
 
@@ -52,6 +54,15 @@ uint64_t& own_pending()
 	return self()->own_pending;
 }
 
+void put_bit(uint64_t& word, int n, bool on)
+{
+	if (on) {
+		__atomic_fetch_or(&word, bit_of(n), __ATOMIC_SEQ_CST);
+	} else {
+		__atomic_fetch_and(&word, ~bit_of(n), __ATOMIC_SEQ_CST);
+	}
+}
+
 [[noreturn]] void die(int n)
 {
 	for (;;) {
@@ -74,9 +85,41 @@ void collect()
 		return;
 	}
 	const kaos_sysret r = call(KAOS_SYS_SIGNAL_WAIT, control, ~uint64_t{0}, 1 /* no wait */);
-	if (const uint64_t sent = r.r1 & kAllSignals; r.status == KAOS_OK && sent != 0) {
+	if (r.status != KAOS_OK) {
+		return;
+	}
+	// The group form goes on to the children first: it may end this team (LLD-10.3 §4.5).
+	const uint64_t to_group = r.r1 >> 32 & kAllSignals;
+#ifndef KAOS_ROOT_FLAW_KEEPS_GROUP
+	for (uint64_t b = to_group; b != 0; b &= b - 1) {
+		(void)signal_group(my_group(), __builtin_ctzll(b));
+	}
+#endif
+	if (const uint64_t sent = (r.r1 & kAllSignals) | to_group; sent != 0) {
 		g_pending.post(sent);
 		event_raise(); // for sigwait()
+	}
+}
+
+// What the parent has to know while nothing listens here (§4.3): signals that nobody takes. Each
+// thread looks again after it has written, so the last one leaves what is so.
+void tell_blocked(uint64_t changed)
+{
+	uint64_t& word = team_page().ignored;
+	for (uint64_t b = listening() ? 0 : changed & kAllSignals; b != 0; b &= b - 1) {
+		const int n = __builtin_ctzll(b);
+		const uint64_t bit = bit_of(n) << kBlockedShift;
+		for (;;) {
+			const bool blocked = !g_pending.open(n);
+			if (((__atomic_load_n(&word, __ATOMIC_SEQ_CST) & bit) != 0) == blocked) {
+				break;
+			}
+			if (blocked) {
+				__atomic_fetch_or(&word, bit, __ATOMIC_SEQ_CST);
+			} else {
+				__atomic_fetch_and(&word, ~bit, __ATOMIC_SEQ_CST);
+			}
+		}
 	}
 }
 
@@ -127,6 +170,14 @@ void act(int n, siginfo_t& info)
 	set_mask(before);
 }
 
+void tell_child(siginfo_t& info)
+{
+	int64_t pid = 0;
+	if (info.si_signo == SIGCHLD && last_child(pid, info.si_code, info.si_status)) {
+		info.si_pid = static_cast<pid_t>(pid);
+	}
+}
+
 // Every signal that waits and that some thread takes.
 void deliver(uint64_t among)
 {
@@ -135,6 +186,7 @@ void deliver(uint64_t among)
 		info.si_signo = n;
 		info.si_code = SI_USER;
 		info.si_uid = 1000;
+		tell_child(info);
 		act(n, info);
 	}
 }
@@ -158,12 +210,18 @@ uint64_t alarms()
 void* signal_thread(void*)
 {
 	for (;;) {
-		const uint64_t next = alarms();
+		const uint64_t alarm = alarms(), child = children_look(g_set);
+		const uint64_t next = alarm < child ? alarm : child;
 		collect();
 		deliver(kAllSignals);
 		kaos_wait_event events[8];
-		(void)call(KAOS_SYS_WAITSET_WAIT, g_set, to_word(events), 8,
-		           next == kNever ? kForever : next);
+		const kaos_sysret r = call(KAOS_SYS_WAITSET_WAIT, g_set, to_word(events), 8,
+		                           next == kNever ? kForever : next);
+		for (uint64_t i = 0; r.status == KAOS_OK && i < r.r1; i++) {
+			if (events[i].cookie != 0) { // 0: the control signal
+				child_ended(static_cast<int64_t>(events[i].cookie), g_set);
+			}
+		}
 	}
 }
 
@@ -306,9 +364,32 @@ bool signal_thread_ensure()
 	    !start_helper(signal_thread, "signals", kStack)) {
 		return false;
 	}
+	__atomic_store_n(&team_page().listening, 1, __ATOMIC_SEQ_CST);
 	__atomic_store_n(&g_listening, 1, __ATOMIC_SEQ_CST);
 	nudge(); // for what came to wait before
 	return true;
+}
+
+kaos_handle_t control_signal()
+{
+	return __atomic_load_n(&g_control, __ATOMIC_ACQUIRE);
+}
+kaos_handle_t signal_set()
+{
+	return g_set;
+}
+void look_again()
+{
+	nudge();
+}
+void child_changed()
+{
+	g_pending.post(bit_of(SIGCHLD));
+	event_raise();
+}
+bool ends_a_team(int n)
+{
+	return (kNothing & bit_of(n)) == 0;
 }
 
 // ---- Masks ----
@@ -316,10 +397,12 @@ bool signal_thread_ensure()
 void count_mask(const Thread* t)
 {
 	(void)g_pending.add_thread(t->signal_mask);
+	tell_blocked(~t->signal_mask);
 }
 void uncount_mask(const Thread* t)
 {
 	g_pending.remove_thread(t->signal_mask);
+	tell_blocked(~t->signal_mask);
 }
 
 void set_mask(uint64_t mask)
@@ -330,7 +413,9 @@ void set_mask(uint64_t mask)
 	if ((t->state & kHelper) != 0) {
 		return;
 	}
-	if (const uint64_t first = g_pending.change(was, now); first != 0) {
+	const uint64_t first = g_pending.change(was, now);
+	tell_blocked(was ^ now);
+	if (first != 0) {
 		if (listening()) {
 			if ((g_pending.bits() & first) != 0) {
 				nudge();
@@ -510,12 +595,18 @@ int sigaction(int n, const struct sigaction* __restrict act,
 	}
 	const Hold l(g_action_lock);
 	const Disposition* const was = action_of(n);
+	if (act != nullptr && was->is_ignored()) { // what came while it was ignored is no more
+		collect();
+		(void)g_pending.take(bit_of(n));
+	}
 	if (act != nullptr) {
 		const Disposition* const d = make(want);
 		if (d == nullptr) {
 			return fail(ENOMEM);
 		}
 		__atomic_store_n(&g_action[n], d, __ATOMIC_RELEASE);
+		put_bit(team_page().caught, n, d->is_handler());
+		put_bit(team_page().ignored, n, d->is_ignored());
 		if (d->is_ignored() || (d->is_default() && (kNothing & bit_of(n)) != 0)) {
 			(void)g_pending.take(bit_of(n));
 		}
@@ -614,8 +705,16 @@ int kill(pid_t pid, int n) noexcept
 	if (n != 0 && !valid(n)) {
 		return fail(EINVAL);
 	}
-	if (pid != 0 && pid != getpid()) {
-		return fail(ESRCH); // children and groups: LLD-10.3
+	if (pid > 0 && pid != getpid()) {
+		const int r = signal_child(pid, n);
+		return r == 0 ? 0 : fail(r);
+	}
+	if (pid <= 0) { // the children first: this team may end by it
+		const int64_t group = pid == 0 ? my_group() : -int64_t{pid};
+		const int r = pid == -1 ? ESRCH : signal_group(group, n);
+		if (group != my_group()) {
+			return r == 0 ? 0 : fail(r);
+		}
 	}
 	if (n == 0) {
 		return 0;
@@ -677,6 +776,7 @@ int sigtimedwait(const sigset_t* __restrict set, siginfo_t* __restrict info,
 		info->si_signo = n;
 		info->si_code = SI_USER;
 		info->si_uid = 1000;
+		tell_child(*info);
 	}
 	return n;
 }

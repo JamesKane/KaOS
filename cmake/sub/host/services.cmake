@@ -36,6 +36,8 @@ kaos_h1_control(fd_test lowest-stays KAOS_ROOT_FLAW_LOWEST_STAYS fd table "FAIL 
   SOURCES ${S}/tests/host/libroot/fd_test.cpp INCLUDES ${S}/system/runtime/libroot/os)
 kaos_h1_control(signal_test not-opened KAOS_ROOT_FLAW_NOT_OPENED signals pending "FAIL .*opened"
   SOURCES ${S}/tests/host/libroot/signal_test.cpp INCLUDES ${S}/system/runtime/libroot/os)
+kaos_h1_control(child_test dup-same KAOS_ROOT_FLAW_DUP_SAME spawn actions "FAIL .*all_of.plan. == model"
+  SOURCES ${S}/tests/host/libroot/child_test.cpp LIBS kaos_root_sync)
 
 # The crash report's text.
 set(CR ${S}/system/libs/crash)

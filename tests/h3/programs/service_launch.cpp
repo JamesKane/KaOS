@@ -270,7 +270,7 @@ void rights()
 	fds[1].fd = 1;
 	NEED(l.try_start("", none) == KAOS_INVALID, 0);
 	fds[1].fd = 2;
-	fds[0].handle_count = 4;
+	fds[0].handle_count = launch::DescriptorSpec::kHandlesMax + 1;
 	NEED(l.try_start("", none) == KAOS_INVALID, 0);
 	NEED(none.domain == 0, none.domain);
 }

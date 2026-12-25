@@ -4,6 +4,8 @@
 
 #include "table.hpp"
 
+#include <kaos/logclient/logclient.hpp>
+#include <kaos/logclient/protocol.h>
 #include <kaos/service/shared.hpp>
 #include <limits.h>
 #include <new>
@@ -109,7 +111,7 @@ Ref working_directory()
 }
 
 // `/dev/null` is libroot's own (§4.5): asked only when no server has the path.
-bool is_null(int at, const char* path)
+bool is_null(const Place& at, const char* path)
 {
 	Found directory;
 	char name[KAOS_FS_NAME_MAX + 1], whole[16];
@@ -253,7 +255,7 @@ int next_fd(int from, Ref& file, uint32_t& flags)
 
 // ---- Paths --------------------------------------------------------------------------------------
 
-int base_of(int at, const char* path, Ref& out)
+int base_of(const Place& at, const char* path, Ref& out)
 {
 	if (path == nullptr) {
 		return EFAULT;
@@ -261,14 +263,16 @@ int base_of(int at, const char* path, Ref& out)
 	if (*path == '/') {
 		return 0;
 	}
-	out = at == AT_FDCWD ? working_directory() : fd_get(at);
+	out = at.directory != nullptr ? another(*at.directory)
+	      : at.at == AT_FDCWD     ? working_directory()
+	                              : fd_get(at.at);
 	if (!out) {
-		return at == AT_FDCWD ? ENOENT : EBADF;
+		return at.at == AT_FDCWD ? ENOENT : EBADF;
 	}
 	return out->kind == Kind::Directory || out->kind == Kind::Names ? 0 : ENOTDIR;
 }
 
-int find(int at, const char* path, uint32_t flags, unsigned mode, Found& out)
+int find(const Place& at, const char* path, uint32_t flags, unsigned mode, Found& out)
 {
 	const Critical whole;
 	Ref base;
@@ -302,7 +306,7 @@ int find(int at, const char* path, uint32_t flags, unsigned mode, Found& out)
 	return to_errno(s);
 }
 
-int find_parent(int at, const char* path, Found& out, char (&name)[KAOS_FS_NAME_MAX + 1],
+int find_parent(const Place& at, const char* path, Found& out, char (&name)[KAOS_FS_NAME_MAX + 1],
                 bool& slash)
 {
 	const Critical whole;
@@ -320,7 +324,7 @@ int find_parent(int at, const char* path, Found& out, char (&name)[KAOS_FS_NAME_
 	}));
 }
 
-int open_file(int at, const char* path, int flags, unsigned mode, Ref& out)
+int open_file(const Place& at, const char* path, int flags, unsigned mode, Ref& out)
 {
 	const int access = flags & O_ACCMODE;
 	const bool create = (flags & O_CREAT) != 0;
@@ -400,6 +404,58 @@ unsigned set_umask(unsigned mask)
 
 // ---- The start ----------------------------------------------------------------------------------
 
+namespace {
+
+// To syslog_daemon, a record for each line.
+void log_lines(kstd::StrView text)
+{
+	const kaos_handle_t server = g_team.startup.slot(KAOS_SLOT_SYSLOG);
+	kaos::log::Writer log(server);
+	while (server != 0 && !text.empty()) {
+		size_t end = 0;
+		while (end < text.size() && text[end] != '\n') {
+			end++;
+		}
+		constexpr uint32_t kUserInfo = 1 << KAOS_LOG_FACILITY_SHIFT | 6;
+		if (end != 0 && !log.write(me(), kUserInfo, text.substr(0, end))) {
+			return;
+		}
+		text = text.substr(end < text.size() ? end + 1 : end);
+	}
+}
+
+// What the parent gave (LLD-10.3 §4.3). Null: it cannot be had, or its kind is not known.
+Ref given_file(const kaos_startup_fd& f)
+{
+	const int access = static_cast<int>(f.status_flags) & (O_ACCMODE | O_EXEC);
+	const bool node = f.kind == KAOS_FD_FILE || f.kind == KAOS_FD_DIRECTORY;
+	if (!node && f.kind != KAOS_FD_NULL && f.kind != KAOS_FD_LOG) {
+		return Ref();
+	}
+	Ref file(new_file(static_cast<Kind>(f.kind)));
+	if (!file) {
+		return Ref();
+	}
+	file->readable = (access & O_ACCMODE) != O_WRONLY && (access & O_EXEC) == 0;
+	file->writable = (access & O_ACCMODE) != O_RDONLY;
+	file->status_flags = f.status_flags & kStatusFlags;
+	file->offset = f.offset;
+	if (node) {
+		const kaos_startup_slot& s = g_team.startup.slots()[f.slot];
+		const auto volume = static_cast<uint32_t>(s.aux);
+		if (f.slots != 1 || names() == nullptr ||
+		    asked([&] { return g_names->redeem(me(), s.handle, volume, file->fid); }) != 0) {
+			return Ref();
+		}
+		(void)call(KAOS_SYS_CAP_CLOSE, s.handle);
+		file->kind =
+		    volume == KAOS_VOLUME_DEV && f.kind == KAOS_FD_FILE ? Kind::Device : file->kind;
+	}
+	return file;
+}
+
+} // namespace
+
 bool files_start()
 {
 	const kaos_startup_header& h = g_team.startup.header();
@@ -408,7 +464,7 @@ bool files_start()
 		const kaos_startup_mount& m = g_team.startup.mounts()[i];
 		if (const char* const path = g_team.startup.string(m.path); path != nullptr) {
 			(void)g_names->add_mount(path, static_cast<uint32_t>(m.volume),
-			                         g_team.startup.slot(m.slot));
+			                         g_team.startup.slot(m.slot), m.rights);
 			g_loaded = true;
 		}
 	}
@@ -426,9 +482,14 @@ bool files_start()
 	}
 	set_umask(h.umask);
 	for (uint32_t i = 0; i < h.fd_count; i++) {
-		// The other kinds come with LLD-10.3 and 10.4: a kind that is not known stays closed.
-		const kaos_startup_fd& f = g_team.startup.fds()[i];
-		if (f.kind == KAOS_FD_NULL && !standard(static_cast<int>(f.fd), Kind::Null)) {
+		const kaos_startup_fd* const f = g_team.startup.fds();
+		uint32_t same = 0;
+		while (f[same].record != f[i].record) {
+			same++;
+		}
+		// Without one of them the program does not begin: another file would get its number.
+		Ref file = same != i ? fd_get(static_cast<int>(f[same].fd)) : given_file(f[i]);
+		if (!file || fd_put(static_cast<int>(f[i].fd), file, 0) < 0) {
 			return false;
 		}
 	}
@@ -504,11 +565,14 @@ namespace fs = kaos::fs;
 
 extern "C" {
 
+// The kernel's, or syslog_daemon's for a team that has not the authority.
 void kaos_root_log(const char* text, size_t size)
 {
 	while (size != 0) {
 		const size_t n = size < kLogMax ? size : kLogMax;
-		(void)call(KAOS_SYS_LOG_WRITE, to_word(text), n);
+		if (call(KAOS_SYS_LOG_WRITE, to_word(text), n).status == KAOS_NO_RIGHTS) {
+			log_lines({text, n});
+		}
 		text += n;
 		size -= n;
 	}

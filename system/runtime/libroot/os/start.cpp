@@ -137,6 +137,7 @@ void* __dso_handle = nullptr; // libroot's own; no destructor of its is register
 
 [[noreturn]] void kaos_root_exit(int status)
 {
+	write_usage();
 	(void)call(KAOS_SYS_DOMAIN_KILL, g_team.domain, static_cast<uint64_t>(status) & 0xff);
 	// It is only slow to end, or has no right to: then at least this thread ends.
 	for (;;) {
@@ -257,6 +258,7 @@ void __cxa_finalize(void* dso)
 	g_team.koid = info.koid;
 	random_start();
 	threads_start();
+	children_start();
 	signals_start();
 	auto** const argv = static_cast<char**>(calloc(size_t{h.argc} + 1, sizeof(char*)));
 	bool ok = argv != nullptr && files_start() && environ_start();
@@ -265,7 +267,7 @@ void __cxa_finalize(void* dso)
 		ok = argv[i] != nullptr;
 	}
 	if (!ok) {
-		static constexpr char kText[] = "not enough memory to start\n";
+		static constexpr char kText[] = "not enough memory, or a descriptor is gone\n";
 		kaos_root_log(kText, sizeof kText - 1);
 		kaos_root_exit(KAOS_EXIT_NOT_STARTED);
 	}

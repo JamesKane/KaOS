@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026, The KaOS Authors
+#
+# libroot's children (LLD-10.3 §8) on the target: a program that starts itself many times over.
+configs   virt-plic-1 virt-aia-8
+kernel    debug
+bootfs    tests/qemu/manifests/children.manifest
+disk-image kfs-disk.img
+cmdline   kaos.test.only=init
+timeout   400
+expect    ^init: vfs is ready after
+expect    ^children: selftest=ok$
+expect    ^init: the system turns off$
+count     1 ^children: plain=ok$
+count     1 ^== crash$
+off
+forbid    ^PANIC
+forbid    FAIL
+forbid    did not stop in time
+control   flawed bootfs tests/qemu/manifests/children-flaws.manifest because ^children: parts that went wrong: undo group session many$
+control   signal bootfs tests/qemu/manifests/children-signal.manifest because ^children: parts that went wrong: rights$

@@ -2,6 +2,10 @@
 # Copyright (c) 2026, The KaOS Authors
 #
 # What <spawn.h> declares beyond LLVM libc's own (LLD-10.1 §4.1); hdrgen merges it in.
+macros:
+  - {macro_name: __KAOS_SPAWN_FLAGS, standards: [posix], macro_header: kaos-spawn-macros.h}
+types:
+  - {type_name: struct_sched_param}
 functions:
   - {name: posix_spawnp, standards: [posix], return_type: int, arguments: [{type: 'pid_t *__restrict'}, {type: 'const char *__restrict'}, {type: 'const posix_spawn_file_actions_t *'}, {type: 'const posix_spawnattr_t *__restrict'}, {type: 'char * const * __restrict'}, {type: 'char * const * __restrict'}]}
   - {name: posix_spawn_file_actions_addchdir, standards: [posix], return_type: int, arguments: [{type: 'posix_spawn_file_actions_t *__restrict'}, {type: 'const char *__restrict'}]}
@@ -18,3 +22,10 @@ functions:
   - {name: posix_spawnattr_setsigmask, standards: [posix], return_type: int, arguments: [{type: 'posix_spawnattr_t *__restrict'}, {type: 'const sigset_t *__restrict'}]}
   # As POSIX has it; LLVM's lacks two const.
   - {name: posix_spawn, standards: [posix], return_type: int, arguments: [{type: 'pid_t *__restrict'}, {type: 'const char *__restrict'}, {type: 'const posix_spawn_file_actions_t *'}, {type: 'const posix_spawnattr_t *__restrict'}, {type: 'char *const *__restrict'}, {type: 'char *const *__restrict'}]}
+  - {name: posix_spawnattr_getschedparam, standards: [posix], return_type: int, arguments: [{type: 'const posix_spawnattr_t *__restrict'}, {type: 'struct sched_param *__restrict'}]}
+  - {name: posix_spawnattr_setschedparam, standards: [posix], return_type: int, arguments: [{type: 'posix_spawnattr_t *__restrict'}, {type: 'const struct sched_param *__restrict'}]}
+  - {name: posix_spawnattr_getschedpolicy, standards: [posix], return_type: int, arguments: [{type: 'const posix_spawnattr_t *__restrict'}, {type: 'int *__restrict'}]}
+  - {name: posix_spawnattr_setschedpolicy, standards: [posix], return_type: int, arguments: [{type: 'posix_spawnattr_t *'}, {type: int}]}
+  # The names from before POSIX had them.
+  - {name: posix_spawn_file_actions_addchdir_np, standards: [bsd], return_type: int, arguments: [{type: 'posix_spawn_file_actions_t *__restrict'}, {type: 'const char *__restrict'}]}
+  - {name: posix_spawn_file_actions_addfchdir_np, standards: [bsd], return_type: int, arguments: [{type: 'posix_spawn_file_actions_t *'}, {type: int}]}

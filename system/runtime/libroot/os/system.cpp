@@ -394,7 +394,9 @@ int getrusage(int who, struct rusage* out) noexcept
 		kaos_thread_info info{};
 		(void)call(KAOS_SYS_THREAD_INFO, kaos_this_tcb()->thread, to_word(&info));
 		ns = info.cpu_time_ns;
-	} else if (who != RUSAGE_CHILDREN) { // of whom there are none yet
+	} else if (who == RUSAGE_CHILDREN) {
+		ns = children_cpu_ns();
+	} else {
 		return fail(EINVAL);
 	}
 	*out = {};

@@ -33,6 +33,8 @@ struct Flaws {
 	bool room_untold = false; // a read does not bring the next writer's message
 	bool not_undone = false;  // a killed thread stays in the list
 	bool freed_twice = false; // each that finds a dying object empty frees it
+	bool looks_late = false;  // waitpid() reads the event's count after it has looked
+	bool asks_early = false;  // kill() asks first whether the child listens (spawn/outside.hpp)
 };
 
 template <class S> class Benaphore

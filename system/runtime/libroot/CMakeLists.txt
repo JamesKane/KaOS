@@ -8,12 +8,18 @@ file(GLOB_RECURSE layer CONFIGURE_DEPENDS os/*.cpp)
 list(FILTER layer EXCLUDE REGEX "/os/llvm/") # compiled within LLVM libc
 function(root_layer name)
   add_library(${name} OBJECT ${layer} ${KAOS_SRC}/system/runtime/startup/src/startup.cpp
-    ${KAOS_SRC}/system/libs/fs/src/namespace.cpp ${KAOS_SRC}/system/libs/fs/src/session.cpp)
+    ${KAOS_SRC}/system/libs/fs/src/namespace.cpp ${KAOS_SRC}/system/libs/fs/src/session.cpp
+    # To start other programs.
+    ${KAOS_SRC}/system/libs/launch/src/launch.cpp ${KAOS_SRC}/system/libs/imageload/src/client.cpp
+    ${KAOS_SRC}/system/libs/logclient/src/logclient.cpp
+    ${KAOS_SRC}/system/libs/debugclient/src/debugclient.cpp)
   target_compile_definitions(${name} PRIVATE _KAOS_SOURCE ${ARGN})
   target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/os ${KAOS_SRC}/kernel/include
     ${KAOS_SRC}/lib/bootfs/include ${KAOS_SRC}/system/runtime/startup/include ${KAOS_SRC}/lib/sync/include
     ${KAOS_SRC}/system/kits/kernel/private ${KAOS_SRC}/system/libs/fs/include
-    ${KAOS_SRC}/system/libs/service/include ${KAOS_SRC}/lib/ring/include)
+    ${KAOS_SRC}/system/libs/service/include ${KAOS_SRC}/lib/ring/include
+    ${KAOS_SRC}/system/libs/launch/include ${KAOS_SRC}/system/libs/imageload/include
+    ${KAOS_SRC}/system/libs/logclient/include ${KAOS_SRC}/system/libs/debugclient/include)
   target_compile_options(${name} PRIVATE ${KAOS_SYSTEM_FLAGS} ${KAOS_SYSTEM_CXX_FLAGS}
     -ftls-model=initial-exec -fstack-protector-strong -nostdinc
     "SHELL:-isystem ${KERNEL_CXX_HEADERS}/include/c++/v1" "SHELL:-isystem ${headers}"
@@ -25,7 +31,10 @@ root_layer(root_layer)
 # The controls of libroot's mmap and signals and of `kernelkit`'s kills.
 root_layer(root_layer_forgetful KAOS_ROOT_FLAW_FORGETFUL KAOS_ROOT_FLAW_SECOND_FAULT
   "KAOS_ROOT_SYNC_FLAWS=.not_undone = true")
-root_layer(root_layer_registers KAOS_ROOT_FLAW_THIRTY_REGISTERS KAOS_ROOT_FLAW_ENTERING_STAYS)
+root_layer(root_layer_registers KAOS_ROOT_FLAW_THIRTY_REGISTERS KAOS_ROOT_FLAW_ENTERING_STAYS
+  KAOS_ROOT_FLAW_SIGNAL_GIVEN)
+root_layer(root_layer_children KAOS_ROOT_FLAW_LIST_FORGOTTEN KAOS_ROOT_FLAW_KEEPS_GROUP
+  KAOS_ROOT_FLAW_PAGE_KEPT KAOS_ROOT_FLAW_OWN_DOMAIN)
 
 # FreeBSD's files keep their own style and warnings; compat/ stands for what is around them there.
 set(B ${CMAKE_CURRENT_SOURCE_DIR}/freebsd)
@@ -88,6 +97,9 @@ set_target_properties(root_forgetful PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE
 root_library(root_registers root_layer_registers)
 set_target_properties(root_registers PROPERTIES LIBRARY_OUTPUT_DIRECTORY
   ${CMAKE_BINARY_DIR}/flaws/registers)
+root_library(root_children root_layer_children)
+set_target_properties(root_children PROPERTIES LIBRARY_OUTPUT_DIRECTORY
+  ${CMAKE_BINARY_DIR}/flaws/children)
 kaos_stage(root libroot.so.1)
 
 # -lroot, and the names other systems have for its parts (LLD-10.5 §2.2).

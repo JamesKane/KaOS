@@ -52,6 +52,7 @@ enum {
 	KAOS_FD_TERMINAL = 5,
 	KAOS_FD_NULL = 6,
 	KAOS_FD_SOCKET = 7,
+	KAOS_FD_LOG = 8, /* the system's log; no slots */
 
 	/* kaos_status_page.state */
 	KAOS_STATE_STARTING = 0,

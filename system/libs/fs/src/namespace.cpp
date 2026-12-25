@@ -148,7 +148,22 @@ uint32_t Namespace::next_number(uint32_t id, uint32_t after)
 	return 0;
 }
 
-status_t Namespace::add_mount(std::string_view path, uint32_t volume_id, kaos_handle_t exported)
+bool Namespace::mount_export(uint32_t n, Export& out)
+{
+	const Hold hold(lock_);
+	if (n >= mount_count_) {
+		return false;
+	}
+	const Mount& m = mounts_[n]; // it stays as it is
+	out = {.path = m.path_size == 0 ? "/" : m.path,
+	       .volume = m.volume,
+	       .rights = m.rights,
+	       .directory = m.exported};
+	return true;
+}
+
+status_t Namespace::add_mount(std::string_view path, uint32_t volume_id, kaos_handle_t exported,
+                              uint32_t rights)
 {
 	const Hold hold(lock_);
 	if (mount_count_ == kMountsMax || path.empty() || path[0] != '/' ||
@@ -161,6 +176,7 @@ status_t Namespace::add_mount(std::string_view path, uint32_t volume_id, kaos_ha
 	m.path_size = path.size() == 1 ? 0 : uint32_t(path.size()); // the root is a prefix of all
 	__builtin_memcpy(m.path, path.data(), m.path_size);
 	m.volume = volume_id;
+	m.rights = rights;
 	m.exported = exported;
 	return 0;
 }
@@ -183,7 +199,7 @@ status_t Namespace::load(const Caller& me)
 			return kIoError;
 		}
 		const uint64_t next = me.words[0];
-		const auto id = uint32_t(me.words[2]);
+		const auto rights = uint32_t(me.words[1]), id = uint32_t(me.words[2]);
 		const kaos_handle_t exported = me.words[count];
 		char path[256];
 		if (size >= sizeof path) {
@@ -192,7 +208,7 @@ status_t Namespace::load(const Caller& me)
 			return kNameTooLong;
 		}
 		__builtin_memcpy(path, &me.words[4], size);
-		if (const status_t added = add_mount({path, size}, id, exported); added != 0) {
+		if (const status_t added = add_mount({path, size}, id, exported, rights); added != 0) {
 			return added;
 		}
 		if (next == 0) {
@@ -202,7 +218,6 @@ status_t Namespace::load(const Caller& me)
 	}
 }
 
-// An export, as a fid of this team in its volume.
 status_t Namespace::redeem(const Caller& me, kaos_handle_t exported, uint32_t to_volume, Fid& out)
 {
 	Volume* v = volume(me, to_volume);

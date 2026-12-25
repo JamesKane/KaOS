@@ -38,6 +38,14 @@ const Disposition* action_of(int n);
 void signals_start();
 // The signal thread, made if there is none. False: it cannot be.
 bool signal_thread_ensure();
+// The team's control signal, and the Wait_Set of the signal thread, once there is one.
+kaos_handle_t control_signal();
+kaos_handle_t signal_set();
+// For its own work with the children (LLD-10.3 §4.4): a look now; SIGCHLD, and whoever waits.
+void look_again();
+void child_changed();
+// Without a handler. Those that stop a team do not end it.
+bool ends_a_team(int n);
 // The fault thread serves the team's faults, or debug_server does.
 bool faults_ensure();
 void faults_leave();

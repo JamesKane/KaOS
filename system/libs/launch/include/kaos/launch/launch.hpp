@@ -36,7 +36,7 @@ struct MountSpec {
 
 // One descriptor of the new team (§3.5), in ascending order of `fd`.
 struct DescriptorSpec {
-	static constexpr uint32_t kHandlesMax = 3;
+	static constexpr uint32_t kHandlesMax = 10; // a terminal's (LLD-10.4 §3.5)
 	uint32_t fd = 0;
 	uint16_t kind = 0;   // KAOS_FD_*
 	uint32_t record = 0; // equal numbers: one open-file record, whose handles the first one gives

@@ -116,7 +116,9 @@ target_include_directories(model_bells PRIVATE ${S}/system/libs/driver/include)
 # LLD-04.4 §8's models on libroot's sync objects.
 kaos_add_model(model_sync SOURCES ${S}/tests/model/sync/sync.cpp LIBS kaos_sync
   FLAWS sync.benaphore.flaw.wake-forgotten sync.sem.flaw.part-lost sync.sem.flaw.jumps-queue
-        sync.sem_t.flaw.no-fence sync.table.flaw.freed-twice TIMEOUT 300)
+        sync.sem_t.flaw.no-fence sync.table.flaw.freed-twice
+        spawn.wait.flaw.looks-late sig.child-vs-wait.flaw.told-first sig.kill-vs-listen.flaw.asks-early
+  TIMEOUT 300)
 target_include_directories(model_sync PRIVATE ${S}/system/runtime/libroot/os)
 
 # LLD-04.3 §8's looper.sleep and wait.walk on libbe's loopers.
@@ -1061,6 +1063,8 @@ endforeach()
 # libroot's descriptors (LLD-10.1 §8).
 kaos_add_ktest(fd_test SOURCES ${S}/tests/host/libroot/fd_test.cpp LIBS kaos_root_sync LABELS h1)
 kaos_add_ktest(signal_test SOURCES ${S}/tests/host/libroot/signal_test.cpp LIBS kaos_root_sync LABELS h1)
+# Its children (LLD-10.3 §8).
+kaos_add_ktest(child_test SOURCES ${S}/tests/host/libroot/child_test.cpp LIBS kaos_root_sync LABELS h1)
 
 # The startup block (LLD-03.1 §8).
 add_library(kaos_startup STATIC ${S}/system/runtime/startup/src/startup.cpp)
