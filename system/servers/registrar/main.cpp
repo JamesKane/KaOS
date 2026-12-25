@@ -3,6 +3,7 @@
 #include "desk.hpp"
 #include "launch.hpp"
 #include "mimedesk.hpp"
+#include "papers.hpp"
 
 #include <OS.h>
 #include <cstdlib>
@@ -78,6 +79,8 @@ bool Server::open()
 	if (files.open(service::self().startup.slot(KAOS_SLOT_VFS))) {
 		mime = new MimeDesk(*this); // for good, as its threads are
 		mime->open();
+		papers = new Papers(*this);
+		papers->open();
 		auto* const l = new Launches(*this); // so is this
 		if (l->open()) {
 			launches = l;
@@ -103,6 +106,7 @@ int kaos::service::service_main()
 	g_server->run();
 	if (g_server->mime != nullptr) {
 		g_server->mime->run();
+		g_server->papers->run();
 	}
 	if (g_server->launches != nullptr) {
 		g_server->launches->run();

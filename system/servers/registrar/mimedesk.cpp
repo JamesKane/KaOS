@@ -16,7 +16,7 @@ namespace kaos::registrar {
 namespace {
 
 constexpr int32 kPriority = 10;
-constexpr size_t kJobsMax = 256, kWatchersMax = 1024, kValueMax = size_t{1} << 20;
+constexpr size_t kWatchersMax = 1024, kValueMax = size_t{1} << 20;
 constexpr size_t kTypesMax = 16'384;
 constexpr uint32_t kDepthMax = 64;
 constexpr const char* kClaimsFile = "/var/lib/registrar/claims";
@@ -158,36 +158,6 @@ std::vector<std::string> FileStore::types() const
 
 // ---- Its threads --------------------------------------------------------------------------------
 
-bool MimeDesk::Queue::put(Job&& job)
-{
-	{
-		const Hold hold(lock);
-		if (jobs.size() >= kJobsMax) {
-			return false;
-		}
-		jobs.push_back(std::move(job));
-	}
-	(void)__atomic_fetch_add(&turn, 1, __ATOMIC_RELEASE);
-	(void)kcall(KAOS_SYS_ADDR_WAKE, reinterpret_cast<uint64_t>(&turn), 1);
-	return true;
-}
-
-MimeDesk::Job MimeDesk::Queue::take()
-{
-	for (;;) {
-		const uint32_t seen = __atomic_load_n(&turn, __ATOMIC_ACQUIRE);
-		{
-			const Hold hold(lock);
-			if (!jobs.empty()) {
-				Job job = std::move(jobs.front());
-				jobs.pop_front();
-				return job;
-			}
-		}
-		(void)kcall(KAOS_SYS_ADDR_WAIT, reinterpret_cast<uint64_t>(&turn), seen, 0);
-	}
-}
-
 void MimeDesk::open()
 {
 	std::string text;
@@ -207,14 +177,8 @@ void MimeDesk::run()
 
 void MimeDesk::serve(std::unique_ptr<BMessage> request, const Asking& who)
 {
-	Queue& queue = request->what == kMimeUpdate ? looks_ : writes_;
-	Job job{.request = std::move(request), .who = who};
-	if (!queue.put(std::move(job))) { // then it was not taken
-		BMessage reply(B_REPLY);
-		(void)reply.AddInt32("error", B_BUSY);
-		// NOLINTNEXTLINE(bugprone-use-after-move)
-		(void)job.request->SendReply(&reply, static_cast<BHandler*>(nullptr), bigtime_t{0});
-	}
+	Jobs& jobs = request->what == kMimeUpdate ? looks_ : writes_;
+	jobs.put({.request = std::move(request), .who = who});
 }
 
 void MimeDesk::write(uint64_t desk)
@@ -223,8 +187,7 @@ void MimeDesk::write(uint64_t desk)
 	for (;;) {
 		const Job job = d.writes_.take();
 		BMessage reply(B_REPLY);
-		d.change(*job.request, job.who, reply);
-		(void)job.request->SendReply(&reply, static_cast<BHandler*>(nullptr), bigtime_t{0});
+		job.reply(reply, d.change(*job.request, job.who, reply));
 	}
 }
 
@@ -234,8 +197,7 @@ void MimeDesk::look(uint64_t desk)
 	for (;;) {
 		const Job job = d.looks_.take();
 		BMessage reply(B_REPLY);
-		(void)reply.AddInt32("error", d.update(*job.request, job.who));
-		(void)job.request->SendReply(&reply, static_cast<BHandler*>(nullptr), bigtime_t{0});
+		job.reply(reply, d.update(*job.request, job.who));
 	}
 }
 
@@ -257,7 +219,7 @@ bool MimeDesk::claimant(const Asking& who, mime::Claimant& out)
 	return true;
 }
 
-void MimeDesk::change(const BMessage& message, const Asking& who, BMessage& reply)
+status_t MimeDesk::change(const BMessage& message, const Asking& who, BMessage& reply)
 {
 	status_t status = B_BAD_VALUE;
 	std::string type;
@@ -297,7 +259,7 @@ void MimeDesk::change(const BMessage& message, const Asking& who, BMessage& repl
 		status = watch(message, who);
 		break;
 	}
-	(void)reply.AddInt32("error", status);
+	return status;
 }
 
 status_t MimeDesk::set(const BMessage& message, const Asking& who, const std::string& type)

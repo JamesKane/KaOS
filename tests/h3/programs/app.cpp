@@ -114,6 +114,13 @@ class App : public BLooper
 			if (status == B_OK) {
 				status = registrar_desk().SendMessage(&ask, &answer);
 				(void)reply.AddInt32("answer", answer.GetInt32("error", B_ERROR));
+				// What the refs open: their names, and what may be done with them.
+				entry_ref ref;
+				for (int32 i = 0; answer.FindRef("ref", i, &ref) == B_OK; i++) {
+					(void)reply.AddString("name", ref.name);
+					(void)reply.AddUInt32("opens", opens(ref));
+				}
+				(void)reply.AddMessage("whole", &answer);
 			}
 			break;
 		}
@@ -186,6 +193,20 @@ class App : public BLooper
 		ref = entry_ref(dev_t(f.volume), 1, std::strrchr(path, '/') + 1);
 		ref.cap = given == B_OK ? new BPrivate::SharedHandle(badge) : nullptr;
 		return given;
+	}
+	// The rights that it has; 0: none.
+	static uint32 opens(const entry_ref& ref)
+	{
+		uint32_t number = 0;
+		kaos_node_info info{};
+		if (ref.cap == nullptr ||
+		    g_names->take_number(me(), uint32_t(ref.device), number) != B_OK) {
+			return 0;
+		}
+		return g_names->session(me(), uint32_t(ref.device))
+		                   ->redeem(me(), ref.cap->handle(), number, 0, false, &info) == B_OK
+		           ? info.rights
+				   : 0;
 	}
 	static status_t read(const entry_ref& ref)
 	{

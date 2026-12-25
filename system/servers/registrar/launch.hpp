@@ -31,6 +31,8 @@ class Launches
 	// FIND_APP: the program that a launch of the same would start. For any thread.
 	status_t find(const BMessage& message, const Asking& who, entry_ref& ref,
 	              std::string& signature);
+	// LLD-03.5 §3.4, for one who may. For any thread.
+	status_t change_policy(const BMessage& message, BMessage& reply);
 	// The registrar that was before (§4.10): its teams are watched again.
 	void take_over();
 	// The services of the volume (§4.7, LLD-03.2 §4.5), from START on: a thread of its own.
@@ -105,7 +107,7 @@ class Launches
 	void look_after(uint64 id, const launch::Team& team, const std::string& tmp);
 	void ended(Watched&& team);
 	void write_roster();
-	void write_policy();
+	status_t write_policy();
 
 	Server& s_;
 	launch::Launcher launcher_;

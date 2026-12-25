@@ -61,6 +61,16 @@ status_t Files::open(std::string_view path, uint32_t rights, OpenFile& out, uint
 
 status_t Files::open(const entry_ref& ref, uint32_t rights, OpenFile& out)
 {
+	return redeem(ref, rights | KAOS_FS_EXPORT, out);
+}
+status_t Files::open_whole(const entry_ref& ref, OpenFile& out)
+{
+	return redeem(ref, 0, out);
+}
+
+// `rights` 0: what it has.
+status_t Files::redeem(const entry_ref& ref, uint32_t rights, OpenFile& out)
+{
 	out.close();
 	out.names_ = &names_;
 	const Caller c = me();
@@ -72,8 +82,7 @@ status_t Files::open(const entry_ref& ref, uint32_t rights, OpenFile& out)
 	if (const status_t r = names_.take_number(c, fid.volume, fid.number); r != B_OK) {
 		return r;
 	}
-	const status_t r =
-	    s->redeem(c, ref.cap->handle(), fid.number, rights | KAOS_FS_EXPORT, false, &out.info);
+	const status_t r = s->redeem(c, ref.cap->handle(), fid.number, rights, false, &out.info);
 	if (r != B_OK) {
 		names_.give_number(fid.volume, fid.number);
 		return r;

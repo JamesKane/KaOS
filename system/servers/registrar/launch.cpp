@@ -449,7 +449,7 @@ void Launches::judge(const Choice& choice, Known& k)
 	k.found = stands(at);
 	decide(choice.path, k, &policy_.records[at]);
 	if (changed) {
-		write_policy();
+		(void)write_policy();
 	}
 }
 
@@ -1107,17 +1107,69 @@ void Launches::write_roster()
 	}
 }
 
-void Launches::write_policy()
+status_t Launches::change_policy(const BMessage& message, BMessage& reply)
+{
+	enum : int32 { kList = 0, kSet = 1, kForget = 2, kForgetAll = 3 };
+	const int32 op = message.GetInt32("op", -1);
+	const std::string signature = message.GetString("signature", "");
+	const std::string path = message.GetString("path", "");
+	std::string folder;
+	{
+		const Hold hold(policy_lock_);
+		if (op == kList) {
+			BMessage all;
+			const status_t s = policy_.to(all);
+			return s == B_OK ? reply.AddMessage("policy", &all) : s;
+		}
+		if (op == kForgetAll) {
+			while (!policy_.records.empty()) {
+				policy_.forget(policy_.records.size() - 1);
+			}
+			return write_policy();
+		}
+		if (op != kSet && op != kForget) {
+			return B_BAD_VALUE;
+		}
+		const auto r = std::ranges::find_if(policy_.records, [&](const policy::Record& each) {
+			return each.program.path == path && each.program.signature == signature;
+		});
+		if (r == policy_.records.end()) {
+			return B_NAME_NOT_FOUND;
+		}
+		if (op == kForget) {
+			policy_.forget(size_t(r - policy_.records.begin()));
+			return write_policy();
+		}
+		policy::Need need;
+		const int32 answer = message.GetInt32("answer", -1);
+		if (!policy::parse_need(message.GetString("need", ""), need) || answer < 0 || answer > 2) {
+			return B_BAD_VALUE;
+		}
+		r->set(need.text, policy::Answer(answer), int64(real_time_clock()));
+		folder = r->folder;
+		if (const status_t s = write_policy(); s != B_OK) {
+			return s;
+		}
+	}
+	const Hold hold(s_.lock);
+	const std::vector<const Entry*> run = s_.roster.all();
+	return reply.AddBool(
+	    "running", std::ranges::any_of(run, [&](const Entry* e) { return e->folder == folder; }));
+}
+
+status_t Launches::write_policy()
 {
 	BMessage file;
-	if (policy_.to(file) != B_OK) {
-		return;
+	if (const status_t s = policy_.to(file); s != B_OK) {
+		return s;
 	}
 	std::string flat(size_t(file.FlattenedSize()), '\0');
-	if (file.Flatten(flat.data(), ssize_t(flat.size())) != B_OK ||
-	    s_.files.replace(kPolicyFile, flat, true) != B_OK) {
+	status_t s = file.Flatten(flat.data(), ssize_t(flat.size()));
+	s = s == B_OK ? s_.files.replace(kPolicyFile, flat, true) : s;
+	if (s != B_OK) {
 		log("the policy file cannot be written");
 	}
+	return s;
 }
 
 // §4.10. Before any thread: whoever calls waits in the kept endpoint.

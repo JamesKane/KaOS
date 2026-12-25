@@ -7,6 +7,7 @@
 #include "../../../system/servers/registrar/mime.hpp"
 #include "../../../system/servers/registrar/mounts.hpp"
 #include "../../../system/servers/registrar/programs.hpp"
+#include "../../../system/servers/registrar/recent.hpp"
 #include "../../../system/servers/registrar/requests.hpp"
 #include "../../../system/servers/registrar/roster.hpp"
 
@@ -378,6 +379,62 @@ KTEST_CASE(reg_mime, claims)
 // ---- Which file is the program
 // ---------------------------------------------------------------------
 
+KTEST_CASE(reg, recent)
+{
+	Recents all;
+	const auto add = [&](const char* path, const char* folder, const char* type = "text/plain") {
+		all.add(0, {.path = path,
+		            .node = 1,
+		            .made = 2,
+		            .folder = folder,
+		            .signature = std::string("application/x-vnd.") + folder,
+		            .type = type,
+		            .rights = 3});
+	};
+	const auto names = [&](const Recents::Wanted& w) {
+		std::string text;
+		for (const Recent& r : all.list(0, w)) {
+			text += r.path;
+		}
+		return text;
+	};
+	const std::string one = "one", two = "two";
+	add("/a", "one");
+	add("/b", "one", "image/gif");
+	add("/c", "two");
+	add("/a", "one"); // again: the newest
+	CHECK_MSG(names({.folder = &one, .signature = {}, .types = {}}) == "/a/b",
+	          "a program sees what another opened");
+	CHECK(names({}) == "/a/c/b");
+	add("/b", "two", "image/gif"); // the same file, by two programs: once for the user
+	CHECK(names({}) == "/b/a/c");
+	CHECK(names({.folder = nullptr, .signature = "application/x-vnd.one", .types = {}}) == "/a/b");
+	CHECK(names({.folder = nullptr, .signature = {}, .types = {"text"}}) == "/a/c");
+	CHECK(names({.folder = nullptr, .signature = {}, .types = {"text/plain", "image"}}) ==
+	      "/b/a/c");
+	CHECK(names({.folder = nullptr, .signature = {}, .types = {"tex"}}).empty());
+	CHECK(all.list(3, {}).empty() && all.list(-1, {}).empty() && all.list(1, {}).empty());
+
+	BMessage file;
+	Recents again;
+	CHECK(all.to(file) == B_OK && again.from(file));
+	const std::vector<Recent> back = again.list(0, {.folder = &two, .signature = {}, .types = {}});
+	CHECK(back.size() == 2 && back[0].path == "/b" && back[0].rights == 3 && back[0].made == 2 &&
+	      back[0].node == 1 && back[0].type == "image/gif");
+	BMessage bad;
+	(void)bad.AddInt32("kind", 0);
+	(void)bad.AddString("path", "no/path");
+	(void)file.AddMessage("entry", &bad);
+	CHECK(!again.from(file) && again.list(0, {}).empty());
+
+	// One that adds without an end has the others' entries stay.
+	for (int i = 0; i < 1000; i++) {
+		add(("/many/" + std::to_string(i)).c_str(), "greedy");
+	}
+	CHECK_MSG(names({.folder = &one, .signature = {}, .types = {}}) == "/a/b",
+	          "one program pushes out the others' entries");
+	CHECK(all.list(0, {}).size() == kRecentMax - 1); // `/b` is there twice
+}
 KTEST_CASE(reg, resolve)
 {
 	const std::string s = "application/x-vnd.kaos-mail";
@@ -489,6 +546,38 @@ KTEST_CASE(reg_roster, single)
 	}
 }
 
+// The program's first thread runs before the launch worker says so: it may be registered by then,
+// or gone.
+KTEST_CASE(reg_roster, early)
+{
+	Roster roster;
+	Told a, b;
+	Roster::Wanted first = wanted(kMail, kSingle, {1, 10}, a);
+	first.messages.emplace_back(BMessage('one!'));
+	const uint64 id = roster.begin(std::move(first), 0).id;
+	REQUIRE(id != 0);
+	roster.change(id)->team = 50;
+	const Roster::Registered r = roster.enroll(says(kMail, 50, 50), 0);
+	CHECK(r.status == B_OK && r.fresh && !r.spawned && r.queue.size() == 1);
+	answer(roster.started(id, 50, 1), B_OK, 50);
+	CHECK(a.times == 1 && a.team == 50);
+	const Entry* const e = roster.by_team(50);
+	REQUIRE(e != nullptr);
+	CHECK_MSG(e->state == State::Running,
+	          "a program that registered early is not known as running");
+	CHECK(e->thread == 1050); // the kernel's word, not the worker's
+	Roster::Wanted again = wanted(kMail, kSingle, {1, 10}, b);
+	again.messages.emplace_back(BMessage('two!'));
+	const Roster::Begun more = roster.begin(std::move(again), 0);
+	CHECK(more.running && more.team == 50 && more.messages.size() == 1);
+	// Its end, before the worker's word; a child still has its badge.
+	const uint64 other = roster.begin(wanted(kEdit, kSingle, {1, 11}, b), 0).id;
+	REQUIRE(other != 0);
+	roster.change(other)->team = 60;
+	answer(roster.ended(60, true, 0), B_OK, 60);
+	answer(roster.started(other, 60, 1060), B_OK, 60);
+	CHECK(b.times == 1 && roster.by_team(60) != nullptr && !roster.by_team(60)->alive());
+}
 KTEST_CASE(reg_roster, refine)
 {
 	// Two files whose attributes said "multiple"; their manifests say "exclusive".

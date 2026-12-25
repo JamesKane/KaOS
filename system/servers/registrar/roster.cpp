@@ -160,6 +160,12 @@ std::vector<Launched> Roster::started(uint64 id, kaos_koid_t team, kaos_koid_t t
 		return {};
 	}
 	e->team = team;
+#ifndef KAOS_REGISTRAR_FLAW_LATE_START
+	// Its thread runs already: it may have registered, or ended, before this one came here.
+	if (e->state != State::Launching) {
+		return take(e->waiting);
+	}
+#endif
 	e->thread = thread;
 	e->state = State::Started;
 	return take(e->waiting);

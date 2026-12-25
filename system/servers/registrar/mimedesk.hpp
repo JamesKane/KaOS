@@ -5,10 +5,9 @@
 // asked for that; another one looks at files for UPDATE. Everybody reads the files themselves.
 #pragma once
 
+#include "jobs.hpp"
 #include "mime.hpp"
-#include "server.hpp"
 
-#include <deque>
 #include <memory>
 
 namespace kaos::registrar {
@@ -46,17 +45,6 @@ class MimeDesk
 	std::string guess(const OpenFile& file, std::string_view name);
 
   private:
-	struct Job {
-		std::unique_ptr<BMessage> request;
-		Asking who;
-	};
-	struct Queue {
-		service::Lock lock;
-		std::deque<Job> jobs;
-		uint32_t turn = 0;
-		bool put(Job&& job);
-		Job take(); // waits
-	};
 	struct Watcher {
 		kaos_koid_t team;
 		BMessenger target;
@@ -65,7 +53,7 @@ class MimeDesk
 
 	static void write(uint64_t desk);
 	static void look(uint64_t desk);
-	void change(const BMessage& message, const Asking& who, BMessage& reply);
+	status_t change(const BMessage& message, const Asking& who, BMessage& reply);
 	status_t set(const BMessage& message, const Asking& who, const std::string& type);
 	status_t watch(const BMessage& message, const Asking& who);
 	status_t update(const BMessage& message, const Asking& who);
@@ -79,7 +67,7 @@ class MimeDesk
 	Server& s_;
 	FileStore store_;
 	mime::Database database_; // its writes: the writer's thread
-	Queue writes_, looks_;
+	Jobs writes_, looks_;
 	std::vector<Watcher> watchers_; // the writer's
 	service::Lock kinds_lock_;
 	std::shared_ptr<const Kinds> kinds_; // null: to be read

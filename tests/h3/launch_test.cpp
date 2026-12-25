@@ -123,8 +123,8 @@ std::shared_ptr<VirtioDisk> made(bool services)
 
 std::string own() // the registrar, or the control's
 {
-	for (const char* const f :
-	     {"own-exe", "wide-mount", "no-entry", "service-mounts", "all-types"}) {
+	for (const char* const f : {"own-exe", "wide-mount", "no-entry", "service-mounts", "all-types",
+	                            "ref-ids", "any-policy"}) {
 		if (flaw(f)) {
 			return std::string("registrar-") + f;
 		}
@@ -195,6 +195,10 @@ KTEST_CASE(launch, restart)
 KTEST_CASE(launch, mime)
 {
 	CHECK(launch_run("mime"));
+}
+KTEST_CASE(launch, papers)
+{
+	CHECK(launch_run("papers"));
 }
 KTEST_CASE(launch, services)
 {

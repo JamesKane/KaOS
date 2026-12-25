@@ -57,16 +57,25 @@ constexpr const char* kHomeApp = "application/x-vnd.test-home";
 
 Files& g_files = *new Files; // NOLINT(bugprone-throwing-static-initialization): then the test fails
 
-const BMessenger& desk()
+BMessenger found_desk(uint32_t patience)
 {
-	static const BMessenger to = [] {
-		kaos_handle_t badge = 0;
-		const uint32_t tag = registrar::messenger(
-		    me(), service::self().startup.slot(KAOS_SLOT_LOOKUP), 10'000, badge);
-		NEED(tag == 0, tag);
-		return BPrivate::messenger_over(badge);
-	}();
+	kaos_handle_t badge = 0;
+	const uint32_t tag =
+	    registrar::messenger(me(), service::self().startup.slot(KAOS_SLOT_LOOKUP), patience, badge);
+	NEED(tag == 0, tag);
+	return BPrivate::messenger_over(badge);
+}
+BMessenger& desk()
+{
+	static BMessenger to = found_desk(10'000);
 	return to;
+}
+// The registrar ends, and another one comes.
+void renew()
+{
+	(void)kaos_syscall_short(KAOS_SYS_IPC_CALL, service::self().startup.slot(KAOS_SLOT_LOOKUP),
+	                         0x600D'B1E5, kaos_meta(0, 0), 0, 0);
+	desk() = found_desk(60'000);
 }
 status_t request(BMessage& message, BMessage& reply)
 {
@@ -464,6 +473,8 @@ void restart()
 		(void)snooze(10'000);
 	}
 	NEED(next.SendMessage(&again, &reply) == B_OK && reply.GetInt32("error", 1) == B_OK, 0);
+	desk() = next;
+	(void)app(reply.GetInt64("team", 0)); // a team half started does not outlive the test well
 }
 
 // ---- The MIME database (§3.4, §4.8) ----
@@ -502,7 +513,7 @@ std::string text_of(const char* path, const char* attribute)
 	return value.c_str();
 }
 status_t asks(const BMessenger& to, const BMessage& what, const char* path = nullptr,
-              uint32 rights = 0)
+              uint32 rights = 0, BMessage* back = nullptr)
 {
 	BMessage m(kAppAsk), reply;
 	(void)m.AddMessage("ask", &what);
@@ -512,6 +523,9 @@ status_t asks(const BMessenger& to, const BMessage& what, const char* path = nul
 	}
 	const status_t s = tell(to, m, &reply);
 	NEED(s == B_OK, s);
+	if (back != nullptr) {
+		*back = reply;
+	}
 	return reply.GetInt32("answer", 1);
 }
 std::string finds(const BMessenger& to, const char* type)
@@ -634,6 +648,139 @@ void types()
 	m = set_of("text/x-own", "META:PREF_APP", 'MSIG', kHomeApp + z);
 	NEED(next.SendMessage(&m, &reply) == B_OK && reply.GetInt32("error", 1) == B_OK, 0);
 	NEED(finds(next, "text/x-own") == kHomeApp, 0);
+}
+
+// ---- Recent documents (§4.8), and the policy (LLD-03.5 §3.4) ----
+
+BMessage recent_of(int32 kind, int32 max = 100)
+{
+	BMessage m(kGetRecent);
+	(void)m.AddInt32("kind", kind);
+	(void)m.AddInt32("max", max);
+	return m;
+}
+BMessage adds(int32 kind, const char* signature)
+{
+	BMessage m(kAddRecent);
+	(void)m.AddInt32("kind", kind);
+	(void)m.AddString("signature", signature);
+	return m;
+}
+BMessage policy_of(int32 op, const char* need = nullptr, int32 answer = 0)
+{
+	BMessage m(kPolicy);
+	(void)m.AddInt32("op", op);
+	if (op == 1 || op == 2) {
+		(void)m.AddString("signature", kSingleApp);
+		(void)m.AddString("path", "/apps/single/app");
+	}
+	if (need != nullptr) {
+		(void)m.AddString("need", need);
+		(void)m.AddInt32("answer", answer);
+	}
+	return m;
+}
+void papers()
+{
+	int64 team = started(launch_of(kSingleApp));
+	BMessenger to = app(team);
+	const int64 tool = started(launch_of(kToolApp));
+	const BMessenger with = app(tool);
+	constexpr const char* kMine = "/home/config/cache/x-vnd.test-single/mine";
+	constexpr uint32 kReads = uint32{KAOS_FS_READ} | KAOS_FS_READ_ATTR;
+	NEED(makes(to, kMine) == B_OK, 0);
+	BMessage back;
+	status_t s = 0;
+
+	// Its own file comes back, with the rights that its ref had.
+	s = asks(to, adds(0, kSingleApp), kMine, kReads);
+	NEED(s == B_OK, s);
+	s = asks(to, recent_of(0), nullptr, 0, &back);
+	NEED(s == B_OK && strings(back, "name") == std::vector<std::string>{"mine"}, s);
+	NEED((back.GetUInt32("opens", 0) & ~uint32{KAOS_FS_EXPORT}) == kReads,
+	     back.GetUInt32("opens", 0));
+
+	// A name that it cannot open is not added: the numbers alone open nothing.
+	entry_ref secret = ref_to("/home/secret", kReads);
+	secret.cap = nullptr;
+	BMessage names = adds(0, kSingleApp);
+	(void)names.AddRef("ref", &secret);
+	s = asks(to, names);
+	NEED(s == B_NOT_ALLOWED, s);
+	// What the user's tool adds is the tool's to see, and it sees everybody's.
+	s = asks(with, adds(0, kToolApp), "/home/secret", kReads);
+	NEED(s == B_OK, s);
+	s = asks(to, recent_of(0), nullptr, 0, &back);
+	NEED(s == B_OK && strings(back, "name") == std::vector<std::string>{"mine"}, s);
+	s = asks(with, recent_of(0), nullptr, 0, &back);
+	NEED(s == B_OK && (strings(back, "name") == std::vector<std::string>{"secret", "mine"}), s);
+	s = asks(with, recent_of(0, 1), nullptr, 0, &back);
+	NEED(s == B_OK && strings(back, "name") == std::vector<std::string>{"secret"}, s);
+	// The applications that ran: for the Deskbar, and not for programs.
+	s = asks(to, recent_of(2), nullptr, 0, &back);
+	NEED(s == B_OK && strings(back, "name").empty(), s);
+	s = asks(with, recent_of(2), nullptr, 0, &back);
+	NEED(s == B_OK && strings(back, "name").size() == 2, s);
+	// Another file that has the name now is not the program's.
+	NEED(g_files.replace(kMine, "somebody else's", false) == B_OK, 0);
+	s = asks(to, recent_of(0), nullptr, 0, &back);
+	NEED(s == B_OK && strings(back, "name").empty(), s);
+	s = asks(to, adds(0, kSingleApp), kMine, kReads);
+	NEED(s == B_OK, s);
+	BMessage reply, mine = recent_of(0);
+	s = request(mine, reply);
+	NEED(s == B_NOT_ALLOWED, s); // a service has no documents
+
+	// The policy: only for the user's own tools.
+	for (int32 op = 0; op < 4; op++) {
+		s = asks(to, policy_of(op, "files:documents", 1));
+		NEED(s == B_NOT_ALLOWED, op);
+	}
+	BMessage own = policy_of(0);
+	s = request(own, reply);
+	NEED(s == B_NOT_ALLOWED, s);
+	NEED(opens(to, "/home/Documents/letter") != B_OK, 0);
+	s = asks(with, policy_of(1, "files:documents", 1), nullptr, 0, &back);
+	NEED(s == B_OK, s);
+	BMessage whole;
+	NEED(back.FindMessage("whole", &whole) == B_OK && whole.GetBool("running", false), 0);
+	s = asks(with, policy_of(1, "no-such-need", 1));
+	NEED(s == B_BAD_VALUE, s);
+	NEED(opens(to, "/home/Documents/letter") != B_OK, 0); // from the next launch on
+	end(team, to);
+	team = started(launch_of(kSingleApp));
+	to = app(team);
+	s = opens(to, "/home/Documents/letter");
+	NEED(s == B_OK, s);
+	s = asks(with, policy_of(0), nullptr, 0, &back);
+	NEED(s == B_OK && back.FindMessage("whole", &whole) == B_OK, s);
+	BMessage all, program;
+	NEED(whole.FindMessage("policy", &all) == B_OK, 0);
+	bool seen = false;
+	for (int32 i = 0; all.FindMessage("program", i, &program) == B_OK; i++) {
+		seen = seen || (std::string(program.GetString("path", "")) == "/apps/single/app" &&
+		                std::string(program.GetString("need", "")) == "files:documents" &&
+		                program.GetInt32("answer", 0) == 1);
+	}
+	NEED(seen, 0);
+	// Forgotten: it is a new program, which may not have what the old one kept.
+	s = asks(with, policy_of(2));
+	NEED(s == B_OK, s);
+	s = asks(with, policy_of(2));
+	NEED(s == B_NAME_NOT_FOUND, s);
+	end(team, to);
+	team = started(launch_of(kSingleApp));
+	to = app(team);
+	NEED(opens(to, "/home/Documents/letter") != B_OK && opens(to, kMine) != B_OK, 0);
+	s = asks(to, recent_of(0), nullptr, 0, &back);
+	NEED(s == B_OK && strings(back, "name").empty(), s);
+
+	// Another registrar has the lists.
+	end(tool, with);
+	renew();
+	const BMessenger later = app(started(launch_of(kToolApp)));
+	s = asks(later, recent_of(0), nullptr, 0, &back);
+	NEED(s == B_OK && (strings(back, "name") == std::vector<std::string>{"mine", "secret"}), s);
 }
 
 // ---- The services of the volume (§4.7) ----
@@ -774,7 +921,7 @@ constexpr struct {
 	void (*run)();
 } kScenarios[] = {{"one", one},           {"queue", queue},     {"single", single},
                   {"names", name_space},  {"own-exe", own_exe}, {"restart", restart},
-                  {"services", services}, {"mime", types}};
+                  {"services", services}, {"mime", types},      {"papers", papers}};
 
 } // namespace
 

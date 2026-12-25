@@ -268,7 +268,7 @@ set(kit_sources ${P}/kernel_kit.cpp ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT
 set(registrar_includes ${KAOS_KIT_HEADERS} ${S}/lib/sync/include ${S}/system/kits/app/transport ${S}/system/kits/app/private
     ${L}/policy/include ${L}/lookup/include ${L}/servicetable/include ${L}/sniff/include ${KAOS_SERVICE_INCLUDES} ${P})
 set(registrar SOURCES ${R}/main.cpp ${R}/lookup.cpp ${R}/desk.cpp ${R}/files.cpp ${R}/launch.cpp ${R}/lookups.cpp
-    ${R}/mime.cpp ${R}/mimedesk.cpp ${R}/mounts.cpp ${R}/programs.cpp ${R}/requests.cpp ${R}/roster.cpp ${R}/starter.cpp ${L}/launch/src/launch.cpp
+    ${R}/jobs.cpp ${R}/mime.cpp ${R}/mimedesk.cpp ${R}/mounts.cpp ${R}/papers.cpp ${R}/programs.cpp ${R}/recent.cpp ${R}/requests.cpp ${R}/roster.cpp ${R}/starter.cpp ${L}/launch/src/launch.cpp
     ${L}/servicetable/src/servicetable.cpp ${L}/sniff/src/sniff.cpp
     ${L}/policy/src/policy.cpp ${L}/debugclient/src/debugclient.cpp ${L}/imageload/src/client.cpp ${L}/imageload/src/error_text.cpp
     ${kit_sources}
@@ -332,7 +332,8 @@ target_include_directories(h3_launch PRIVATE ${L}/servicetable/include ${L}/devi
   ${S}/tests/host ${S}/tests/host/storage ${L}/partition/include ${KAOS_SERVICE_INCLUDES})
 add_dependencies(h3_launch stub_runtime_loader)
 foreach(c IN ITEMS "own-exe|OWN_EXE|own_exe" "wide-mount|WIDE_MOUNT|names" "no-entry|NO_ENTRY|single"
-    "service-mounts|SERVICE_MOUNTS|services" "all-types|ALL_TYPES|mime")
+    "service-mounts|SERVICE_MOUNTS|services" "all-types|ALL_TYPES|mime" "ref-ids|REF_IDS|papers"
+    "any-policy|ANY_POLICY|papers")
   string(REPLACE "|" ";" c "${c}")
   list(POP_FRONT c name flaw case)
   kaos_host_server(registrar-${name} ${registrar} KAOS_REGISTRAR_TEST_ORDERS KAOS_REGISTRAR_FLAW_${flaw})

@@ -96,6 +96,14 @@ Thread& me()
 	}
 	return *t_me;
 }
+kaos_handle_t handle_of(thread_id id) // 0: there is no such thread
+{
+	Lock::lock(&threads().lock);
+	const auto found = threads().all.find(id);
+	const kaos_handle_t handle = found == threads().all.end() ? 0 : found->second->handle;
+	Lock::unlock(&threads().lock);
+	return handle;
+}
 void begin(uint64 argument)
 {
 	t_me = reinterpret_cast<Thread*>(argument);
@@ -135,9 +143,7 @@ void write_log(const char* text)
 }
 kaos_handle_t thread_proof(thread_id thread)
 {
-	Lock::lock(&threads().lock);
-	const kaos_handle_t handle = threads().all.at(thread)->handle;
-	Lock::unlock(&threads().lock);
+	const kaos_handle_t handle = handle_of(thread);
 	return sys(KAOS_SYS_CAP_COPY, handle, uint32{KAOS_RIGHT_INSPECT} | KAOS_RIGHT_GRANT).r1;
 }
 uint64 frames_charged()
@@ -203,6 +209,7 @@ thread_id spawn_thread(thread_func function, const char* name, int32 priority, v
 	                         uint32{KAOS_PROT_READ} | KAOS_PROT_WRITE)
 	                         .r1;
 	if (words == 0) {
+		write_log((std::string("no page for the thread ") + name).c_str());
 		return B_NO_MEMORY;
 	}
 	auto* const t = new Thread;
@@ -226,6 +233,7 @@ thread_id spawn_thread(thread_func function, const char* name, int32 priority, v
 	(void)sys(KAOS_SYS_CAP_CLOSE, page);
 	(void)sys(KAOS_SYS_CAP_CLOSE, a.sched);
 	if (made.status != KAOS_OK) {
+		write_log(("no thread " + t->name + ": " + std::to_string(int64(made.status))).c_str());
 		delete t;
 		return B_NO_MORE_THREADS;
 	}
@@ -237,10 +245,10 @@ thread_id spawn_thread(thread_func function, const char* name, int32 priority, v
 }
 status_t resume_thread(thread_id id)
 {
-	Lock::lock(&threads().lock);
-	const kaos_handle_t handle = threads().all.at(id)->handle;
-	Lock::unlock(&threads().lock);
-	return sys(KAOS_SYS_THREAD_START, handle).status == KAOS_OK ? B_OK : B_NO_MORE_THREADS;
+	const kaos_handle_t handle = handle_of(id);
+	return handle == 0                                            ? status_t{B_BAD_THREAD_ID}
+	       : sys(KAOS_SYS_THREAD_START, handle).status == KAOS_OK ? B_OK
+	                                                              : B_NO_MORE_THREADS;
 }
 void exit_thread(status_t status)
 {

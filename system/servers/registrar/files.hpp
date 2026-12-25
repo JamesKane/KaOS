@@ -53,6 +53,8 @@ class Files
 	status_t open(std::string_view path, uint32_t rights, OpenFile& out, uint32_t flags = 0);
 	// What the ref's capability opens. `entry`: with its rights and no more.
 	status_t open(const entry_ref& ref, uint32_t rights, OpenFile& out);
+	// With all the rights that the capability has: `out.info.rights`.
+	status_t open_whole(const entry_ref& ref, OpenFile& out);
 	// By the ref's numbers and its name: only for one who may have the file anyway.
 	status_t open_by_numbers(const entry_ref& ref, uint32_t rights, OpenFile& out);
 	status_t path_of(const OpenFile& file, std::string& out);
@@ -88,6 +90,7 @@ class Files
 	                                        std::string_view value);
 
   private:
+	status_t redeem(const entry_ref& ref, uint32_t rights, OpenFile& out);
 	std::vector<std::string> names(const OpenFile& directory, uint8_t type);
 	void remove_all(const Caller& c, fs::Fid directory, uint32_t depth);
 

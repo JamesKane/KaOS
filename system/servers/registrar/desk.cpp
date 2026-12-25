@@ -4,6 +4,7 @@
 
 #include "launch.hpp"
 #include "mimedesk.hpp"
+#include "papers.hpp"
 
 #include <AppDefs.h>
 #include <StorageDefs.h>
@@ -194,9 +195,17 @@ void RosterDesk::serve(BMessage& message, const Asking& who)
 		}
 		s_.mime->serve(std::unique_ptr<BMessage>(DetachCurrentMessage()), who);
 		return;
+	case kAddRecent:
+	case kGetRecent:
+	case kPolicy:
+		if (s_.papers == nullptr) {
+			status = B_NOT_SUPPORTED;
+			break;
+		}
+		s_.papers->serve(std::unique_ptr<BMessage>(DetachCurrentMessage()), who);
+		return;
 	default:
-		// Recent documents, the policy and the shutdown have desks of their own,
-		// which this registrar does not have yet.
+		// The shutdown has a desk of its own, which this registrar does not have yet.
 		status = B_NOT_SUPPORTED;
 		break;
 	}
@@ -247,6 +256,9 @@ status_t RosterDesk::enroll(const BMessage& message, const Asking& who, BMessage
 	(void)reply.AddInt64("team", int64(team));
 	if (done.fresh) {
 		tell(kWatchLaunched, notice_of(kSomeAppLaunched, copy));
+		if (s_.papers != nullptr) {
+			s_.papers->launched(copy);
+		}
 	}
 	for (BMessage& m : done.queue) {
 		(void)send(to, m);
