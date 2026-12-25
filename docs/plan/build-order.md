@@ -222,7 +222,7 @@ ticked.
 | [x] | P2.fsproto | `libs/fs`, `libs/fsserver`, the vfs with partitions, `/dev`, the boot image's volume, restart of a server | L | P2.llds.storage, P2.drivers, P2.init, P2.toolchain | LLD-06.2, LLD-06.7 |
 | [x] | P2.kfsserver | The KFS server: rings, the page cache, the pager; the root volume on QEMU | L | P2.kfscore, P2.fsproto, P2.memops | LLD-06.8, LLD-06.4 |
 | [x] | P2.query | Indexes, queries, live queries, notices | M | P2.kfsserver | LLD-06.5, LLD-06.6 |
-| [ ] | P2.storage | The Storage Kit, and what the servers and the loader do with a volume. With it all of HLD-06 but the other file systems | L | P2.query, P2.messaging | HLD-06 §5.2 |
+| [x] | P2.storage | The Storage Kit, and what the servers and the loader do with a volume. With it all of HLD-06 but the other file systems | L | P2.query, P2.messaging | HLD-06 §5.2 |
 | [ ] | P2.registrar | The registrar, its MIME database, launcher-built namespaces | L | P2.llds.start, P2.init, P2.storage, P2.messaging | HLD-03 |
 | [ ] | P2.defrag | KFS's online defragmenter, with the ageing test | M | P2.storage | LLD-06.4, HLD-06-D14 |
 | [x] | P2.pax | `lib/pax`: the attribute archive's reader and writer, against the host's `tar` | S | P2.llds.storage | LLD-06.9 §4.3 to §4.6 |
@@ -491,3 +491,4 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-185 | open | P2.storage | The Storage Kit's last classes (HLD-06 §5.2): `BMimeType`, `BAppFileInfo` and `BNodeInfo`'s application hint, which ask the registrar; `BResources`; `BNodeInfo`'s icons, which need `BBitmap`; `fs_open_index_dir()` and its `DIR`, and `errno` from the C functions, which are libroot's | P2.registrar |
 | D-186 | open | P2.storage | `runtime_loader` and the launchers look the loader up again after `REVOKED` and repeat the call once, with the test `loader.restart` (LLD-03.3 §4.8, §8): programs ask the registrar for it | P2.registrar |
 | D-187 | open | P2.storage | The client's session has one request at a time in a ring pair: threads of one team wait for each other, also behind a `SYNC` (LLD-06.2 §4.8): several pairs, their growth to 1 MiB, and one thread that drains for all | P2.libroot |
+| D-188 | open | P2.storage | Tests that depend on how busy the machine is, so `tools/ci --nightly` can stop at them: `looper_test.control-no-way` (the host's scheduler lets the two threads take turns by itself; `fair` asks five times now, and it still happens) and `boardrun.control-twice` (cause not known; a longer wait for the second start does not help) do not catch their flaw every time, and `boardrun.Runs` can miss its timeouts of 1 s with 16 tests at once. Also `tools/ci` stops at the first stage that fails, so what comes after it is not seen | P2.libroot |

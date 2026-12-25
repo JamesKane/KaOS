@@ -118,6 +118,7 @@ bool kfs_run(const std::shared_ptr<VirtioDisk>& disk, const std::string& scenari
 		    (each->quiet_from_start.count() != 0 || each->quiet_from_read.count() != 0 ||
 		     each->quiet_from_flush.count() != 0)) {
 			o.clock = kaos::syshost::ClockMode::Real;
+			o.wall_limit = 60'000'000'000; // also with a flaw: it has to come to its end
 		}
 	}
 	const bool flawed = control != nullptr && flaw(control);

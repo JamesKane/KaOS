@@ -1527,7 +1527,10 @@ void death_client()
 		SAME(to.SendMessage(kDie, &reply), B_OK);
 		SAME(reply.what, kSum);
 	} else {
-		SAME(to.SendMessage(kDie), B_OK);
+		// Nobody waits for what it does: it may have ended before its team said that it has it.
+		if (const status_t s = to.SendMessage(kDie); s != B_BAD_PORT_ID) {
+			SAME(s, B_OK);
+		}
 	}
 	for (int i = 0; i < 1000 && g_asked != 0; i++) {
 		(void)snooze(10'000);

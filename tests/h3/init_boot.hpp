@@ -131,7 +131,9 @@ class Boot : public SysHost
 		};
 		Options o = more; // whose files come after these
 		o.echo = env("KAOS_H3_ECHO") != nullptr;
-		o.wall_limit = env("KAOS_H3_FLAW") != nullptr ? 10'000'000'000 : 60'000'000'000;
+		if (o.wall_limit == Options{}.wall_limit) { // the test has none of its own
+			o.wall_limit = env("KAOS_H3_FLAW") != nullptr ? 10'000'000'000 : 60'000'000'000;
+		}
 		o.bootfs = {"file system/init " + name("system/", "init") + " exec init",
 		            "file system/boot/services " + table_file().filename().string() + " config",
 		            "file system/runtime_loader runtime_loader exec"};

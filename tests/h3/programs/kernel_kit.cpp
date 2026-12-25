@@ -150,6 +150,11 @@ bigtime_t system_time()
 {
 	return system_time_nsecs() / 1000;
 }
+unsigned long real_time_clock() // never the host's: files have the times of this system
+{
+	const kaos_utc u = kaos_support_utc(g_support);
+	return u.seconds + kaos_ticks_to_ns(g_support, kaos_rdtime() - u.ticks_at) / 1'000'000'000;
+}
 status_t snooze(bigtime_t amount)
 {
 	const uint32 word = 0;

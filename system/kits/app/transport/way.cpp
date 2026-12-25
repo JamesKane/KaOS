@@ -386,7 +386,7 @@ status_t Way::send(Sending& s)
 	for (int tries = 0; tries < kMaxTries;) {
 		Ref<Road> to = road();
 		if (!to && (too_big || full || keep || peer->connections != 0) &&
-		    !kTransportFlaws.no_probe) {
+		    (too_big || !kTransportFlaws.no_probe)) { // cold() has no place for a big one
 			// Also for the order: what this thread sent before by another messenger may still be in
 			// a ring.
 			status = probe();

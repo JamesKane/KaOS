@@ -1051,7 +1051,7 @@ KTEST_CASE(looper, fanin)
 
 // Who wants the lock of a looper that always has work gets it (§4.6). Counted in messages, since
 // the host's clock says little.
-KTEST_CASE(looper, fair)
+static void lock_often(kaos::ktest::Context& kt_)
 {
 	std::atomic<int> handled = 0;
 	std::atomic<bool> stop_it = false;
@@ -1081,8 +1081,16 @@ KTEST_CASE(looper, fair)
 		std::this_thread::sleep_for(std::chrono::microseconds(300));
 	}
 	stop_it = true;
-	CHECK_MSG(waited < kTimes * 4, "the looper does not let others have its lock");
+	// One message each time; without the way that it gives, two to twenty.
+	CHECK_MSG(waited * 2 < kTimes * 3, "the looper does not let others have its lock");
 	quit(d);
+}
+// Several times: without the fairness a host's scheduler may let the two take turns for a while.
+KTEST_CASE(looper, fair)
+{
+	for (int i = 0; i < 5; i++) {
+		lock_often(kt_);
+	}
 }
 
 KTEST_CASE(application, run)

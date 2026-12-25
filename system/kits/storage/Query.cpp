@@ -9,6 +9,7 @@
 
 #include <Directory.h>
 #include <Entry.h>
+#include <OS.h>
 #include <Query.h>
 #include <String.h>
 #include <Volume.h>
@@ -247,7 +248,7 @@ status_t BQuery::PushDate(const char* date)
 {
 	const std::string_view words = date != nullptr ? date : "";
 	std::time_t seconds = 0;
-	if (!parse_date(words, std::time(nullptr), seconds)) {
+	if (!parse_date(words, std::time_t(real_time_clock()), seconds)) {
 		return fData->pushed = B_BAD_VALUE;
 	}
 	if (words.find_first_not_of("-0123456789 ") == std::string_view::npos &&
@@ -420,7 +421,7 @@ status_t BQuery::Fetch()
 	}
 	const uint32 flags = (live ? uint32{KAOS_FS_QUERY_LIVE} : 0) |
 	                     ((d.flags & B_QUERY_SCAN) != 0 ? uint32{KAOS_FS_QUERY_SCAN} : 0);
-	const std::string text = with_dates(d.predicate, std::time(nullptr));
+	const std::string text = with_dates(d.predicate, std::time_t(real_time_clock()));
 	status_t asked = B_OK;
 	if (live) {
 		BPrivate::Monitor::Held held; // the thread reads no notice of it before it is whole

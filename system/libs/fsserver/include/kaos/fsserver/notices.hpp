@@ -49,7 +49,7 @@ class NoticeRing
 		ring::Producer<ring::UserWorld>& out = ring::there(out_);
 		if (overflow_) {
 #if defined(KAOS_NOTICE_FLAW_FLOOD_WAITS)
-			for (volatile int i = 0; i < 20'000; i = i + 1) { // the control: it waits for room
+			for (volatile int i = 0; i < 400'000; i = i + 1) { // the control: it waits for room
 			}
 #endif
 			return ring; // dropped

@@ -40,7 +40,9 @@ class Disk final : public Reader
 		    first == bad) {
 			return false;
 		}
-		std::memcpy(to.data(), bytes.data() + first * block, to.size());
+		if (!to.empty()) { // an empty span may have no address
+			std::memcpy(to.data(), bytes.data() + first * block, to.size());
+		}
 		return true;
 	}
 	uint8_t* at(uint64_t n) { return bytes.data() + n * block; }

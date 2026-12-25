@@ -345,8 +345,10 @@ KTEST_CASE(kfs_notice, flood)
 		return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 	};
 	double reads = 1e9, full = 1e9;
-	// More turns bring both nearer to what they cost, and a slower server no nearer.
-	for (unsigned turn = 0; turn < 20 || (turn < 200 && full > reads * 1.05); turn++) {
+	// More turns bring both nearer to what they cost, and a slower server no nearer. Twice is no
+	// accident.
+	for (unsigned turn = 0; turn < 20 || (turn < 200 && full > reads * 1.05 && full < reads * 2);
+	     turn++) {
 		std::vector<Told> got;
 		for (unsigned i = 0; i < 8; i++) {
 			const double took = round();

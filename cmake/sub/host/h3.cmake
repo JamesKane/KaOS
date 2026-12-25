@@ -233,7 +233,7 @@ foreach(c IN ITEMS
       DEFINES ${define})
   endif()
   add_dependencies(h3_devices prog_${name}-${what})
-  kaos_h3_control(h3_devices ${what} ${suite} ${case} "FAIL |no end after")
+  kaos_h3_control(h3_devices ${what} ${suite} ${case} "FAIL |no end after|the host refuses a mapping")
 endforeach()
 
 # ---- The file protocol between teams, and the vfs (LLD-06.2, LLD-06.7) ----
@@ -420,7 +420,7 @@ add_test(NAME check_host_symbols COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/
   COMMAND_EXPAND_LISTS)
 set(from_libroot "")
 foreach(f IN ITEMS mallopt strlcpy dlsym printf puts putchar vasprintf strtoul __isoc23_strtoul wmemchr __errno_location __dynamic_cast
-    __ctype_b_loc __ctype_tolower_loc)
+    __ctype_b_loc __ctype_tolower_loc mktime localtime_r)
   list(APPEND from_libroot --allow ${f})
 endforeach()
 add_test(NAME check_host_symbols.kits COMMAND ${Python3_EXECUTABLE} ${S}/tools/check/check-host-symbols
