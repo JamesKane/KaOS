@@ -210,6 +210,12 @@ void release(OpenFile* file)
 	free(file);
 }
 
+Ref another(OpenFile& file)
+{
+	Table::take(file);
+	return Ref(&file);
+}
+
 Ref fd_get(int fd)
 {
 	return Ref(g_table.find(fd));
@@ -431,8 +437,6 @@ bool files_start()
 
 // ---- Reading and writing ------------------------------------------------------------------------
 
-namespace {
-
 int64_t read_at(const OpenFile& file, void* data, size_t size, uint64_t offset)
 {
 	const Critical whole;
@@ -454,6 +458,8 @@ int64_t read_at(const OpenFile& file, void* data, size_t size, uint64_t offset)
 	}
 	return s != nullptr ? static_cast<int64_t>(done) : ENXIO;
 }
+
+namespace {
 
 // `offset`: null appends, and `end` is where that ended.
 int64_t write_at(const OpenFile& file, const void* data, size_t size, const uint64_t* offset,

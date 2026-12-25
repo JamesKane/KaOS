@@ -705,7 +705,12 @@ void vfs_files()
 			            size / 4096);
 			service::close(pages);
 		}
-		NEED(session.map(s.me, f.number, KAOS_FS_READ, data.size(), first, size, pages) != 0, n);
+		// Behind the end it is told what there is, as KFS does.
+		NEED(session.map(s.me, f.number, KAOS_FS_READ, data.size() + 8192, first, size, pages) ==
+		             0 &&
+		         first == 0 && size >= data.size() && pages != 0,
+		     n);
+		service::close(pages);
 		s.close(f);
 	}
 	NEED(files.size() == in_image && in_image >= 3 && dirs >= 2, files.size());

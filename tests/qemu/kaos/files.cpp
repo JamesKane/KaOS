@@ -16,6 +16,7 @@
 #include <pthread.h>
 #include <set>
 #include <string>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/time.h>
@@ -482,6 +483,139 @@ void streams()
 	CHECK(get("out") == "into the file\n" && unlink("out") == 0);
 }
 
+// ---- mmap ---------------------------------------------------------------------------------------
+
+constexpr size_t kPage = 4096;
+
+char* map_file(int fd, off_t at, size_t size, int prot, int flags)
+{
+	return static_cast<char*>(mmap(nullptr, size, prot, flags, fd, at));
+}
+
+void mappings()
+{
+	constexpr size_t kBorder = 2 << 20; // a file's first and second segment (LLD-06.8 §4.1)
+	std::string text(kBorder + 5 * kPage + 100, 0);
+	for (size_t i = 0; i < text.size(); i++) {
+		text[i] = char(i / kPage * 7 + i);
+	}
+	put("m", text);
+	const int fd = open("m", O_RDWR), reader = open("m", O_RDONLY), writer = open("m", O_WRONLY);
+	const int full = PROT_READ | PROT_WRITE;
+
+	// All of it, over the border.
+	char* a = map_file(reader, 0, text.size(), PROT_READ, MAP_SHARED);
+	CHECK(a != MAP_FAILED && std::memcmp(a, text.data(), text.size()) == 0);
+	CHECK(a[text.size()] == 0); // the rest of the last page
+	CHECK(munmap(a, text.size()) == 0);
+	CHECK(close(reader) == 0);
+
+	// What is stored is in the file, and what is written to the file is in the memory; a mapping
+	// outlives its descriptor.
+	const off_t from = off_t(kBorder - 2 * kPage);
+	char* const s = map_file(fd, from, 4 * kPage, full, MAP_SHARED);
+	char* const p = map_file(fd, from, 4 * kPage, full, MAP_PRIVATE);
+	CHECK(s != MAP_FAILED && p != MAP_FAILED);
+	CHECK(std::memcmp(s, text.data() + from, 4 * kPage) == 0 &&
+	      std::memcmp(p, text.data() + from, 4 * kPage) == 0);
+	for (const size_t at : {size_t{1}, 2 * kPage - 1, 2 * kPage, 3 * kPage + 77}) {
+		char c = 0;
+		s[at] = char(~text[size_t(from) + at]);
+		CHECK(pread(fd, &c, 1, from + off_t(at)) == 1 && c == s[at]);
+		CHECK(p[at] == text[size_t(from) + at]); // the copy is older
+		p[at] = 'P';
+		CHECK(pread(fd, &c, 1, from + off_t(at)) == 1 && c == s[at]);
+		text[size_t(from) + at] = c;
+	}
+	CHECK(pwrite(fd, "seen", 4, from + 500) == 4 && std::memcmp(s + 500, "seen", 4) == 0);
+	text.replace(size_t(from) + 500, 4, "seen");
+	CHECK(msync(s, 4 * kPage, MS_SYNC) == 0 && msync(s, kPage, MS_ASYNC) == 0);
+	FAILS(msync(s, kPage, 0x100), EINVAL);
+	CHECK(close(fd) == 0);
+	s[9] = 'X';
+	text[size_t(from) + 9] = 'X';
+	CHECK(munmap(s + kPage, kPage) == 0 && s[9] == 'X' && s[2 * kPage] == text[kBorder]);
+	FAILS(msync(s, 4 * kPage, MS_SYNC), ENOMEM); // it has a gap now
+	CHECK(munmap(s, 4 * kPage) == 0 && munmap(p, 4 * kPage) == 0 && get("m") == text);
+
+	// Protection: a private mapping becomes a copy when it is to be written, a shared one asks
+	// for the right, which its descriptor must have.
+	const int again = open("m", O_RDWR), only = open("m", O_RDONLY);
+	char* r = map_file(only, from, 4 * kPage, PROT_READ, MAP_PRIVATE);
+	CHECK(r != MAP_FAILED && mprotect(r + kPage, 2 * kPage, full) == 0);
+	r[kPage] = r[2 * kPage] = 'Q';
+	CHECK(r[0] == text[size_t(from)] && r[kPage + 1] == text[size_t(from) + kPage + 1] &&
+	      r[3 * kPage] == text[size_t(from) + 3 * kPage] && get("m") == text);
+	CHECK(mprotect(r, 4 * kPage, PROT_NONE) == 0 && mprotect(r, 4 * kPage, PROT_READ) == 0 &&
+	      r[kPage] == 'Q' && r[0] == text[size_t(from)]);
+	CHECK(munmap(r, 4 * kPage) == 0);
+	r = map_file(only, 0, kPage, PROT_READ, MAP_SHARED);
+	FAILS(mprotect(r, kPage, full), EACCES);
+	CHECK(munmap(r, kPage) == 0);
+	r = map_file(again, from, 4 * kPage, PROT_NONE, MAP_SHARED);
+	CHECK(r != MAP_FAILED && mprotect(r, 4 * kPage, full) == 0);
+	r[2 * kPage + 5] = 'Z';
+	text[kBorder + 5] = 'Z';
+	CHECK(get("m") == text && munmap(r, 4 * kPage) == 0);
+
+	// MAP_FIXED puts a file into a range that is there.
+	char* const room = map_file(-1, 0, 6 * kPage, full, MAP_PRIVATE | MAP_ANON);
+	room[0] = room[5 * kPage] = 'r';
+	CHECK(mmap(room + kPage, 4 * kPage, PROT_READ, MAP_SHARED | MAP_FIXED, again, from) ==
+	      room + kPage);
+	CHECK(room[0] == 'r' && room[5 * kPage] == 'r' &&
+	      std::memcmp(room + kPage, text.data() + from, 4 * kPage) == 0);
+	CHECK(munmap(room, 6 * kPage) == 0);
+
+	// Behind the end: a page that is not there yet comes with the file's bytes.
+	put("small", "abc");
+	const int small = open("small", O_RDWR);
+	r = map_file(small, 0, kBorder + 2 * kPage, full, MAP_SHARED);
+	CHECK(r != MAP_FAILED && std::strcmp(r, "abc") == 0 && r[kPage - 1] == 0);
+	CHECK(ftruncate(small, off_t(kBorder + kPage)) == 0 && r[kPage] == 0 && r[kBorder] == 0);
+	r[kBorder + 1] = 'e';
+	CHECK(get("small").substr(kBorder, 3) == std::string("\0e\0", 3));
+	CHECK(munmap(r, kBorder + 2 * kPage) == 0 && close(small) == 0);
+	// The bootfs gives memory that ends with its file.
+	const int boot = open("/system/test/files", O_RDONLY);
+	struct stat st;
+	CHECK(boot >= 0 && fstat(boot, &st) == 0);
+	const size_t whole = (size_t(st.st_size) + kPage - 1) / kPage * kPage;
+	r = map_file(boot, 0, whole + 3 * kPage, PROT_READ, MAP_PRIVATE);
+	CHECK(r != MAP_FAILED && std::memcmp(r, "\177ELF", 4) == 0);
+	CHECK(mprotect(r, whole + 3 * kPage, full) == 0);
+	r[whole - 1] = r[whole + kPage] = 'b';
+	CHECK(std::memcmp(r, "\177ELF", 4) == 0 && r[whole + 2 * kPage] == 0);
+	CHECK(munmap(r, whole + 3 * kPage) == 0 && close(boot) == 0);
+	// And a file that has no name any more.
+	put("gone", "still here");
+	const int gone = open("gone", O_RDONLY);
+	r = map_file(gone, 0, 10, PROT_READ, MAP_SHARED);
+	CHECK(unlink("gone") == 0 && close(gone) == 0 && std::memcmp(r, "still here", 10) == 0 &&
+	      munmap(r, 10) == 0);
+
+	const auto refused = [](int f, off_t at, size_t size, int prot, int flags, int error) {
+		errno = 0;
+		return map_file(f, at, size, prot, flags) == MAP_FAILED && errno == error;
+	};
+	const int dir = open(".", O_RDONLY), null = open("/dev/null", O_RDWR);
+	CHECK(refused(-1, 0, 1, PROT_READ, MAP_SHARED, EBADF));
+	CHECK(refused(again, 1, 1, PROT_READ, MAP_SHARED, EINVAL));
+	CHECK(refused(again, -off_t(kPage), 1, PROT_READ, MAP_SHARED, EINVAL));
+	CHECK(refused(again, 0, 0, PROT_READ, MAP_SHARED, EINVAL));
+	CHECK(refused(again, INT64_MAX / off_t(kPage) * off_t(kPage), 2 * kPage, PROT_READ, MAP_SHARED,
+	              EOVERFLOW));
+	CHECK(refused(writer, 0, 1, PROT_READ, MAP_SHARED, EACCES));
+	CHECK(refused(only, 0, 1, full, MAP_SHARED, EACCES));
+	CHECK(refused(again, 0, 1, PROT_READ | PROT_EXEC, MAP_PRIVATE, EACCES));
+	CHECK(refused(dir, 0, 1, PROT_READ, MAP_SHARED, ENODEV));
+	CHECK(refused(null, 0, 1, PROT_READ, MAP_SHARED, ENODEV));
+	for (const int each : {dir, null, writer, only, again}) {
+		CHECK(close(each) == 0);
+	}
+	CHECK(unlink("m") == 0 && unlink("small") == 0);
+}
+
 // ---- Several threads ----------------------------------------------------------------------------
 
 void* busy(void* number)
@@ -528,6 +662,7 @@ int main()
 	                         {"metadata", metadata},
 	                         {"directories", directories},
 	                         {"streams", streams},
+	                         {"mappings", mappings},
 	                         {"threads", threads}}) {
 		const int before = g_bad;
 		part.run();

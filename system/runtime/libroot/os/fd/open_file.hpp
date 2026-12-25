@@ -98,6 +98,11 @@ class Found
 	bool null = false; // it is /dev/null
 };
 
+// The same file once more, for one who keeps it.
+Ref another(OpenFile& file);
+// Bytes that were read, fewer only at the end; or an errno value, below zero.
+int64_t read_at(const OpenFile& file, void* data, size_t size, uint64_t offset);
+
 kaos::Caller me();
 // Null: the program has no file system.
 fs::Namespace* names();

@@ -263,7 +263,7 @@ Step BootVolume::attr_list(Ino node, uint64_t cookie, fsserver::AttrEntry& out)
 	return {};
 }
 
-Step BootVolume::map(Ino node, uint64_t offset, bool write, uint64_t& first, uint64_t& bytes,
+Step BootVolume::map(Ino node, uint64_t /*offset*/, bool write, uint64_t& first, uint64_t& bytes,
                      uint64_t& memory)
 {
 	uint32_t index = 0;
@@ -275,7 +275,8 @@ Step BootVolume::map(Ino node, uint64_t offset, bool write, uint64_t& first, uin
 		return Step::fail(fsserver::kReadOnlyDevice);
 	}
 	const bootfs::Bytes data = image_.data(index);
-	if (offset >= data.size() || !slice) {
+	// A program may map what is behind the end, too: it learns here where that is.
+	if (data.size() == 0 || !slice) {
 		return Step::fail(slice ? fsserver::kBadValue : fsserver::kNotSupported);
 	}
 	first = 0;

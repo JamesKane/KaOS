@@ -13,8 +13,15 @@ namespace kaos::root {
 
 // A Memory that regions show parts of. It goes with the last of them.
 struct Backing {
-	uint64_t handle = 0;
+	uint64_t handle = 0; // 0: there is none, and the hole lies in its place
 	uint64_t regions = 0;
+	Backing* next = nullptr; // in a list of free or dead ones
+	// Of a file's own memory: the open file, with a reference, and which of the file's pages is
+	// the memory's page 0.
+	void* file = nullptr;
+	uint64_t file_first = 0;
+	bool shared = false;
+	bool writable = false;
 };
 
 struct Region {
@@ -38,17 +45,20 @@ class Regions
 	using MorePages = void* (*)(uint64_t pages);
 	constexpr explicit Regions(MorePages more) : more_(more) {}
 
-	// Makes sure that the next operations have nodes: one operation takes four at most.
+	// Makes sure that the next operations have nodes: they take `kReserve` at most.
+	static constexpr uint32_t kReserve = 24;
 	bool reserve();
 
-	Backing* add_backing(uint64_t handle);
+	Backing* add_backing(const Backing& what);
 	void add(uint64_t start, uint64_t pages, Backing* backing, uint64_t first, uint32_t prot);
 	// The region with the lowest address that ends after `address`, or null.
 	Region* at_or_after(uint64_t address) const;
 	// Cuts regions so that none crosses `address`.
 	void split(uint64_t address);
-	// Takes a region out. Its backing's handle if that was the last to use it, else 0.
-	uint64_t remove(Region* r);
+	// Takes a region out. Its backing if that was the last to use it, else null. The caller
+	// gives it back when it has let go of what it holds.
+	Backing* remove(Region* r);
+	void give_back(Backing* b);
 	uint64_t count() const { return count_; }
 
   private:
@@ -59,7 +69,7 @@ class Regions
 	MorePages more_;
 	Region* root_ = nullptr;
 	Region* free_regions_ = nullptr;
-	Backing* free_backings_ = nullptr; // linked through `regions`
+	Backing* free_backings_ = nullptr;
 	uint32_t free_region_count_ = 0;
 	uint32_t free_backing_count_ = 0;
 	uint32_t weights_ = 0x9e3779b9;

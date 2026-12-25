@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026, The KaOS Authors
 //
-// mmap and its like (LLD-10.1 §4.6). Files come with P2.libroot: this is anonymous memory.
+// mmap and its like (LLD-10.1 §4.6).
+#include "../fd/open_file.hpp"
 #include "../root.hpp"
 #include "regions.hpp"
 
 #include <sys/mman.h>
 
 using namespace kaos::root;
+namespace fs = kaos::fs;
 
 namespace {
 
@@ -38,18 +40,19 @@ uint32_t kernel_prot(int prot)
 	return (prot & PROT_WRITE) != 0 ? kReadWrite : uint32_t{KAOS_PROT_READ};
 }
 
-// Maps a region's backing, or the hole for a region without access. 0 if it cannot be.
+// Maps a region's backing, or the hole for a region without access or without a backing. 0 if it
+// cannot be.
 uint64_t show(kaos_handle_t memory, uint64_t first, uint64_t pages, uint64_t at, bool fixed,
               int prot)
 {
 	const uint32_t flag = fixed ? KAOS_MAP_FIXED : 0;
-	if (prot != PROT_NONE) {
+	if (prot != PROT_NONE && memory != 0) {
 		return map(memory, first, pages, at, kernel_prot(prot) | flag);
 	}
 	if (g_hole == 0) {
 		g_hole = call(KAOS_SYS_MEM_CREATE, 1, KAOS_MEM_RESIZABLE, kHoleMax).r1;
 	}
-	return g_hole != 0 ? map(g_hole, 1, pages, at, KAOS_PROT_READ | flag) : 0;
+	return g_hole != 0 ? map(g_hole, 1, pages, at, kernel_prot(prot) | flag) : 0;
 }
 
 void hide(uint64_t start, uint64_t pages)
@@ -57,49 +60,407 @@ void hide(uint64_t start, uint64_t pages)
 	(void)call(KAOS_SYS_VM_UNMAP, g_team.domain, start, pages);
 }
 
-void forget(Region* r)
+// What the last region let go of. It is closed after the lock is given back: closing a file asks
+// its server, and frees memory.
+class Dead
 {
-	if (const kaos_handle_t last = g_regions.remove(r); last != 0) {
-		(void)call(KAOS_SYS_CAP_CLOSE, last);
+  public:
+	Dead() = default;
+	~Dead();
+	Dead(const Dead&) = delete;
+	Dead& operator=(const Dead&) = delete;
+	void add(Backing* b)
+	{
+		if (b != nullptr) {
+			b->next = list_;
+			list_ = b;
+		}
+	}
+
+  private:
+	Backing* list_ = nullptr;
+};
+
+void let_go(const Backing& b)
+{
+	if (b.handle != 0) {
+		(void)call(KAOS_SYS_CAP_CLOSE, b.handle);
+	}
+	if (b.file != nullptr) {
+		release(static_cast<OpenFile*>(b.file));
+	}
+}
+
+Dead::~Dead()
+{
+	if (list_ == nullptr) {
+		return;
+	}
+	const Critical whole;
+	for (const Backing* b = list_; b != nullptr; b = b->next) {
+		let_go(*b);
+	}
+	const Hold l(g_lock);
+	while (list_ != nullptr) {
+		Backing* const b = list_;
+		list_ = b->next;
+		g_regions.give_back(b);
 	}
 }
 
 // Every region in the range goes; the range may have others' mappings in it, which stay.
-void clear(uint64_t start, uint64_t end)
+void clear(uint64_t start, uint64_t end, Dead& dead)
 {
 	g_regions.split(start);
 	g_regions.split(end);
 	for (Region* r = g_regions.at_or_after(start); r != nullptr && r->start < end;
 	     r = g_regions.at_or_after(start)) {
 		hide(r->start, r->pages);
-		forget(r);
+		dead.add(g_regions.remove(r));
 	}
 }
 
-// 0, or an errno value.
-int map_locked(uint64_t hint, uint64_t pages, int prot, bool fixed, uint64_t& out)
+// What a new mapping is made of, in order of address. A file has a Memory for each of its segments
+// (LLD-06.8 §4.1).
+struct Part {
+	uint64_t pages = 0;
+	uint64_t first = 0; // page of the memory
+	Backing backing;
+};
+
+class Parts
 {
-	if (!g_regions.reserve()) {
-		return ENOMEM;
+  public:
+	static constexpr uint32_t kMax = 8;
+
+	Parts() = default;
+	~Parts()
+	{
+		if (count_ != 0) {
+			const Critical whole;
+			for (uint32_t i = 0; i < count_; i++) {
+				let_go(parts_[i].backing);
+			}
+		}
 	}
+	Parts(const Parts&) = delete;
+	Parts& operator=(const Parts&) = delete;
+
+	// Puts one before the others: they are found from the end. False: too many.
+	bool put_first(const Part& p)
+	{
+		if (count_ == kMax) {
+			return false;
+		}
+		for (uint32_t i = count_++; i != 0; i--) {
+			parts_[i] = parts_[i - 1];
+		}
+		parts_[0] = p;
+		return true;
+	}
+	uint32_t count() const { return count_; }
+	const Part& operator[](uint32_t i) const { return parts_[i]; }
+	void taken() { count_ = 0; } // the regions have them
+
+  private:
+	uint32_t count_ = 0;
+	Part parts_[kMax];
+};
+
+int new_memory(uint64_t pages, Parts& out)
+{
 	const kaos_sysret memory = call(KAOS_SYS_MEM_CREATE, pages);
 	if (memory.status != KAOS_OK) {
 		return ENOMEM;
 	}
-	if (fixed) {
-		clear(hint, hint + pages * kPage);
+	(void)out.put_first({.pages = pages, .backing = {.handle = memory.r1}});
+	return 0;
+}
+
+// Shows the parts at `at`, where nothing of this table lies. False: none of them is there.
+bool show_parts(uint64_t at, int prot, const Parts& parts)
+{
+	uint64_t to = at;
+	for (uint32_t i = 0; i < parts.count(); i++) {
+		const Part& p = parts[i];
+		if (show(p.backing.handle, p.first, p.pages, to, true, prot) == 0) {
+			if (to != at) {
+				hide(at, (to - at) / kPage);
+			}
+			return false;
+		}
+		to += p.pages * kPage;
 	}
-	// A hint that is taken, or outside a program's addresses, is no error: anywhere, then.
-	uint64_t at = show(memory.r1, 0, pages, hint, fixed, prot);
-	if (at == 0 && !fixed && hint != 0) {
-		at = show(memory.r1, 0, pages, 0, false, prot);
+	return true;
+}
+
+void add_parts(uint64_t at, int prot, Parts& parts)
+{
+	for (uint32_t i = 0; i < parts.count(); i++) {
+		const Part& p = parts[i];
+		g_regions.add(at, p.pages, g_regions.add_backing(p.backing), p.first,
+		              static_cast<uint32_t>(prot));
+		at += p.pages * kPage;
 	}
-	if (at == 0) {
-		(void)call(KAOS_SYS_CAP_CLOSE, memory.r1);
+	parts.taken();
+}
+
+// 0, or an errno value.
+int map_locked(uint64_t hint, uint64_t pages, int prot, bool fixed, Parts& parts, uint64_t& out,
+               Dead& dead)
+{
+	if (!g_regions.reserve()) {
 		return ENOMEM;
 	}
-	g_regions.add(at, pages, g_regions.add_backing(memory.r1), 0, static_cast<uint32_t>(prot));
+	uint64_t at = hint;
+	if (fixed) {
+		clear(hint, hint + pages * kPage, dead);
+	}
+	if (fixed || parts.count() > 1) {
+		if (!fixed) {
+			// One address for all of them: where the hole fits.
+			at = show(0, 0, pages, hint, false, PROT_NONE);
+			if (at == 0) {
+				return ENOMEM;
+			}
+			hide(at, pages);
+		}
+		if (!show_parts(at, prot, parts)) {
+			return ENOMEM;
+		}
+	} else {
+		// A hint that is taken, or outside a program's addresses, is no error: anywhere, then.
+		const Part& p = parts[0];
+		at = show(p.backing.handle, p.first, pages, hint, false, prot);
+		if (at == 0 && hint != 0) {
+			at = show(p.backing.handle, p.first, pages, 0, false, prot);
+		}
+		if (at == 0) {
+			return ENOMEM;
+		}
+	}
+	add_parts(at, prot, parts);
 	out = at;
+	return 0;
+}
+
+// ---- Files ----
+
+// The memory of `pages` pages of the file, from its page `first` on. Only the server knows where
+// its segments begin, and says it for any offset; so they are asked for from the last one back.
+int memory_of_file(OpenFile& file, uint64_t first, uint64_t pages, bool shared, bool write,
+                   Parts& out)
+{
+	const Critical whole;
+	const uint32_t rights = uint32_t{KAOS_FS_READ} | (write ? uint32_t{KAOS_FS_WRITE} : 0U);
+	for (uint64_t end = first + pages; end > first;) {
+		fs::Session* const s = session_of(file.fid);
+		if (s == nullptr) {
+			return ENXIO;
+		}
+		uint64_t from = 0, bytes = 0, handle = 0;
+		const fs::status_t st = asked([&] {
+			return s->map(me(), file.fid.number, rights, (end - 1) * kPage, from, bytes, handle);
+		});
+		// EINVAL: a file without any bytes, of a volume that gives no memory for one.
+		if (st != 0 && st != fs::status_t{EINVAL}) {
+			return to_errno(st);
+		}
+		const uint64_t begin = from / kPage > first ? from / kPage : first;
+		if (begin >= end) {
+			(void)call(KAOS_SYS_CAP_CLOSE, handle);
+			return EIO;
+		}
+		// Memory that cannot grow ends with the file, and what is mapped behind it is the hole.
+		// Only the kernel says which it is.
+		uint64_t have = handle != 0 ? end : begin;
+		if (const uint64_t last = (from + bytes) / kPage; handle != 0 && last < end) {
+			const uint64_t probe =
+			    map(handle, begin - from / kPage, end - begin, 0, KAOS_PROT_READ);
+			if (probe != 0) {
+				hide(probe, end - begin);
+			} else {
+				have = last > begin ? last : begin;
+			}
+		}
+#ifdef KAOS_ROOT_FLAW_FORGETFUL
+		const uint64_t skip = 0;
+#else
+		const uint64_t skip = begin - from / kPage; // the memory's pages before the mapping
+#endif
+		const auto put = [&](uint64_t a, uint64_t b, uint64_t memory) {
+			const Part p{.pages = b - a,
+			             .first = memory != 0 ? skip : 0,
+			             .backing = {.handle = memory,
+			                         .file = another(file).take(),
+			                         .file_first = memory != 0 ? from / kPage : a,
+			                         .shared = shared,
+			                         .writable = write}};
+			if (!out.put_first(p)) {
+				let_go(p.backing);
+				return false;
+			}
+			return true;
+		};
+		if (have < end && !put(have, end, 0)) {
+			(void)call(KAOS_SYS_CAP_CLOSE, handle);
+			return ENOMEM;
+		}
+		if (have > begin) {
+			if (!put(begin, have, handle)) {
+				return ENOMEM;
+			}
+		} else if (handle != 0) {
+			(void)call(KAOS_SYS_CAP_CLOSE, handle);
+		}
+		end = begin;
+	}
+	return 0;
+}
+
+// A copy of them, for a private mapping that can be written.
+int copy_of_file(const OpenFile& file, uint64_t first, uint64_t pages, Parts& out)
+{
+	const Critical whole;
+	if (const int r = new_memory(pages, out); r != 0) {
+		return r;
+	}
+	const uint64_t at = map(out[0].backing.handle, 0, pages, 0, kReadWrite);
+	if (at == 0) {
+		return ENOMEM;
+	}
+	const int64_t n = read_at(file, reinterpret_cast<void*>(at), pages * kPage, first * kPage);
+	hide(at, pages);
+	return n < 0 ? static_cast<int>(n) : 0;
+}
+
+int parts_of_file(int fd, off_t offset, uint64_t pages, int prot, bool shared, Parts& out)
+{
+	const Ref file = fd_get(fd);
+	if (!file) {
+		return EBADF;
+	}
+	if (offset < 0 || static_cast<uint64_t>(offset) % kPage != 0) {
+		return EINVAL;
+	}
+	const bool write = (prot & PROT_WRITE) != 0;
+	if (file->kind != Kind::File) {
+		return ENODEV;
+	}
+	if (!file->readable || (shared && write && !file->writable)) {
+		return EACCES;
+	}
+	const uint64_t first = static_cast<uint64_t>(offset) / kPage;
+	if (pages > static_cast<uint64_t>(INT64_MAX) / kPage - first) {
+		return EOVERFLOW;
+	}
+	return write && !shared ? copy_of_file(*file, first, pages, out)
+	                        : memory_of_file(*file, first, pages, shared, write, out);
+}
+
+// Before a file's pages may be written that were mapped to be read: a private mapping gets its
+// copy, a shared one the memory with the right to write.
+int make_writable(uint64_t start, uint64_t end)
+{
+	for (;;) {
+		uint64_t at = 0, pages = 0, first = 0;
+		const Backing* old = nullptr;
+		bool shared = false;
+		Ref file;
+		{
+			const Hold l(g_lock);
+			if (!g_regions.reserve()) {
+				return ENOMEM;
+			}
+			g_regions.split(start);
+			g_regions.split(end);
+			const Region* r = g_regions.at_or_after(start);
+			while (r != nullptr && r->start < end &&
+			       (r->backing->file == nullptr || r->backing->writable)) {
+				r = g_regions.at_or_after(r->end());
+			}
+			if (r == nullptr || r->start >= end) {
+				return 0;
+			}
+			at = r->start;
+			pages = r->pages;
+			old = r->backing;
+			first = old->file_first + r->first;
+			shared = old->shared;
+			file = another(*static_cast<OpenFile*>(old->file));
+		}
+		if (shared && !file->writable) {
+			return EACCES;
+		}
+		Parts parts;
+		if (const int r = shared ? memory_of_file(*file, first, pages, true, true, parts)
+		                         : copy_of_file(*file, first, pages, parts);
+		    r != 0) {
+			return r;
+		}
+		Dead dead;
+		const Hold l(g_lock);
+		Region* const r = g_regions.at_or_after(at);
+		if (r == nullptr || r->start != at || r->pages != pages || r->backing != old ||
+		    old->file != &*file || old->file_first + r->first != first) {
+			continue; // another thread changed it meanwhile
+		}
+		if (!g_regions.reserve()) {
+			return ENOMEM;
+		}
+		const auto prot = static_cast<int>(r->prot);
+		hide(at, pages);
+		dead.add(g_regions.remove(r));
+		if (!show_parts(at, prot, parts)) {
+			return ENOMEM;
+		}
+		add_parts(at, prot, parts);
+	}
+}
+
+// The next open file from `at` on whose memory is mapped shared and writable, or none. `at` goes
+// on behind it. An errno value if there is a gap.
+int next_to_sync(uint64_t& at, uint64_t end, Ref& out)
+{
+	const Hold l(g_lock);
+	while (at < end) {
+		const Region* const r = g_regions.at_or_after(at);
+		if (r == nullptr || r->start > at) {
+			return ENOMEM;
+		}
+		at = r->end();
+		if (r->backing->file != nullptr && r->backing->shared && r->backing->writable) {
+			out = another(*static_cast<OpenFile*>(r->backing->file));
+			return 0;
+		}
+	}
+	return 0;
+}
+
+int sync_range(uint64_t at, uint64_t end, bool wait)
+{
+	fs::Fid last;
+	while (at < end) {
+		Ref file;
+		if (const int r = next_to_sync(at, end, file); r != 0) {
+			return r;
+		}
+		if (!file || !wait ||
+		    (file->fid.volume == last.volume && file->fid.number == last.number)) {
+			continue;
+		}
+		const Critical whole;
+		fs::Session* const s = session_of(file->fid);
+		if (s == nullptr) {
+			return EIO;
+		}
+		last = file->fid;
+		if (const fs::status_t st =
+		        done_once([&] { return s->sync(me(), file->fid.number, false); });
+		    st != 0) {
+			return to_errno(st);
+		}
+	}
 	return 0;
 }
 
@@ -111,7 +472,7 @@ bool whole_pages(const void* address, size_t size)
 }
 
 // 0, or an errno value.
-int protect(uint64_t start, uint64_t end, int prot)
+int protect(uint64_t start, uint64_t end, int prot, Dead& dead)
 {
 	if (!g_regions.reserve()) {
 		return ENOMEM;
@@ -151,7 +512,7 @@ int protect(uint64_t start, uint64_t end, int prot)
 #endif
 			if (show(r->backing->handle, r->first, r->pages, r->start, true, prot) == 0) {
 				// Somebody's mapping came between, or there is no memory for the kernel's record.
-				forget(r);
+				dead.add(g_regions.remove(r));
 				return ENOMEM;
 			}
 		}
@@ -181,15 +542,20 @@ int advise(const void* address, size_t size, int advice)
 int kaos::root::map_anonymous(size_t size, int prot, void*& out)
 {
 	uint64_t at = 0;
-	const Hold l(g_lock);
-	const int r = map_locked(0, round_pages(size), prot, false, at);
+	Parts parts;
+	int r = new_memory(round_pages(size), parts);
+	if (r == 0) {
+		Dead dead;
+		const Hold l(g_lock);
+		r = map_locked(0, round_pages(size), prot, false, parts, at, dead);
+	}
 	out = reinterpret_cast<void*>(at);
 	return r;
 }
 
 extern "C" {
 
-void* mmap(void* hint, size_t size, int prot, int flags, int fd, off_t) noexcept
+void* mmap(void* hint, size_t size, int prot, int flags, int fd, off_t offset) noexcept
 {
 	const int sharing = flags & (MAP_SHARED | MAP_PRIVATE);
 	const bool fixed = (flags & MAP_FIXED) != 0;
@@ -199,13 +565,20 @@ void* mmap(void* hint, size_t size, int prot, int flags, int fd, off_t) noexcept
 		r = EINVAL;
 	} else if (r == 0 && size > UINT64_MAX - kPage) {
 		r = ENOMEM;
-	} else if (r == 0 && (flags & MAP_ANON) == 0) {
-		r = fd < 0 ? EBADF : ENOSYS; // files: P2.libroot
 	}
 	uint64_t at = 0;
+	const Critical whole; // a kill would leave the parts to nobody
+	Parts parts;
 	if (r == 0) {
+		r = (flags & MAP_ANON) != 0
+		        ? new_memory(round_pages(size), parts)
+		        : parts_of_file(fd, offset, round_pages(size), prot, sharing == MAP_SHARED, parts);
+	}
+	if (r == 0) {
+		Dead dead;
 		const Hold l(g_lock);
-		r = map_locked(to_word(hint) / kPage * kPage, round_pages(size), prot, fixed, at);
+		r = map_locked(to_word(hint) / kPage * kPage, round_pages(size), prot, fixed, parts, at,
+		               dead);
 	}
 	if (r != 0) {
 		errno = r;
@@ -219,11 +592,12 @@ int munmap(void* address, size_t size) noexcept
 	if (size == 0 || !whole_pages(address, size)) {
 		return fail(EINVAL);
 	}
+	Dead dead;
 	const Hold l(g_lock);
 	if (!g_regions.reserve()) {
 		return fail(ENOMEM);
 	}
-	clear(to_word(address), to_word(address) + round_pages(size) * kPage);
+	clear(to_word(address), to_word(address) + round_pages(size) * kPage, dead);
 	return 0;
 }
 
@@ -233,20 +607,28 @@ int mprotect(void* address, size_t size, int prot) noexcept
 	if (!whole_pages(address, size)) {
 		r = EINVAL;
 	}
+	const uint64_t start = to_word(address), end = start + round_pages(size) * kPage;
+	if (r == 0 && (prot & PROT_WRITE) != 0) {
+		r = make_writable(start, end);
+	}
 	if (r == 0) {
+		Dead dead;
 		const Hold l(g_lock);
-		r = protect(to_word(address), to_word(address) + round_pages(size) * kPage, prot);
+		r = protect(start, end, prot, dead);
 	}
 	return r == 0 ? 0 : fail(r);
 }
 
-// Anonymous memory has no file to write to.
 int msync(void* address, size_t size, int flags) noexcept
 {
 	if (!whole_pages(address, size) || (flags & ~(MS_ASYNC | MS_SYNC | MS_INVALIDATE)) != 0) {
 		return fail(EINVAL);
 	}
-	return 0;
+	// MS_SYNC is no bit. With MS_ASYNC there is nothing to begin: the server's next commit finds
+	// what was stored.
+	const uint64_t at = to_word(address);
+	const int r = sync_range(at, at + round_pages(size) * kPage, (flags & MS_ASYNC) == 0);
+	return r == 0 ? 0 : fail(r);
 }
 
 int madvise(void* address, size_t size, int advice) noexcept

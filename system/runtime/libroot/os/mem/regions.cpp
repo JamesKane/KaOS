@@ -7,8 +7,7 @@ namespace kaos::root {
 
 bool Regions::reserve()
 {
-	constexpr uint32_t kNeed = 4;
-	if (free_region_count_ < kNeed) {
+	if (free_region_count_ < kReserve) {
 		auto* const r = static_cast<Region*>(more_(1));
 		if (r == nullptr) {
 			return false;
@@ -20,26 +19,34 @@ bool Regions::reserve()
 			free_region_count_++;
 		}
 	}
-	if (free_backing_count_ < kNeed) {
+	if (free_backing_count_ < kReserve) {
 		auto* const b = static_cast<Backing*>(more_(1));
 		if (b == nullptr) {
 			return false;
 		}
 		for (uint32_t i = 0; i < Region::kPage / sizeof(Backing); i++) {
-			b[i].regions = reinterpret_cast<uint64_t>(free_backings_);
-			free_backings_ = &b[i];
-			free_backing_count_++;
+			give_back(&b[i]);
 		}
 	}
 	return true;
 }
 
-Backing* Regions::add_backing(uint64_t handle)
+void Regions::give_back(Backing* b)
+{
+	*b = {};
+	b->next = free_backings_;
+	free_backings_ = b;
+	free_backing_count_++;
+}
+
+Backing* Regions::add_backing(const Backing& what)
 {
 	Backing* const b = free_backings_;
-	free_backings_ = reinterpret_cast<Backing*>(b->regions);
+	free_backings_ = b->next;
 	free_backing_count_--;
-	*b = {.handle = handle, .regions = 0};
+	*b = what;
+	b->regions = 0;
+	b->next = nullptr;
 	return b;
 }
 
@@ -137,7 +144,7 @@ void Regions::split(uint64_t address)
 	add(address, rest, r->backing, r->first + keep, r->prot);
 }
 
-uint64_t Regions::remove(Region* r)
+Backing* Regions::remove(Region* r)
 {
 	Region** at = &root_;
 	while (*at != r) {
@@ -150,14 +157,7 @@ uint64_t Regions::remove(Region* r)
 	free_regions_ = r;
 	free_region_count_++;
 	count_--;
-	if (--b->regions != 0) {
-		return 0;
-	}
-	const uint64_t handle = b->handle;
-	*b = {.handle = 0, .regions = reinterpret_cast<uint64_t>(free_backings_)};
-	free_backings_ = b;
-	free_backing_count_++;
-	return handle;
+	return --b->regions == 0 ? b : nullptr;
 }
 
 } // namespace kaos::root

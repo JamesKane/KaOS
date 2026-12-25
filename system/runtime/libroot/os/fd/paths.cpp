@@ -187,8 +187,11 @@ status_t Paths::split(const Caller& me, const Base& from, std::string_view path,
 	if (last.size() > KAOS_FS_NAME_MAX) {
 		return kNameTooLong;
 	}
-	const std::string_view before =
-	    at == 0 ? std::string_view(".") : std::string_view(whole.data(), at);
+	std::string_view before = ".";
+	if (at != 0) {
+		before = whole;
+		before.remove_suffix(last.size());
+	}
 	if (const status_t s = open(me, from, before, KAOS_FS_WALK_DIRECTORY, 0, directory); s != 0) {
 		return s;
 	}
