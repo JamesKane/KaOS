@@ -263,4 +263,25 @@ Step BootVolume::attr_list(Ino node, uint64_t cookie, fsserver::AttrEntry& out)
 	return {};
 }
 
+Step BootVolume::map(Ino node, uint64_t offset, bool write, uint64_t& first, uint64_t& bytes,
+                     uint64_t& memory)
+{
+	uint32_t index = 0;
+	if (!file(node, index)) {
+		return Step::fail(dir(node) != nullptr ? fsserver::kIsADirectory
+		                                       : fsserver::kEntryNotFound);
+	}
+	if (write) {
+		return Step::fail(fsserver::kReadOnlyDevice);
+	}
+	const bootfs::Bytes data = image_.data(index);
+	if (offset >= data.size() || !slice) {
+		return Step::fail(slice ? fsserver::kBadValue : fsserver::kNotSupported);
+	}
+	first = 0;
+	bytes = bootfs::round_up_page(data.size());
+	memory = slice(image_.entry(index).data_offset / bootfs::kPage, bytes / bootfs::kPage);
+	return memory != 0 ? Step{} : Step::fail(fsserver::kNoMemory);
+}
+
 } // namespace kaos::vfs

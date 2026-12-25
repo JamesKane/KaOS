@@ -18,23 +18,29 @@ class TreeVolume final : public fsserver::Volume
   public:
 	explicit TreeVolume(const char* name = "", int64_t now = 0) : name_(name), now_(now)
 	{
-		nodes_[1] = {
-		    .mode = KAOS_MODE_DIR | 0555U, .parent = 1, .name = {}, .tag = 0, .entries = {}};
+		nodes_[1] = {.mode = KAOS_MODE_DIR | 0555U,
+		             .parent = 1,
+		             .name = {},
+		             .tag = 0,
+		             .bytes = {},
+		             .entries = {}};
 	}
 
 	// "a/b/c": directories on the way are made. 0: a part of the path is a node already, or the
 	// name is there with another kind. `tag` is the caller's own word for it.
 	fsserver::Ino add(std::string_view path, uint32_t mode, uint64_t tag = 0);
+	// A file with these bytes, new or as it is there. 0: as add().
+	fsserver::Ino text(std::string_view path, std::string bytes);
 	// A node, or a directory with nothing in it.
 	bool take_away(std::string_view path);
 	fsserver::Ino find(std::string_view path) const;
 	// False: there is no such node.
 	bool tag(fsserver::Ino node, uint64_t& out) const;
-	// Every node that is no directory, with its path: for a new listing of the devices.
+	// Every device, with its path: for a new listing of them.
 	template <class F> void each(F f) const
 	{
 		for (const auto& [ino, n] : nodes_) {
-			if ((n.mode & KAOS_MODE_TYPE) != KAOS_MODE_DIR) {
+			if ((n.mode & KAOS_MODE_TYPE) == KAOS_MODE_DEVICE) {
 				f(path_of(ino), n.tag);
 			}
 		}
@@ -61,6 +67,8 @@ class TreeVolume final : public fsserver::Volume
 		fsserver::Ino parent = 0;
 		std::string name;
 		uint64_t tag = 0;
+		std::string bytes; // a file's
+		uint64_t version = 1;
 		std::map<std::string, fsserver::Ino, std::less<>> entries;
 	};
 	const Node* node(fsserver::Ino ino) const

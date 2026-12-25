@@ -6,6 +6,7 @@
 // ever misses.
 #pragma once
 
+#include <functional>
 #include <kaos/bootfs/bootfs.hpp>
 #include <kaos/fsserver/volume.hpp>
 #include <map>
@@ -50,6 +51,12 @@ class BootVolume final : public fsserver::Volume
 	                         uint32_t& count) override;
 	fsserver::Step attr_list(fsserver::Ino node, uint64_t cookie,
 	                         fsserver::AttrEntry& out) override;
+	// A slice of the image, and nothing is copied: a file begins at a page, and the rest of its
+	// last page is 0 by the format.
+	fsserver::Step map(fsserver::Ino node, uint64_t offset, bool write, uint64_t& first,
+	                   uint64_t& bytes, uint64_t& memory) override;
+	// Makes a handle that goes to a client, of the image's pages. 0: it cannot.
+	std::function<uint64_t(uint64_t first, uint64_t pages)> slice;
 
   private:
 	struct Dir {

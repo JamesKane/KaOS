@@ -133,6 +133,17 @@ function(kaos_fs_control name define suite case says)
   target_compile_options(fs_core_test_flaw_${name} PRIVATE -Wno-missing-designated-field-initializers
     -Wno-four-char-constants)
 endfunction()
+if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
+  # `fs.fuzz.calls`. The control: REMOVE does not look at the rights.
+  kaos_fuzz(fs_calls KAOS_FS_FLAW_RIGHTS "ERROR: libFuzzer: deadly signal"
+    SOURCES ${storage_tests}/fs_calls_fuzz.cpp ${KAOS_FSSERVER} ${KAOS_QUERY} ${KAOS_KFS_FORMAT}
+      ${S}/lib/unicode/src/unicode.cpp
+    INCLUDES ${fs_includes} ${S}/tests/libs/fstest ${S}/system/kits/support/headers
+      ${S}/system/libs/query/include ${kfs_includes} ${S}/lib/ring/include ${S}/lib/sync/include)
+  foreach(t fs_calls_fuzz fs_calls_fuzz_flaw)
+    target_compile_options(${t} PRIVATE -Wno-missing-designated-field-initializers -Wno-four-char-constants)
+  endforeach()
+endif()
 kaos_fs_control(dotdot KAOS_FS_FLAW_DOTDOT fs_floor random "FAIL .*inside")
 kaos_fs_control(rights KAOS_FS_FLAW_RIGHTS fs_rights each "FAIL .*refused == should")
 kaos_fs_control(grow KAOS_FS_FLAW_GROW fs_grow pairs "FAIL .*gave the file more rights")

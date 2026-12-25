@@ -681,6 +681,28 @@ void vfs_files()
 			         std::memcmp(value.data(), want.value.data(), done) == 0,
 			     a);
 		}
+		// Its pages are the image's own (LLD-06.7 §4), to read and not to write.
+		uint64_t first = 0, size = 0;
+		kaos_handle_t pages = 0;
+		if (!data.empty()) {
+			NEED(session.map(s.me, f.number, KAOS_FS_READ, data.size() - 1, first, size, pages) ==
+			             0 &&
+			         first == 0 && size == bootfs::round_up_page(data.size()),
+			     n);
+			const kaos_sysret view = kcall(KAOS_SYS_VM_MAP, self().startup.slot(KAOS_SLOT_DOMAIN),
+			                               pages, 0, size / 4096, 0, KAOS_PROT_READ);
+			NEED(view.status == KAOS_OK && std::memcmp(reinterpret_cast<const void*>(view.r1),
+			                                           data.data(), data.size()) == 0,
+			     n);
+			NEED(kcall(KAOS_SYS_VM_MAP, self().startup.slot(KAOS_SLOT_DOMAIN), pages, 0, 1, 0,
+			           uint32_t{KAOS_PROT_READ} | KAOS_PROT_WRITE)
+			             .status != KAOS_OK,
+			     n);
+			(void)kcall(KAOS_SYS_VM_UNMAP, self().startup.slot(KAOS_SLOT_DOMAIN), view.r1,
+			            size / 4096);
+			service::close(pages);
+		}
+		NEED(session.map(s.me, f.number, KAOS_FS_READ, data.size(), first, size, pages) != 0, n);
 		s.close(f);
 	}
 	NEED(files.size() == in_image && in_image >= 3 && dirs >= 2, files.size());
@@ -784,6 +806,13 @@ void vfs_disk(bool known)
 		}
 	}
 	NEED(!known || disk == "/dev/disk/virtio_block/0/raw", disk.size());
+	// What the drivers are trusted with: the disk's reaches memory with no table in the way.
+	const fs::Fid list = s.open("/dev/system/trusted");
+	NEED(list, s.last);
+	const std::string trusted = s.read(list);
+	NEED(trusted.starts_with("virtio_block /soc/") && trusted.find(" live ") != std::string::npos &&
+	         trusted.back() == '\n',
+	     trusted.size());
 	kaos_node_info info{};
 	fs::Fid f = s.open(disk, KAOS_FS_READ, 0, &info);
 	NEED(f && (info.mode & KAOS_MODE_TYPE) == KAOS_MODE_DEVICE && info.volume == KAOS_VOLUME_DEV,
@@ -985,6 +1014,8 @@ void vfs_mount()
 	words()[1] = 0;
 	kaos_sysret r = vfs(KAOS_VFS_UNMOUNT, 2);
 	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_BUSY, r.r1);
+	// And who has it: this service, whom the vfs knows by the badge of init's.
+	NEED((words()[0] & KAOS_BADGE_INIT) != 0 && words()[1] == 0 && words()[2] == 0, words()[0]);
 	NEED(s.read(held) == "hello from one", 0);
 	words()[0] = KAOS_VOLUME_BOOTFS; // one of the vfs's own cannot be
 	words()[1] = 1;

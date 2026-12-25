@@ -2,6 +2,7 @@
 // Copyright (c) 2026, The KaOS Authors
 #include "tree.hpp"
 
+#include <algorithm>
 #include <cstring>
 #if defined(KAOS_VFS_TEST_ORDERS)
 #include <kaos/service/service.hpp>
@@ -44,6 +45,7 @@ Ino TreeVolume::add(std::string_view path, uint32_t mode, uint64_t tag)
 		                .parent = at,
 		                .name = std::string(name),
 		                .tag = last ? tag : 0,
+		                .bytes = {},
 		                .entries = {}};
 		at = made;
 	}
@@ -68,6 +70,17 @@ Ino TreeVolume::find(std::string_view path) const
 		at = it->second;
 	}
 	return at;
+}
+
+Ino TreeVolume::text(std::string_view path, std::string bytes)
+{
+	const Ino ino = add(path, KAOS_MODE_FILE | 0444U);
+	if (ino != 0) {
+		Node& n = nodes_[ino];
+		n.version += n.bytes == bytes ? 0 : 1;
+		n.bytes = std::move(bytes);
+	}
+	return ino;
 }
 
 bool TreeVolume::take_away(std::string_view path)
@@ -122,7 +135,8 @@ Step TreeVolume::stat(Ino ino, kaos_node_info& out)
 	}
 	out = {};
 	out.ino = ino;
-	out.data_version = 1;
+	out.data_version = n->version;
+	out.size = n->bytes.size();
 	out.created = out.modified = out.changed = out.accessed = now_;
 	out.mode = n->mode;
 	out.links = 1;
@@ -209,12 +223,18 @@ Step TreeVolume::read_dir(Ino dir, uint64_t cookie, fsserver::DirEntry& out)
 	return {};
 }
 
-Step TreeVolume::read(Ino ino, uint64_t /*offset*/, std::span<uint8_t> /*to*/, uint32_t& count)
+Step TreeVolume::read(Ino ino, uint64_t offset, std::span<uint8_t> to, uint32_t& count)
 {
 	count = 0;
 	const Node* n = node(ino);
 	if (n == nullptr) {
 		return Step::fail(fsserver::kEntryNotFound);
+	}
+	if ((n->mode & KAOS_MODE_TYPE) == KAOS_MODE_FILE) {
+		const uint64_t from = std::min<uint64_t>(offset, n->bytes.size());
+		count = uint32_t(std::min<uint64_t>(to.size(), n->bytes.size() - from));
+		std::copy_n(n->bytes.begin() + ptrdiff_t(from), count, to.begin());
+		return {};
 	}
 	// A device is read at its driver (DEVICE), not here.
 	return Step::fail((n->mode & KAOS_MODE_TYPE) == KAOS_MODE_DIR ? fsserver::kIsADirectory

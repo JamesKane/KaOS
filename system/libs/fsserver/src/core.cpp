@@ -302,12 +302,18 @@ bool Core::peek(uint64_t badge, uint64_t number, Ino& node, uint32_t& rights)
 	return true;
 }
 
-uint32_t Core::fids_of_others(uint64_t koid) const
+uint32_t Core::fids_of_others(uint64_t koid, uint64_t (*users)[3]) const
 {
 	uint32_t n = 0;
+	size_t known = 0;
 	for (uint32_t i = 0; i < KAOS_FS_SESSIONS; i++) {
 		if ((sessions_[i].state & 0xFFFF) == 1 && sessions_[i].koid != koid) {
 			n += live_[i].used;
+			const uint64_t whose = sessions_[i].koid;
+			if (users != nullptr && live_[i].used != 0 && known < 3 &&
+			    std::find(*users, *users + known, whose) == *users + known) {
+				(*users)[known++] = whose;
+			}
 		}
 	}
 	return n;
@@ -564,8 +570,12 @@ Step Core::call_master(const Request& r, Answer& a)
 	case KAOS_FS_IDENTIFY:
 		return describe(r, a, true);
 	case KAOS_FS_STOP:
-		if ((r.word(0) & KAOS_FS_STOP_EVEN_IF) == 0 && fids_of_others(r.word(1)) != 0) {
-			return refuse(KAOS_FS_BUSY);
+		if (uint64_t users[3]{};
+		    (r.word(0) & KAOS_FS_STOP_EVEN_IF) == 0 && fids_of_others(r.word(1), &users) != 0) {
+			a.tag = KAOS_FS_BUSY; // and by whom (§4.14)
+			std::copy_n(users, 3, a.words);
+			a.count = 3;
+			return {};
 		}
 		{
 			const Step s = volume_.sync(0, false);

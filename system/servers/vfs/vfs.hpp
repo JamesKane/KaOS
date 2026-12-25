@@ -196,6 +196,7 @@ class Vfs
 	void tell_mount(uint8_t opcode, const Mount& m, std::string_view name, bool lost);
 	void resume_notes();
 	void list_devices();
+	std::string trusted() const;
 	void answer(service::Ask& ask);
 	Client* client(uint64_t badge);
 	void connect(service::Ask& ask, Client& c);

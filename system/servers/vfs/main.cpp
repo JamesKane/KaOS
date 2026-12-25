@@ -8,6 +8,7 @@
 #include "vfs.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <kaos/abi/rights.h>
 #include <kaos/deviceclient/deviceclient.hpp>
 #include <kaos/fs/protocol.h>
@@ -146,6 +147,30 @@ void Vfs::reply(uint64_t token, uint64_t tag, uint32_t words, kaos_handle_t with
 	service::close(with);
 }
 
+// The text of `/dev/system/trusted` (LLD-05.1 §4.9): a line for each stream that reaches memory
+// without a table that holds it, so its driver is trusted with that memory.
+std::string Vfs::trusted() const
+{
+	std::string text;
+	uint64_t at = 0;
+	for (devices::TrustedRecord t; manager_.trusted(me_, at, t) == KAOS_DEV_DONE;) {
+		char line[320];
+		const kstd::StrView driver = t.driver(), path = t.path();
+		const int n = std::snprintf(
+		    line, sizeof line, "%.*s %.*s %#llx-%#llx%s%s pages=%llu\n",
+		    driver.empty() ? 1 : int(driver.size()), driver.empty() ? "?" : driver.data(),
+		    path.empty() ? 1 : int(path.size()), path.empty() ? "?" : path.data(),
+		    static_cast<unsigned long long>(t.lowest), static_cast<unsigned long long>(t.highest),
+		    t.live ? " live" : "", t.quarantined ? " quarantined" : "",
+		    static_cast<unsigned long long>(t.pages));
+		text.append(line, size_t(std::clamp(n, 0, int(sizeof line) - 1)));
+		if (at == 0) {
+			break;
+		}
+	}
+	return text;
+}
+
 // `/dev` as the device_manager's LIST has it now: what is gone goes, what is new comes, and a
 // node that stays keeps its number, so that a fid on it goes on.
 void Vfs::list_devices()
@@ -188,6 +213,7 @@ void Vfs::list_devices()
 	}
 	std::ranges::sort(disk_order_,
 	                  [&](uint32_t a, uint32_t b) { return before(raw.at(a), raw.at(b)); });
+	(void)dev_.text("system/trusted", trusted());
 	// A disk that is new is looked at. One that has left may come back with its driver.
 	std::vector<std::pair<uint32_t, std::string>> lost;
 	for (const auto& [id, name] : disks_) {
@@ -229,6 +255,11 @@ int Vfs::start()
 		booted = at != 0 && boot_.open({reinterpret_cast<const uint8_t*>(at), i.aux0 * 4096},
 		                               int64_t(service::now(*self().support)));
 	}
+	boot_.slice = [image](uint64_t first, uint64_t pages) {
+		return kcall(KAOS_SYS_MEM, KAOS_MEM_OP_SLICE, image, first, pages,
+		             uint32_t{KAOS_RIGHT_MAP_READ} | KAOS_RIGHT_GRANT)
+		    .r1;
+	};
 	if (!own(KAOS_VOLUME_ROOT, root_) || !own(KAOS_VOLUME_DEV, dev_)) {
 		return 12;
 	}

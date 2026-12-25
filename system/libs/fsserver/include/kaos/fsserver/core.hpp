@@ -80,7 +80,8 @@ class Core
 	uint64_t unlocks() const { return unlocks_; }
 	// STOP was answered with DONE: the volume is synced, and its server may end.
 	bool stopped() const { return stopped_; }
-	uint32_t fids_of_others(uint64_t koid) const;
+	// How many fids others than `koid` have, and the koids of the first three of these.
+	uint32_t fids_of_others(uint64_t koid, uint64_t (*users)[3] = nullptr) const;
 	uint32_t sessions() const { return sessions_used_; }
 	uint32_t exports() const { return exports_used_; }
 	kaos_fs_state_header& header() { return *header_; }

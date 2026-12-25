@@ -9,6 +9,7 @@
 #include "vfs.hpp"
 
 #include <algorithm>
+#include <array>
 #include <kaos/abi/rights.h>
 #include <kaos/deviceclient/disk.hpp>
 #include <kaos/loader/client.hpp>
@@ -639,7 +640,11 @@ void Vfs::stop_server(Remote& r, bool even_if, uint64_t token)
 		                                         kaos_meta(2, 0), now() + kServerStop, 0);
 		service::close(to);
 		const uint64_t tag = s.status == KAOS_OK ? s.r1 : uint64_t{KAOS_FS_NOT_READY};
-		result([this, id, number, even_if, tag] {
+		std::array<uint64_t, 3> users{}; // of a volume that is BUSY
+		if (tag == KAOS_FS_BUSY && kaos_meta_words(s.r2) == users.size()) {
+			std::copy_n(&me.words[0], users.size(), users.begin());
+		}
+		result([this, id, number, even_if, tag, users] {
 			Remote* const r = remote(id);
 			if (r == nullptr || r->start_number != number || r->state != Remote::State::Stopping) {
 				return;
@@ -659,7 +664,8 @@ void Vfs::stop_server(Remote& r, bool even_if, uint64_t token)
 			}
 			r->state = Remote::State::Serving;
 			r->probe_at = now() + kProbeTime;
-			reply(token, tag);
+			std::copy(users.begin(), users.end(), &me_.words[0]);
+			reply(token, tag, users.size());
 		});
 	});
 }
