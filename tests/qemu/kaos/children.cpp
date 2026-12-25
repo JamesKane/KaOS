@@ -4,6 +4,7 @@
 // Children (LLD-10.3 §8), on a KFS volume at /work: what a child gets, files and signals among it,
 // what its parent learns of its end, groups, scripts, and programs that cannot be started. The
 // program is also every child, by its first argument, and as /system/bin/sh a little shell.
+#include <OS.h>
 #include <algorithm>
 #include <cerrno>
 #include <climits>
@@ -245,6 +246,10 @@ int as_child(int argc, char** argv)
 	const string one = argc > 2 ? argv[2] : "";
 	if (what == "exit") {
 		return std::atoi(one.c_str());
+	}
+	if (what == "priority") {
+		thread_info i;
+		return get_thread_info(find_thread(nullptr), &i) == B_OK ? i.priority : 200;
 	}
 	if (what == "raise") {
 		(void)raise(std::atoi(one.c_str()));
@@ -680,6 +685,16 @@ void group()
 void rights()
 {
 	CHECK(code_of(child({"slots"})) == 0);
+	// The first thread's priority: the spawner's, 19 at most, or what the attributes say.
+	const thread_id me = find_thread(nullptr);
+	CHECK(code_of(child({"priority"})) == B_NORMAL_PRIORITY);
+	CHECK(set_thread_priority(me, 5) == B_NORMAL_PRIORITY && code_of(child({"priority"})) == 5);
+	CHECK(set_thread_priority(me, 40) == 5 && code_of(child({"priority"})) == 19);
+	CHECK(set_thread_priority(me, B_NORMAL_PRIORITY) == 40);
+	Attributes given(POSIX_SPAWN_SETSCHEDPARAM);
+	const sched_param p = {.sched_priority = 33};
+	CHECK(posix_spawnattr_setschedparam(&given.a, &p) == 0 &&
+	      code_of(child({"priority"}, nullptr, &given)) == 33);
 }
 
 void scripts()

@@ -60,6 +60,22 @@ void hide(uint64_t start, uint64_t pages)
 	(void)call(KAOS_SYS_VM_UNMAP, g_team.domain, start, pages);
 }
 
+// The frames of these pages go, and they are zero when they are touched again. An errno value.
+int discard(const Backing& b, uint64_t first, uint64_t pages)
+{
+#ifdef KAOS_ROOT_FLAW_FORGETFUL
+	return 0;
+#endif
+	for (int i = 0; i < 100; i++) {
+		const uint64_t s = call(KAOS_SYS_MEM, KAOS_MEM_OP_DISCARD, b.handle, first, pages).status;
+		if (s != KAOS_BUSY) {
+			return s == KAOS_OK ? 0 : kaos_root_status_to_errno(s);
+		}
+		(void)call(KAOS_SYS_SCHED, KAOS_SCHED_OP_YIELD);
+	}
+	return EAGAIN;
+}
+
 // What the last region let go of. It is closed after the lock is given back: closing a file asks
 // its server, and frees memory.
 class Dead
@@ -116,7 +132,13 @@ void clear(uint64_t start, uint64_t end, Dead& dead)
 	for (Region* r = g_regions.at_or_after(start); r != nullptr && r->start < end;
 	     r = g_regions.at_or_after(start)) {
 		hide(r->start, r->pages);
-		dead.add(g_regions.remove(r));
+		Backing* const b = r->backing;
+		const uint64_t first = r->first, pages = r->pages;
+		Backing* const last = g_regions.remove(r);
+		dead.add(last);
+		if (last == nullptr && b->file == nullptr) { // others show the rest of the memory
+			(void)discard(*b, first, pages);
+		}
 	}
 }
 
@@ -167,13 +189,13 @@ class Parts
 	Part parts_[kMax];
 };
 
-int new_memory(uint64_t pages, Parts& out)
+int new_memory(uint64_t pages, Parts& out, bool copy = false)
 {
 	const kaos_sysret memory = call(KAOS_SYS_MEM_CREATE, pages);
 	if (memory.status != KAOS_OK) {
 		return ENOMEM;
 	}
-	(void)out.put_first({.pages = pages, .backing = {.handle = memory.r1}});
+	(void)out.put_first({.pages = pages, .backing = {.handle = memory.r1, .copy = copy}});
 	return 0;
 }
 
@@ -322,7 +344,7 @@ int memory_of_file(OpenFile& file, uint64_t first, uint64_t pages, bool shared, 
 int copy_of_file(const OpenFile& file, uint64_t first, uint64_t pages, Parts& out)
 {
 	const Critical whole;
-	if (const int r = new_memory(pages, out); r != 0) {
+	if (const int r = new_memory(pages, out, true); r != 0) {
 		return r;
 	}
 	const uint64_t at = map(out[0].backing.handle, 0, pages, 0, kReadWrite);
@@ -529,12 +551,39 @@ int bad_prot(int prot)
 	return (prot & PROT_EXEC) != 0 ? EACCES : 0; // code comes from the loader
 }
 
+bool bad_advice(const void* address, size_t size, int advice)
+{
+	return !whole_pages(address, size) || advice < MADV_NORMAL || advice > MADV_FREE;
+}
+
 int advise(const void* address, size_t size, int advice)
 {
-	if (!whole_pages(address, size) || advice < MADV_NORMAL || advice > MADV_FREE) {
+	if (bad_advice(address, size, advice)) {
 		return EINVAL;
 	}
-	return 0; // giving pages back waits for the kernel's DISCARD
+	if ((advice != MADV_DONTNEED && advice != MADV_FREE) || size == 0) {
+		return 0;
+	}
+	// Anonymous memory is zero after it. A file's pages are the server's, and those of a copy
+	// could not be made again.
+	const uint64_t end = to_word(address) + round_pages(size) * kPage;
+	const Hold l(g_lock);
+	for (uint64_t at = to_word(address); at < end;) {
+		const Region* const r = g_regions.at_or_after(at);
+		if (r == nullptr || r->start > at) {
+			return ENOMEM;
+		}
+		const uint64_t to = r->end() < end ? r->end() : end;
+		if (r->backing->file == nullptr && !r->backing->copy) {
+			if (const int e =
+			        discard(*r->backing, r->first + (at - r->start) / kPage, (to - at) / kPage);
+			    e != 0) {
+				return e;
+			}
+		}
+		at = to;
+	}
+	return 0;
 }
 
 } // namespace
@@ -637,9 +686,10 @@ int madvise(void* address, size_t size, int advice) noexcept
 	return r == 0 ? 0 : fail(r);
 }
 
+// This one changes no contents, whatever the advice.
 int posix_madvise(void* address, size_t size, int advice) noexcept
 {
-	return advise(address, size, advice);
+	return bad_advice(address, size, advice) ? EINVAL : 0;
 }
 
 } // extern "C"

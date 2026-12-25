@@ -52,8 +52,9 @@ struct __kaos_thread {
 	kaos_handle_t poll_set, poll_signal; // fd/asleep.cpp
 	struct KeyValue* keys; // PTHREAD_KEYS_MAX of them, from the first pthread_setspecific on
 	struct ThreadDestructor* destructors;
-	int32_t mailbox;  // send_data's: a port, 0 none yet, -1 none any more
-	int32_t priority; // set_thread_priority's: a number until there is a context for each
+	int32_t mailbox;                // send_data's: a port, 0 none yet, -1 none any more
+	int32_t priority;               // set_thread_priority's, as it was asked for
+	kaos_handle_t context;          // of a priority from 20 on: this thread's own; else 0
 	struct ExitCallback* callbacks; // on_exit_thread's, newest first
 	kaos::root::ThreadNote note;
 	void* locale; // uselocale's; null: the global one
@@ -99,7 +100,7 @@ inline Thread* self()
 Thread* find_thread(kaos_koid_t koid);
 
 // A thread of libroot's own, which never ends.
-bool start_helper(void* (*start)(void*), const char* name, size_t stack);
+bool start_helper(void* (*start)(void*), const char* name, size_t stack, int32_t priority);
 
 // For the Kernel Kit; status_t's values for an answer.
 int64_t spawn(int32_t (*start)(void*), const char* name, int32_t priority, void* argument);

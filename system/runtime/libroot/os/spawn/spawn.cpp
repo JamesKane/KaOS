@@ -5,6 +5,7 @@
 #include "../fd/open_file.hpp"
 #include "../fd/terminal.hpp"
 #include "../signal/signal.hpp"
+#include "../thread/priority.hpp"
 #include "children.hpp"
 #include "outside.hpp"
 #include "plan.hpp"
@@ -684,7 +685,11 @@ int start(Job& j, const SpawnOptions& o, const char* path, char* const argv[], c
 	q.syslog.badge = own.slot(KAOS_SLOT_SYSLOG);
 	q.debug.badge = own.slot(KAOS_SLOT_DEBUG);
 	q.lookup = own.slot(KAOS_SLOT_LOOKUP);
-	j.sched.reset(call(KAOS_SYS_SCHED_CREATE, KAOS_SCHED_TIMESHARE, 37).r1); // D-119
+	// Never this team's own: a shared one would tie the budgets of two together.
+	const int32_t mine = self()->priority;
+	j.sched.reset(make_context(o.priority >= 0                ? o.priority
+	                           : mine > priority::kSharedMost ? priority::kSharedMost
+	                                                          : mine));
 	q.sched = j.sched.get();
 	q.domains = {.make = make_domain, .context = &j};
 	q.descriptors = j.descriptors;

@@ -25,6 +25,7 @@ struct SpawnOptions {
 	bool search = false;                 // posix_spawnp()
 	bool own_group = false;              // `group`: 0 is a new one, with the child as its first
 	bool own_session = false;
+	int32_t priority = -1;   // the first thread's; -1: as here, at most 19
 	bool controller = false; // of the terminal that it gets
 	int64_t group = 0;
 	uint64_t mask = 0;     // the child's signal mask,

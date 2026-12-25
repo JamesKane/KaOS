@@ -4,6 +4,7 @@
 // Dispositions, masks, sending, and the signal thread (LLD-10.2 §4.1 to §4.4, §4.6, §4.7).
 #include "../spawn/children.hpp"
 #include "../spawn/outside.hpp"
+#include "../thread/priority.hpp"
 #include "interrupt.hpp"
 #include "signal.hpp"
 
@@ -363,7 +364,7 @@ bool signal_thread_ensure()
 	}
 	if (g_control == 0 || g_set == 0 ||
 	    call(KAOS_SYS_WAITSET_WATCH, g_set, g_control, ~uint64_t{0}, 0).status != KAOS_OK ||
-	    !start_helper(signal_thread, "signals", kStack)) {
+	    !start_helper(signal_thread, "signals", kStack, first_priority())) {
 		return false;
 	}
 	__atomic_store_n(&team_page().listening, 1, __ATOMIC_SEQ_CST);

@@ -4,6 +4,7 @@
 // Handlers of faults (LLD-10.2 §4.5): the fault thread, which decides, and the trampoline, on
 // which the faulting thread builds its own frame. The fault thread touches its stack, the table of
 // threads and their records, and nothing that could fault.
+#include "../thread/priority.hpp"
 #include "signal.hpp"
 
 #include <kaos/abi/ipc.h>
@@ -282,7 +283,7 @@ bool kaos::root::faults_ensure()
 		if ((g_team.support->isa_common & KAOS_ISA_V) != 0) {
 			__asm__(".option push\n.option arch, +v\ncsrr %0, vlenb\n.option pop" : "=r"(g_vlenb));
 		}
-		if (g_badge == 0 || !start_helper(fault_thread, "faults", kStack)) {
+		if (g_badge == 0 || !start_helper(fault_thread, "faults", kStack, priority::kMostFixed)) {
 			return false;
 		}
 		g_made = true;

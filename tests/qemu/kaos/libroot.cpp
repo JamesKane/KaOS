@@ -19,7 +19,11 @@
 #include <cwchar>
 #include <fnmatch.h>
 #include <getopt.h>
+#include <kaos/abi/calls.h>
 #include <kaos/abi/status.h>
+#include <kaos/abi/structs.h>
+#include <kaos/abi/syscall.h>
+#include <kaos/startup.hpp>
 #include <langinfo.h>
 #include <pthread.h>
 #include <regex.h>
@@ -28,6 +32,7 @@
 #include <sys/random.h>
 #include <threads.h>
 #include <unistd.h>
+#include <vector>
 
 namespace {
 
@@ -112,6 +117,15 @@ void memory()
 		} else if (what == 1) {
 			same = mmap(at, n * kPage, prot, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == at;
 			std::fill_n(model + first, n, Page{.there = true, .prot = prot});
+		} else if (what == 2) {
+			const bool whole = std::all_of(model + first, model + first + n,
+			                               [](const Page& p) { return p.there; });
+			errno = 0;
+			const int got = madvise(at, n * kPage, MADV_DONTNEED);
+			same = whole ? got == 0 : got == -1 && errno == ENOMEM;
+			for (uint32_t i = first; i < first + n && model[i].there; i++) {
+				model[i].byte = 0;
+			}
 		} else {
 			const bool whole = std::all_of(model + first, model + first + n,
 			                               [](const Page& p) { return p.there; });
@@ -160,6 +174,66 @@ void memory()
 	CHECK(posix_memalign(&aligned, 4096, 100) == 0 &&
 	      reinterpret_cast<uintptr_t>(aligned) % 4096 == 0);
 	std::free(aligned);
+}
+
+// Frames that nobody can reach go back to the system while the rest of their mapping stays.
+uint64_t frames()
+{
+	kaos::Startup s;
+	kaos_domain_info i{};
+	if (kaos::startup_open(__kaos_startup(), s) == kaos::StartupError::Ok) {
+		(void)kaos_syscall(KAOS_SYS_DOMAIN_INFO, s.slot(KAOS_SLOT_DOMAIN),
+		                   reinterpret_cast<uint64_t>(&i), 0, 0, 0, 0);
+	}
+	return i.frames_used;
+}
+
+void giving_back()
+{
+	constexpr size_t kPage = 4096, kPages = 2000;
+	uint64_t before = frames(); // what was unmapped goes back a little later
+	for (uint64_t was = 0; was != before; before = frames()) {
+		was = before;
+		usleep(50'000);
+	}
+	auto* const p = static_cast<char*>(
+	    mmap(nullptr, kPages * kPage, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+	CHECK(p != MAP_FAILED);
+	std::memset(p, 1, kPages * kPage);
+	const uint64_t all = frames();
+	CHECK(all >= before + kPages);
+	CHECK(madvise(p + 10 * kPage, 500 * kPage, MADV_FREE) == 0 && p[9 * kPage] == 1 &&
+	      p[510 * kPage] == 1 && frames() <= all - 500 && p[10 * kPage] == 0);
+	CHECK(posix_madvise(p, kPage, POSIX_MADV_DONTNEED) == 0 && p[0] == 1);
+	CHECK(munmap(p + 1000 * kPage, 1000 * kPage) == 0);
+	const uint64_t part = frames();
+	check_at(part <= all - 1490, "a part that was unmapped keeps its frames", __LINE__);
+	CHECK(munmap(p, 1000 * kPage) == 0);
+
+	// The allocator gives back what has been free for some seconds.
+	std::vector<void*> small(200'000);
+	for (void*& s : small) {
+		s = std::malloc(100);
+		std::memset(s, 1, 100);
+	}
+	const uint64_t full = frames();
+	for (void* const s : small) {
+		std::free(s);
+	}
+	sleep(6);
+	for (void*& s : small) { // it looks when something is freed
+		s = nullptr;
+	}
+	for (int i = 0; i < 1000; i++) {
+		small[size_t(i)] = std::malloc(100);
+	}
+	for (void* const s : small) {
+		std::free(s);
+	}
+	const uint64_t now = frames();
+	std::printf("libroot: malloc has %llu frames after %llu\n",
+	            static_cast<unsigned long long>(now), static_cast<unsigned long long>(full));
+	CHECK(now + 3000 <= full);
 }
 
 // ---- Threads ------------------------------------------------------------------------------------
@@ -370,6 +444,7 @@ int main()
 {
 	errors();
 	memory();
+	giving_back();
 	threads();
 	text();
 	times();

@@ -22,6 +22,7 @@ struct Backing {
 	uint64_t file_first = 0;
 	bool shared = false;
 	bool writable = false;
+	bool copy = false; // of a file's pages: they cannot be made again
 };
 
 struct Region {

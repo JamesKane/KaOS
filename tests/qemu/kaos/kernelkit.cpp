@@ -11,6 +11,7 @@
 #include <ctime>
 #include <initializer_list>
 #include <semaphore.h>
+#include <unistd.h>
 
 namespace {
 
@@ -170,6 +171,46 @@ void ports()
 
 int32 g_called;
 
+bool g_stop;
+status_t spin(void*)
+{
+	while (!__atomic_load_n(&g_stop, __ATOMIC_RELAXED)) {
+	}
+	return B_OK;
+}
+// How much of a second or so each of two threads gets.
+void together(int32 one, int32 other, bigtime_t (&used)[2])
+{
+	__atomic_store_n(&g_stop, false, __ATOMIC_RELAXED);
+	const thread_id t[2] = {spawn_thread(spin, "one", B_NORMAL_PRIORITY, nullptr),
+	                        spawn_thread(spin, "other", other, nullptr)};
+	CHECK(set_thread_priority(find_thread(nullptr), 99) == B_NORMAL_PRIORITY);
+	CHECK(resume_thread(t[0]) == B_OK && resume_thread(t[1]) == B_OK);
+	CHECK(set_thread_priority(t[0], one) == B_NORMAL_PRIORITY); // while it may run
+	snooze(1'000'000);
+	for (int i = 0; i < 2; i++) {
+		thread_info info;
+		CHECK(get_thread_info(t[i], &info) == B_OK);
+		used[i] = info.user_time;
+	}
+	__atomic_store_n(&g_stop, true, __ATOMIC_RELAXED);
+	CHECK(set_thread_priority(find_thread(nullptr), B_NORMAL_PRIORITY) == 99);
+	CHECK(result(t[0]) == B_OK && result(t[1]) == B_OK);
+	std::printf("kernelkit: %d and %d share %lld and %lld ms\n", int(one), int(other),
+	            static_cast<long long>(used[0] / 1000), static_cast<long long>(used[1] / 1000));
+}
+void shares()
+{
+	bigtime_t used[2];
+	together(15, 10, used); // 5.66 to 1, within a tenth
+	check_at(used[0] * 10 > 51 * used[1] && used[0] * 10 < 62 * used[1], "a priority has no effect",
+	         __LINE__);
+	together(10, 10, used);
+	CHECK(used[0] < 2 * used[1] && used[1] < 2 * used[0]);
+	together(30, 10, used);
+	CHECK(used[0] > 700'000 && used[1] > 30'000);
+}
+
 void threads()
 {
 	CHECK(resume_thread(1) == B_BAD_THREAD_ID && wait_for_thread(1, nullptr) == B_BAD_THREAD_ID);
@@ -193,6 +234,16 @@ void threads()
 	CHECK(until([&] { return get_thread_info(t, &i) == B_BAD_THREAD_ID; }));
 	(void)result(run([](void*) { return B_OK; })); // frees those that have ended
 	CHECK(result(t) == 7 && g_called == 141);
+
+	// Priorities. On one core a thread gets what its level weighs, and one from 20 on leaves a
+	// tenth.
+	CHECK(set_thread_priority(find_thread(nullptr), 12) == B_NORMAL_PRIORITY &&
+	      set_thread_priority(find_thread(nullptr), 500) == 12 &&
+	      set_thread_priority(find_thread(nullptr), B_NORMAL_PRIORITY) == B_REAL_TIME_PRIORITY &&
+	      set_thread_priority(1, 5) == B_BAD_THREAD_ID);
+	if (sysconf(_SC_NPROCESSORS_ONLN) == 1) {
+		shares();
+	}
 
 	// Mailboxes.
 	const thread_id main = find_thread(nullptr);

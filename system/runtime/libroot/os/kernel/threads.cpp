@@ -3,7 +3,7 @@
 //
 // The Kernel Kit's threads, their mailboxes (LLD-04.4 §4.7), and its clock.
 #include "../root.hpp"
-#include "../thread/thread.hpp"
+#include "../thread/priority.hpp"
 #include "kit.hpp"
 
 namespace kaos::root {
@@ -96,13 +96,10 @@ status_t rename_thread(thread_id id, const char* name)
 	    &r);
 	return r.status;
 }
-// A number only: each thread runs on the team's one scheduling context until libroot has one for
-// each priority (D-119).
+// The old one, or an error.
 status_t set_thread_priority(thread_id id, int32 priority)
 {
-	int32 value = priority < B_LOWEST_ACTIVE_PRIORITY ? B_LOWEST_ACTIVE_PRIORITY
-	              : priority > B_REAL_TIME_PRIORITY   ? B_REAL_TIME_PRIORITY
-	                                                  : priority;
+	int32 value = kaos::priority::clamp(priority);
 	with_thread(
 	    static_cast<kaos_koid_t>(id),
 	    [](Thread* t, void* context) {
@@ -110,7 +107,8 @@ status_t set_thread_priority(thread_id id, int32 priority)
 		    const int32 to = *v;
 		    *v = t == nullptr ? B_BAD_THREAD_ID : t->priority;
 		    if (t != nullptr) {
-			    t->priority = to;
+			    const status_t s = set_priority(t, to);
+			    *v = s == B_OK ? *v : s;
 		    }
 	    },
 	    &value);

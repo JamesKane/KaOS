@@ -5,9 +5,8 @@ Subject: [PATCH] [scudo] Support KaOS
 
 Memory comes from mmap and mprotect, waits from the system's futex-like
 call. The page size is constant. The configuration has a primary region per
-size class small enough for a 256 GiB address space, a shared thread
-registry, and no release of single pages, which the system does not offer
-yet.
+size class small enough for a 256 GiB address space and a shared thread
+registry.
 ---
  .../lib/scudo/standalone/CMakeLists.txt       |   4 +
  .../lib/scudo/standalone/allocator_config.h   |  36 +++++
@@ -81,9 +80,9 @@ index 60f59bdd..36bc7fa3 100644
 +    static const uptr CompactPtrScale = SCUDO_MIN_ALIGNMENT_LOG;
 +    static const bool EnableRandomOffset = true;
 +    static const uptr MapSizeIncrement = 1UL << 18;
-+    // The system cannot take single pages back yet.
-+    static const s32 MinReleaseToOsIntervalMs = -1;
-+    static const s32 MaxReleaseToOsIntervalMs = -1;
++    // How often pages are given back is a flag, as elsewhere.
++    static const s32 MinReleaseToOsIntervalMs = INT32_MIN;
++    static const s32 MaxReleaseToOsIntervalMs = INT32_MAX;
 +  };
 +  template <typename Config> using PrimaryT = SizeClassAllocator64<Config>;
 +
@@ -93,8 +92,8 @@ index 60f59bdd..36bc7fa3 100644
 +      static const u32 QuarantineSize = 0U;
 +      static const u32 DefaultMaxEntriesCount = 32U;
 +      static const uptr DefaultMaxEntrySize = 1UL << 19;
-+      static const s32 MinReleaseToOsIntervalMs = -1;
-+      static const s32 MaxReleaseToOsIntervalMs = -1;
++      static const s32 MinReleaseToOsIntervalMs = INT32_MIN;
++      static const s32 MaxReleaseToOsIntervalMs = INT32_MAX;
 +    };
 +    template <typename Config> using CacheT = MapAllocatorCache<Config>;
 +  };
@@ -394,9 +393,9 @@ index 00000000..b9d48516
 +}
 +
 +void MemMapKaOS::releaseAndZeroPagesToOSImpl(uptr From, uptr Size) {
-+  // madvise() is only advice, and the pages may keep their contents.
-+  memset(reinterpret_cast<void *>(From), 0, Size);
-+  scudo::releasePagesToOS(From, 0, Size);
++  // Anonymous pages are zero after it, if it does not fail.
++  if (madvise(reinterpret_cast<void *>(From), Size, MADV_DONTNEED) != 0)
++    memset(reinterpret_cast<void *>(From), 0, Size);
 +}
 +
 +// The system does not say which pages have a frame.

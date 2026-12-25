@@ -34,9 +34,11 @@ add_executable(ifunc ifunc.c)
 
 # libroot's layer; the second is the control of the table from statuses to error numbers.
 foreach(t libroot libroot-status)
-  add_executable(${t} libroot.cpp ${KAOS_SRC}/system/runtime/libroot/os/errors.cpp)
+  add_executable(${t} libroot.cpp ${KAOS_SRC}/system/runtime/libroot/os/errors.cpp
+    ${KAOS_SRC}/system/runtime/startup/src/startup.cpp)
   target_compile_definitions(${t} PRIVATE _KAOS_SOURCE)
-  target_include_directories(${t} PRIVATE ${KAOS_SRC}/system/runtime/libroot/os)
+  target_include_directories(${t} PRIVATE ${KAOS_SRC}/system/runtime/libroot/os
+    ${KAOS_SRC}/system/runtime/startup/include ${KAOS_SRC}/lib/bootfs/include)
 endforeach()
 target_compile_definitions(libroot-status PRIVATE KAOS_ROOT_FLAW_STATUS=1)
 add_executable(files files.cpp)

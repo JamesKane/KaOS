@@ -48,7 +48,6 @@ FileAction action(What what, int fd = 0, int to = 0, int flags = 0, unsigned mod
 	return {.next = nullptr, .what = what, .fd = fd, .to = to, .flags = flags, .mode = mode};
 }
 
-// The priority and the policy are looked at, and one context serves all (D-119).
 int check_schedule(const posix_spawnattr_t& a)
 {
 	const int policy = (a.__flags & POSIX_SPAWN_SETSCHEDULER) != 0
@@ -84,6 +83,10 @@ int start(pid_t* pid, const char* path, const posix_spawn_file_actions_t* action
 		}
 		o.own_group = (f & POSIX_SPAWN_SETPGROUP) != 0;
 		o.own_session = (f & POSIX_SPAWN_SETSID) != 0;
+		if ((f & (POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER)) != 0 &&
+		    attr->__priority != 0) {
+			o.priority = attr->__priority;
+		}
 		o.controller = (f & POSIX_SPAWN_CONTROLLER_NP) != 0;
 		o.group = attr->__group;
 		o.mask = (f & POSIX_SPAWN_SETSIGMASK) != 0 ? attr->__mask.__signals[0] : o.mask;

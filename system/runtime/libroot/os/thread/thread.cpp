@@ -7,6 +7,7 @@
 #include "../kernel/kit.hpp"
 #include "../signal/interrupt.hpp"
 #include "../signal/signal.hpp"
+#include "priority.hpp"
 #include "table.hpp"
 
 #include <limits.h>
@@ -135,6 +136,7 @@ void release(Thread* t)
 		g_threads.remove(t->koid);
 	}
 	(void)call(KAOS_SYS_CAP_CLOSE, t->handle);
+	(void)call(KAOS_SYS_CAP_CLOSE, t->context);
 	(void)call(KAOS_SYS_CAP_CLOSE, t->poll_set);
 	(void)call(KAOS_SYS_CAP_CLOSE, t->poll_signal);
 	if (t->owns_stack) {
@@ -310,7 +312,12 @@ int create(Thread* t, const pthread_attr_t* attr)
 	memcpy(t->name, self()->name, sizeof t->name);
 
 	kaos_thread_args args{};
-	args.sched = g_team.startup.slot(KAOS_SLOT_SCHED);
+	bool own = false;
+	args.sched = context_for(t->priority, own);
+	if (args.sched == 0) {
+		return EAGAIN;
+	}
+	t->context = own ? args.sched : 0;
 	args.pc = reinterpret_cast<uint64_t>(thread_main);
 	args.sp = (to_word(t->stack_base) + t->guard_size + t->stack_size) / 16 * 16;
 	args.tp = to_word(t->tls_area.tp);
@@ -450,7 +457,8 @@ void threads_start()
 	t->handle = tcb->thread;
 	t->koid = tcb->koid;
 	t->note.koid = static_cast<int64_t>(tcb->koid);
-	t->priority = B_NORMAL_PRIORITY;
+	priorities_start();
+	t->priority = first_priority();
 	t->tls_area.tp = tcb->self;
 	kaos_thread_info info{};
 	(void)call(KAOS_SYS_THREAD_INFO, t->handle, to_word(&info));
@@ -458,7 +466,7 @@ void threads_start()
 	(void)g_threads.add(t->koid, t, more_table); // the first pair: it cannot fail
 }
 
-bool start_helper(void* (*function)(void*), const char* name, size_t stack)
+bool start_helper(void* (*function)(void*), const char* name, size_t stack, int32_t priority)
 {
 	Thread* const t = make_record(nullptr);
 	if (t == nullptr) {
@@ -470,6 +478,7 @@ bool start_helper(void* (*function)(void*), const char* name, size_t stack)
 	t->start = function;
 	t->state = kHelper | kDetached;
 	t->signal_mask = 0;
+	t->priority = priority;
 	if (create(t, &attr) != 0) {
 		release(t);
 		return false;
@@ -554,11 +563,11 @@ int64_t spawn(int32_t (*function)(void*), const char* name, int32_t priority, vo
 		return B_NO_MEMORY;
 	}
 	t->start_native = function;
+	t->priority = priority::clamp(priority);
 	if (create(t, nullptr) != 0) {
 		release(t);
 		return B_NO_MORE_THREADS;
 	}
-	t->priority = priority;
 	(void)pthread_setname_np(t, name);
 	t->state = kNative | kNotStarted;
 	const auto id = static_cast<int64_t>(t->koid);
