@@ -884,6 +884,90 @@ KTEST_CASE(kfs_volume, full_cache)
 
 // `cache.fault-storm`: 500 threads fault on one page that is not in the cache. The disk is
 // asked once for each block, and every thread gets the page.
+// LLD-06.4 §4.8: a full volume from which everything is deleted takes as much again at once: who
+// writes waits until the room has come back, and does not hear "full". When it is full, it says so.
+// Once as callers that wait their turn, once as one that waits where it is.
+KTEST_CASE(kfs_volume, room_comes)
+{
+	for (const bool turns : {true, false}) {
+		World w(kt_.seed + 17);
+		Turns t(w, {});
+		REQUIRE(t.volume.mount(false));
+		const std::string piece = pattern(std::size_t{64} * 1024, 5);
+		const auto ask = [&](const std::function<fss::Step()>& step) {
+			if (!turns) {
+				return step();
+			}
+			Asked a{.step = step};
+			for (unsigned n = 0; !t.ask(a); n++) {
+				if (n == 100'000) {
+					return fss::Step::fail(-1);
+				}
+				(void)t.volume.arrived();
+				(void)t.volume.turn(false);
+			}
+			return a.answer;
+		};
+		u64 first = 0;
+		for (unsigned round = 0; round < 6; round++) {
+			u64 pieces = 0;
+			fss::Step s{};
+			for (unsigned f = 0; s.done(); f++) {
+				fss::Ino ino = 0;
+				const std::string name = "f" + std::to_string(f);
+				s = ask([&] { return t.volume.create(1, name, kModeFile | 0644, {}, ino); });
+				for (u64 n = 0; n < 32 && s.done(); n++) {
+					u32 count = 0;
+					s = ask([&] {
+						return t.volume.write(
+						    ino, n * piece.size(),
+						    {reinterpret_cast<const u8*>(piece.data()), piece.size()}, count);
+					});
+					pieces += s.done() ? 1 : 0;
+				}
+			}
+			REQUIRE(s.status == fss::kDeviceFull);
+			first = round == 0 ? pieces : first;
+			CHECK_MSG(pieces * 10 >= first * 9,
+			          "a volume says it is full while its room comes back");
+			for (unsigned f = 0;; f++) {
+				const std::string name = "f" + std::to_string(f);
+				if (!ask([&] { return t.volume.remove(1, name); }).done()) {
+					REQUIRE(f > 4);
+					break;
+				}
+			}
+		}
+		REQUIRE(t.volume.unmount());
+		CHECK(whole(w.disk.image()));
+	}
+}
+
+// Files are made and removed faster than the background has turns: what is deleted does not pile
+// up until the volume is full.
+KTEST_CASE(kfs_volume, churn)
+{
+	World w(kt_.seed + 19);
+	KfsServer s(w.host(), fss::CacheOptions{});
+	REQUIRE(s.volume.mount(false));
+	u64 before = 0, least = ~u64{0};
+	for (unsigned round = 0; round < 300; round++) {
+		for (unsigned i = 0; i < 200; i++) {
+			fss::Ino ino = 0;
+			REQUIRE(s.volume.create(1, "f", kModeFile | 0644, {}, ino).done());
+			REQUIRE(s.volume.remove(1, "f").done());
+		}
+		(void)s.volume.tend(true);
+		kaos_fs_info info{};
+		REQUIRE(s.volume.info(info).done());
+		before = round == 50 ? info.free_blocks : before;
+		least = std::min<u64>(least, round < 50 ? least : info.free_blocks);
+	}
+	CHECK_MSG(least + 512 >= before, "deleted files pile up");
+	REQUIRE(s.volume.unmount());
+	CHECK(whole(w.disk.image()));
+}
+
 // LLD-06.8 §4.7: a mapping for writing keeps room for its pages that are there, not for the whole
 // file; a page for which there is no room is a bus error and never a commit without a place.
 KTEST_CASE(kfs_volume, mapped_room)

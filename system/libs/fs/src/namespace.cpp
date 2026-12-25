@@ -135,6 +135,19 @@ void Namespace::give_number(uint32_t id, uint32_t number)
 	}
 }
 
+uint32_t Namespace::next_number(uint32_t id, uint32_t after)
+{
+	const Hold hold(lock_);
+	for (const Volume& v : volumes_) {
+		for (uint32_t n = after + 1; v.id == id && id != 0 && n < KAOS_FS_FIDS_PER_SESSION; n++) {
+			if ((v.used[n / 64] >> (n % 64) & 1) != 0) {
+				return n;
+			}
+		}
+	}
+	return 0;
+}
+
 status_t Namespace::add_mount(std::string_view path, uint32_t volume_id, kaos_handle_t exported)
 {
 	const Hold hold(lock_);

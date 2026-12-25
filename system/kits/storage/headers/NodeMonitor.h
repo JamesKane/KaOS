@@ -69,9 +69,9 @@ enum : int32 {
 };
 
 /*
- * `node` has what opens it (BStatable::GetNodeRef() puts it there); else B_NOT_ALLOWED. With
- * B_WATCH_MOUNT alone `node` may be null. B_STOP_WATCHING ends the target's watch of this node.
- * A second call for the same node and target sets the flags anew.
+ * `node` has what opens it (BStatable::GetNodeRef() puts it there), or this program has the node
+ * open; else B_NOT_ALLOWED. With B_WATCH_MOUNT alone `node` may be null. B_STOP_WATCHING ends the
+ * target's watch of this node. A second call for the same node and target sets the flags anew.
  */
 B_PUBLIC status_t watch_node(const node_ref* node, uint32 flags, BMessenger target);
 B_PUBLIC status_t watch_node(const node_ref* node, uint32 flags, const BHandler* handler,

@@ -64,7 +64,13 @@ class B_PUBLIC BQuery : public BEntryList
 	status_t PushDouble(double value);
 	/* With `case_insensitive` the operator that follows compares folded text (`~=`). */
 	status_t PushString(const char* value, bool case_insensitive = false);
-	/* Seconds since 1970, as a number. */
+	/*
+	 * Seconds since 1970 as a number, or words, by the program's time zone: "now", "today",
+	 * "yesterday", "tomorrow", "monday" (the last one before today), "2026-12-24", each of these
+	 * days also with a time ("yesterday 14:30"), "3 days ago", "last week". Words stay in the
+	 * predicate, as %yesterday%, and become a number at each Fetch(). SetPredicate() takes them
+	 * too.
+	 */
 	status_t PushDate(const char* date);
 
 	status_t SetVolume(const BVolume* volume);

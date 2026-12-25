@@ -291,6 +291,53 @@ u64 Engine::reserve_blocks() const
 	return std::clamp<u64>(vol_.sb.blocks / 32, (16 * kMiB) / kBlock, (4096 * kMiB) / kBlock);
 }
 
+// Is what the last operation had no room for on its way: freed already and waiting for two commits,
+// or a deleted node's that nobody has open?
+bool Engine::room_coming()
+{
+	if (short_ == 0 || !mounted_ || read_only_) {
+		return false;
+	}
+	// Pages that were thrown away with their file still count as pages that need a place, until
+	// a commit has placed the others: count again.
+	std::vector<u64> inos;
+	pages_.dirty_nodes(inos);
+	u64 dirty = 0;
+	for (const u64 ino : inos) {
+		std::vector<PageRun> runs;
+		pages_.dirty_runs(ino, runs);
+		for (const PageRun& run : runs) {
+			dirty += run.blocks;
+		}
+	}
+	if (dirty < unplaced_) {
+		const u64 less = unplaced_ - dirty;
+		unplaced_ = dirty;
+		if (less >= short_) {
+			return true; // it is there already
+		}
+		short_ -= less;
+	}
+	for (const u64 ino : orphans_) {
+		if (!held_.contains(ino)) {
+			return true;
+		}
+	}
+	u64 coming =
+	    (open_dead_.size() + closing_.dead.size()) * vol_.sb.node_blocks() * vol_.sb.copies;
+	const auto add = [&](const std::vector<Run>& runs) {
+		for (const Run& r : runs) {
+			coming += r.blocks;
+		}
+	};
+	add(open_freed_);
+	add(closing_.freed);
+	for (const auto& [txn, runs] : grace_) {
+		add(runs);
+	}
+	return coming >= short_;
+}
+
 bool Engine::room(std::size_t puts, u64 data, bool freeing)
 {
 	if (formatting_) {
@@ -303,7 +350,9 @@ bool Engine::room(std::size_t puts, u64 data, bool freeing)
 	(void)freeing;
 	return need <= usable_.blocks();
 #else
-	return need + (freeing ? reserve_blocks() / 4 : reserve_blocks()) <= usable_.blocks();
+	const u64 all = need + (freeing ? reserve_blocks() / 4 : reserve_blocks());
+	short_ = all > usable_.blocks() ? all - usable_.blocks() : 0;
+	return short_ == 0;
 #endif
 }
 

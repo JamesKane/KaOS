@@ -546,10 +546,12 @@ Step Engine::commit_step()
 				phase_ = Phase::Super;
 				break;
 			}
-			if (!anything_changed()) {
+			// Room that waits for the commit of grace needs one, if nothing changed or not.
+			if (!anything_changed() && (!hasten_ || grace_.empty())) {
 				hurry_ = false;
 				return {};
 			}
+			hasten_ = false;
 			phase_ = Phase::Flushing;
 			break;
 		case Phase::Flushing: {

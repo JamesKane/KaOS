@@ -10,6 +10,7 @@
 #include "harness.hpp"
 #include "notices.hpp"
 
+#include <chrono>
 #include <deque>
 #include <kaos/ktest/ktest.hpp>
 #include <map>
@@ -312,6 +313,58 @@ KTEST_CASE(kfs_notice, stat)
 	count();
 	CHECK(eager == eager_before + 1 && patient == patient_before + 1);
 	CHECK(s.core->next_tick() == 0);
+}
+
+// `notice.flood`: a program that watches and does not read. The server makes the same changes while
+// its ring is full as while it reads, not 5 % slower. One server and one ring, by turns: two
+// servers differ by more than that, only by where their memory is. The fastest round of each
+// counts: what else the machine does makes a round slower and never faster.
+KTEST_CASE(kfs_notice, flood)
+{
+	World w(kt_.seed + 6);
+	KfsServer s(w.host(), fss::CacheOptions{});
+	REQUIRE(s.volume.mount(false));
+	KfsClient worker(s), watcher(s);
+	NoticeEnd ring;
+	REQUIRE(ring.open(*s.core, watcher.badge()));
+	REQUIRE(watcher.walk(0, "dir", 1, kAll, KAOS_FS_WALK_CREATE | KAOS_FS_WALK_MAKE_DIR).status ==
+	        0);
+	REQUIRE(watch(watcher, 1, KAOS_FS_WATCH_DIRECTORY, 1) == 0);
+	uint64_t now = kMs;
+	bool ok = true;
+	const auto round = [&] {
+		s.core->tick(now += kMs);
+		(void)s.volume.tend(true);
+		const auto start = std::chrono::steady_clock::now();
+		ok = ok && worker.walk(0, "dir", 1).status == 0;
+		for (unsigned i = 0; i < 100; i++) {
+			ok = ok && worker.walk(1, "f", 2, kAll, KAOS_FS_WALK_CREATE).status == 0 &&
+			     worker.close(2) == 0 && worker.remove(1, "f") == 0;
+		}
+		ok = ok && worker.close(1) == 0;
+		return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	};
+	double reads = 1e9, full = 1e9;
+	// More turns bring both nearer to what they cost, and a slower server no nearer.
+	for (unsigned turn = 0; turn < 20 || (turn < 200 && full > reads * 1.05); turn++) {
+		std::vector<Told> got;
+		for (unsigned i = 0; i < 8; i++) {
+			const double took = round();
+			got.clear();
+			REQUIRE(ring.drain(got));
+			reads = i == 0 ? reads : std::min(reads, took); // the first has an overflow to tell
+		}
+		CHECK(got.size() == 200);
+		for (unsigned i = 0; i < 16; i++) {
+			const double took = round();
+			full = i < 8 ? full : std::min(full, took); // the first fill the ring
+		}
+		got.clear();
+		REQUIRE(ok && ring.drain(got));
+		CHECK_MSG(got.size() < std::size_t{8} * 200, "the ring was not full");
+	}
+	CHECK_MSG(full <= reads * 1.05, say("a program that never reads makes the server slower: " +
+	                                    std::to_string(full / reads)));
 }
 
 // §4.1: what a program writes through a mapping is told when the commit finds it, to who watches

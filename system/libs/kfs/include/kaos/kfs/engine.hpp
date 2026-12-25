@@ -352,6 +352,10 @@ class Engine
 	// Clean nodes beyond this many are let go; reading them again is a Miss like any other.
 	void trim(std::size_t keep);
 	std::size_t nodes_in_memory() const { return live_nodes_; }
+	// After Error::Full: will commits bring the room? hasten(): the next one is made for that.
+	bool room_coming();
+	void hasten() { hasten_ = true; }
+	std::size_t unburied() const { return orphans_.size(); }
 	// Tests: the free runs as the next commit's Space tree will have them.
 	const RunSet& tree_free() const { return tree_free_; }
 
@@ -572,6 +576,8 @@ class Engine
 	std::map<u64, unsigned> held_;
 	std::set<u64> orphans_;
 	bool orphans_read_ = false;
+	u64 short_ = 0;       // blocks that the last operation lacked
+	bool hasten_ = false; // the next commit is made for the room that it brings
 
 	// mount
 	std::vector<Superblock> slots_;

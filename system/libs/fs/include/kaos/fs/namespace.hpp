@@ -76,6 +76,9 @@ class Namespace
 	// For a session's own calls with a number of this namespace's.
 	status_t take_number(const Caller& me, uint32_t volume, uint32_t& number);
 	void give_number(uint32_t volume, uint32_t number);
+	// The next number behind `after` that is taken (0: the first); 0: none. By the time it is
+	// used it may be another's: look at what it opens.
+	uint32_t next_number(uint32_t volume, uint32_t after);
 
 	// Each session's, and for the vfs: ns, or 0 for ever. Before the first use.
 	uint64_t patience = 0;

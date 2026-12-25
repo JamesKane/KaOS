@@ -4,6 +4,7 @@
 // BQuery (LLD-06.5 §5): the predicate's text, built as BeOS built it; QUERY and QUERY_NEXT; and
 // for a live one the kit's thread of notices.
 #include "../app/message/caps.hpp"
+#include "private/dates.hpp"
 #include "private/monitor.hpp"
 
 #include <Directory.h>
@@ -244,12 +245,18 @@ status_t BQuery::PushString(const char* value, bool case_insensitive)
 }
 status_t BQuery::PushDate(const char* date)
 {
-	char* rest = nullptr;
-	const long long seconds = date != nullptr ? std::strtoll(date, &rest, 10) : 0;
-	if (date == nullptr || rest == date || *rest != 0) {
-		return fData->pushed = B_BAD_VALUE; // words for a date need the user's clock and tongue
+	const std::string_view words = date != nullptr ? date : "";
+	std::time_t seconds = 0;
+	if (!parse_date(words, std::time(nullptr), seconds)) {
+		return fData->pushed = B_BAD_VALUE;
 	}
-	return PushInt64(seconds);
+	if (words.find_first_not_of("-0123456789 ") == std::string_view::npos &&
+	    words.find('-', 1) == std::string_view::npos) {
+		return PushInt64(int64(seconds));
+	}
+	// The words stay in the predicate, and are a number when it is asked: in a query that was
+	// saved "yesterday" stays yesterday.
+	return push(*fData, {.text = "%" + std::string(words) + "%", .value = true});
 }
 
 status_t BQuery::SetVolume(const BVolume* volume)
@@ -413,6 +420,7 @@ status_t BQuery::Fetch()
 	}
 	const uint32 flags = (live ? uint32{KAOS_FS_QUERY_LIVE} : 0) |
 	                     ((d.flags & B_QUERY_SCAN) != 0 ? uint32{KAOS_FS_QUERY_SCAN} : 0);
+	const std::string text = with_dates(d.predicate, std::time(nullptr));
 	status_t asked = B_OK;
 	if (live) {
 		BPrivate::Monitor::Held held; // the thread reads no notice of it before it is whole
@@ -420,7 +428,7 @@ status_t BQuery::Fetch()
 		d.live->cookie = held.new_cookie();
 		d.live->volume = d.directory.volume;
 		d.live->target = d.target;
-		asked = s->query(me(), d.directory.number, d.predicate, flags, d.live->cookie, d.answer);
+		asked = s->query(me(), d.directory.number, text, flags, d.live->cookie, d.answer);
 		if (asked == B_OK) {
 			d.live->number = d.answer.number;
 			held.add(d.live);
@@ -429,7 +437,7 @@ status_t BQuery::Fetch()
 			d.live = nullptr;
 		}
 	} else {
-		asked = s->query(me(), d.directory.number, d.predicate, flags, 0, d.answer);
+		asked = s->query(me(), d.directory.number, text, flags, 0, d.answer);
 	}
 	if (asked != B_OK) {
 		return asked;

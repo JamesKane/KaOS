@@ -549,6 +549,28 @@ void drop_if_idle(Hub& h, uint64 cookie)
 
 } // namespace
 
+namespace {
+
+// The numbers of a node grant nothing; but this program may have it open, with the right to watch
+// it, only not with the right to hand it on.
+status_t open_already(uint32 volume, uint64 ino, Fid& out, kaos_node_info& info)
+{
+	for (uint32 n = names()->next_number(volume, 0); n != 0; n = names()->next_number(volume, n)) {
+		if (stat({volume, n}, info) != B_OK || info.ino != ino ||
+		    (info.rights & KAOS_FS_WATCH) == 0 || dup({volume, n}, out) != B_OK) {
+			continue;
+		}
+		// Another thread may have closed it, and the number may be another node's by now.
+		if (stat(out, info) == B_OK && info.ino == ino) {
+			return B_OK;
+		}
+		close(out);
+	}
+	return B_NOT_ALLOWED;
+}
+
+} // namespace
+
 status_t ring_for(uint32 volume)
 {
 	Hub& h = hub();
@@ -559,9 +581,6 @@ status_t ring_for(uint32 volume)
 status_t watch(const node_ref& node, uint32 flags, const BMessenger& target)
 {
 	Hub& h = hub();
-	if (node.cap == nullptr) {
-		return B_NOT_ALLOWED; // the numbers grant nothing
-	}
 	const auto volume = uint32(node.device);
 	const kaos::service::Hold hold(h.lock);
 	if (const status_t s = ring_locked(h, volume); s != B_OK) {
@@ -571,8 +590,11 @@ status_t watch(const node_ref& node, uint32 flags, const BMessenger& target)
 	// watch is made anew with it.
 	Fid fid;
 	kaos_node_info info{};
-	if (const status_t s = redeem(node.cap->handle(), volume, false, fid, &info); s != B_OK) {
-		return s;
+	const status_t opened = node.cap != nullptr
+	                            ? redeem(node.cap->handle(), volume, false, fid, &info)
+	                            : open_already(volume, uint64(node.node), fid, info);
+	if (opened != B_OK) {
+		return opened;
 	}
 	const uint64 cookie = target_for(h, target).cookie;
 	Watch* known = nullptr;

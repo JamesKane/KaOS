@@ -700,9 +700,10 @@ does not say:
   volume's root as the program reaches it. The predicate is LLD-06.5's text, also when it is built with the
   `Push` calls. A query that no index helps is refused unless `SetFlags(B_QUERY_SCAN)` allows the walk;
   `Fault()` and `FaultPlace()` say what is wrong with a predicate. Every ref it gives has what opens the entry.
-  `PushDate()` takes seconds as a number (D-184).
+  `PushDate()` takes seconds as a number, or words ("yesterday", "3 days ago"), which stay in the predicate as
+  `%yesterday%` and become a number at each `Fetch()`.
 - **The node monitor** (`<NodeMonitor.h>`) is LLD-06.6 §5.1's: `watch_node()` needs a `node_ref` that has its
-  export.
+  export, or a node that the program has open.
 - **`BVolumeRoster`, `<fs_info.h>`** list the system's volumes as the vfs names them (`VOLUMES`); a volume that
   the team may not reach is left out by the roster, and `fs_stat_dev()` says its number and name only. The boot
   volume is the one that has `/system`.

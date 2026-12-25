@@ -149,7 +149,11 @@ class Served final : public fsserver::Volume, public Events
 
   private:
 	template <class F> fsserver::Step drive(F&& step);
-	bool room_to_expose(u64 pages);
+	fsserver::Step room_to_expose(u64 pages);
+	// LLD-06.4 §4.8: after an answer that there is no room.
+	enum class Room : u8 { None, Again, Later };
+	Room await_room();
+	bool bury();
 	bool commit();
 	void commit_wanted() { wanted_ = true; }
 	void commit_turn();
@@ -171,10 +175,12 @@ class Served final : public fsserver::Volume, public Events
 	std::vector<u64> stored_;
 	u64 begun_ = 0, finished_ = 0, failed_ = 0; // numbers of commits
 	bool wanted_ = false, news_ = false;
+	bool starved_ = false, making_room_ = false;
 	// The calls that wait: how often each has missed, and the commit that a SYNC waits for.
 	struct Waits {
 		u32 misses = 0;
 		u64 commit = 0;
+		u64 room = 0; // the last commit that it waits for room
 	};
 	std::unordered_map<u64, Waits> waits_;
 	u64 call_ = 0; // the one that is asked now; 0: whoever misses waits here

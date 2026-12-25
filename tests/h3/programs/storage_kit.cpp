@@ -796,8 +796,22 @@ void monitor(Catcher& catcher)
 	NEED(is(*m, B_NODE_MONITOR, B_ENTRY_REMOVED, "two"), m->GetInt32("opcode", -1));
 
 	// The numbers alone grant no watch; nor is there one without a target.
-	const node_ref bare(dir_ref.device, dir_ref.node);
+	OK(watched.CreateDirectory("closed", nullptr));
+	const node_ref bare(dir_ref.device, ino_t(ino_of(BDirectory(&watched, "closed"))));
 	NEED(watch_node(&bare, B_WATCH_ALL, target) == B_NOT_ALLOWED, 0);
+	// But this program has the node open: then they say which one is meant.
+	OK(stop_watching(target));
+	{
+		const BDirectory open(&watched, "closed");
+		OK(watch_node(&bare, B_WATCH_DIRECTORY, target));
+	}
+	(void)catcher.quiet(100'000); // the directory's own was told of "closed"
+	while (catcher.count() != 0) {
+		(void)catcher.next();
+	}
+	OK(BDirectory(&watched, "closed").CreateDirectory("in", nullptr));
+	NEED(is(*catcher.next(), B_NODE_MONITOR, B_ENTRY_CREATED, "in"), 0);
+	OK(stop_watching(target));
 	NEED(watch_node(&dir_ref, B_WATCH_ALL, BMessenger()) == B_BAD_VALUE, 0);
 	NEED(watch_node(nullptr, B_WATCH_NAME, target) == B_BAD_VALUE, 0);
 	NEED(watch_node(&dir_ref, 0x8000, target) == B_BAD_VALUE, 0);
@@ -902,7 +916,7 @@ void queries(Catcher& catcher)
 	NEED(bad.PushOp(B_EQ) == B_BAD_VALUE && bad.GetPredicate(&predicate) == B_BAD_VALUE, 0);
 	NEED(bad.Fetch() == B_BAD_VALUE, 0);
 	OK(bad.Clear());
-	NEED(bad.Fetch() == B_NO_INIT && bad.PushDate("yesterday") == B_BAD_VALUE, 0);
+	NEED(bad.Fetch() == B_NO_INIT && bad.PushDate("some day") == B_BAD_VALUE, 0);
 
 	BDirectory kit("/work/kit"), asked;
 	OK(kit.CreateDirectory("asked", &asked));
@@ -915,6 +929,27 @@ void queries(Catcher& catcher)
 		NEED(file.WriteAttr("test:rank", B_INT32_TYPE, 0, i % 4 == 0 ? &rank : &other, 4) == 4, i);
 		NEED(file.Write(name, std::strlen(name)) == ssize_t(std::strlen(name)), i);
 	}
+	// A date in words stays in the predicate, and is a number when it is asked.
+	BQuery dated;
+	OK(dated.SetDirectory(&asked));
+	OK(dated.PushAttr("last_modified"));
+	OK(dated.PushDate("yesterday"));
+	OK(dated.PushOp(B_GE));
+	OK(dated.GetPredicate(&predicate));
+	NEED(predicate == "(\"last_modified\" >= %yesterday%)", predicate.Length());
+	OK(dated.Fetch());
+	int32 recent = 0;
+	for (entry_ref each; dated.GetNextRef(&each) == B_OK;) {
+		recent++;
+	}
+	NEED(recent == 40, recent);
+	BQuery later;
+	OK(later.SetDirectory(&asked));
+	// A server that was never told the time begins in 2027, whatever this program's clock says.
+	OK(later.SetPredicate("last_modified >= %2040-01-01 12:00%"));
+	OK(later.Fetch());
+	entry_ref nothing;
+	NEED(later.GetNextRef(&nothing) == B_ENTRY_NOT_FOUND, 0);
 	// No index has the attribute: the query walks, and says so before it does.
 	BQuery scan;
 	OK(scan.SetDirectory(&asked));
@@ -1248,6 +1283,58 @@ void last()
 	NEED(file.Write(text.data(), text.size()) == ssize_t(text.size()), 0);
 }
 
+#if !defined(__KAOS__)
+// `watch_volume()`: the volume goes, although a file of it is open, and comes back. No call of the
+// kit does that yet, so the test asks the vfs itself.
+void mounts()
+{
+	const auto call = [](kaos_handle_t to, uint64 tag, uint32 n) {
+		return kaos_syscall_short(KAOS_SYS_IPC_CALL, to, tag, kaos_meta(n, 0), 0, 0);
+	};
+	uint64* const words = kaos::service::me().words;
+	const kaos_handle_t vfs = kaos::service::self().startup.slot(KAOS_SLOT_VFS);
+	const dev_t work = dev_for_path("/work");
+	uint64 disk = 0;
+	for (uint64 cursor = 0; disk == 0;) {
+		words[0] = cursor;
+		const kaos_sysret r = call(vfs, KAOS_VFS_DISKS, 1);
+		NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_DONE, r.r1);
+		if (words[9] == uint64(work)) {
+			disk = words[1] | (words[2] & 0xFFFFFFFF) << 32;
+		}
+		cursor = words[0];
+		NEED(disk != 0 || cursor != 0, 0);
+	}
+	Catcher& catcher = *new Catcher("mounts"); // its Quit() deletes it
+	const BMessenger target(nullptr, &catcher);
+	OK(watch_volume(-1, B_WATCH_MOUNT, target));
+	const BFile held("/work/kit/last", B_READ_ONLY);
+	OK(held.InitCheck());
+	words[0] = uint64(work);
+	words[1] = 1; // even if it is in use
+	kaos_sysret r = call(vfs, KAOS_VFS_UNMOUNT, 2);
+	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_DONE, r.r1);
+	std::unique_ptr<BMessage> m = catcher.next();
+	NEED(is(*m, B_NODE_MONITOR, B_DEVICE_UNMOUNTED), m->GetInt32("opcode", -1));
+	NEED(m->GetInt32("device", -1) == int32(work) && !m->GetBool("lost", true), 0);
+	words[0] = disk;
+	r = call(vfs, KAOS_VFS_MOUNT, 1);
+	NEED(r.status == KAOS_OK && r.r1 == KAOS_FS_DONE, r.r1);
+	m = catcher.next();
+	NEED(is(*m, B_NODE_MONITOR, B_DEVICE_MOUNTED, "work"), m->GetInt32("opcode", -1));
+	const int32 made = m->GetInt32("new device", -1);
+	NEED(made > 0 && made != int32(work) && m->HasInt32("device") && m->HasInt64("directory"),
+	     made);
+	OK(stop_watching(target));
+	NEED(catcher.quiet(50'000), catcher.count());
+	wait_work();
+	NEED(int32(dev_for_path("/work")) == made, made);
+	NEED(!text_of("/work/kit/last").empty(), 0);
+	OK(catcher.Lock() ? B_OK : B_ERROR);
+	catcher.Quit();
+}
+#endif
+
 void storage_kit()
 {
 	wait_work();
@@ -1270,6 +1357,9 @@ void storage_kit()
 	OK(catcher.Lock() ? B_OK : B_ERROR);
 	catcher.Quit();
 	last();
+#if !defined(__KAOS__)
+	mounts();
+#endif
 }
 
 } // namespace

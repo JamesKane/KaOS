@@ -18,8 +18,10 @@ constexpr u64 kPage = fsserver::kPageBytes;
 // A call that has missed so often waits where it is: others may take away again and again what
 // was read for it.
 constexpr u32 kMissesMax = 1000;
-constexpr u64 kShareLeast = 1024; // pages; with less a server only waits for its disk
-constexpr u64 kMapRoom = 256;     // pages that must have room before a file is mapped for writing
+constexpr u64 kRoomCommits = 8;      // so many a call waits for room, at the most
+constexpr i64 kBuryMost = 1'000'000; // ns of one turn for deleted nodes
+constexpr u64 kShareLeast = 1024;    // pages; with less a server only waits for its disk
+constexpr u64 kMapRoom = 256; // pages that must have room before a file is mapped for writing
 
 int32_t status_of(Error e)
 {
@@ -91,12 +93,22 @@ void Served::log(const std::string& text)
 template <class F> FsStep Served::drive(F&& step)
 {
 	const Engine::Later quiet(engine_, behind_);
-	for (bool shed = false;;) {
+	for (bool shed = false, waited = false;;) {
 		const kfs::Step s = step(); // K
 		if (s.error == Error::Full && !shed && cache_.exposed() != 0) {
 			shed = true; // pages of mappings keep room that others need more
 			cache_.shed();
 			continue;
+		}
+		if (s.error == Error::Full && !waited) {
+			const Room room = await_room();
+			if (room == Room::Later) {
+				return FsStep::missed();
+			}
+			waited = true;
+			if (room == Room::Again) {
+				continue;
+			}
 		}
 		if (!s.miss()) {
 			return s.done() ? FsStep{} : FsStep::fail(status_of(s.error));
@@ -114,6 +126,68 @@ template <class F> FsStep Served::drive(F&& step)
 		}
 		news_ = engine_.pump() || news_;
 	}
+}
+
+// What was deleted comes back after two commits, and a deleted node's room after it was buried. A
+// call that needs it waits for that, and hears "full" only if it does not come.
+Served::Room Served::await_room()
+{
+#if defined(KAOS_KFS_FLAW_NO_ROOM_WAIT)
+	if (kRoomCommits != 0) {
+		return Room::None; // the control
+	}
+#endif
+	if (dead_ || making_room_ || !engine_.room_coming()) {
+		return Room::None;
+	}
+	if (call_ == 0) {
+		making_room_ = true;
+		bool more = true;
+		while (more && drive([&] { return engine_.background_step(more); }).done()) {
+		}
+		for (unsigned i = 0; i < 2 && !dead_; i++) {
+			engine_.hasten();
+			(void)commit();
+		}
+		making_room_ = false;
+		return Room::Again;
+	}
+	if (engine_.ops() != ops_before_) {
+		return Room::None; // half of it is done: it cannot be asked again
+	}
+	u64& last = waits_[call_].room;
+	last = last != 0 ? last : finished_ + kRoomCommits;
+	if (finished_ >= last) {
+		return Room::None;
+	}
+	starved_ = wanted_ = true;
+	engine_.hasten();
+	engine_.hurry();
+	return Room::Later;
+}
+
+// Deleted nodes go in the background. The more of them wait, the more go in one turn: else a
+// program that makes and removes files faster than the turns come fills the volume with them.
+bool Served::bury()
+{
+	bool more = false;
+#if defined(KAOS_KFS_FLAW_BURY_ONE)
+	const std::size_t most = 1; // the control
+#else
+	const std::size_t most = starved_ ? ~std::size_t{0} : 1 + engine_.unburied() / 8;
+#endif
+	const i64 start = host_.clock->now();
+	for (std::size_t i = 0; i < most; i++) {
+		const kfs::Step s = engine_.background_step(more);
+		if (s.miss() || !more) {
+			return false;
+		}
+		const i64 now = host_.clock->now();
+		if (now < start || now - start > kBuryMost) {
+			break;
+		}
+	}
+	return more;
 }
 
 bool Served::begin(uint64_t call)
@@ -257,6 +331,7 @@ void Served::commit_turn()
 	commit_ = Commit::None;
 	finished_ = begun_;
 	news_ = true;
+	starved_ = false; // who still lacks room says so again
 	if (!s.done()) {
 		failed_ = begun_;
 		log("kfs: a commit failed, status " + std::to_string(status_of(s.error)));
@@ -378,6 +453,7 @@ bool Served::tend(bool now, bool idle)
 	bool more = false;
 	if (!engine_.read_only()) {
 		(void)drive([&] { return engine_.background_step(more); });
+		more = more && bury();
 	}
 	if (idle && !more) {
 		scrub_piece(true);
@@ -399,9 +475,7 @@ bool Served::turn(bool idle)
 	commit_turn();
 	bool more = commit_ == Commit::Engine ? engine_.copying() : wanted_ && !dead_;
 	if (!engine_.read_only()) {
-		bool behind = false;
-		const kfs::Step s = engine_.background_step(behind);
-		more = more || (behind && !s.miss());
+		more = bury() || more;
 	}
 	if (scrub_began_ != 0 || (idle && !more && commit_ == Commit::None)) {
 		scrub_piece(false);
@@ -429,17 +503,15 @@ void Served::memory_share(uint64_t pages)
 	cache_.set_budget(std::max<u64>(pages, kShareLeast));
 }
 
-bool Served::room_to_expose(u64 pages)
+FsStep Served::room_to_expose(u64 pages)
 {
 #if defined(KAOS_KFS_FLAW_NO_ROOM_ASKED)
 	(void)pages;
-	return true; // the control: a mapping takes what it likes, and the commit finds no place
+	return {}; // the control: a mapping takes what it likes, and the commit finds no place
 #else
-	if (engine_.room_for_mapped(pages)) {
-		return true;
-	}
-	cache_.shed();
-	return engine_.room_for_mapped(pages);
+	return drive([&] {
+		return engine_.room_for_mapped(pages) ? kfs::Step{} : kfs::Step::fail(Error::Full);
+	});
 #endif
 }
 
@@ -464,9 +536,13 @@ Served::Fault Served::fault(u64 value, u64 page)
 	bool around = true;
 	if (cache_.unstable(ino) && !engine_.read_only()) {
 		// §4.7: it may be stored into as soon as it is there, so it needs its room now.
-		around = room_to_expose(16);
-		if (!around && !room_to_expose(1)) {
-			return Fault::Refused;
+#if !defined(KAOS_KFS_FLAW_NO_ROOM_ASKED)
+		around = engine_.room_for_mapped(16);
+#endif
+		if (!around) {
+			if (const FsStep s = room_to_expose(1); !s.done()) {
+				return s.miss() ? Fault::Later : Fault::Refused;
+			}
 		}
 	}
 	// The 16 around it; if one of them cannot be read, only a fault on that one fails.
@@ -885,8 +961,11 @@ FsStep Served::map(fsserver::Ino node, uint64_t offset, bool write, uint64_t& fi
 		// is asked for the pages that are there, here, and for
 		// each other one at its fault. A volume without any room says so at once.
 		const u64 blocks = std::min((n.size + kPage - 1) / kPage, kMapRoom);
-		if (!cache_.unstable(node) && !room_to_expose(std::max(blocks, cache_.there(node)))) {
-			return FsStep::fail(fsserver::kDeviceFull);
+		if (!cache_.unstable(node)) {
+			ops_before_ = engine_.ops(); // what was done so far may be done twice
+			if (const FsStep s = room_to_expose(std::max(blocks, cache_.there(node))); !s.done()) {
+				return s;
+			}
 		}
 	}
 	u64 first_page = 0, pages = 0;
