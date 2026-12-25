@@ -125,6 +125,38 @@ KAOS_HOST_TEST(calls, domain_create, MachineBuilder::qemu_virt().cores(1))
 }
 
 // The user memory goes away in the middle of a copy: BAD_ADDRESS, and the call did nothing.
+// `calls.backlog` (LLD-02.3 §4.7): a thread makes and closes far more objects than there are slots
+// for, beside a reclaim thread that gets nowhere. It ends the dead ones itself, on its own time;
+// one that goes before the reclaim thread is not made to.
+KAOS_HOST_TEST(calls, backlog, MachineBuilder::qemu_virt().cores(1))
+{
+	Rig r(m, KAOS_AUTH_LOG);
+	constexpr uint32_t kRounds = 3000, kMore = 200;
+	uint32_t at = 0, most = 0;
+	bool refused = false;
+	r.run([&](const Frame& f) -> UserStep {
+		const uint64_t* a = &f.x[crucible::rv64::reg(10)];
+		refused = refused || (at != 0 && a[0] != KAOS_OK);
+		const uint32_t dead = r.k.kernel.reclaim_count(0);
+		if (at < 2 * kRounds) {
+			most = dead > most ? dead : most;
+		} else if (at == 2 * kRounds) {
+			r.k.current[0]->eff_prio = 200;
+		}
+		if (at == 2 * (kRounds + kMore) || refused) {
+			CHECK_MSG(!refused, "whoever closes much uses up the slots of all");
+			CHECK(most > core::kReclaimBacklog / 2 && most <= core::kReclaimBacklog + 1);
+			CHECK(refused || dead >= kMore);
+			r.over = true;
+			return leave();
+		}
+		return at++ % 2 == 0 ? user_call(KAOS_SYS_MEM_CREATE, 1, KAOS_MEM_EAGER)
+		                     : user_call(KAOS_SYS_CAP_CLOSE, a[1]);
+	});
+	(void)m.run_until([&] { return r.d->live_threads == 0; }, 1000);
+	CHECK(r.all_back());
+}
+
 KAOS_HOST_TEST(calls, copy_faults, MachineBuilder::qemu_virt().cores(1))
 {
 	Rig r(m);

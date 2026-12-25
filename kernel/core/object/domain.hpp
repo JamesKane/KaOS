@@ -46,7 +46,7 @@ struct alignas(64) DomainSlot {
 	std::uint8_t reserved1[3];
 	std::uint32_t stop_count; // under the life lock, read anywhere (debug/stops.hpp)
 	std::uint32_t map_dir; // LLD-02.4 §3.6, under space_lock: the records' directory frame, 0: none
-	std::uint64_t map_hint;  // where the last mapping without a hint ended
+	std::uint64_t map_hint;  // where the search for a gap begins (LLD-02.4 §4.15)
 	std::uint32_t map_root;  // the tree by address
 	std::uint32_t map_free;  // records given back
 	std::uint32_t map_next;  // the first never used; 0: none has been

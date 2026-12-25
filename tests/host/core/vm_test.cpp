@@ -1323,6 +1323,37 @@ KAOS_HOST_TEST(vm, count_limit, MachineBuilder::qemu_virt().cores(1))
 }
 
 // The table of records grows, fills and is used again; a domain ends with its mappings in place.
+// §4.15: a program that maps and unmaps for ever has no more tables than it needs at once, for
+// what is free again is given again: the tables that an unmapping leaves are kept.
+KAOS_HOST_TEST(vm, tables_used_again, MachineBuilder::qemu_virt().cores(1))
+{
+	Bench b(m, 1);
+	m.on_core(0, [&] {
+		constexpr uint64_t kPages = 272; // a thread's stack
+		uint64_t h = 0, va[4]{};
+		REQUIRE(b.create(0, kPages, 0, 0, h) == KAOS_OK);
+		uint64_t tables = 0;
+		for (uint32_t i = 0; i < 2000; i++) {
+			uint64_t& at = va[i * 7 % 4]; // the oldest goes, and never the one before the gap
+			if (at != 0) {
+				CHECK(b.unmap(0, at, kPages) == KAOS_OK);
+			}
+			CHECK(b.map(0, h, 0, kPages, 0, false, R, at) == KAOS_OK);
+			(void)Vm::fault(b.domain(0), at, Access::Read);
+			(void)Vm::fault(b.domain(0), at + (kPages - 1) * kPage, Access::Read);
+			if (i == 8) {
+				tables = b.domain(0).space.tables;
+			}
+		}
+		CHECK_MSG(b.domain(0).space.tables <= tables + 2, "mappings in turn leave tables behind");
+		for (const uint64_t at : va) {
+			CHECK(b.unmap(0, at, kPages) == KAOS_OK);
+		}
+		b.close(h, false);
+		CHECK(b.all_back(false));
+	});
+}
+
 KAOS_HOST_TEST(vm, many_records, MachineBuilder::qemu_virt().cores(1))
 {
 	Bench b(m, 1);

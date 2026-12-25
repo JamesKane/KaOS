@@ -63,6 +63,16 @@ inline constexpr bool kFlawKeepsAuthorities = true;
 inline constexpr bool kFlawKeepsAuthorities = false;
 #endif
 
+#ifdef KAOS_CALLS_FLAW_NEVER_HELPS
+inline constexpr bool kFlawNeverHelps = true;
+#else
+inline constexpr bool kFlawNeverHelps = false;
+#endif
+
+// So many dead objects may wait on a core's reclaim queue before who makes or closes more there
+// has to help (LLD-02.3 §4.7): few beside the slots that an arena has for each core.
+inline constexpr uint32_t kReclaimBacklog = 64;
+
 template <CallPlatform P> class Calls
 {
   public:
@@ -80,6 +90,11 @@ template <CallPlatform P> class Calls
 		}
 		if (Ipc::is_call(number)) {
 			Ipc::enter(core, t, f);
+			return;
+		}
+		if (must_help(core, t, number)) {
+			(void)k().reclaim_run_one(core); // one step an entry, on its own time
+			crucible::frame_rewind_call(f);
 			return;
 		}
 		const Result r = call(core, t, number, a);
@@ -174,6 +189,27 @@ template <CallPlatform P> class Calls
 	template <class T> static bool write(uint64_t va, const T& in)
 	{
 		return va % 8 == 0 && P::copy_out(va, &in, sizeof(T));
+	}
+
+	// The reclaim thread has a budget, so whoever makes and closes objects faster than that would
+	// use up the slots of all. Only a thread that would let the reclaim thread go first does.
+	static bool must_help(uint32_t core, const ThreadSlot& t, uint64_t number)
+	{
+		switch (number) {
+		case KAOS_SYS_CAP_CLOSE:
+		case KAOS_SYS_MEM_CREATE:
+		case KAOS_SYS_SCHED_CREATE:
+		case KAOS_SYS_ENDPOINT_CREATE:
+		case KAOS_SYS_BADGE_MINT:
+		case KAOS_SYS_THREAD_CREATE:
+		case KAOS_SYS_DOMAIN_CREATE:
+		case KAOS_SYS_SIGNAL_CREATE:
+		case KAOS_SYS_WAITSET_CREATE:
+			return !kFlawNeverHelps && t.step_kind == StepKind::None &&
+			       t.eff_prio < sched::kReclaimPrio && k().reclaim_count(core) > kReclaimBacklog;
+		default:
+			return false;
+		}
 	}
 
 	static Result call(uint32_t core, ThreadSlot& t, uint64_t number, const Args& a)

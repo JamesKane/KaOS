@@ -93,6 +93,7 @@ template <class W> u32 core_of()
 // a leaf.
 struct ReclaimQueue {
 	u32 head = 0, tail = 0;
+	u32 count = 0;
 	alignas(64) u64 lock = 0;
 };
 
@@ -339,6 +340,9 @@ template <ObjectWorld W, KindTable K> class Kernel
 	{
 		return W::load32(&reclaim[core].head, Order::relaxed) != 0;
 	}
+
+	// How many objects wait there: read without the lock, for the bound on them (§4.7).
+	u32 reclaim_count(u32 core) const { return W::load32(&reclaim[core].count, Order::relaxed); }
 
 	// A torn object that nobody has queued since its kind's teardown_waits said that it waits: what
 	// it waited for is there.
@@ -728,6 +732,7 @@ template <ObjectWorld W, KindTable K> class Kernel
 			}
 			W::store32(&q.tail, code, Order::relaxed);
 		}
+		W::store32(&q.count, W::load32(&q.count, Order::relaxed) + 1, Order::relaxed);
 		W::unlock(&q.lock);
 		W::signal(kReclaimStep);
 	}
@@ -751,6 +756,7 @@ template <ObjectWorld W, KindTable K> class Kernel
 			W::store32(&q.tail, prev, Order::relaxed);
 		}
 		W::store(&o.link, 0, Order::relaxed);
+		W::store32(&q.count, W::load32(&q.count, Order::relaxed) - 1, Order::relaxed);
 		clear_flags(o, kFlagOnReclaim);
 	}
 

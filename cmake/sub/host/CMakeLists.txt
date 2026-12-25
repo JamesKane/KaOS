@@ -678,18 +678,23 @@ endforeach()
 # ---- M5.calls: the calls on Crucible-Host (LLD-02.1 §2.3, §8). ----
 kaos_add_ktest(calls_test SOURCES ${S}/tests/host/core/calls_test.cpp LIBS kaos_core_host LABELS h1)
 target_compile_definitions(calls_test PRIVATE KAOS_ABI_TESTS="${S}/tests/abi")
-add_executable(calls_test_flaw_authorities ${S}/tests/host/core/calls_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
-target_link_libraries(calls_test_flaw_authorities PRIVATE kaos_ktest kaos_core_host)
-target_compile_definitions(calls_test_flaw_authorities PRIVATE KAOS_ABI_TESTS="${S}/tests/abi" KAOS_CALLS_FLAW_KEEPS_AUTHORITIES=1)
-add_test(NAME calls_test.control-authorities COMMAND $<TARGET_FILE:calls_test_flaw_authorities> --suite calls --case domain_create)
-set_tests_properties(calls_test.control-authorities PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "a child with an authority its maker lacks")
+foreach(c "authorities;KAOS_CALLS_FLAW_KEEPS_AUTHORITIES;domain_create;a child with an authority its maker lacks"
+          "never-helps;KAOS_CALLS_FLAW_NEVER_HELPS;backlog;whoever closes much uses up the slots of all")
+  list(POP_FRONT c name def case regex)
+  add_executable(calls_test_flaw_${name} ${S}/tests/host/core/calls_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
+  target_link_libraries(calls_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)
+  target_compile_definitions(calls_test_flaw_${name} PRIVATE KAOS_ABI_TESTS="${S}/tests/abi" ${def}=1)
+  add_test(NAME calls_test.control-${name} COMMAND $<TARGET_FILE:calls_test_flaw_${name}> --suite calls --case ${case})
+  set_tests_properties(calls_test.control-${name} PROPERTIES LABELS "ktest;h1" PASS_REGULAR_EXPRESSION "${regex}")
+endforeach()
 
 # ---- M6.objects: memory objects, mappings and faults on Crucible-Host (LLD-02.4 §8.1). ----
 kaos_add_ktest(vm_test SOURCES ${S}/tests/host/core/vm_test.cpp LIBS kaos_core_host LABELS h1)
 foreach(c "early-free;KAOS_VM_FLAW_EARLY_FREE;shootdown_before_free;a core could still reach a freed frame"
           "no-undo;KAOS_MEM_FLAW_NO_UNDO;count_limit;a refused count stayed"
           "size-first;KAOS_VM_FLAW_SIZE_FIRST;shrink_killed;a page came back with what it held"
-          "no-prefill;KAOS_VM_FLAW_NO_PREFILL;sealed_after_destroy;a sealed page would fault")
+          "no-prefill;KAOS_VM_FLAW_NO_PREFILL;sealed_after_destroy;a sealed page would fault"
+          "hint-only-grows;KAOS_VM_FLAW_HINT_ONLY_GROWS;tables_used_again;mappings in turn leave tables behind")
   list(POP_FRONT c name def case regex)
   add_executable(vm_test_flaw_${name} ${S}/tests/host/core/vm_test.cpp $<TARGET_OBJECTS:kaos_ktest_hosted>)
   target_link_libraries(vm_test_flaw_${name} PRIVATE kaos_ktest kaos_core_host)

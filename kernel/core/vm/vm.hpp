@@ -70,6 +70,7 @@ struct VmFlaws {
 	bool unlink_keeps_cursor = false; // a walk is not told that its next mapping goes
 	bool scan_keeps_write = false;    // a SCAN that clears leaves the entries writable
 	bool discard_dirty = false;       // DISCARD takes a Paged object's dirty pages too
+	bool hint_only_grows = false;     // an address that is free again is not looked at
 };
 template <class W> consteval VmFlaws vm_flaws_of()
 {
@@ -77,6 +78,9 @@ template <class W> consteval VmFlaws vm_flaws_of()
 		return W::vm_flaws;
 	} else {
 		VmFlaws f;
+#ifdef KAOS_VM_FLAW_HINT_ONLY_GROWS
+		f.hint_only_grows = true;
+#endif
 #ifdef KAOS_VM_FLAW_EARLY_FREE
 		f.early_free = true;
 #endif
@@ -1586,6 +1590,10 @@ template <VmPlatform P> class Vm
 				return resumed ? KAOS_OK : KAOS_INVALID;
 			}
 			resumed = true;
+			// The next mapping is looked for from here: it gets the tables that stay.
+			if (va < d.map_hint && !kFlaws.hint_only_grows) {
+				d.map_hint = va;
+			}
 			// Already cut, unless another thread mapped here between two steps.
 			if (rec(d, n).va < va) {
 				if (const uint32_t s = split_at(d, n, va); s != KAOS_OK) {
