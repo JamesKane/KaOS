@@ -7,6 +7,7 @@
 
 #include <kaos/abi/kinds.h>
 #include <kaos/abi/rights.h>
+#include <kaos/abi/version.h>
 #include <kaos/debugclient/protocol.h>
 #include <kaos/logclient/protocol.h>
 
@@ -33,7 +34,9 @@ struct Init::Ask {
 		if (token != 0) {
 			(void)kcall(KAOS_SYS_IPC_REPLY, token, reply, kaos_meta(reply_words, reply_caps));
 		}
-		service::close(mine);
+		for (kaos_handle_t& h : mine) {
+			service::close(h);
+		}
 		for (kaos_handle_t& h : got) {
 			service::close(h);
 		}
@@ -50,7 +53,7 @@ struct Init::Ask {
 	// A copy of `h` goes behind `n` words. `h` is closed then, if it is this request's own.
 	void give(kaos_handle_t h, uint32_t n, bool own)
 	{
-		mine = own ? h : 0;
+		mine[0] = own ? h : 0;
 		if (h == 0) {
 			answer(KAOS_INIT_NO_MEMORY);
 			return;
@@ -76,7 +79,7 @@ struct Init::Ask {
 	uint32_t count, caps;
 	bool kernel;
 	kaos_handle_t got[KAOS_META_CAPS_MASK]{};
-	kaos_handle_t mine = 0;
+	kaos_handle_t mine[3]{};
 	uint64_t reply = KAOS_INIT_BAD_REQUEST;
 	uint32_t reply_words = 0, reply_caps = 0;
 };
@@ -168,7 +171,13 @@ void Init::operation(Ask& ask, uint32_t who)
 			ask.give(mint_own(KAOS_BADGE_INIT_FACTORY, ask.words[0]), 0, true);
 		}
 		return;
-	default: // EXTEND, TAKE_START and START_FAILED are the volume's (P2.registrar, D-128)
+	case KAOS_INIT_EXTEND:
+		return registrar ? extend(ask) : ask.answer(KAOS_INIT_NOT_ALLOWED);
+	case KAOS_INIT_TAKE_START:
+		return registrar ? take_start(ask) : ask.answer(KAOS_INIT_NOT_ALLOWED);
+	case KAOS_INIT_START_FAILED:
+		return registrar ? start_failed(ask) : ask.answer(KAOS_INIT_NOT_ALLOWED);
+	default:
 		return;
 	}
 }
@@ -179,8 +188,9 @@ void Init::lookup(Ask& ask, uint32_t who)
 	if (!ask.string(1, signature)) {
 		return ask.answer(KAOS_INIT_BAD_REQUEST);
 	}
+	const Hold hold(lock_); // a volume's table may take the place of another
 	uint32_t i = 0;
-	while (i < count_ && !(table_[i].signature == signature)) {
+	while (i < count_ && (table_[i].name.size() == 0 || !(table_[i].signature == signature))) {
 		i++;
 	}
 	if (i == count_ || table_[i].endpoint == servicetable::Endpoint::None) {
@@ -189,7 +199,6 @@ void Init::lookup(Ask& ask, uint32_t who)
 	if (who != registrar_ && ((table_[who].needs | table_[who].uses) >> i & 1) == 0) {
 		return ask.answer(KAOS_INIT_NOT_ALLOWED);
 	}
-	const Hold hold(lock_);
 	if (supervisor_.state(i) != State::Ready) {
 		return ask.answer(KAOS_INIT_NOT_READY);
 	}
@@ -206,8 +215,12 @@ void Init::create_domain(Ask& ask, uint32_t who, kaos_koid_t tool)
 	if (tool == 0 && (table_[who].grants & servicetable::kDomainFactory) == 0) {
 		return ask.answer(KAOS_INIT_NOT_ALLOWED);
 	}
-	if (ask.count != 7 || ask.words[1] > KAOS_CLASS_HELPER || ask.words[5] != 0) {
-		return ask.answer(KAOS_INIT_BAD_REQUEST); // word 5: P2.registrar (D-128)
+	if (ask.count != 7 || ask.words[1] > KAOS_CLASS_HELPER) {
+		return ask.answer(KAOS_INIT_BAD_REQUEST);
+	}
+	if (ask.words[5] != 0) {
+		return tool == 0 && who == registrar_ ? create_service(ask)
+		                                      : ask.answer(KAOS_INIT_NOT_ALLOWED);
 	}
 	const uint64_t t = now();
 	const Hold hold(lock_);
@@ -272,12 +285,12 @@ void Init::service_words(Ask& ask, bool domain)
 	if (ask.count != 1) {
 		return ask.answer(KAOS_INIT_BAD_REQUEST);
 	}
-	if (ask.words[0] >= count_) {
+	const Hold hold(lock_);
+	if (ask.words[0] >= count_ || table_[ask.words[0]].name.size() == 0) {
 		return ask.answer(KAOS_INIT_NOT_FOUND);
 	}
 	const auto i = static_cast<uint32_t>(ask.words[0]);
 	const kstd::StrView name = table_[i].name;
-	const Hold hold(lock_);
 	uint64_t* w = ask.words;
 	if (domain) {
 		if (services_[i].team.domain == 0) {
@@ -301,6 +314,144 @@ void Init::service_words(Ask& ask, bool domain)
 		return ask.answer(KAOS_INIT_DONE, n);
 	}
 	ask.give(kcall(KAOS_SYS_CAP_COPY, services_[i].team.domain, kServiceDomain).r1, n, true);
+}
+
+// ---- §4.5: the volume's services ---------------------------------------------------------------
+
+void Init::extend(Ask& ask)
+{
+	kaos_cap_info c{};
+	if (ask.count != 2 || ask.caps != 1 ||
+	    kcall(KAOS_SYS_CAP_INFO, ask.got[0], reinterpret_cast<uint64_t>(&c)).status != KAOS_OK ||
+	    c.kind != KAOS_KIND_MEMORY || (c.aux1 & KAOS_MEM_SEALED) == 0 ||
+	    ask.words[0] > servicetable::kTableMax || ask.words[0] > c.aux0 * KAOS_PAGE_SIZE) {
+		return ask.answer(KAOS_INIT_BAD_REQUEST);
+	}
+	const Hold hold(lock_);
+	if (extending_ != Extending::No) {
+		return ask.answer(KAOS_INIT_NOT_READY); // the last one's services still end
+	}
+	Text text;
+	text.pages = ask.words[0] / KAOS_PAGE_SIZE + 1;
+	text.pages = text.pages < c.aux0 ? text.pages : c.aux0;
+	text.at =
+	    kcall(KAOS_SYS_VM_MAP, start_->domain, ask.got[0], 0, text.pages, 0, KAOS_PROT_READ).r1;
+	if (text.at == 0) {
+		return ask.answer(KAOS_INIT_NO_MEMORY);
+	}
+	for (uint32_t i = 0; i < boot_count_; i++) {
+		next_[i] = table_[i];
+	}
+	next_count_ = boot_count_;
+	servicetable::Error error;
+	if (!parse({reinterpret_cast<const char*>(text.at), ask.words[0]}, servicetable::Origin::Volume,
+	           next_, next_count_, error)) {
+		Line() << "the volume's services, line " << error.line << ": " << error.text;
+		unmap(text);
+		return ask.answer(KAOS_INIT_BAD_TABLE);
+	}
+	next_text_ = text;
+	extending_ = Extending::Asked;
+	(void)kcall(KAOS_SYS_SIGNAL_RAISE, posted_, 1);
+	ask.answer(KAOS_INIT_DONE);
+}
+
+void Init::take_start(Ask& ask)
+{
+	const Hold hold(lock_);
+	uint32_t i = kNone, more = 0;
+	for (uint32_t n = boot_count_; n < count_; n++) {
+		if (services_[n].queued != 0) {
+			more = i != kNone ? 1 : 0;
+			i = i == kNone ? n : i;
+		}
+	}
+	if (i == kNone) {
+		return ask.answer(KAOS_INIT_NOT_FOUND);
+	}
+	Service& s = services_[i];
+	uint32_t n = 0;
+	if (s.endpoint != 0) {
+		ask.mine[n++] = kcall(KAOS_SYS_CAP_COPY, s.endpoint,
+		                      uint32_t{KAOS_RIGHT_REPLY} | KAOS_RIGHT_MANAGE | KAOS_RIGHT_GRANT)
+		                    .r1;
+	}
+	ask.mine[n++] =
+	    kcall(KAOS_SYS_CAP_COPY, s.control, uint32_t{KAOS_RIGHT_WAIT} | KAOS_RIGHT_GRANT).r1;
+	ask.mine[n++] = mint_own(KAOS_BADGE_INIT_SERVICE, i);
+	for (uint32_t k = 0; k < n; k++) {
+		if (ask.mine[k] == 0) {
+			return ask.answer(KAOS_INIT_NO_MEMORY); // it stays in the queue
+		}
+		ask.words[4 + k] = ask.mine[k];
+	}
+	if (s.endpoint != 0) { // it must die with the server
+		(void)kcall(KAOS_SYS_CAP_ATTENUATE, s.endpoint,
+		            uint32_t{KAOS_RIGHT_MANAGE} | KAOS_RIGHT_GRANT);
+	}
+	ask.words[0] = i;
+	ask.words[1] = s.queued;
+	ask.words[2] = more;
+	ask.words[3] = supervisor_.plain(i) ? 1 : 0;
+	s.taken = s.queued;
+	s.queued = 0;
+	__atomic_store_n(&s.told_taken, s.taken, __ATOMIC_RELEASE);
+	(void)kcall(KAOS_SYS_SIGNAL_RAISE, posted_, 1);
+	ask.reply = KAOS_INIT_DONE;
+	ask.reply_words = 4 + n;
+	ask.reply_caps = n;
+}
+
+// Only for the start that is in the registrar's hands: a slow launch starts no service twice.
+void Init::create_service(Ask& ask)
+{
+	const uint64_t i = ask.words[5] - 1;
+	const Hold hold(lock_);
+#ifdef KAOS_INIT_FLAW_ANY_ATTEMPT
+	const bool now = i < count_ && services_[i].team.domain == 0;
+#else
+	const bool now = i < count_ && services_[i].taken != 0 && services_[i].taken == ask.words[6];
+#endif
+	if (!now) {
+		return ask.answer(KAOS_INIT_NOT_FOUND);
+	}
+	Service& s = services_[i];
+	const uint32_t may =
+	    authorities_of(table_[registrar_].may_give) & authorities_of(table_[i].authority);
+	const kaos_sysret d = kcall(KAOS_SYS_DOMAIN_CREATE, static_cast<uint32_t>(ask.words[0]) & may);
+	if (d.status != KAOS_OK) {
+		return ask.answer(KAOS_INIT_NO_MEMORY);
+	}
+	(void)kcall(KAOS_SYS_CAP_ATTENUATE, d.r1, kServiceDomain);
+	s.team.domain = d.r1;
+	s.team.koid = d.r2;
+	s.taken = 0;
+	__atomic_store_n(&s.told_made, static_cast<uint32_t>(ask.words[6]), __ATOMIC_RELEASE);
+	(void)kcall(KAOS_SYS_SIGNAL_RAISE, posted_, 1);
+	ask.words[0] = d.r2;
+	ask.give(d.r1, 1, false);
+}
+
+void Init::start_failed(Ask& ask)
+{
+	if (ask.count != 3) {
+		return ask.answer(KAOS_INIT_BAD_REQUEST);
+	}
+	const uint64_t i = ask.words[0];
+	const Hold hold(lock_);
+	if (i < boot_count_ || i >= count_ || ask.words[2] != supervisor_.starts(uint32_t(i))) {
+		return ask.answer(KAOS_INIT_NOT_FOUND);
+	}
+	Service& s = services_[i];
+	Line() << table_[i].name << ": the launch failed, status " << ask.words[1];
+	if (s.team.domain != 0) {
+		Kernel::kill(s.team.domain, kKilled); // the supervisor sees it end
+	} else if (s.taken != 0) {
+		__atomic_store_n(&s.told_no, s.taken, __ATOMIC_RELEASE);
+		s.taken = 0;
+		(void)kcall(KAOS_SYS_SIGNAL_RAISE, posted_, 1);
+	}
+	ask.answer(KAOS_INIT_DONE);
 }
 
 // LLD-03.3 §4.7: boot files alone. The session that the badge is ends with the team.

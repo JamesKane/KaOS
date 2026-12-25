@@ -110,6 +110,7 @@ foreach(c IN ITEMS
     "init|no-probe|KAOS_INIT_FLAW_NO_PROBE|init|power"
     "init|off-word|KAOS_INIT_FLAW_OFF_WORD|init|off_is_reset"
     "init|stop-order|KAOS_INIT_FLAW_STOP_ORDER|init|shutdown"
+    "init|any-attempt|KAOS_INIT_FLAW_ANY_ATTEMPT|init|volume"
     "service|grant|KAOS_LAUNCH_FLAW_GRANT|launch|rights"
     "service|record|KAOS_LAUNCH_FLAW_RECORD|launch|rights"
     "service|seed|KAOS_LAUNCH_FLAW_SEED|launch|random"

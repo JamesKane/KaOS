@@ -6,6 +6,7 @@
 // waits for another team, and never over a launch. `init` calls nobody.
 #pragma once
 
+#include "extend.hpp"
 #include "factory.hpp"
 #include "supervisor.hpp"
 
@@ -58,6 +59,11 @@ struct Service {
 	launch::Team team;          // while it runs, and until its end is told
 	uint32_t ready_start = 0;   // the start that READY was for
 	bool kept = false, stand_in = false;
+
+	// Of the volume (§4.5), which the registrar launches. Each number is an attempt; 0: none.
+	uint32_t queued = 0;                                 // nobody has taken it yet
+	uint32_t taken = 0;                                  // the registrar may still launch it
+	uint32_t told_taken = 0, told_made = 0, told_no = 0; // for the supervisor
 };
 
 class Init
@@ -71,12 +77,17 @@ class Init
 	uint64_t now() const { return service::now(*support_); }
 	bool start(uint32_t i);
 	void raise(uint32_t i, uint32_t bits);
+	bool give_up(uint32_t i);
+	void forget_volume();
 	void kill(uint32_t i);
 	bool cleared();
 	void note(uint32_t i, Note note, uint64_t value);
 	void over(Over how, uint32_t i);
 
   private:
+	struct Text {
+		uint64_t at = 0, pages = 0;
+	};
 	struct Ask; // a request at the server thread, with its answer
 	struct Launch;
 
@@ -87,6 +98,17 @@ class Init
 	[[noreturn]] void supervise();
 	void ended(uint32_t i);
 	void close_team(uint32_t i);
+
+	// §4.5: the registrar's half of a start, and another table.
+	void look_at_starts(uint32_t i);
+	void begin_extension();
+	void end_extension();
+	bool renew(uint32_t i);
+	void raise_start();
+	void watch_team(uint32_t i);
+	void clear_slot(uint32_t i);
+
+	void unmap(Text& text);
 
 	bool new_endpoint(uint32_t i);
 	uint32_t find(const char* name) const;
@@ -104,6 +126,10 @@ class Init
 	void claim_domain(Ask& ask, uint32_t who);
 	void list_domains(Ask& ask, uint32_t who);
 	void service_words(Ask& ask, bool domain);
+	void extend(Ask& ask);
+	void take_start(Ask& ask);
+	void start_failed(Ask& ask);
+	void create_service(Ask& ask);
 	void loader_request(Ask& ask);
 	void faults_request(Ask& ask, uint32_t number);
 	void stand_in(uint32_t i);
@@ -118,7 +144,7 @@ class Init
 	const kaos_start_info* start_ = nullptr;
 	const kaos_support_page* support_ = nullptr;
 	Entry table_[kServicesMax]; // each member has its own first value
-	uint32_t count_ = 0;
+	uint32_t count_ = 0, boot_count_ = 0;
 	uint32_t loader_ = kNone, syslog_ = kNone, vfs_ = kNone, debug_ = kNone, registrar_ = kNone;
 	uint64_t boot_id_[2]{};
 	bool safe_ = false, panic_reset_ = false, reset_ = false;
@@ -141,6 +167,14 @@ class Init
 	Kernel kernel_;
 	Factory<Kernel> factory_{kernel_};
 	uint32_t next_number_ = kServicesMax; // of a fault badge; below: a service's index
+
+	// The volume's table: its text is mapped as long as entries look into it.
+	enum class Extending : uint8_t { No, Asked, Retiring };
+	Extending extending_ = Extending::No;
+	Entry next_[kServicesMax];
+	uint32_t next_count_ = 0;
+	Text text_, next_text_;
+	Extension extension_; // the supervisor's
 };
 
 uint32_t authorities_of(uint32_t table); // KAOS_AUTH_* of servicetable's

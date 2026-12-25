@@ -143,6 +143,21 @@ KTEST_CASE(init, factory_share)
 	b.wait_log("scenario factory-other: ok");
 	CHECK(fine(b));
 }
+KTEST_CASE(init, volume)
+{
+	// The registrar dies at each step of a start; a service of the volume still runs once.
+	Boot b(service("registrar", "ready run=volume wait",
+	               "\tpolicy restart\n\tgrant domain-factory\n\tmay-give log realtime\n"),
+	       program("init", "any-attempt"));
+	b.wait_log("scenario volume: ok");
+	CHECK(fine(b));
+}
+KTEST_CASE(init, volume_other)
+{
+	Boot b(service("t", "run=volume-other", once_long() + "\tgrant domain-factory\n"));
+	b.wait_log("scenario volume-other: ok");
+	CHECK(fine(b));
+}
 KTEST_CASE(init, safe)
 {
 	// Three failures of a critical service in each profile.

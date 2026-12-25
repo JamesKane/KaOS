@@ -8,7 +8,11 @@
 // One thread calls it. state() alone may be asked by any.
 //
 //   uint64_t now()
-//   bool start(i)               launches it, and comes back when its thread runs or it failed
+//   bool start(i)               launches it, and comes back when its thread runs or it failed; one
+//                               of the volume is only asked for, and taken(), created() or
+//                               start_failed() follow
+//   bool give_up(i)             nobody may launch that one any more; true: its domain is there
+//   void forget_volume()        the volume's services are out of the table
 //   void raise(i, bits)         its control signal
 //   void kill(i)                its domain; ended() follows
 //   bool cleared()              ends what the factory made; false: something is still ending
@@ -23,6 +27,7 @@ namespace kaos::init {
 
 using servicetable::Entry;
 using servicetable::kServicesMax;
+using servicetable::Origin;
 using servicetable::Policy;
 
 inline constexpr uint64_t kSecond = 1'000'000'000;
@@ -77,6 +82,16 @@ template <class Host> class Supervisor
 			}
 		}
 	}
+	// Another table of the volume: its services that go or change were retired, and have ended.
+	void extended(uint32_t count)
+	{
+		for (uint32_t i = 0; i < count || i < count_; i++) {
+			if (of_volume(i) && (s_[i].retired || i >= count_)) {
+				fresh(s_[i], !empty(i));
+			}
+		}
+		count_ = count;
+	}
 
 	State state(uint32_t i) const
 	{
@@ -91,6 +106,8 @@ template <class Host> class Supervisor
 	}
 	uint32_t starts(uint32_t i) const { return __atomic_load_n(&s_[i].starts, __ATOMIC_RELAXED); }
 	int64_t last_code(uint32_t i) const { return __atomic_load_n(&s_[i].code, __ATOMIC_RELAXED); }
+	// It failed often: it starts without what the user has put into it (§4.2).
+	bool plain(uint32_t i) const { return __atomic_load_n(&s_[i].plain, __ATOMIC_RELAXED); }
 	bool safe() const { return __atomic_load_n(&safe_, __ATOMIC_RELAXED); }
 	Phase phase() const { return phase_; }
 
@@ -114,6 +131,43 @@ template <class Host> class Supervisor
 			first = s_[i].at < first ? s_[i].at : first;
 		}
 		return first;
+	}
+
+	// What became of a start that the registrar has in hand. The caller compares attempts.
+	void taken(uint32_t i)
+	{
+		if (s_[i].state == State::Starting) {
+			s_[i].at = host_.now() + table_[i].ready * kSecond;
+		}
+	}
+	void created(uint32_t i)
+	{
+		if (s_[i].state == State::Starting) {
+			to(s_[i], State::Up); // its time runs already
+		}
+	}
+	void start_failed(uint32_t i)
+	{
+		if (s_[i].state == State::Starting) {
+			not_started(i);
+		}
+	}
+	// It is to end for good, though the system goes on.
+	void retire(uint32_t i)
+	{
+		One& s = s_[i];
+		s.retired = true;
+		if (s.state == State::Up || s.state == State::Ready) {
+			s.at = host_.now() + table_[i].stop * kSecond;
+			to(s, State::Stopping);
+			host_.raise(i, KAOS_CONTROL_STOP);
+		} else if (s.state == State::Starting && host_.give_up(i)) {
+			to(s, State::Stopping);
+			end(i);
+		} else if (s.state != State::Stopping) {
+			s.at = kNever;
+			to(s, State::Done);
+		}
 	}
 
 	void ready(uint32_t i)
@@ -168,12 +222,27 @@ template <class Host> class Supervisor
 		uint64_t at = kNever; // when the state's time is over
 		uint64_t failures[kFailures]{};
 		uint32_t failure_count = 0, back_off = 0;
-		uint32_t misses = 0; // failures in a row in which it was never ready
-		bool killed = false; // it had its time; ended() comes
-		bool served = false; // `once`, and it ended well
+		uint32_t misses = 0;  // failures in a row in which it was never ready
+		bool killed = false;  // it had its time; ended() comes
+		bool served = false;  // `once`, and it ended well
+		bool plain = false;   // see plain()
+		bool retired = false; // the next table may have another entry here
 	};
 
 	static void to(One& s, State state) { __atomic_store(&s.state, &state, __ATOMIC_RELEASE); }
+	bool empty(uint32_t i) const { return table_[i].name.size() == 0; }
+	bool of_volume(uint32_t i) const { return table_[i].origin == Origin::Volume; }
+	// But for `starts`: an attempt's number is never used twice.
+	static void fresh(One& s, bool waits)
+	{
+		s.failure_count = s.back_off = s.misses = 0;
+		s.killed = s.served = false;
+		s.retired = !waits;
+		s.at = kNever;
+		__atomic_store_n(&s.plain, false, __ATOMIC_RELAXED);
+		__atomic_store_n(&s.code, 0, __ATOMIC_RELAXED);
+		to(s, waits ? State::Waiting : State::Done);
+	}
 	bool in_profile(uint32_t i) const
 	{
 		return (uint32_t(table_[i].profile) & (safe_ ? 2U : 1U)) != 0;
@@ -233,14 +302,42 @@ template <class Host> class Supervisor
 			}
 			start(i);
 			return true;
+		case State::Starting: // of the volume
+			if (now >= s.at) {
+				host_.note(i, Note::Late, table_[i].ready);
+				if (host_.give_up(i)) {
+					to(s, State::Up);
+					end(i);
+				} else {
+					not_started(i);
+					return true; // it may start again at once
+				}
+			}
+			return false;
 		case State::Up:
 			if (now >= s.at) {
 				host_.note(i, Note::Late, table_[i].ready);
 				end(i);
 			}
 			return false;
+		case State::Stopping: // retire()
+			if (now >= s.at) {
+				host_.note(i, Note::StopLate, 0);
+				end(i);
+			}
+			return false;
 		default:
 			return false;
+		}
+	}
+	void not_started(uint32_t i)
+	{
+		s_[i].at = kNever;
+		host_.note(i, Note::NotStarted, 0);
+		if (table_[i].policy == Policy::Once) {
+			to(s_[i], State::Done);
+		} else {
+			failed(i);
 		}
 	}
 	void start(uint32_t i)
@@ -253,14 +350,12 @@ template <class Host> class Supervisor
 		s.since = host_.now();
 		__atomic_store_n(&s.starts, s.starts + 1, __ATOMIC_RELAXED);
 		to(s, State::Starting);
+		s.at = kNever;
 		if (!host_.start(i)) {
-			host_.note(i, Note::NotStarted, 0);
-			if (table_[i].policy == Policy::Once) {
-				to(s, State::Done);
-			} else {
-				failed(i);
-			}
-			return;
+			return not_started(i);
+		}
+		if (of_volume(i)) {
+			return; // nobody has taken it yet, and until then its time does not run
 		}
 		s.at = host_.now() + table_[i].ready * kSecond;
 		to(s, State::Up);
@@ -298,6 +393,9 @@ template <class Host> class Supervisor
 				cause_ = i;
 			}
 			return;
+		}
+		if (of_volume(i) && often) {
+			__atomic_store_n(&s.plain, true, __ATOMIC_RELAXED);
 		}
 		const uint32_t wait = kBackOff[s.back_off];
 		s.back_off += s.back_off + 1 < kBackOffs ? 1 : 0;
@@ -345,6 +443,15 @@ template <class Host> class Supervisor
 			s.at = kNever;
 			to(s, State::Done);
 			return true;
+		case State::Starting:
+			if (host_.give_up(i)) {
+				to(s, State::Stopping);
+				end(i);
+				return false;
+			}
+			s.at = kNever;
+			to(s, State::Done);
+			return true;
 		case State::Up:
 		case State::Ready:
 			if (stays(i) || needed(i)) {
@@ -381,14 +488,10 @@ template <class Host> class Supervisor
 			host_.over(over_, cause_);
 			return;
 		}
+		host_.forget_volume();
 		for (uint32_t i = 0; i < count_; i++) {
-			One& s = s_[i];
-			if (!stays(i) || s.state == State::Done) { // as new; others may ask for its state now
-				s.failure_count = s.back_off = s.misses = 0;
-				s.killed = s.served = false;
-				s.at = kNever;
-				__atomic_store_n(&s.code, 0, __ATOMIC_RELAXED);
-				to(s, State::Waiting);
+			if (!stays(i) || s_[i].state == State::Done) {
+				fresh(s_[i], !empty(i)); // others may ask for its state now
 			}
 		}
 		__atomic_store_n(&safe_, true, __ATOMIC_RELAXED);

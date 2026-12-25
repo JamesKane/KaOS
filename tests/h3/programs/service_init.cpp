@@ -221,6 +221,174 @@ void control()
 	Line() << "control " << r.r1;
 }
 
+// ---- The registrar's place, and services of the volume (§4.5) ----
+
+uint64_t extend(kstd::StrView table)
+{
+	const kaos_handle_t self_domain = self().startup.slot(KAOS_SLOT_DOMAIN);
+	kaos_handle_t memory = kcall(KAOS_SYS_MEM_CREATE, 1).r1;
+	const uint64_t at = kcall(KAOS_SYS_VM_MAP, self_domain, memory, 0, 1, 0,
+	                          uint32_t{KAOS_PROT_READ} | KAOS_PROT_WRITE)
+	                        .r1;
+	NEED(at != 0, 0);
+	__builtin_memcpy(reinterpret_cast<char*>(at), table.data(), table.size());
+	NEED(kcall(KAOS_SYS_VM_UNMAP, self_domain, at, 1).status == KAOS_OK, 0);
+	words()[0] = table.size();
+	words()[1] = memory;
+	NEED(call(self().init, KAOS_INIT_EXTEND, 2, 1).r1 == KAOS_INIT_BAD_REQUEST, 0); // not sealed
+	NEED(kcall(KAOS_SYS_MEM, KAOS_MEM_OP_SEAL, memory).status == KAOS_OK, 0);
+	words()[0] = table.size();
+	words()[1] = memory;
+	const kaos_sysret r = call(self().init, KAOS_INIT_EXTEND, 2, 1);
+	NEED(r.status == KAOS_OK, r.status);
+	kaos::service::close(memory);
+	return r.r1;
+}
+
+struct Start {
+	uint64_t index, attempt, plain;
+	kaos_handle_t endpoint, control, init;
+};
+Start take()
+{
+	const kaos_sysret s = kcall(KAOS_SYS_SIGNAL_WAIT, self().control, KAOS_CONTROL_START);
+	NEED(s.status == KAOS_OK, s.status);
+	const kaos_sysret r = call(self().init, KAOS_INIT_TAKE_START);
+	NEED(r.r1 == KAOS_INIT_DONE && kaos_meta_words(r.r2) == 7, r.r1);
+	const uint64_t* const w = words();
+	const Start start{w[0], w[1], w[3], w[4], w[5], w[6]};
+	NEED(w[2] == 0, w[2]);
+	NEED(call(self().init, KAOS_INIT_TAKE_START).r1 == KAOS_INIT_NOT_FOUND, 0);
+	return start;
+}
+uint64_t create_for(uint64_t index, uint64_t attempt, kaos_handle_t& domain)
+{
+	uint64_t* const w = words();
+	w[0] = ~0U;
+	w[1] = KAOS_CLASS_HELPER;
+	w[2] = w[3] = w[4] = 0;
+	w[5] = index + 1;
+	w[6] = attempt;
+	const kaos_sysret r = call(self().init, KAOS_INIT_CREATE_DOMAIN, 7);
+	NEED(r.status == KAOS_OK, r.status);
+	domain = r.r1 == KAOS_INIT_DONE ? words()[1] : 0;
+	return r.r1;
+}
+uint64_t start_failed(const Start& s)
+{
+	words()[0] = s.index;
+	words()[1] = 5;
+	words()[2] = s.attempt;
+	return call(self().init, KAOS_INIT_START_FAILED, 3).r1;
+}
+uint64_t service_state(uint64_t index, uint64_t& starts)
+{
+	words()[0] = index;
+	const kaos_sysret r = call(self().init, KAOS_INIT_SERVICE, 1);
+	starts = words()[3];
+	return r.r1 == KAOS_INIT_DONE ? words()[0] : ~uint64_t{0};
+}
+void wait_state(uint64_t index, uint64_t state)
+{
+	uint64_t starts = 0;
+	for (uint32_t i = 0; service_state(index, starts) != state; i++) {
+		NEED(i < 1000, index);
+		pause_ms(10);
+	}
+}
+[[noreturn]] void die(uint64_t code)
+{
+	(void)kcall(KAOS_SYS_DOMAIN_KILL, self().startup.slot(KAOS_SLOT_DOMAIN), code);
+	__builtin_trap();
+}
+
+#define VOLUME(name, more)                                                                         \
+	"service " name "\n image /apps/" name "\n signature application/x-vnd.v-" name "\n" more
+
+// It dies at each step in turn. Its services are domains without a thread, for which it speaks.
+void volume()
+{
+	constexpr kstd::StrView kTable =
+	    VOLUME("one", " ready 2\n") VOLUME("two", " needs one\n authority realtime\n");
+	uint64_t life = 0;
+	(void)service_state(0, life);
+	if (life == 1) {
+		NEED(extend("service one\n image one\n") == KAOS_INIT_BAD_TABLE, 0);
+		NEED(extend(VOLUME("registrar", "")) == KAOS_INIT_BAD_TABLE, 0);
+		NEED(extend(kTable) == KAOS_INIT_DONE, 0);
+		(void)kcall(KAOS_SYS_SIGNAL_WAIT, self().control, KAOS_CONTROL_START);
+		die(1); // nobody has taken it
+	}
+	Start s = take();
+	NEED(s.index == 1 && s.attempt == life - 1, s.attempt);
+	if (life == 2) {
+		die(2); // taken, and nothing came of it
+	}
+	kaos_handle_t domain = 0, none = 0;
+	if (life == 3) {
+		NEED(create_for(1, 1, none) == KAOS_INIT_NOT_FOUND, 0); // an older attempt
+		NEED(create_for(2, 1, none) == KAOS_INIT_NOT_FOUND, 0); // nobody asked for that one
+		NEED(create_for(1, 2, domain) == KAOS_INIT_DONE, 0);
+		NEED(create_for(1, 2, none) == KAOS_INIT_NOT_FOUND, 0); // it runs once
+		die(3);                                                 // it will never be ready
+	}
+	// A launch that takes longer than `ready`.
+	NEED(s.plain == 0, s.plain);
+	pause_ms(2'500);
+	NEED(create_for(1, s.attempt, none) == KAOS_INIT_NOT_FOUND, 0);
+	const uint64_t late = s.attempt;
+	s = take();
+	NEED(s.index == 1 && s.attempt == late + 1 && s.plain == 1, s.attempt); // three failures
+	NEED(create_for(1, late, none) == KAOS_INIT_NOT_FOUND, 0);
+	NEED(create_for(1, s.attempt, domain) == KAOS_INIT_DONE, 0);
+	kaos_domain_info d{};
+	NEED(kcall(KAOS_SYS_DOMAIN_INFO, domain, reinterpret_cast<uint64_t>(&d)).status == KAOS_OK, 0);
+	NEED(d.authorities == 0, d.authorities);
+	kaos_handle_t badge = 0;
+	uint64_t generation = 0;
+	NEED(lookup("application/x-vnd.v-one", badge, generation) == KAOS_INIT_NOT_READY, 0);
+	NEED(call(s.init, KAOS_INIT_READY).r1 == KAOS_INIT_DONE, 0);
+	wait_state(1, KAOS_SERVICE_READY);
+	NEED(lookup("application/x-vnd.v-one", badge, generation) == KAOS_INIT_DONE, 0);
+
+	Start two = take(); // it needs the first one
+	NEED(two.index == 2 && two.attempt == 1, two.index);
+	NEED(start_failed(two) == KAOS_INIT_DONE, 0);
+	two = take();
+	NEED(two.index == 2 && two.attempt == 2, two.attempt);
+	kaos_handle_t second = 0;
+	NEED(create_for(2, 2, second) == KAOS_INIT_DONE, 0);
+	NEED(kcall(KAOS_SYS_DOMAIN_INFO, second, reinterpret_cast<uint64_t>(&d)).status == KAOS_OK, 0);
+	NEED(d.authorities == uint32_t{KAOS_AUTH_REALTIME}, d.authorities);
+	NEED(call(two.init, KAOS_INIT_READY).r1 == KAOS_INIT_DONE, 0);
+	wait_state(2, KAOS_SERVICE_READY);
+
+	// The same table again changes nothing. Another: the first goes on, the second is told to stop.
+	NEED(extend(kTable) == KAOS_INIT_DONE, 0);
+	pause_ms(100);
+	uint64_t starts = 0;
+	NEED(service_state(1, starts) == KAOS_SERVICE_READY && starts == s.attempt, starts);
+	NEED(extend(VOLUME("three", "") VOLUME("one", " ready 2\n")) == KAOS_INIT_DONE, 0);
+	NEED((kcall(KAOS_SYS_SIGNAL_WAIT, two.control, KAOS_CONTROL_STOP).r1 & KAOS_CONTROL_STOP) != 0,
+	     0);
+	NEED(extend(kTable) == KAOS_INIT_NOT_READY, 0); // the one before is not done
+	NEED(kcall(KAOS_SYS_DOMAIN_KILL, second, 0).status == KAOS_OK, 0);
+	const Start three = take();
+	NEED(three.index == 2 && three.attempt == two.attempt + 1, three.index); // never used twice
+	NEED(service_state(1, starts) == KAOS_SERVICE_READY && starts == s.attempt, starts);
+}
+
+// The same words from a service that is not the registrar.
+void volume_other()
+{
+	words()[0] = 0;
+	NEED(call(self().init, KAOS_INIT_EXTEND, 1).r1 == KAOS_INIT_NOT_ALLOWED, 0);
+	NEED(call(self().init, KAOS_INIT_TAKE_START).r1 == KAOS_INIT_NOT_ALLOWED, 0);
+	NEED(call(self().init, KAOS_INIT_START_FAILED, 3).r1 == KAOS_INIT_NOT_ALLOWED, 0);
+	kaos_handle_t none = 0;
+	NEED(create_for(1, 1, none) == KAOS_INIT_NOT_ALLOWED, 0);
+}
+
 } // namespace
 
 const Scenario kInitScenarios[] = {{"keep", keep},
@@ -231,6 +399,8 @@ const Scenario kInitScenarios[] = {{"keep", keep},
                                    {"turn-off", turn_off},
                                    {"restart", restart},
                                    {"control", control},
+                                   {"volume", volume},
+                                   {"volume-other", volume_other},
                                    {nullptr, nullptr}};
 
 } // namespace scenario

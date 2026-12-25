@@ -431,7 +431,7 @@ row that does it; close the tracker (`closed`) in the commit that ticks that row
 | D-125 | open | P2.llds.start | Group fairness: one scheduling entity for each context on each core, and no fresh start for a chain of short-lived threads (LLD-03.6 §4.7, Q-LLD-02.5.5) | P2.deadline |
 | D-126 | closed | P2.llds.start | `-fno-omit-frame-pointer` as the KaOS default in Clang (LLD-10.5 §2.1, LLD-03.7 §4.3) | P2.init |
 | D-127 | closed | P2.llds.start | The kernel panics with `INIT_ENDED` when the first domain ends (LLD-03.2 §4.1) | P2.init |
-| D-128 | open | P2.llds.start | The service table's part on the volume: `EXTEND`, `TAKE_START`, the service starter (LLD-03.2 §4.5) | P2.registrar |
+| D-128 | open | P2.llds.start | The service table's part on the volume (LLD-03.2 §4.5): the service starter in the registrar, and the test `init.addon`. `init`'s half is done | P2.registrar |
 | D-129 | closed | P2.llds.start | `RESET` and `POWER_OFF` on the `device_manager`'s control signal (LLD-03.2 §4.8). Done: `manager.power` (H3) | P2.devices |
 | D-130 | open | P2.llds.start | Reset by the watchdog and power-off by the PMIC on the RV2, for D-129 (LLD-03.2 §4.8) | P2.k1drivers |
 | D-131 | closed | P2.llds.start | What LLD-04.x must give the registrar: the badge a message came on, a messenger over a given endpoint (Q-LLD-03.4.2) | P2.llds.messaging |

@@ -164,6 +164,7 @@ void Init::set_up()
 		Line() << kTable << ", line " << error.line << ": " << error.text;
 		end("there is no service table");
 	}
+	boot_count_ = count_;
 	loader_ = find("loader");
 	syslog_ = find("syslog_daemon");
 	vfs_ = find("vfs");
@@ -265,12 +266,19 @@ void Init::supervise()
 {
 	for (;;) {
 		for (uint32_t i = 0; i < count_; i++) {
+			// Before what comes first: a service is made before it is ready.
 			const uint32_t start =
 			    __atomic_exchange_n(&services_[i].ready_start, 0, __ATOMIC_ACQ_REL);
+			look_at_starts(i);
 			if (start != 0 && start == supervisor_.starts(i)) {
 				supervisor_.ready(i);
+				if (i == registrar_) {
+					raise_start(); // the one before it may have left some
+				}
 			}
 		}
+		begin_extension();
+		end_extension();
 		if (const uint32_t s = __atomic_exchange_n(&shutdown_, 0, __ATOMIC_ACQ_REL);
 		    s != 0 && supervisor_.phase() != Phase::Down && supervisor_.phase() != Phase::Over) {
 			const bool off = s - 1 != KAOS_INIT_REBOOT;
@@ -338,6 +346,161 @@ kaos_handle_t Init::mint_own(uint32_t kind, uint64_t holder)
 	return mint(endpoint_, KAOS_BADGE_INIT | uint64_t{kind} << KAOS_BADGE_INIT_KIND_SHIFT | holder);
 }
 
+// ---- §4.5: services that the registrar launches ----
+
+bool Init::renew(uint32_t i)
+{
+	Service& s = services_[i];
+	service::close(s.control);
+	s.control = kcall(KAOS_SYS_SIGNAL_CREATE).r1;
+	bool good = s.control != 0;
+	if (table_[i].endpoint == servicetable::Endpoint::New) {
+		service::close(s.endpoint);
+		good = new_endpoint(i) && good;
+	}
+	return good;
+}
+
+void Init::raise_start()
+{
+	bool some = false;
+	{
+		const Hold hold(lock_);
+		for (uint32_t i = boot_count_; i < count_; i++) {
+			some = some || services_[i].queued != 0;
+		}
+	}
+	if (some && registrar_ != kNone && services_[registrar_].control != 0) {
+		raise(registrar_, KAOS_CONTROL_START);
+	}
+}
+
+void Init::look_at_starts(uint32_t i)
+{
+	Service& s = services_[i];
+	const uint32_t start = supervisor_.starts(i);
+	const auto told = [&](uint32_t& word) {
+		const uint32_t n = __atomic_exchange_n(&word, 0, __ATOMIC_ACQ_REL);
+		return n != 0 && n == start;
+	};
+	if (told(s.told_taken)) {
+		supervisor_.taken(i);
+	}
+	if (told(s.told_made)) {
+		watch_team(i);
+		supervisor_.created(i);
+	}
+	if (told(s.told_no)) {
+		supervisor_.start_failed(i);
+	}
+}
+
+void Init::watch_team(uint32_t i)
+{
+	if (kcall(KAOS_SYS_WAITSET_WATCH, wait_set_, services_[i].team.domain, KAOS_WS_ENDED,
+	          cookie(kEnded, i))
+	        .status != KAOS_OK) {
+		Line() << table_[i].name << ": its end cannot be watched";
+	}
+}
+
+bool Init::give_up(uint32_t i)
+{
+	Service& s = services_[i];
+	{
+		const Hold hold(lock_);
+		s.queued = s.taken = 0;
+		if (s.team.domain == 0) {
+			return false;
+		}
+	}
+	if (__atomic_exchange_n(&s.told_made, 0, __ATOMIC_ACQ_REL) != 0) {
+		watch_team(i);
+	}
+	return true;
+}
+
+void Init::clear_slot(uint32_t i)
+{
+	table_[i] = {};
+	table_[i].origin = servicetable::Origin::Volume;
+	service::close(services_[i].endpoint);
+	service::close(services_[i].control);
+}
+
+void Init::unmap(Text& text)
+{
+	if (text.at != 0) {
+		(void)kcall(KAOS_SYS_VM_UNMAP, start_->domain, text.at, text.pages);
+	}
+	text = {};
+}
+
+void Init::forget_volume()
+{
+	const Hold hold(lock_);
+	for (uint32_t i = boot_count_; i < count_; i++) {
+		clear_slot(i);
+	}
+	unmap(text_);
+	unmap(next_text_);
+	extending_ = Extending::No;
+}
+
+void Init::begin_extension()
+{
+	{
+		const Hold hold(lock_);
+		if (extending_ != Extending::Asked || supervisor_.phase() != Phase::Running) {
+			return;
+		}
+		extending_ = Extending::Retiring; // next_ is this thread's from here on
+	}
+	extension_.plan(table_, boot_count_, next_, next_count_);
+	for (uint32_t i = boot_count_; i < count_; i++) {
+		if (table_[i].name.size() != 0 && !extension_.stays(table_, i, next_)) {
+			supervisor_.retire(i);
+		}
+	}
+}
+
+void Init::end_extension()
+{
+	const Hold hold(lock_);
+	if (extending_ != Extending::Retiring || supervisor_.phase() != Phase::Running) {
+		return;
+	}
+	uint64_t stay = 0;
+	for (uint32_t i = boot_count_; i < count_; i++) {
+		if (table_[i].name.size() != 0 && extension_.stays(table_, i, next_)) {
+			stay |= uint64_t{1} << i;
+		} else if (table_[i].name.size() != 0 && supervisor_.state(i) != State::Done) {
+			return; // its end comes
+		}
+	}
+	for (uint32_t i = boot_count_; i < count_; i++) {
+		if ((stay >> i & 1) == 0) {
+			clear_slot(i);
+		}
+	}
+	const uint32_t before = count_;
+	count_ = boot_count_;
+	for (uint32_t j = boot_count_; j < next_count_; j++) {
+		const uint32_t i = extension_.slot(j);
+		table_[i] = next_[j]; // of one that stays, the same words in the new text
+		count_ = i >= count_ ? i + 1 : count_;
+	}
+	for (uint32_t i = count_; i < before; i++) {
+		table_[i].origin = servicetable::Origin::Volume;
+	}
+	unmap(text_);
+	text_ = next_text_;
+	next_text_ = {};
+	extending_ = Extending::No;
+	supervisor_.extended(count_);
+	Line() << next_count_ - boot_count_ << " services of the volume";
+}
+
 // What one launch needs for as long as it takes: strings, and handles to close after it.
 struct Init::Launch {
 	static constexpr uint32_t kGrantsMax = 4 + kServicesMax + servicetable::kGrantCount;
@@ -388,15 +551,20 @@ bool Init::start(uint32_t i)
 	Launch l(i);
 	launch::Request r;
 
+	if (e.origin == servicetable::Origin::Volume) {
+		{
+			const Hold hold(lock_);
+			if (!renew(i)) {
+				return false;
+			}
+			s.queued = supervisor_.starts(i);
+		}
+		raise_start();
+		return true;
+	}
 	{ // Nobody looks this service up until it is ready, but the server thread reads the others.
 		const Hold hold(lock_);
-		service::close(s.control);
-		s.control = kcall(KAOS_SYS_SIGNAL_CREATE).r1;
-		l.bad = s.control == 0;
-		if (e.endpoint == servicetable::Endpoint::New) {
-			service::close(s.endpoint);
-			l.bad = !new_endpoint(i) || l.bad;
-		}
+		l.bad = !renew(i);
 		const auto badge = [&](uint32_t service) {
 			return l.own(mint(services_[service].endpoint, l.who));
 		};
@@ -519,7 +687,7 @@ void Init::ended(uint32_t i)
 		return;
 	}
 	launch::Failure why;
-	if (launcher_.read_failure(s.team, why)) {
+	if (s.team.status != 0 && launcher_.read_failure(s.team, why)) { // else the registrar has it
 		Line line;
 		line << table_[i].name << ": it did not start: ";
 		line.escaped(why.text);
