@@ -3,6 +3,15 @@
 #
 # The registrar's parts on the host (LLD-03.4 §8, LLD-03.5 §8).
 
+# ---- Sniffer rules ----
+set(sniff_sources ${S}/system/libs/sniff/src/sniff.cpp)
+kaos_add_ktest(sniff_test SOURCES ${S}/tests/host/sniff/sniff_test.cpp ${sniff_sources} LABELS h1)
+target_include_directories(sniff_test PRIVATE ${S}/system/libs/sniff/include)
+if(NOT KAOS_HOST_SANITIZE MATCHES "thread")
+  kaos_fuzz(sniff KAOS_SNIFF_FLAW_NO_END "ERROR: AddressSanitizer|runtime error"
+    SOURCES ${S}/tests/host/sniff/sniff_fuzz.cpp ${sniff_sources} INCLUDES ${S}/system/libs/sniff/include)
+endif()
+
 # ---- What a program asks for, who it is, and what it gets; tools/mkmanifest ----
 set(policy_sources ${S}/system/libs/policy/src/policy.cpp)
 set(policy_includes ${S}/system/libs/policy/include)
