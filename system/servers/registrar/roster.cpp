@@ -309,10 +309,12 @@ Entry* Roster::change(uint64 id)
 	const auto it = std::ranges::find(entries_, id, &Entry::id);
 	return it == entries_.end() ? nullptr : &*it;
 }
-void Roster::add(Entry&& entry)
+uint64 Roster::add(Entry&& entry)
 {
-	entry.id = next_++;
+	const uint64 id = next_++;
+	entry.id = id;
 	entries_.push_back(std::move(entry));
+	return id;
 }
 
 const Entry* Roster::by_id(uint64 id) const

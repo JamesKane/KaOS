@@ -65,7 +65,8 @@ class Files
 	// The new file takes the old one's name when it is whole. `synced`: and on the disk.
 	status_t replace(std::string_view path, std::string_view data, bool synced);
 	status_t make_directory(std::string_view path); // and those above it, but for the first
-	std::vector<std::string> directories(std::string_view path);
+	std::vector<std::string> directories(std::string_view path); // the names in it, sorted
+	std::vector<std::string> files(std::string_view path);
 	void remove_tree(std::string_view path);
 
 	// With exactly `rights`. `make`: a directory, if it is not there.
@@ -77,6 +78,7 @@ class Files
 	                                        std::string_view value);
 
   private:
+	std::vector<std::string> names(std::string_view path, uint8_t type);
 	void remove_all(const Caller& c, fs::Fid directory, uint32_t depth);
 
 	fs::Namespace names_;

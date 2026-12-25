@@ -15,6 +15,8 @@
 #include <Entry.h>
 #include <Looper.h>
 #include <kaos/abi/ipc.h>
+#include <kaos/abi/structs.h>
+#include <kaos/fs/namespace.hpp>
 #include <kaos/lookup/lookup.hpp>
 #include <kaos/messenger.h>
 #include <kaos/service/service.hpp>
@@ -464,11 +466,145 @@ void restart()
 	NEED(next.SendMessage(&again, &reply) == B_OK && reply.GetInt32("error", 1) == B_OK, 0);
 }
 
+// ---- The services of the volume (§4.7) ----
+
+// SERVICE by its name: how often it was started, and the team. State READY, or it waits for that.
+struct Up {
+	uint64_t starts = 0, team = 0;
+};
+Up up(const char* name, uint64_t starts)
+{
+	const Caller c = me();
+	for (uint32 turn = 0; turn < 1500; turn++) {
+		for (uint64_t i = 0; i < 48; i++) {
+			c.words[0] = i;
+			const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_CALL, service::self().init,
+			                                         KAOS_INIT_SERVICE, kaos_meta(1, 0), 0, 0);
+			if (r.status != KAOS_OK || r.r1 != KAOS_INIT_DONE ||
+			    std::string_view(reinterpret_cast<const char*>(&c.words[6]), c.words[5]) != name) {
+				continue;
+			}
+			if (c.words[0] == KAOS_SERVICE_READY && c.words[3] >= starts) {
+				return {.starts = c.words[3], .team = c.words[2]};
+			}
+		}
+		(void)snooze(10'000);
+	}
+	wrong(name, __LINE__, int64(starts));
+}
+
+// As one of them: what it was given, and what not.
+void serves()
+{
+	const Startup& s = service::self().startup;
+	const auto word = [&](uint32_t i) { return std::string(s.argument(i)); };
+	NEED((s.header().flags & KAOS_STARTUP_SERVICE) != 0 &&
+	         (s.header().flags & KAOS_STARTUP_BOOT) == 0,
+	     s.header().flags);
+	NEED(word(0) == "/system/servers/launcher" && word(2) == "word=2", s.header().argc);
+	NEED(s.find("init") != nullptr && s.find("control") != nullptr && s.find("service") != nullptr,
+	     0);
+	NEED(s.find("domain-factory") == nullptr, 0);
+	kaos_domain_info d{};
+	NEED(service::kcall(KAOS_SYS_DOMAIN_INFO, s.slot(KAOS_SLOT_DOMAIN),
+	                    reinterpret_cast<uint64_t>(&d))
+	                 .status == KAOS_OK &&
+	         d.authorities == uint32_t{KAOS_AUTH_REALTIME},
+	     d.authorities);
+	fs::Namespace names(s.slot(KAOS_SLOT_VFS));
+	for (uint32_t i = 0; i < s.header().mount_count; i++) {
+		const kaos_startup_mount& m = s.mounts()[i];
+		(void)names.add_mount(s.string(m.path), uint32_t(m.volume), s.slots()[m.slot].handle,
+		                      m.rights);
+	}
+	const auto opens_it = [&](const char* path, uint32 rights, uint32_t flags = 0) {
+		fs::Fid f;
+		const status_t r = names.open(me(), path, flags, rights, 0755, f);
+		if (r == B_OK) {
+			(void)names.close(me(), f);
+		}
+		return r;
+	};
+	NEED(opens_it("/system/marker", KAOS_FS_READ) == B_OK, 0);
+	NEED(opens_it("/system/marker", KAOS_FS_WRITE) != B_OK, 0);
+	const status_t made = opens_it("/var/served", KAOS_FS_WRITE, KAOS_FS_WALK_CREATE);
+	NEED(made == B_OK, made);
+	for (const char* const no : {"/home/secret", "/home/Documents/letter", "/apps/single/app",
+	                             "/tmp", "/home/config/settings"}) {
+		NEED(opens_it(no, KAOS_FS_READ) != B_OK, 0);
+	}
+}
+
+// The other one: it dies before it is ready, once, and later when it is told to.
+void dies()
+{
+	const Startup& s = service::self().startup;
+	fs::Namespace names(s.slot(KAOS_SLOT_VFS));
+	for (uint32_t i = 0; i < s.header().mount_count; i++) {
+		const kaos_startup_mount& m = s.mounts()[i];
+		(void)names.add_mount(s.string(m.path), uint32_t(m.volume), s.slots()[m.slot].handle,
+		                      m.rights);
+	}
+	fs::Fid f;
+	if (names.open(me(), "/var/died", uint32_t{KAOS_FS_WALK_CREATE} | KAOS_FS_WALK_EXCL,
+	               KAOS_FS_WRITE, 0644, f) == B_OK) {
+		end_team(7);
+	}
+	service::ready();
+	while (names.open(me(), "/var/end-it", 0, KAOS_FS_READ, 0, f) != B_OK) {
+		(void)snooze(20'000);
+	}
+	(void)names.close(me(), f);
+	if (names.open(me(), "/var/ended", uint32_t{KAOS_FS_WALK_CREATE} | KAOS_FS_WALK_EXCL,
+	               KAOS_FS_WRITE, 0644, f) != B_OK) {
+		service::wait_for_stop(nullptr); // it has done so already
+	}
+}
+
+// As the test's own service, which only looks.
+void services()
+{
+	const Up one = up("serves", 1);
+	NEED(one.starts == 1, one.starts);
+	NEED(g_files.has_name("/var/served"), 0);
+	NEED(!g_files.has_name("/home/config/settings/kaos_policy"), 0); // nothing was asked
+	const Up two = up("dies", 2);
+	NEED(two.starts == 2, two.starts);
+	const auto known = [&](const BMessenger& to, const Up& which, const char* signature) {
+		BMessage info(kGetInfo), reply, about;
+		(void)info.AddString("signature", signature);
+		const status_t s = to.SendMessage(&info, &reply);
+		NEED(s == B_OK && reply.GetInt32("error", 1) == B_OK, reply.GetInt32("error", 1));
+		NEED(reply.FindMessage("info", &about) == B_OK &&
+		         about.GetInt64("team", 0) == int64(which.team),
+		     about.GetInt64("team", 0));
+	};
+	known(desk(), one, "application/x-vnd.test-serves");
+	known(desk(), two, "application/x-vnd.test-dies");
+
+	// Another registrar: whoever runs goes on, and whoever ends then is started by it.
+	(void)kaos_syscall_short(KAOS_SYS_IPC_CALL, service::self().startup.slot(KAOS_SLOT_LOOKUP),
+	                         0x600D'B1E5, kaos_meta(0, 0), 0, 0);
+	kaos_handle_t badge = 0;
+	const uint32_t tag =
+	    registrar::messenger(me(), service::self().startup.slot(KAOS_SLOT_LOOKUP), 60'000, badge);
+	NEED(tag == 0, tag);
+	const BMessenger next = BPrivate::messenger_over(badge);
+	known(next, one, "application/x-vnd.test-serves");
+	NEED(g_files.replace("/var/end-it", "now", false) == B_OK, 0);
+	const Up three = up("dies", 3);
+	NEED(three.team != two.team, three.team);
+	known(next, three, "application/x-vnd.test-dies");
+	const Up still = up("serves", 1);
+	NEED(still.starts == 1 && still.team == one.team, still.starts);
+}
+
 constexpr struct {
 	const char* name;
 	void (*run)();
 } kScenarios[] = {{"one", one},          {"queue", queue},     {"single", single},
-                  {"names", name_space}, {"own-exe", own_exe}, {"restart", restart}};
+                  {"names", name_space}, {"own-exe", own_exe}, {"restart", restart},
+                  {"services", services}};
 
 } // namespace
 
@@ -476,6 +612,16 @@ int kaos::service::service_main()
 {
 	kernel_kit_begin(reinterpret_cast<uint64>(me().words), self().startup.slot(KAOS_SLOT_DOMAIN),
 	                 self().support);
+	if ((self().startup.header().flags & KAOS_STARTUP_BOOT) == 0) { // one of the volume's
+		if (std::string_view(self().startup.argument(1)) == "dies") {
+			dies();
+			return 0;
+		}
+		serves();
+		ready();
+		wait_for_stop(nullptr);
+		return 0;
+	}
 	NEED(g_files.open(self().startup.slot(KAOS_SLOT_VFS)), 0);
 	for (uint32_t i = 1; i < self().startup.header().argc; i++) {
 		const std::string a(self().startup.argument(i));

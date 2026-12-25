@@ -28,6 +28,7 @@ struct Seen {
 	const policy::Grants* grants = nullptr;
 	std::span<const std::string> home; // the names of the directories in /home
 	bool safe = false;                 // the safe profile: no add-ons
+	bool service = false;              // one of the volume's
 };
 
 // At most `most` lines, and no path twice; `left_out`: how many directories of /home did not fit.

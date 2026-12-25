@@ -143,7 +143,7 @@ class Roster
 	bool from(const BMessage& file, const uint8 (&boot)[16]);
 	std::vector<kaos_koid_t> kept() const; // the teams of the file, ended ones too
 	Entry* change(uint64 id);
-	void add(Entry&& entry); // a service of the volume, which init watches
+	uint64 add(Entry&& entry); // a service of the volume, which init watches
 
   private:
 	Entry* find(kaos_koid_t team);

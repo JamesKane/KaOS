@@ -5,6 +5,7 @@
 #include "../../kits/app/message/caps.hpp"
 #include "desk.hpp"
 #include "mime.hpp"
+#include "plan.hpp"
 #include "programs.hpp"
 
 #include <AppDefs.h>
@@ -21,6 +22,13 @@
 
 namespace kaos::registrar {
 
+policy::Place place_of(const std::string& path)
+{
+	return path.starts_with("/system/") ? policy::Place::System
+	       : path.starts_with("/apps/") ? policy::Place::Apps
+	                                    : policy::Place::Elsewhere;
+}
+
 namespace {
 
 constexpr uint32_t kWorkers = 4;
@@ -34,13 +42,6 @@ constexpr const char* kRosterFile = "/var/lib/registrar/roster";
 constexpr size_t kTypeMax = 255;
 constexpr size_t kFileMax = size_t{16} * 1024 * 1024;
 constexpr const char* kPlaces[] = {"/system", "/apps", "/home"};
-
-policy::Place place_of(const std::string& path)
-{
-	return path.starts_with("/system/") ? policy::Place::System
-	       : path.starts_with("/apps/") ? policy::Place::Apps
-	                                    : policy::Place::Elsewhere;
-}
 
 // An attribute's or a resource's string, without its NUL.
 std::string trimmed(std::string text)
@@ -86,34 +87,6 @@ status_t from_loader(uint32_t error)
 }
 
 } // namespace
-
-// What a team starts with, and what has to live until it does.
-struct Launches::Plan {
-	Server* server = nullptr;
-	Launches* launches = nullptr;
-	uint64 id = 0; // the roster's
-	const Known* known = nullptr;
-	std::string name, path, tmp;
-	uint32_t vfs_flags = 0;
-	std::vector<Mount> lines;
-	launch::Grant grant; // a tool's factory
-	launch::Request* request = nullptr;
-	kaos_handle_t vfs = 0, lookup = 0, desk = 0;
-
-	Plan() = default;
-	Plan(const Plan&) = delete;
-	Plan& operator=(const Plan&) = delete;
-	~Plan()
-	{
-		close(vfs);
-		close(lookup);
-		close(desk);
-		close(grant.handle);
-	}
-	static uint64_t domain(void* context, uint32_t authorities, kaos_handle_t& domain,
-	                       kaos_koid_t& koid);
-	void forget(kaos_koid_t koid) const;
-};
 
 // ---- Beginning ----------------------------------------------------------------------------------
 
@@ -466,20 +439,30 @@ void Launches::judge(const Choice& choice, Known& k)
 	}
 	k.folder = policy_.records[at].folder;
 	k.found = stands(at);
-	policy::Decision d = policy::decide(k.manifest, k.place, &policy_.records[at]);
-	for (const std::string& n : d.refused) {
-		log(choice.path + " is not the system's and does not get " + n);
-	}
-	for (const policy::Need& n : d.asks) {
-		log(choice.path + " does not get " + n.text + ": nobody can be asked");
-	}
-	for (const std::string& n : k.manifest.unknown) {
-		log(choice.path + " asks for something unknown: " + n);
-	}
-	k.grants = std::move(d.granted);
+	decide(choice.path, k, &policy_.records[at]);
 	if (changed) {
 		write_policy();
 	}
+}
+
+void Launches::decide(const std::string& path, Known& k, const policy::Record* record)
+{
+	const auto say = [&](const char* what, const std::string& need, const char* why = "") {
+		std::string line = path;
+		line.append(what).append(need).append(why);
+		log(line);
+	};
+	policy::Decision d = policy::decide(k.manifest, k.place, record);
+	for (const std::string& n : d.refused) {
+		say(" is not the system's and does not get ", n);
+	}
+	for (const policy::Need& n : d.asks) {
+		say(" does not get ", n.text, ": nobody can be asked");
+	}
+	for (const std::string& n : k.manifest.unknown) {
+		say(" asks for something unknown: ", n);
+	}
+	k.grants = std::move(d.granted);
 }
 
 uint32_t Launches::prepare(const Caller& c, const Choice& choice, launch::Request& r, Known& k)
@@ -738,7 +721,12 @@ uint64_t Launches::Plan::domain(void* context, uint32_t authorities, kaos_handle
 	const Caller c = me();
 	std::memset(c.words, 0, 7 * sizeof(uint64_t));
 	c.words[0] = authorities;
-	c.words[1] = k.grants.trusted()      ? KAOS_CLASS_TOOL
+	if (p.service != nullptr) {
+		c.words[5] = uint64_t{p.service->index} + 1;
+		c.words[6] = p.service->attempt;
+	}
+	c.words[1] = p.service != nullptr    ? KAOS_CLASS_HELPER
+	             : k.grants.trusted()    ? KAOS_CLASS_TOOL
 	             : k.manifest.background ? KAOS_CLASS_BACKGROUND
 	                                     : KAOS_CLASS_APPLICATION;
 	kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_CALL, service::self().init,
@@ -772,11 +760,9 @@ uint64_t Launches::Plan::domain(void* context, uint32_t authorities, kaos_handle
 		if (r.status != KAOS_OK || r.r1 != KAOS_INIT_DONE || kaos_meta_recv_caps(r.r2) != 1) {
 			return fail(uint64_t{KAOS_NO_RIGHTS});
 		}
-		p.grant = {.name = "domain-factory",
-		           .handle = c.words[kaos_meta_words(r.r2) - 1],
-		           .rights = uint32_t{KAOS_RIGHT_CALL} | KAOS_RIGHT_GRANT,
-		           .kind = KAOS_KIND_BADGE,
-		           .aux = koid};
+		p.factory = c.words[kaos_meta_words(r.r2) - 1];
+		p.grants.back().handle = p.factory; // make() has put it there
+		p.grants.back().aux = koid;
 	}
 
 	uint64_t cookie = 0;
@@ -796,7 +782,9 @@ uint64_t Launches::Plan::domain(void* context, uint32_t authorities, kaos_handle
 		s.teams[koid] = std::move(t);
 		cookie = s.next_door++;
 		s.doors[cookie] = {.badge = koid, .team = koid};
-		if (Entry* const e = s.roster.change(p.id); e != nullptr) {
+		if (p.service != nullptr) {
+			p.id = add_service(p, koid);
+		} else if (Entry* const e = s.roster.change(p.id); e != nullptr) {
 			e->team = koid;
 		}
 	}
@@ -815,10 +803,10 @@ uint64_t Launches::make(const Caller& c, launch::Request& r, Plan& plan, const O
                         launch::Team& team)
 {
 	const Known& k = *plan.known;
-	const bool tool = k.grants.trusted();
+	const bool tool = k.grants.trusted(), service = plan.service != nullptr;
 	plan.vfs_flags = tool ? uint32_t{KAOS_VFS_SYSTEM} | KAOS_VFS_MAY_MOUNT : 0;
-	plan.tmp = "team-" + std::to_string(random());
-	const std::vector<std::string> home = k.grants.has(policy::Grant::Home) && !tool
+	plan.tmp = service ? std::string() : "team-" + std::to_string(random());
+	const std::vector<std::string> home = k.grants.has(policy::Grant::Home) && !tool && !service
 	                                          ? s_.files.directories("/home")
 	                                          : std::vector<std::string>{};
 	size_t left_out = 0;
@@ -829,7 +817,12 @@ uint64_t Launches::make(const Caller& c, launch::Request& r, Plan& plan, const O
 	                         .tmp = plan.tmp,
 	                         .grants = &k.grants,
 	                         .home = home,
-	                         .safe = s_.safe},
+	                         .safe = s_.safe,
+#ifdef KAOS_REGISTRAR_FLAW_SERVICE_MOUNTS
+	                         .service = false},
+#else
+	                         .service = service},
+#endif
 	                        fs::kMountsMax - (opened ? 1 : 0), left_out);
 	if (left_out != 0) {
 		log(plan.path + " does not see " + std::to_string(left_out) + " directories of /home");
@@ -901,16 +894,35 @@ uint64_t Launches::make(const Caller& c, launch::Request& r, Plan& plan, const O
 	r.argc = uint32_t(words.size());
 	r.envp = kEnvironment;
 	r.envc = uint32_t(std::size(kEnvironment));
+	if (service) {
+		r.flags = KAOS_STARTUP_SERVICE;
+		r.envp = nullptr; // it has no home, and no /tmp
+		r.envc = 0;
+		constexpr uint32_t kPass = uint32_t{KAOS_RIGHT_CALL} | KAOS_RIGHT_GRANT;
+		plan.grants.push_back({"init", plan.service->init, kPass, KAOS_KIND_BADGE});
+		plan.grants.push_back(
+		    {"control", plan.service->control, KAOS_RIGHT_WAIT, KAOS_KIND_SIGNAL});
+		if (plan.service->endpoint != 0) {
+			plan.grants.push_back(
+			    {"service", plan.service->endpoint,
+				 uint32_t{KAOS_RIGHT_REPLY} | KAOS_RIGHT_MANAGE | KAOS_RIGHT_GRANT,
+				 KAOS_KIND_ENDPOINT});
+		}
+	}
 	r.launch_flags = k.manifest.flags;
-	r.authorities = k.grants.has(policy::Grant::Jit) ? uint32_t{KAOS_AUTH_MINT_EXEC} : 0;
+	r.authorities = service                            ? plan.service->authorities
+	                : k.grants.has(policy::Grant::Jit) ? uint32_t{KAOS_AUTH_MINT_EXEC}
+	                                                   : 0;
 	r.mounts = mounts.data();
 	r.mount_count = uint32_t(mounts.size());
 	r.descriptors = kDescriptors;
 	r.descriptor_count = uint32_t(std::size(kDescriptors));
 	if (tool) { // the slots are counted before domain() has what it is
-		r.grants = &plan.grant;
-		r.grant_count = 1;
+		plan.grants.push_back(
+		    {"domain-factory", 0, uint32_t{KAOS_RIGHT_CALL} | KAOS_RIGHT_GRANT, KAOS_KIND_BADGE});
 	}
+	r.grants = plan.grants.data();
+	r.grant_count = uint32_t(plan.grants.size());
 	r.syslog.badge = service::self().startup.slot(KAOS_SLOT_SYSLOG);
 	kaos_handle_t debug = 0;
 	(void)service::lookup(c, "application/x-vnd.kaos-debug_server", 0, debug);
@@ -924,7 +936,9 @@ uint64_t Launches::make(const Caller& c, launch::Request& r, Plan& plan, const O
 	r.cwd = nullptr;
 	r.argv = nullptr;
 	r.mounts = nullptr;
-	r.argc = r.mount_count = 0;
+	r.grants = nullptr;
+	r.argc = r.mount_count = r.grant_count = 0;
+	plan.grants.clear();
 	return status;
 }
 
@@ -1097,6 +1111,7 @@ void Launches::take_over()
 	}
 	std::vector<kaos_koid_t> known;
 	std::vector<std::pair<uint64, launch::Team>> alive;
+	const std::vector<kaos_koid_t> served = service_teams(c);
 	const auto claim = [&](kaos_koid_t koid) -> kaos_handle_t {
 		c.words[0] = koid;
 		const kaos_sysret r = kaos_syscall_short(KAOS_SYS_IPC_CALL, service::self().init,
@@ -1120,6 +1135,10 @@ void Launches::take_over()
 		t.grants.rt_share = e->rt_share;
 		t.path = e->path;
 		t.name = e->path.substr(e->path.rfind('/') + 1);
+		if ((e->flags & kService) != 0 && e->alive() && std::ranges::contains(served, koid)) {
+			s_.teams[koid] = std::move(t); // `init` watches it, and its badge's end is seen here
+			continue;
+		}
 		launch::Team team{.domain = e->alive() ? claim(koid) : 0, .koid = koid};
 		if (team.domain != 0) {
 			t.domain = kcall(KAOS_SYS_CAP_COPY, team.domain,

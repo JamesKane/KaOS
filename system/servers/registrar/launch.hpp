@@ -30,6 +30,8 @@ class Launches
 	void launch(std::unique_ptr<BMessage> request, const Asking& who);
 	// The registrar that was before (§4.10): its teams are watched again.
 	void take_over();
+	// The services of the volume (§4.7, LLD-03.2 §4.5), from START on: a thread of its own.
+	void start_services();
 
   private:
 	struct Order { // one LAUNCH
@@ -58,6 +60,8 @@ class Launches
 		bool found = false;
 	};
 	struct Plan;
+	struct Taken;
+	struct Table;
 	struct Watched {
 		uint64 id = 0; // the roster's
 		launch::Team team;
@@ -83,6 +87,14 @@ class Launches
 	void judge(const Choice& choice, Known& known);
 	uint64_t make(const Caller& c, launch::Request& r, Plan& plan, const Order& order,
 	              launch::Team& team);
+	static void decide(const std::string& path, Known& known, const policy::Record* record);
+	// ---- starter.cpp ----
+	static void starter(uint64_t launches);
+	void read_table(Table& table);
+	void take_starts(const Table& table);
+	uint64_t start_service(const Caller& c, const std::string& path, const Taken& taken);
+	static uint64 add_service(const Plan& plan, kaos_koid_t team); // to the roster, with the lock
+	static std::vector<kaos_koid_t> service_teams(const Caller& c);
 	bool may_give(const Asking& who, const std::string& path);
 	bool stands(size_t record);
 	static void deliver(Roster::Begun&& begun);

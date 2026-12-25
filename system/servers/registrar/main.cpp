@@ -100,6 +100,7 @@ int kaos::service::service_main()
 	g_server->run();
 	if (g_server->launches != nullptr) {
 		g_server->launches->run();
+		g_server->launches->start_services();
 	}
 	ready();
 	wait_for_stop([] { g_server->services_changed(); });

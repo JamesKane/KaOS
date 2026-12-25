@@ -267,6 +267,15 @@ status_t Files::make_directory(std::string_view path)
 
 std::vector<std::string> Files::directories(std::string_view path)
 {
+	return names(path, 4); // DT_DIR
+}
+std::vector<std::string> Files::files(std::string_view path)
+{
+	return names(path, 8); // DT_REG
+}
+
+std::vector<std::string> Files::names(std::string_view path, uint8_t type)
+{
 	std::vector<std::string> out;
 	const Caller c = me();
 	OpenFile f;
@@ -282,8 +291,7 @@ std::vector<std::string> Files::directories(std::string_view path)
 			break;
 		}
 		each_record(piece, size, [&](const kaos_fs_dirent& e, std::string name, const std::byte*) {
-			constexpr uint8_t kDirectory = 4; // DT_DIR
-			if (e.type == kDirectory && name != "." && name != "..") {
+			if (e.type == type && name != "." && name != "..") {
 				out.push_back(std::move(name));
 			}
 		});

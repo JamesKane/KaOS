@@ -52,8 +52,15 @@ std::vector<Mount> mounts_for(const Seen& p, size_t most, size_t& left_out)
 	const policy::Grants& g = *p.grants;
 	const uint32_t installs = g.has(Grant::SystemWrite) ? kChange : 0;
 	add("/system", kRun | installs);
-	add("/var/lib/registrar/mime_claims", kRead);
 	left_out = 0;
+	if (p.service && !g.trusted()) { // §4.7
+		add("/var", kRead | kChange);
+		if (installs != 0) {
+			add("/apps", kRead | installs);
+		}
+		return all;
+	}
+	add("/var/lib/registrar/mime_claims", kRead);
 	if (g.trusted()) {
 		add("/apps", kRun | kChange);
 		add("/home", kRun | kChange);

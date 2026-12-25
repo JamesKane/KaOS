@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+signature application/x-vnd.test-serves
+name      serves
+flags     exclusive
+need      files:documents  Nobody is asked, and a service sees no /home.

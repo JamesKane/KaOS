@@ -74,7 +74,7 @@ struct Volume {
 	}
 };
 
-std::shared_ptr<VirtioDisk> made()
+std::shared_ptr<VirtioDisk> made(bool services)
 {
 	Volume v;
 	(void)v.file("/system/marker", "the system of the volume");
@@ -94,6 +94,18 @@ std::shared_ptr<VirtioDisk> made()
 	                                         4) +
 	                                 std::string(5000, 'x'));
 	(void)v.file("/home/secret", "a secret");
+	if (services) {
+		(void)v.file("/system/servers/launcher", stub("service-serves"));
+		(void)v.file("/system/servers/two/launcher", stub("service-dies"));
+		(void)v.file("/system/settings/services/10-serves",
+		             "service serves # and more\n image /system/servers/launcher\n"
+		             " signature application/x-vnd.test-serves\n arg serves\n arg word=2\n"
+		             " needs vfs syslog_daemon\n authority realtime\n ready 60\n");
+		(void)v.file("/system/settings/services/20-dies",
+		             "service dies\n image /system/servers/two/launcher\n"
+		             " signature application/x-vnd.test-dies\n arg dies\n"
+		             " needs vfs serves\n ready 60\n");
+	}
 	v.attribute(v.file("/home/Documents/letter", "a letter"), "BEOS:TYPE", 'MIMS', "text/x-letter");
 	v.attribute(v.directory("/system/data/mime_db/text"), "META:PREF_APP", 'MSIG',
 	            "application/x-vnd.test-single");
@@ -111,7 +123,7 @@ std::shared_ptr<VirtioDisk> made()
 
 std::string own() // the registrar, or the control's
 {
-	for (const char* const f : {"own-exe", "wide-mount", "no-entry"}) {
+	for (const char* const f : {"own-exe", "wide-mount", "no-entry", "service-mounts"}) {
 		if (flaw(f)) {
 			return std::string("registrar-") + f;
 		}
@@ -121,7 +133,7 @@ std::string own() // the registrar, or the control's
 
 bool launch_run(const std::string& scenario)
 {
-	const auto disk = made();
+	const auto disk = made(scenario == "services");
 	if (disk == nullptr) {
 		return false;
 	}
@@ -141,7 +153,7 @@ bool launch_run(const std::string& scenario)
 	    "service registrar\n\timage system/servers/" +
 	    own() +
 	    "\n\tsignature application/x-vnd.kaos-registrar\n\tpolicy restart\n\tendpoint keep\n"
-	    "\tfaults init\n\tauthority log realtime\n\tgrant domain-factory\n"
+	    "\tfaults init\n\tauthority log realtime\n\tmay-give realtime\n\tgrant domain-factory\n"
 	    "\tneeds syslog_daemon loader vfs debug_server\n" +
 	    client;
 	DeviceBoot b({{.name = "virtio_block",
@@ -178,4 +190,8 @@ KTEST_CASE(launch, own_exe)
 KTEST_CASE(launch, restart)
 {
 	CHECK(launch_run("restart"));
+}
+KTEST_CASE(launch, services)
+{
+	CHECK(launch_run("services"));
 }

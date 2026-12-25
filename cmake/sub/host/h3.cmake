@@ -266,10 +266,11 @@ set(kit_sources ${P}/kernel_kit.cpp ${KAOS_BE_MESSAGE_SOURCES} ${KAOS_BE_SUPPORT
     ${KAOS_SERVICE_SOURCES} ${L}/lookup/src/lookup.cpp
     ${L}/fs/src/namespace.cpp ${L}/fs/src/session.cpp ${L}/logclient/src/logclient.cpp)
 set(registrar_includes ${KAOS_KIT_HEADERS} ${S}/lib/sync/include ${S}/system/kits/app/transport ${S}/system/kits/app/private
-    ${L}/policy/include ${L}/lookup/include ${KAOS_SERVICE_INCLUDES} ${P})
+    ${L}/policy/include ${L}/lookup/include ${L}/servicetable/include ${KAOS_SERVICE_INCLUDES} ${P})
 set(registrar SOURCES ${R}/main.cpp ${R}/lookup.cpp ${R}/desk.cpp ${R}/files.cpp ${R}/launch.cpp ${R}/lookups.cpp
-    ${R}/mime.cpp ${R}/mounts.cpp ${R}/programs.cpp ${R}/requests.cpp ${R}/roster.cpp ${L}/launch/src/launch.cpp
-    ${L}/policy/src/policy.cpp    ${L}/debugclient/src/debugclient.cpp ${L}/imageload/src/client.cpp ${L}/imageload/src/error_text.cpp
+    ${R}/mime.cpp ${R}/mounts.cpp ${R}/programs.cpp ${R}/requests.cpp ${R}/roster.cpp ${R}/starter.cpp ${L}/launch/src/launch.cpp
+    ${L}/servicetable/src/servicetable.cpp
+    ${L}/policy/src/policy.cpp ${L}/debugclient/src/debugclient.cpp ${L}/imageload/src/client.cpp ${L}/imageload/src/error_text.cpp
     ${kit_sources}
   INCLUDES ${registrar_includes} LIBS kaos_bootfs kaos_ring DEFINES KAOS_KIT_IN_SERVICE)
 kaos_host_server(registrar ${registrar} KAOS_REGISTRAR_TEST_ORDERS)
@@ -295,6 +296,9 @@ foreach(p IN ITEMS app launcher)
   endif()
   kaos_host_server(${p} SOURCES ${P}/${p}.cpp ${sources} INCLUDES ${registrar_includes}
     LIBS kaos_bootfs kaos_ring DEFINES KAOS_KIT_IN_SERVICE)
+endforeach()
+foreach(p IN ITEMS serves dies)
+  kaos_host_stub(service-${p} launcher ${S}/tests/data/policy/service-${p}.manifest)
 endforeach()
 foreach(p IN ITEMS single many exclusive home tool)
   kaos_host_stub(app-${p} app ${S}/tests/data/policy/app-${p}.manifest)
@@ -327,7 +331,8 @@ kaos_add_h3(h3_launch SOURCES ${S}/tests/h3/launch_test.cpp ${L}/drivertable/src
 target_include_directories(h3_launch PRIVATE ${L}/servicetable/include ${L}/devices/include ${L}/drivertable/include
   ${S}/tests/host ${S}/tests/host/storage ${L}/partition/include ${KAOS_SERVICE_INCLUDES})
 add_dependencies(h3_launch stub_runtime_loader)
-foreach(c IN ITEMS "own-exe|OWN_EXE|own_exe" "wide-mount|WIDE_MOUNT|names" "no-entry|NO_ENTRY|single")
+foreach(c IN ITEMS "own-exe|OWN_EXE|own_exe" "wide-mount|WIDE_MOUNT|names" "no-entry|NO_ENTRY|single"
+    "service-mounts|SERVICE_MOUNTS|services")
   string(REPLACE "|" ";" c "${c}")
   list(POP_FRONT c name flaw case)
   kaos_host_server(registrar-${name} ${registrar} KAOS_REGISTRAR_TEST_ORDERS KAOS_REGISTRAR_FLAW_${flaw})
